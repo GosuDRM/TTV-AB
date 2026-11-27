@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [28.0.2] - 2026-11-28
+
+Changed
+
+- **Development Tools** - Update Biome to 2.6.9 for formatting and linting, and stop using Knip for unused-code checks.
+
 ## [28.0.1] - 2026-11-26
 
 Added

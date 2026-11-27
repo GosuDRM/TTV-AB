@@ -16,9 +16,8 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 | Store | Link | Status |
 |-------|------|--------|
-| Firefox Add-ons | [TTV AB - Twitch Ad Blocker](https://addons.mozilla.org/en-GB/firefox/addon/ttv-ab-twitch-ad-blocker/) | Stable |
+| Firefox Add-ons | [TTV AB - Lightweight Twitch.tv Ad Blocker](https://addons.mozilla.org/en-GB/firefox/addon/ttv-ab-twitch-ad-blocker/) | Stable |
 | Chrome Web Store | [TTV AB - Lightweight, powerful ad blocker](https://chromewebstore.google.com/detail/ttv-ab-lightweight-powerf/mlifbfmeoafhcccmppaolojdglcbkdkg) | Stable |
-
 
 <p align="center">
   <img src="assets/popup2.png" alt="Retro Theme" width="300">
@@ -32,6 +31,8 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 - ✅ Returns to native video quality and audio after recovery, including enhanced HEVC and AV1 qualities when available
 - ✅ Keeps recovery working in background tabs and Picture-in-Picture
 - ✅ Removes stale Twitch ad overlays after playback returns
+- ✅ Stops Twitch ads that shrink the stream into a corner, so the stream stays full size
+- ✅ Hides Twitch's promotion banners along the bottom of the page while ad blocking is on
 - ✅ Independent, live-updating controls for Ad Blocking, Ad Spoofing, and Low Quality Fallback
 - ✅ Optional Ad Spoofing to reduce anti-adblock detection
 - ✅ Optional Low Quality Fallback for faster recovery; disabling it prioritizes normal-quality sources, with a temporary clean low-quality bridge available during prerolls and midrolls
@@ -41,6 +42,7 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 - ✅ Statistics dashboard with a 7-day chart, detailed per-channel history, JSON export, reset, and **12 Achievement Badges**
 - ✅ Language selector, with 12 languages supported (EN, ES, FR, DE, PT, IT, JA, KO, ZH-CN, ZH-TW, RU, UK)
 - ✅ Built-in Generate Log tool that creates a local, privacy-filtered diagnostic file for bug reports
+- ✅ Update available notice in the popup when your browser's add-on store has a newer version
 - ✅ Accessible Manifest V3 popup with Retro and Neon themes
 - ✅ Supports Firefox and Chromium-based desktop browsers
 
@@ -54,7 +56,7 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 ## ⚙️ How It Works
 
-TTV AB checks Twitch's HLS playlists before playback and blocks recognized client-side ad requests on VODs.
+TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-side ad requests on VODs, and removes the marker that starts Twitch's corner-shrinking ads on live streams.
 
 <p align="center">
   <img src="assets/pipeline.svg" alt="Animated ad-blocking pipeline: the Twitch player worker passes clean playlists through unchanged, rejects ad-marked media, keeps a verified clean backup live, and restores native playback only after repeated clean checks." width="860">
@@ -73,6 +75,10 @@ TTV AB checks Twitch's HLS playlists before playback and blocks recognized clien
 The optional **Ad Break Timer** is off by default and can be switched on in the popup. It tracks the current break until it ends; it does not predict when your selected quality will return.
 
 ## 🔔 What's New
+
+### v28.0.2 - 2026-11-28
+
+- **Development Tools** - Update Biome to 2.6.9 for formatting and linting, and stop using Knip for unused-code checks.
 
 ### v28.0.1 - 2026-11-26
 
@@ -93,10 +99,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Extra Requests at the Start of Some Ad Breaks** - Wait the usual retry delay before checking every ad-free replacement stream again when none was found at the start of a break, instead of repeating the whole check right away, which doubled the requests to Twitch.
 - **Post-Ad Rebuild Diagnostics** - Record in debug logs, before each extra player rebuild after an ad break, the state of the video and when the stream last delivered new data, to help track down tabs that freeze after a break.
 - **Background Tab Diagnostics** - Record in debug logs when a tab comes back into view during an ad break after its player stopped receiving the stream while hidden, to help track down breaks that stay black in background tabs.
-
-### v27.0.2 - 2026-11-20
-
-- **Bottom Promotion Banners** - Hide the promotion banners Twitch shows along the bottom of the page, such as the GTA VI banner, and the GTA VI animation that crosses the bottom of the screen every 10 to 30 minutes, while ad blocking is on. Terms of service and cookie prompts stay visible.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
@@ -141,7 +143,7 @@ Keep pull requests focused, add a regression test for each bug fix, check playba
 
 ## 🔒 Privacy
 
-TTV AB operates entirely on your device. No data is ever sent to external servers: not your browsing history, not your Twitch activity, not your ad-block statistics. All counters and settings are stored in your browser's local storage. See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
+TTV AB doesn't send your data to the developer or to any analytics service. It connects only to Twitch, and to your browser's add-on store when the popup checks for updates. All counters and settings stay in your browser's local storage. See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 ## 📄 License
 
