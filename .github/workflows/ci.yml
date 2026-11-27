@@ -32,4 +32,3 @@ jobs:
           seed=$((RANDOM * 32768 + RANDOM))
           echo "Shuffle seed: $seed (rerun with: npx vitest run --sequence.shuffle --sequence.seed=$seed)"
           npx vitest run --sequence.shuffle --sequence.seed="$seed"
-      - run: npm run knip

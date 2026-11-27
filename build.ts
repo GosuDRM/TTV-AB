@@ -50,7 +50,6 @@ const SOURCE_ARCHIVE_ENTRIES = [
 	"build.ts",
 	"biome.json",
 	"vitest.config.mts",
-	"knip.json",
 	".gitignore",
 	".editorconfig",
 ];
