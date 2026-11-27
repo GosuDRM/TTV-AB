@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout Chrome
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
           path: chrome
@@ -32,13 +32,13 @@ jobs:
         run: node tools/resolve_firefox_release.cjs >> "$GITHUB_OUTPUT"
 
       - name: Checkout Firefox
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.firefox.outputs.commit }}
           path: firefox
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -191,7 +191,7 @@ jobs:
           test -f "ttv-ab-${{ steps.version.outputs.version }}.xpi"
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: TTV AB ${{ github.ref_name }}
