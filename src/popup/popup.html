@@ -2459,6 +2459,16 @@
 
         @media (prefers-reduced-motion: reduce) {
 
+            .description-text,
+            .version,
+            .footer-text,
+            .status-dot,
+            .donate-btn,
+            .title::before,
+            .title::after {
+                animation: none;
+            }
+
             .donate-btn,
             .donate-btn:hover,
             .donate-btn:focus-visible,
@@ -2482,13 +2492,6 @@
                 transition: none;
             }
 
-            .description-text,
-            .version,
-            .footer-text,
-            .status-dot,
-            .donate-btn,
-            .title::before,
-            .title::after,
 			html.turbo-mode .turbo-card::after,
 			html.turbo-mode .turbo-icon {
                 animation: none;
