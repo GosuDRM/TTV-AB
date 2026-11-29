@@ -2770,6 +2770,7 @@ const HW_RECOVERY_COOLDOWN_MS = 30000;
 const HW_RECOVERY_PLAYER_WAIT_MS = 30000;
 const HW_RECOVERY_SUCCESSOR_TIMEOUT_MS = 30000;
 const HW_RECOVERY_STABLE_MS = 60000;
+const HW_RECOVERY_PLAYBACK_STALL_MS = 2000;
 const HW_MAX_TRACKED_WORKERS = 40;
 let _workerGeneration = 0;
 let _workerRecoveryEpoch = 0;
@@ -3040,6 +3041,9 @@ function _getWorkerRecoveryState(context, create = true) {
 			terminalRearmAttemptedAt: 0,
 			hiddenLastMediaTime: -1,
 			hiddenLastMediaRef: null,
+			crashMediaSample: null,
+			lastMediaSample: null,
+			playbackAdvancedAt: 0,
 			waitLog: "",
 			timerID: null,
 			phase: "idle",
@@ -3626,7 +3630,7 @@ function _canHandleCrashedWorkerMessage(
 		(typeof _isActivePictureInPicturePlaybackContext === "function" &&
 			_isActivePictureInPicturePlaybackContext(workerContext));
 	if (!contextIsCurrent) return false;
-	if (key === "LogEntry") return true;
+	if (key === "LogEntry" || key === "FetchRequest") return true;
 	const contextKey = _getWorkerRecoveryContextKey(workerContext);
 	const recoveryState = _getWorkerRecoveryState(workerContext, false);
 	const explicitlyRetiredThroughGeneration = Math.max(
@@ -3653,6 +3657,56 @@ function _canHandleCrashedWorkerMessage(
 	);
 }
 
+function _sampleWorkerRecoveryMedia() {
+	const media =
+		typeof _getPrimaryMediaElement === "function"
+			? _getPrimaryMediaElement()
+			: null;
+	if (!(media instanceof HTMLMediaElement)) return null;
+	let bufferedEnd = 0;
+	try {
+		const ranges = media.buffered;
+		if (ranges?.length > 0) {
+			bufferedEnd = Number(ranges.end(ranges.length - 1)) || 0;
+		}
+	} catch {}
+	return {
+		ref: new WeakRef(media),
+		time: Number(media.currentTime) || 0,
+		bufferedEnd,
+	};
+}
+
+function _getWorkerRecoveryMediaProgress(sample) {
+	const current = _sampleWorkerRecoveryMedia();
+	const media = current?.ref.deref();
+	const advanced = Boolean(
+		media &&
+			!media.paused &&
+			sample?.ref?.deref?.() === media &&
+			current.time > sample.time + 0.2,
+	);
+	return {
+		current,
+		advanced,
+		appended: advanced && current.bufferedEnd > sample.bufferedEnd + 0.5,
+	};
+}
+
+function _probeCrashedWorker(worker) {
+	if (!worker?.__TTVABCrashed || worker.__TTVABIntentionallyTerminated) return;
+	try {
+		_postWorkerBridgeMessage(worker, { key: "Ping", value: null });
+	} catch {}
+}
+
+function _hasCrashedWorkerAnswered(worker) {
+	return (
+		Math.max(0, Number(worker?.__TTVABCrashPongAt) || 0) >
+		Math.max(0, Number(worker?.__TTVABCrashedAt) || 0)
+	);
+}
+
 function _getCrashedWorkerRevival(worker, now = Date.now()) {
 	if (
 		!worker?.__TTVABCrashed ||
@@ -3669,7 +3723,9 @@ function _getCrashedWorkerRevival(worker, now = Date.now()) {
 	const proofAfter =
 		reloadAt >= crashedAt
 			? reloadAt
-			: Math.max(0, Number(recoveryState?.attempts) || 0) > 0
+			: Math.max(0, Number(recoveryState?.attempts) || 0) > 0 ||
+					_getWorkerRecoveryMediaProgress(recoveryState?.crashMediaSample)
+						.appended
 				? crashedAt
 				: 0;
 	if (
@@ -4261,6 +4317,8 @@ function _recoverCrashedWorker(
 	_clearWorkerInitialHeartbeat(worker);
 	worker.__TTVABCrashed = true;
 	worker.__TTVABCrashedAt = crashedAt;
+	worker.__TTVABCrashRevivable = !worker.__TTVABIntentionallyTerminated;
+	_probeCrashedWorker(worker);
 	_reassignPageAdCycleControlAfterWorkerRetirement(
 		recoveryContext.MediaKey,
 		crashedWorkerGeneration,
@@ -4328,6 +4386,11 @@ function _recoverCrashedWorker(
 	recoveryState.successorDeadlineAt = 0;
 	recoveryState.hiddenLastMediaTime = -1;
 	recoveryState.hiddenLastMediaRef = null;
+	recoveryState.crashMediaSample = worker.__TTVABCrashRevivable
+		? _sampleWorkerRecoveryMedia()
+		: null;
+	recoveryState.lastMediaSample = recoveryState.crashMediaSample;
+	recoveryState.playbackAdvancedAt = 0;
 	recoveryState.waitLog = "";
 	recoveryState.phase = "scheduled";
 	worker.__TTVABRecoveryEpoch = recoveryState.activeEpoch;
@@ -4370,6 +4433,9 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 		recoveryState.expectedAfterGeneration = recoveryState.failedGeneration;
 		recoveryState.hiddenLastMediaTime = -1;
 		recoveryState.hiddenLastMediaRef = null;
+		recoveryState.crashMediaSample = null;
+		recoveryState.lastMediaSample = null;
+		recoveryState.playbackAdvancedAt = 0;
 		recoveryState.waitLog = "";
 		recoveryState.phase = "scheduled";
 		worker.__TTVABRecoveryEpoch = recoveryState.activeEpoch;
@@ -4497,8 +4563,19 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			_log("Replacement worker confirmed after player reload", "success");
 			return;
 		}
-		if (Date.now() >= recoveryState.successorDeadlineAt) {
-			_log("Player reload did not produce a healthy playback worker", "error");
+		_probeCrashedWorker(worker);
+		const keptSilentWorker =
+			Date.now() - recoveryState.reloadDispatchedAt >=
+				HW_INITIAL_PONG_TIMEOUT_MS &&
+			!_hasCrashedWorkerAnswered(worker) &&
+			_isWorkerCurrentPlayerMedia(worker, recoveryContext.MediaKey);
+		if (keptSilentWorker || Date.now() >= recoveryState.successorDeadlineAt) {
+			_log(
+				keptSilentWorker
+					? "Player reload kept the stopped worker, which still does not answer"
+					: "Player reload did not produce a healthy playback worker",
+				"error",
+			);
 			retryRecovery();
 			return;
 		}
@@ -4621,11 +4698,36 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			scheduleRecovery(runRecovery, HW_WATCHDOG_INTERVAL_MS);
 			return;
 		}
-		let playbackDead = false;
-		if (
+		const recoveryPageHidden = Boolean(
 			typeof _isNativeDocumentHidden === "function" &&
-			_isNativeDocumentHidden(recoveryContext)
+				_isNativeDocumentHidden(recoveryContext),
+		);
+		if (
+			!recoveryPageHidden &&
+			worker.__TTVABCrashRevivable === true &&
+			recoveryState.reloadDispatchedAt <= 0 &&
+			now < recoveryState.crashedAt + HW_PONG_TIMEOUT_MS
 		) {
+			const progress = _getWorkerRecoveryMediaProgress(
+				recoveryState.lastMediaSample,
+			);
+			recoveryState.lastMediaSample = progress.current;
+			if (progress.advanced) recoveryState.playbackAdvancedAt = now;
+			if (
+				recoveryState.playbackAdvancedAt > 0 &&
+				now - recoveryState.playbackAdvancedAt < HW_RECOVERY_PLAYBACK_STALL_MS
+			) {
+				_probeCrashedWorker(worker);
+				recoveryState.phase = "verifying";
+				logWait(
+					"Playback is still advancing after the worker failure; holding the reload while it proves it still plays",
+				);
+				scheduleRecovery(runRecovery, 1000);
+				return;
+			}
+		}
+		let playbackDead = false;
+		if (recoveryPageHidden) {
 			const hiddenMedia =
 				typeof _getPrimaryMediaElement === "function"
 					? _getPrimaryMediaElement()
@@ -4684,6 +4786,22 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			scheduleRecovery(runRecovery, HW_WATCHDOG_INTERVAL_MS);
 			return;
 		}
+		_probeCrashedWorker(worker);
+		const playerStillUsesWorker = _isWorkerCurrentPlayerMedia(
+			worker,
+			recoveryContext.MediaKey,
+		);
+		const workerAnswered = _hasCrashedWorkerAnswered(worker);
+		if (
+			recoveryState.attempts > 0 &&
+			playerStillUsesWorker &&
+			!workerAnswered
+		) {
+			exhaustRecovery(
+				"Twitch's player still uses the stopped worker, so another reload cannot restart it; the tab needs a refresh",
+			);
+			return;
+		}
 		const lastRecoveryReloadAt = Math.max(
 			0,
 			Number(recoveryState.lastReloadAt) || 0,
@@ -4715,7 +4833,9 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 					newMediaPlayerInstance: true,
 					channel: recoveryContext.ChannelName,
 					mediaKey: recoveryContext.MediaKey,
-					allowCrashedWorkerReload: recoveryState.attempts === 0,
+					allowCrashedWorkerReload:
+						recoveryState.attempts === 0 ||
+						(playerStillUsesWorker && workerAnswered),
 				}) === true;
 		} catch (recoveryErr) {
 			_log(
@@ -4909,15 +5029,12 @@ function _startWorkerWatchdog() {
 			worker.__TTVABHiddenHeartbeatMissingSamples = 0;
 		}
 		if (hiddenPlaybackStopped) {
-			if (
-				_recoverCrashedWorker(
-					worker,
-					workerContext,
-					"Worker unresponsive while hidden playback stopped advancing",
-					"warning",
-				)
-			)
-				worker.__TTVABCrashRevivable = true;
+			_recoverCrashedWorker(
+				worker,
+				workerContext,
+				"Worker unresponsive while hidden playback stopped advancing",
+				"warning",
+			);
 			return;
 		}
 		if (
@@ -6170,6 +6287,7 @@ function _hookWorker() {
 				this.addEventListener("message", (e: MessageEvent<unknown>) => {
 					const data = _getWorkerEvent(e.data);
 					if (data?.key === "Pong") {
+						if (this.__TTVABCrashed) this.__TTVABCrashPongAt = Date.now();
 						_reviveCrashedPlaybackWorker(this);
 						_markWorkerPong(this);
 					}
@@ -6310,7 +6428,20 @@ function _hookWorker() {
 					if (this.__TTVABIntentionallyTerminated && !this.__TTVABCrashed) {
 						return;
 					}
+					const rejectUnrelayedFetchRequest = () => {
+						if (data.key !== "FetchRequest") return;
+						const requestId =
+							typeof data.value?.id === "string" ? data.value.id : null;
+						if (!requestId) return;
+						try {
+							_postWorkerBridgeMessage(this, {
+								key: "FetchResponse",
+								value: { id: requestId, error: "fetch relay unavailable" },
+							});
+						} catch {}
+					};
 					if (_isWorkerGenerationRetired(this, pagePlaybackContext)) {
+						rejectUnrelayedFetchRequest();
 						return;
 					}
 					if (
@@ -6322,6 +6453,7 @@ function _hookWorker() {
 							getCurrentPageContext(),
 						)
 					) {
+						rejectUnrelayedFetchRequest();
 						_noteRetiredWorkerMessage(this, data);
 						return;
 					}
@@ -7823,15 +7955,12 @@ function _hookWorker() {
 							e,
 						);
 					}
-					if (
-						_recoverCrashedWorker(
-							this,
-							pagePlaybackContext,
-							`Worker #g${this.__TTVABGeneration} error: ${e.message || "Unknown error"}`,
-							"error",
-						)
-					)
-						this.__TTVABCrashRevivable = true;
+					_recoverCrashedWorker(
+						this,
+						pagePlaybackContext,
+						`Worker #g${this.__TTVABGeneration} error: ${e.message || "Unknown error"}`,
+						"error",
+					);
 				});
 
 				this.__TTVABCreatedAt = Date.now();

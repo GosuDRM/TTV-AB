@@ -7318,19 +7318,11 @@ describe("crashed playback worker that keeps playing", () => {
 		["another player's worker", "player"],
 		["a newer page generation", "generation"],
 		["a newer healthy playback worker", "newer"],
-		["a crash found by a missed heartbeat", "heartbeat"],
 		["an observation older than the heartbeat window", "stale"],
 		["another stream's observation", "media"],
 	])("keeps the worker retired for %s", (_label, condition) => {
 		const log = vi.spyOn(g, "_log");
-		if (condition === "heartbeat") {
-			T<(worker: object, context: object, message: string) => boolean>(
-				"_recoverCrashedWorker",
-			)(worker, {}, "Worker heartbeat timed out");
-			vi.advanceTimersByTime(2000);
-		} else {
-			crashAndReload();
-		}
+		crashAndReload();
 		const reloadAt = Number(recovery().reloadDispatchedAt) || Date.now();
 		if (condition === "player") player.core.worker = {};
 		if (condition === "generation")
@@ -7426,14 +7418,43 @@ describe("crashed playback worker that keeps playing", () => {
 		}
 	});
 
-	it("crashes a revived worker again when it stops answering heartbeats", () => {
+	it("crashes a revived worker again when it stops answering heartbeats and revives it only once it answers", () => {
 		crashAndReload();
 		observe();
 		emitHarnessWorkerPong(worker);
 		expect(worker.__TTVABCrashed).toBe(false);
 		vi.advanceTimersByTime(30000);
 		expect(worker.__TTVABCrashed).toBe(true);
-		expect(worker.__TTVABCrashRevivable).not.toBe(true);
+		expect(worker.__TTVABCrashRevivable).toBe(true);
+		observe();
+		vi.advanceTimersByTime(5000);
+		expect(worker.__TTVABCrashed).toBe(true);
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+		expect(recovery().attempts).toBe(1);
+	});
+
+	it("revives a worker crashed by a missed heartbeat once it answers and proves playback", () => {
+		T<(worker: object, context: object, message: string) => boolean>(
+			"_recoverCrashedWorker",
+		)(worker, {}, "Worker unresponsive (no pong)");
+		vi.advanceTimersByTime(1000);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+		vi.advanceTimersByTime(1000);
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		expect(tracked()).toContain(worker);
+		expect(recovery()).toMatchObject({ phase: "stabilizing", attempts: 1 });
+	});
+
+	it("keeps an intentionally terminated worker from reviving", () => {
+		worker.terminate();
+		vi.advanceTimersByTime(16000);
+		expect(worker.__TTVABCrashed).toBe(true);
+		expect(worker.__TTVABCrashRevivable).toBe(false);
 		observe();
 		emitHarnessWorkerPong(worker);
 		expect(worker.__TTVABCrashed).toBe(true);
@@ -7468,6 +7489,170 @@ describe("crashed playback worker that keeps playing", () => {
 		observe();
 		emitHarnessWorkerPong(worker);
 		expect(worker.__TTVABCrashed).toBe(false);
+	});
+
+	const playingMedia = (time = 10, bufferedEnd = 12) => {
+		const media = document.createElement("video");
+		const sample = { time, bufferedEnd, paused: false };
+		Object.defineProperty(media, "currentTime", {
+			configurable: true,
+			get: () => sample.time,
+		});
+		Object.defineProperty(media, "paused", {
+			configurable: true,
+			get: () => sample.paused,
+		});
+		Object.defineProperty(media, "buffered", {
+			configurable: true,
+			get: () => ({ length: 1, start: () => 0, end: () => sample.bufferedEnd }),
+		});
+		vi.stubGlobal("_getPrimaryMediaElement", () => media);
+		return sample;
+	};
+
+	it("revives a worker that keeps playing new video after an error without reloading", () => {
+		const media = playingMedia();
+		fail();
+		vi.advanceTimersByTime(800);
+		media.time = 10.8;
+		media.bufferedEnd = 14;
+		observe();
+		expect(posted()).toContain("Ping");
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		for (let tick = 0; tick < 6; tick++) {
+			vi.advanceTimersByTime(5000);
+			media.time += 5;
+			media.bufferedEnd += 5;
+			emitHarnessWorkerPong(worker);
+			observe();
+		}
+		expect(g._doPlayerTask).not.toHaveBeenCalled();
+		expect(recovery()).toMatchObject({ phase: "stabilizing", attempts: 0 });
+	});
+
+	it("does not revive before a reload on video that only plays out the old buffer", () => {
+		const media = playingMedia();
+		fail();
+		vi.advanceTimersByTime(800);
+		media.time = 10.8;
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(true);
+	});
+
+	it("holds the recovery reload while video advances and reloads once it freezes", () => {
+		const media = playingMedia();
+		fail();
+		for (let second = 1; second <= 2; second++) {
+			media.time += 1;
+			vi.advanceTimersByTime(1000);
+			expect(g._doPlayerTask).not.toHaveBeenCalled();
+		}
+		expect(recovery().phase).toBe("verifying");
+		vi.advanceTimersByTime(1000);
+		expect(g._doPlayerTask).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1000);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+		expect(recovery().phase).toBe("awaiting-successor");
+	});
+
+	it("reloads at the usual time when the video is already frozen at the error", () => {
+		playingMedia();
+		fail();
+		vi.advanceTimersByTime(1000);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+	});
+
+	it("stops holding the reload after the heartbeat window even while video advances", () => {
+		const media = playingMedia();
+		fail();
+		for (let second = 1; second < 15; second++) {
+			media.time += 1;
+			vi.advanceTimersByTime(1000);
+		}
+		expect(g._doPlayerTask).not.toHaveBeenCalled();
+		media.time += 1;
+		vi.advanceTimersByTime(1000);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+	});
+
+	it("keeps reloading through a crashed worker that still answers", () => {
+		crashAndReload();
+		emitHarnessWorkerPong(worker);
+		vi.advanceTimersByTime(33000);
+		expect(g._doPlayerTask).toHaveBeenCalledTimes(2);
+		expect(
+			(g._doPlayerTask as ReturnType<typeof vi.fn>).mock.calls[1][2],
+		).toMatchObject({
+			reason: "worker-recovery",
+			allowCrashedWorkerReload: true,
+		});
+		expect(recovery().attempts).toBe(2);
+	});
+
+	it("gives up quickly on a silent worker the player keeps using", () => {
+		const log = vi.spyOn(g, "_log");
+		crashAndReload();
+		vi.advanceTimersByTime(13000);
+		expect(recovery().phase).toBe("awaiting-successor");
+		vi.advanceTimersByTime(1000);
+		expect(log).toHaveBeenCalledWith(
+			"Player reload kept the stopped worker, which still does not answer",
+			"error",
+		);
+		vi.advanceTimersByTime(2000);
+		expect(recovery().phase).toBe("exhausted");
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+		expect(g._showWorkerRecoveryNotice).toHaveBeenCalledWith(mediaKey);
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		expect(recovery().phase).toBe("stabilizing");
+	});
+
+	it("relays a crashed worker's fetches for the current stream", () => {
+		const relayedFetch = vi.fn(() => new Promise<Response>(() => {}));
+		vi.stubGlobal("__TTVAB_REAL_FETCH__", relayedFetch);
+		(window as unknown as Record<string, unknown>).__TTVAB_REAL_FETCH__ =
+			relayedFetch;
+		try {
+			crashAndReload();
+			worker.emitMessage({
+				key: "FetchRequest",
+				value: { id: "fetch-after-reload", url: "https://gql.twitch.tv/gql" },
+			});
+			expect(relayedFetch).toHaveBeenCalledOnce();
+		} finally {
+			delete (window as unknown as Record<string, unknown>)
+				.__TTVAB_REAL_FETCH__;
+		}
+	});
+
+	it("answers fetches it will not relay at once instead of letting them time out", () => {
+		crashAndReload();
+		player.core.worker = {};
+		history.replaceState(null, "", "/otherchannel");
+		worker.messages.length = 0;
+		try {
+			worker.emitMessage({
+				key: "FetchRequest",
+				value: { id: "fetch-other-stream", url: "https://gql.twitch.tv/gql" },
+			});
+			expect(worker.messages).toContainEqual(
+				expect.objectContaining({
+					message: {
+						key: "FetchResponse",
+						value: {
+							id: "fetch-other-stream",
+							error: "fetch relay unavailable",
+						},
+					},
+				}),
+			);
+		} finally {
+			history.replaceState(null, "", "/testchannel");
+		}
 	});
 
 	it("revives after recovery was exhausted when the worker proves playback late", () => {
