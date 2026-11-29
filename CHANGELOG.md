@@ -4,6 +4,17 @@ All notable changes to TTV AB will be documented in this file.
 
 ## [28.0.2] - 2026-11-28
 
+Fixed
+
+- **Stream Interruptions After a Player Error** - Keep the stream playing when Twitch's player reports an error but keeps working, instead of restarting the player about a second later and interrupting the stream.
+- **Recovery After a Player Crash** - Keep trying to restart Twitch's player while it still responds after a crash, instead of giving up after the first try, and stop waiting once it no longer responds, so a stopped stream is handled in about 20 seconds instead of over a minute.
+- **Ad Breaks After a Player Stops Responding** - Resume full ad break handling when Twitch's player answers again after it stopped responding for a while, instead of ignoring it for the rest of the visit.
+- **Slow Ad-Free Stream Searches After a Player Error** - Search for ad-free replacement streams at normal speed after Twitch's player reports an error, instead of waiting 5 seconds on every request to Twitch.
+
+Added
+
+- **Automatic Refresh When Playback Cannot Recover** - Refresh the tab after a 5-second countdown you can cancel when Twitch's player has stopped and cannot be restarted, instead of showing a notice for 3 seconds and leaving the stream stopped. The countdown waits while you type in chat, pause, or use picture-in-picture, stops if the stream recovers on its own, and runs at most once per tab every 10 minutes.
+
 Changed
 
 - **Development Tools** - Update Biome to 2.6.9 for formatting and linting, and stop using Knip for unused-code checks.
