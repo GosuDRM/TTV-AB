@@ -82,6 +82,7 @@ interface Worker {
 	__TTVABCrashed?: boolean;
 	__TTVABCrashedAt?: number;
 	__TTVABCrashRevivable?: boolean;
+	__TTVABCrashPongAt?: number;
 	__TTVABRevivalObservedAt?: number;
 	__TTVABRevivalMediaKey?: string | null;
 	__TTVABRetiredMessageLogged?: boolean;
