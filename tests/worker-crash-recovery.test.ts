@@ -32,6 +32,10 @@ beforeAll(() => {
 		loadModule(`../dist/src/modules/${name}.js`);
 });
 
+beforeEach(() => {
+	window.sessionStorage.clear();
+});
+
 describe("refresh recovery for a player created before interception", () => {
 	let video: HTMLVideoElement;
 	let worker: Record<string, unknown>;
@@ -1082,6 +1086,12 @@ describe("crashed worker recovery with the real player task", () => {
 		crash();
 		advanceUntilExhausted();
 	}
+	function rememberRecentAutoRefresh() {
+		window.sessionStorage.setItem(
+			"ttvab-worker-auto-refresh-at",
+			String(Date.now() - 1000),
+		);
+	}
 
 	function healthySuccessor() {
 		return {
@@ -1119,15 +1129,18 @@ describe("crashed worker recovery with the real player task", () => {
 		expect(refresh).not.toHaveBeenCalled();
 	});
 
-	it("reloads a crashed core only once before asking for a refresh", () => {
+	it("reloads a crashed core once, then refreshes the tab once after a countdown", () => {
 		exhaust();
 		expect(setSrc).toHaveBeenCalledOnce();
 		expect(recoveryState().attempts).toBe(1);
 		expect(document.querySelectorAll("#ttvab-worker-recovery")).toHaveLength(1);
+		vi.advanceTimersByTime(4000);
 		expect(refresh).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1000);
+		expect(refresh).toHaveBeenCalledOnce();
 		vi.advanceTimersByTime(300000);
 		expect(setSrc).toHaveBeenCalledOnce();
-		expect(refresh).not.toHaveBeenCalled();
+		expect(refresh).toHaveBeenCalledOnce();
 	});
 
 	it("does not reload a successor that crashes before recovery proves it stable", () => {
@@ -1146,7 +1159,7 @@ describe("crashed worker recovery with the real player task", () => {
 		vi.advanceTimersByTime(300000);
 		expect(setSrc).toHaveBeenCalledOnce();
 		expect(recoveryState().attempts).toBe(1);
-		expect(refresh).not.toHaveBeenCalled();
+		expect(refresh).toHaveBeenCalledOnce();
 	});
 
 	it("accepts Twitch's own replacement without reloading or showing a refresh warning", () => {
@@ -1197,7 +1210,7 @@ describe("crashed worker recovery with the real player task", () => {
 			expect(recovery.phase).toBe("exhausted");
 			expect(recovery.timerID).toBeNull();
 			expect(play).not.toHaveBeenCalled();
-			expect(refresh).not.toHaveBeenCalled();
+			expect(refresh).toHaveBeenCalledOnce();
 		},
 	);
 
@@ -1264,7 +1277,7 @@ describe("crashed worker recovery with the real player task", () => {
 				vi.advanceTimersByTime(15000);
 			}
 			expect(setSrc).toHaveBeenCalledTimes(recoveryLoads);
-			expect(refresh).not.toHaveBeenCalled();
+			expect(refresh).toHaveBeenCalledOnce();
 			expect(
 				T<(key: string) => number>("_getPlayerReloadAtForMediaKey")(
 					context.MediaKey,
@@ -1370,7 +1383,8 @@ describe("crashed worker recovery with the real player task", () => {
 		expect(refresh).not.toHaveBeenCalled();
 	});
 
-	it("expires the warning after 3 seconds without authorizing more recovery", () => {
+	it("keeps the 3-second warning without authorizing more recovery after a recent automatic refresh", () => {
+		rememberRecentAutoRefresh();
 		exhaust();
 		const recovery = recoveryState();
 		vi.advanceTimersByTime(2999);
@@ -1565,6 +1579,7 @@ describe("crashed worker recovery with the real player task", () => {
 	});
 
 	it("does not let an earlier notice expiry clear the next notice", () => {
+		rememberRecentAutoRefresh();
 		exhaust();
 		vi.advanceTimersByTime(1000);
 		T<(context: unknown) => boolean>("_releasePlaybackContext")(context);
@@ -1635,6 +1650,10 @@ describe("worker recovery notice", () => {
 			activeEpoch: 0,
 			noticeShownAt: 0,
 		});
+		window.sessionStorage.setItem(
+			"ttvab-worker-auto-refresh-at",
+			String(Date.now() - 1000),
+		);
 	});
 
 	afterEach(() => {
@@ -1784,6 +1803,180 @@ describe("worker recovery notice", () => {
 			expect(notice()?.querySelector("p")?.textContent).toBeTruthy();
 		},
 	);
+});
+
+describe("automatic tab refresh after worker recovery is used up", () => {
+	const notice = () => document.getElementById("ttvab-worker-recovery");
+	const storageKey = "ttvab-worker-auto-refresh-at";
+	let hidden = false;
+	let savedVisibility: unknown;
+	let states: Map<string, Record<string, unknown>>;
+	let refresh: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		history.replaceState(null, "", "/testchannel");
+		g.__TTVAB_STATE__ = {
+			IsAdStrippingEnabled: true,
+			PageMediaKey: "live:testchannel",
+			PageChannel: "testchannel",
+			PageMediaType: "live",
+			PagePlaybackContextGeneration: 2,
+		};
+		hidden = false;
+		const scopedWindow = window as unknown as Record<string, unknown>;
+		savedVisibility = scopedWindow.__TTVAB_NATIVE_VISIBILITY__;
+		scopedWindow.__TTVAB_NATIVE_VISIBILITY__ = { hidden: () => hidden };
+		states = g._WorkerRecoveryStates as Map<string, Record<string, unknown>>;
+		states.set("live:testchannel", {
+			contextKey: "live:testchannel",
+			context: { MediaType: "live", ChannelName: "testchannel" },
+			phase: "exhausted",
+			activeEpoch: 0,
+			noticeShownAt: 0,
+		});
+		refresh = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+		vi.spyOn(g, "_log").mockReturnValue(undefined);
+	});
+
+	afterEach(() => {
+		T<() => void>("_clearWorkerRecoveryNotice")();
+		states.delete("live:testchannel");
+		(window as unknown as Record<string, unknown>).__TTVAB_NATIVE_VISIBILITY__ =
+			savedVisibility;
+		document.body.replaceChildren();
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	const show = () =>
+		T<(mediaKey: string, reason?: string) => void>("_showWorkerRecoveryNotice")(
+			"live:testchannel",
+		);
+
+	it("counts down only while the tab is visible and refreshes once", () => {
+		hidden = true;
+		show();
+		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
+		vi.advanceTimersByTime(60000);
+		expect(refresh).not.toHaveBeenCalled();
+		hidden = false;
+		document.dispatchEvent(new Event("visibilitychange"));
+		vi.advanceTimersByTime(1000);
+		expect(notice()?.textContent).toContain("Refreshing this tab in 4s");
+		vi.advanceTimersByTime(3000);
+		expect(refresh).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1000);
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(window.sessionStorage.getItem(storageKey)).toBe(String(Date.now()));
+	});
+
+	it("restarts the countdown when the tab is hidden during it", () => {
+		show();
+		vi.advanceTimersByTime(3000);
+		hidden = true;
+		document.dispatchEvent(new Event("visibilitychange"));
+		vi.advanceTimersByTime(60000);
+		hidden = false;
+		document.dispatchEvent(new Event("visibilitychange"));
+		vi.advanceTimersByTime(4000);
+		expect(refresh).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1000);
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("holds the countdown while the viewer types in chat", () => {
+		const chat = document.createElement("textarea");
+		document.body.append(chat);
+		chat.focus();
+		show();
+		vi.advanceTimersByTime(30000);
+		expect(refresh).not.toHaveBeenCalled();
+		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
+		chat.blur();
+		vi.advanceTimersByTime(5000);
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("falls back to the manual notice after holding for a minute", () => {
+		vi.spyOn(g, "_hasUserPauseIntent").mockReturnValue(true);
+		show();
+		vi.advanceTimersByTime(61000);
+		expect(notice()?.textContent).toContain(
+			"TTV AB could not restart Twitch's player worker",
+		);
+		vi.advanceTimersByTime(3000);
+		expect(notice()).toBeNull();
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("cancels the refresh once the video plays newly buffered media", () => {
+		const video = document.createElement("video");
+		const media = { time: 10, bufferedEnd: 12 };
+		Object.defineProperty(video, "currentTime", { get: () => media.time });
+		Object.defineProperty(video, "paused", { get: () => false });
+		Object.defineProperty(video, "buffered", {
+			get: () => ({ length: 1, start: () => 0, end: () => media.bufferedEnd }),
+		});
+		vi.spyOn(g, "_getPrimaryMediaElement").mockReturnValue(video);
+		show();
+		vi.advanceTimersByTime(1000);
+		media.time = 11;
+		vi.advanceTimersByTime(1000);
+		expect(notice()).not.toBeNull();
+		media.time = 12;
+		media.bufferedEnd = 14;
+		vi.advanceTimersByTime(1000);
+		expect(notice()).toBeNull();
+		vi.advanceTimersByTime(10000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("cancels the refresh when the viewer dismisses the notice", () => {
+		show();
+		notice()?.querySelectorAll("button")[1]?.click();
+		vi.advanceTimersByTime(10000);
+		expect(notice()).toBeNull();
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("never refreshes the same tab again within ten minutes", () => {
+		window.sessionStorage.setItem(storageKey, String(Date.now() - 599000));
+		show();
+		expect(notice()?.textContent).toContain(
+			"TTV AB could not restart Twitch's player worker",
+		);
+		vi.advanceTimersByTime(10000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("allows another refresh once ten minutes have passed", () => {
+		window.sessionStorage.setItem(storageKey, String(Date.now() - 600000));
+		show();
+		vi.advanceTimersByTime(5000);
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the manual notice when session storage cannot guard against loops", () => {
+		vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+			throw new Error("blocked");
+		});
+		show();
+		vi.advanceTimersByTime(10000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("does not refresh when the recovery is no longer exhausted", () => {
+		show();
+		vi.advanceTimersByTime(2000);
+		(states.get("live:testchannel") as Record<string, unknown>).phase =
+			"stabilizing";
+		vi.advanceTimersByTime(1000);
+		expect(notice()).toBeNull();
+		vi.advanceTimersByTime(10000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
 });
 
 describe("leaving degraded mode from the worker heartbeat", () => {

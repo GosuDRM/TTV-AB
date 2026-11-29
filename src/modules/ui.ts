@@ -285,6 +285,8 @@ const _PAGE_TEXT = {
 			"Playback did not recover after ads. Refresh this tab to restart the stream. Chat will reconnect and picture-in-picture will close.",
 		crash:
 			"TTV AB could not restart Twitch's player worker. If playback remains stuck, refresh this tab. Chat will reconnect and picture-in-picture will close.",
+		crashAutoRefresh:
+			"Twitch's player stopped and TTV AB could not restart it. Refreshing this tab in {seconds}s to restore playback. Chat will reconnect.",
 		refresh: "Refresh tab",
 		dismiss: "Dismiss",
 		welcomePill: "Active",
@@ -308,6 +310,8 @@ const _PAGE_TEXT = {
 			"La reproducción no se recuperó después de los anuncios. Actualiza esta pestaña para reiniciar la transmisión. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
 		crash:
 			"TTV AB no pudo reiniciar el proceso del reproductor de Twitch. Si la reproducción sigue atascada, actualiza esta pestaña. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
+		crashAutoRefresh:
+			"El reproductor de Twitch se detuvo y TTV AB no pudo reiniciarlo. Esta pestaña se actualizará en {seconds} s para restaurar la reproducción. El chat se volverá a conectar.",
 		refresh: "Actualizar pestaña",
 		dismiss: "Descartar",
 		welcomePill: "Activo",
@@ -332,6 +336,8 @@ const _PAGE_TEXT = {
 			"La lecture n’a pas repris après les publicités. Actualisez cet onglet pour relancer le stream. Le chat se reconnectera et le mode image dans l’image se fermera.",
 		crash:
 			"TTV AB n’a pas pu redémarrer le processus du lecteur Twitch. Si la lecture reste bloquée, actualisez cet onglet. Le chat se reconnectera et le mode image dans l’image se fermera.",
+		crashAutoRefresh:
+			"Le lecteur de Twitch s’est arrêté et TTV AB n’a pas pu le redémarrer. Actualisation de l’onglet dans {seconds} s pour rétablir la lecture. Le chat se reconnectera.",
 		refresh: "Actualiser l’onglet",
 		dismiss: "Ignorer",
 		welcomePill: "Actif",
@@ -356,6 +362,8 @@ const _PAGE_TEXT = {
 			"Die Wiedergabe hat sich nach der Werbung nicht erholt. Lade diesen Tab neu, um den Stream neu zu starten. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
 		crash:
 			"TTV AB konnte den Player-Prozess von Twitch nicht neu starten. Wenn die Wiedergabe hängen bleibt, lade diesen Tab neu. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
+		crashAutoRefresh:
+			"Der Twitch-Player wurde angehalten und TTV AB konnte ihn nicht neu starten. Dieser Tab wird in {seconds} s neu geladen, um die Wiedergabe wiederherzustellen. Der Chat verbindet sich neu.",
 		refresh: "Tab neu laden",
 		dismiss: "Schließen",
 		welcomePill: "Aktiv",
@@ -380,6 +388,8 @@ const _PAGE_TEXT = {
 			"A reprodução não se recuperou depois dos anúncios. Atualize esta aba para reiniciar a transmissão. O chat vai reconectar e o picture-in-picture será fechado.",
 		crash:
 			"O TTV AB não conseguiu reiniciar o processo do player da Twitch. Se a reprodução continuar travada, atualize esta aba. O chat vai reconectar e o picture-in-picture será fechado.",
+		crashAutoRefresh:
+			"O player da Twitch parou e o TTV AB não conseguiu reiniciá-lo. Esta aba será atualizada em {seconds} s para restaurar a reprodução. O chat será reconectado.",
 		refresh: "Atualizar aba",
 		dismiss: "Dispensar",
 		welcomePill: "Ativo",
@@ -404,6 +414,8 @@ const _PAGE_TEXT = {
 			"La riproduzione non è ripresa dopo la pubblicità. Aggiorna questa scheda per riavviare la diretta. La chat si riconnetterà e il picture-in-picture verrà chiuso.",
 		crash:
 			"TTV AB non è riuscito a riavviare il processo del player di Twitch. Se la riproduzione resta bloccata, aggiorna questa scheda. La chat si riconnetterà e il picture-in-picture verrà chiuso.",
+		crashAutoRefresh:
+			"Il player di Twitch si è fermato e TTV AB non è riuscito a riavviarlo. Questa scheda verrà aggiornata tra {seconds} s per ripristinare la riproduzione. La chat si riconnetterà.",
 		refresh: "Aggiorna scheda",
 		dismiss: "Chiudi",
 		welcomePill: "Attivo",
@@ -428,6 +440,8 @@ const _PAGE_TEXT = {
 			"広告の後に再生が回復しませんでした。このタブを再読み込みして配信を再開してください。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
 		crash:
 			"TTV AB は Twitch のプレイヤー処理を再起動できませんでした。再生が止まったままの場合は、このタブを再読み込みしてください。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
+		crashAutoRefresh:
+			"Twitchのプレーヤーが停止し、TTV ABは再起動できませんでした。再生を復旧するため、{seconds}秒後にこのタブを再読み込みします。チャットは再接続されます。",
 		refresh: "タブを再読み込み",
 		dismiss: "閉じる",
 		welcomePill: "有効",
@@ -452,6 +466,8 @@ const _PAGE_TEXT = {
 			"광고 후 재생이 복구되지 않았습니다. 이 탭을 새로 고쳐 방송을 다시 시작하세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
 		crash:
 			"TTV AB가 Twitch 플레이어 프로세스를 다시 시작하지 못했습니다. 재생이 계속 멈춰 있으면 이 탭을 새로 고치세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
+		crashAutoRefresh:
+			"Twitch 플레이어가 멈췄고 TTV AB가 다시 시작하지 못했습니다. 재생을 복구하기 위해 {seconds}초 후 이 탭을 새로 고칩니다. 채팅이 다시 연결됩니다.",
 		refresh: "탭 새로 고침",
 		dismiss: "닫기",
 		welcomePill: "활성",
@@ -476,6 +492,8 @@ const _PAGE_TEXT = {
 			"广告结束后播放未能恢复。请刷新此标签页以重新开始直播。聊天会重新连接，画中画会关闭。",
 		crash:
 			"TTV AB 无法重启 Twitch 的播放器进程。如果播放仍然卡住，请刷新此标签页。聊天会重新连接，画中画会关闭。",
+		crashAutoRefresh:
+			"Twitch 播放器已停止，TTV AB 无法重新启动它。将在 {seconds} 秒后刷新此标签页以恢复播放。聊天将重新连接。",
 		refresh: "刷新标签页",
 		dismiss: "关闭",
 		welcomePill: "已启用",
@@ -498,6 +516,8 @@ const _PAGE_TEXT = {
 			"廣告結束後播放未能恢復。請重新整理此分頁以重新開始實況。聊天室會重新連線，子母畫面會關閉。",
 		crash:
 			"TTV AB 無法重新啟動 Twitch 的播放器程序。如果播放仍然卡住，請重新整理此分頁。聊天室會重新連線，子母畫面會關閉。",
+		crashAutoRefresh:
+			"Twitch 播放器已停止，TTV AB 無法重新啟動。將在 {seconds} 秒後重新整理此分頁以恢復播放。聊天室將重新連線。",
 		refresh: "重新整理分頁",
 		dismiss: "關閉",
 		welcomePill: "已啟用",
@@ -520,6 +540,8 @@ const _PAGE_TEXT = {
 			"Воспроизведение не восстановилось после рекламы. Обновите эту вкладку, чтобы перезапустить трансляцию. Чат переподключится, а режим «картинка в картинке» закроется.",
 		crash:
 			"TTV AB не удалось перезапустить процесс плеера Twitch. Если воспроизведение всё ещё зависло, обновите эту вкладку. Чат переподключится, а режим «картинка в картинке» закроется.",
+		crashAutoRefresh:
+			"Плеер Twitch остановился, и TTV AB не удалось его перезапустить. Вкладка обновится через {seconds} с, чтобы восстановить воспроизведение. Чат переподключится.",
 		refresh: "Обновить вкладку",
 		dismiss: "Закрыть",
 		welcomePill: "Включено",
@@ -544,6 +566,8 @@ const _PAGE_TEXT = {
 			"Відтворення не відновилося після реклами. Оновіть цю вкладку, щоб перезапустити трансляцію. Чат перепідключиться, а режим «картинка в картинці» закриється.",
 		crash:
 			"TTV AB не вдалося перезапустити процес програвача Twitch. Якщо відтворення досі зависло, оновіть цю вкладку. Чат перепідключиться, а режим «картинка в картинці» закриється.",
+		crashAutoRefresh:
+			"Програвач Twitch зупинився, і TTV AB не вдалося його перезапустити. Вкладка оновиться через {seconds} с, щоб відновити відтворення. Чат перепідключиться.",
 		refresh: "Оновити вкладку",
 		dismiss: "Закрити",
 		welcomePill: "Увімкнено",
@@ -962,6 +986,44 @@ let _workerRecoveryNoticeMediaKey: string | null = null;
 let _workerRecoveryNoticeDismissTimer: ReturnType<typeof setTimeout> | null =
 	null;
 let _workerRecoveryNoticeDisplayListener: (() => void) | null = null;
+const _WORKER_AUTO_REFRESH_STORAGE_KEY = "ttvab-worker-auto-refresh-at";
+const _WORKER_AUTO_REFRESH_MIN_INTERVAL_MS = 600000;
+const _WORKER_AUTO_REFRESH_COUNTDOWN_SECONDS = 5;
+const _WORKER_AUTO_REFRESH_MAX_HOLD_MS = 60000;
+
+function _canAutoRefreshWorkerTab(now = Date.now()) {
+	let lastRefreshAt = 0;
+	try {
+		lastRefreshAt = Math.max(
+			0,
+			Number(window.sessionStorage.getItem(_WORKER_AUTO_REFRESH_STORAGE_KEY)) ||
+				0,
+		);
+	} catch {
+		return false;
+	}
+	return (
+		lastRefreshAt <= 0 ||
+		now < lastRefreshAt ||
+		now - lastRefreshAt >= _WORKER_AUTO_REFRESH_MIN_INTERVAL_MS
+	);
+}
+
+function _recordWorkerAutoRefresh(now = Date.now()) {
+	if (!_canAutoRefreshWorkerTab(now)) return false;
+	try {
+		window.sessionStorage.setItem(
+			_WORKER_AUTO_REFRESH_STORAGE_KEY,
+			String(now),
+		);
+		return (
+			window.sessionStorage.getItem(_WORKER_AUTO_REFRESH_STORAGE_KEY) ===
+			String(now)
+		);
+	} catch {
+		return false;
+	}
+}
 
 function _getWorkerRecoveryNoticeHost() {
 	const fullscreen = document.fullscreenElement;
@@ -1060,12 +1122,22 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 		"position:fixed;bottom:20px;right:20px;z-index:2147483647;max-width:360px;padding:16px;border:1px solid #9146ff;border-radius:8px;background:#18181b;color:#efeff1;font:14px/1.5 sans-serif;box-shadow:0 4px 16px #0008";
 	const text = _getPageText();
 	notice.lang = _getPageLanguage().localeTag;
+	let autoRefresh = !isUnhooked && !isPostAd && _canAutoRefreshWorkerTab();
+	let autoRefreshSecondsLeft = _WORKER_AUTO_REFRESH_COUNTDOWN_SECONDS;
+	let autoRefreshHeldSince = 0;
+	let autoRefreshStartSample = null;
 	const message = document.createElement("p");
+	const showAutoRefreshText = () => {
+		message.textContent = _formatPageText(text.crashAutoRefresh, {
+			seconds: autoRefreshSecondsLeft,
+		});
+	};
 	message.textContent = isUnhooked
 		? text.unhooked
 		: isPostAd
 			? text.postAd
 			: text.crash;
+	if (autoRefresh) showAutoRefreshText();
 	message.style.margin = "0 0 12px";
 	const refresh = document.createElement("button");
 	refresh.type = "button";
@@ -1084,7 +1156,10 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 	dismiss.textContent = text.dismiss;
 	dismiss.style.cssText =
 		"margin-left:8px;padding:6px 12px;border:0;border-radius:4px;background:#303036;color:#efeff1;cursor:pointer;font:inherit";
-	dismiss.onclick = () => _clearWorkerRecoveryNotice(mediaKey);
+	dismiss.onclick = () => {
+		if (autoRefresh) _log("Automatic tab refresh cancelled", "info");
+		_clearWorkerRecoveryNotice(mediaKey);
+	};
 	notice.append(message, refresh, dismiss);
 	(_getWorkerRecoveryNoticeHost() || document.body).appendChild(notice);
 	_workerRecoveryNoticeMediaKey = mediaKey;
@@ -1100,10 +1175,86 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 		typeof _isNativeDocumentHidden === "function"
 			? _isNativeDocumentHidden()
 			: document.visibilityState === "hidden";
+	const isAutoRefreshBlocked = () => {
+		const active = document.activeElement;
+		return Boolean(
+			document.pictureInPictureElement ||
+				(typeof _getActivePictureInPicturePlaybackContext === "function" &&
+					_getActivePictureInPicturePlaybackContext()) ||
+				(typeof _hasUserPauseIntent === "function" &&
+					_hasUserPauseIntent(null, mediaKey)) ||
+				(active instanceof HTMLElement &&
+					(active.isContentEditable ||
+						active instanceof HTMLInputElement ||
+						active instanceof HTMLTextAreaElement ||
+						active instanceof HTMLSelectElement)),
+		);
+	};
+	const fallBackToManualNotice = () => {
+		autoRefresh = false;
+		message.textContent = text.crash;
+		startDismissTimer();
+	};
+	const scheduleAutoRefreshTick = () => {
+		const timerID = setTimeout(() => {
+			if (_workerRecoveryNoticeDismissTimer !== timerID) return;
+			_workerRecoveryNoticeDismissTimer = null;
+			if (!canRefresh()) {
+				_clearWorkerRecoveryNotice(mediaKey);
+				return;
+			}
+			if (isHidden() || !_getWorkerRecoveryNoticeHost()) return;
+			if (_getWorkerRecoveryMediaProgress(autoRefreshStartSample).appended) {
+				_log(
+					"Playback recovered on its own; cancelling the automatic tab refresh",
+					"info",
+				);
+				_clearWorkerRecoveryNotice(mediaKey);
+				return;
+			}
+			const now = Date.now();
+			if (isAutoRefreshBlocked()) {
+				if (autoRefreshHeldSince <= 0) autoRefreshHeldSince = now;
+				if (now - autoRefreshHeldSince >= _WORKER_AUTO_REFRESH_MAX_HOLD_MS) {
+					fallBackToManualNotice();
+					return;
+				}
+				scheduleAutoRefreshTick();
+				return;
+			}
+			autoRefreshHeldSince = 0;
+			autoRefreshSecondsLeft -= 1;
+			if (autoRefreshSecondsLeft > 0) {
+				showAutoRefreshText();
+				scheduleAutoRefreshTick();
+				return;
+			}
+			if (!_recordWorkerAutoRefresh(now)) {
+				fallBackToManualNotice();
+				return;
+			}
+			_log(
+				"Refreshing the tab to restart Twitch's stopped player worker",
+				"warning",
+			);
+			window.location.reload();
+		}, 1000);
+		_workerRecoveryNoticeDismissTimer = timerID;
+	};
 	const onDisplayChange = () => {
 		if (_workerRecoveryNoticeDisplayListener !== onDisplayChange) return;
 		const host = _getWorkerRecoveryNoticeHost();
 		if (host && notice.parentElement !== host) host.appendChild(notice);
+		if (autoRefresh && (!host || isHidden())) {
+			if (_workerRecoveryNoticeDismissTimer !== null) {
+				clearTimeout(_workerRecoveryNoticeDismissTimer);
+				_workerRecoveryNoticeDismissTimer = null;
+			}
+			autoRefreshSecondsLeft = _WORKER_AUTO_REFRESH_COUNTDOWN_SECONDS;
+			autoRefreshHeldSince = 0;
+			showAutoRefreshText();
+			return;
+		}
 		if (
 			isUnhooked ||
 			!host ||
@@ -1111,6 +1262,11 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 			_workerRecoveryNoticeDismissTimer !== null
 		)
 			return;
+		if (autoRefresh) {
+			autoRefreshStartSample = _sampleWorkerRecoveryMedia();
+			scheduleAutoRefreshTick();
+			return;
+		}
 		startDismissTimer();
 	};
 	_workerRecoveryNoticeDisplayListener = onDisplayChange;
