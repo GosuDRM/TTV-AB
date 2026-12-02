@@ -345,6 +345,7 @@ const bridgeState = {
 	turboMode: false,
 	storedAdsCount: 0,
 	language: "auto",
+	adsAllowedChannels: [] as string[],
 };
 const storageChangeVersions = {
 	ttvAdblockEnabled: 0,
@@ -354,6 +355,7 @@ const storageChangeVersions = {
 	ttvTurboMode: 0,
 	ttvAdsBlocked: 0,
 	ttvLanguage: 0,
+	ttvAdsAllowedChannels: 0,
 };
 const INITIAL_STORAGE_KEYS = [
 	"ttvAdblockEnabled",
@@ -363,6 +365,7 @@ const INITIAL_STORAGE_KEYS = [
 	"ttvTurboMode",
 	"ttvAdsBlocked",
 	"ttvLanguage",
+	"ttvAdsAllowedChannels",
 ];
 let initialStorageReadGeneration = 0;
 let initialStorageReadFastRetries = 0;
@@ -1020,11 +1023,29 @@ function broadcastState() {
 	sendToPage("ttvab-toggle-ad-timer", {
 		enabled: bridgeState.adTimerEnabled === true,
 	});
+	sendAdsAllowedChannelsToPage();
 	sendStatsPausedToPage();
 	sendToPage("ttvab-init-count", {
 		count: normalizeCount(bridgeState.storedAdsCount),
 	});
 	sendLanguageToPage();
+}
+
+function normalizeAdsAllowedChannels(value) {
+	if (!Array.isArray(value)) return [];
+	const channels = new Set<string>();
+	for (const entry of value) {
+		const channel = typeof entry === "string" ? entry.trim().toLowerCase() : "";
+		if (/^[a-z0-9_]{1,25}$/.test(channel)) channels.add(channel);
+		if (channels.size >= 500) break;
+	}
+	return [...channels].sort();
+}
+
+function sendAdsAllowedChannelsToPage() {
+	sendToPage("ttvab-allowed-channels", {
+		channels: [...bridgeState.adsAllowedChannels],
+	});
 }
 
 function sendStatsPausedToPage() {
@@ -1218,6 +1239,13 @@ function handleStorageChanges(changes, namespace) {
 			});
 		}
 	}
+	if (changes.ttvAdsAllowedChannels) {
+		storageChangeVersions.ttvAdsAllowedChannels += 1;
+		bridgeState.adsAllowedChannels = normalizeAdsAllowedChannels(
+			changes.ttvAdsAllowedChannels.newValue,
+		);
+		if (bridgeStateReady) sendAdsAllowedChannelsToPage();
+	}
 	if (changes.ttvStatsResetAt) {
 		resetPendingCounters();
 	}
@@ -1343,6 +1371,14 @@ function readInitialStorageState() {
 			}
 			if (storageChangeVersions.ttvLanguage === readVersions.ttvLanguage) {
 				bridgeState.language = normalizeLanguageChoice(result.ttvLanguage);
+			}
+			if (
+				storageChangeVersions.ttvAdsAllowedChannels ===
+				readVersions.ttvAdsAllowedChannels
+			) {
+				bridgeState.adsAllowedChannels = normalizeAdsAllowedChannels(
+					result.ttvAdsAllowedChannels,
+				);
 			}
 			if (storageChangeVersions.ttvAdsBlocked === readVersions.ttvAdsBlocked) {
 				bridgeState.storedAdsCount = normalizeCount(result.ttvAdsBlocked);

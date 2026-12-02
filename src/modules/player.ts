@@ -884,7 +884,8 @@ function _checkUnhookedPlayer() {
 		const mediaKey = _getPlaybackContextFromUrl(window.location.href).MediaKey;
 		const pageGeneration =
 			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
-		const worker = mediaKey ? _getUnhookedPlayerWorker() : null;
+		const worker =
+			mediaKey && !_isPageAdsAllowed() ? _getUnhookedPlayerWorker() : null;
 		if (
 			!worker ||
 			mediaKey !== _UnhookedPlayerState.mediaKey ||
@@ -3159,7 +3160,7 @@ const _IndependentVideoAdSuppressionState = {
 };
 
 function _isIndependentVideoAdGuardEnabled() {
-	return __TTVAB_STATE__?.IsAdStrippingEnabled === true;
+	return __TTVAB_STATE__?.IsAdStrippingEnabled === true && !_isPageAdsAllowed();
 }
 
 function _ensureIndependentVideoAdStyle() {
@@ -8188,6 +8189,7 @@ function _checkCleanPlaybackFailure(player, playerState) {
 				mediaKey &&
 			typeof playerState.setSrc === "function" &&
 			__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+			!_isPageAdsAllowed() &&
 			!__TTVAB_STATE__.CurrentAdMediaKey &&
 			!__TTVAB_STATE__.CurrentAdChannel &&
 			!__TTVAB_STATE__.PinnedBackupPlayerType &&

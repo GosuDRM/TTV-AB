@@ -1895,6 +1895,74 @@ describe("statistics history, eviction, and reset", () => {
 		expect(stats().channels.somestreamer.ads).toBe(1000);
 	});
 
+	it("edits allowed channels only for the popup, one change at a time", async () => {
+		storageData = {
+			ttvAdsAllowedChannels: ["Zeta_Channel", "bad name!", "alpha"],
+		};
+		const edit = (operation: string, channel: unknown, sender = popupSender) =>
+			send({ type: "ttvab-allowed-channels-edit", operation, channel }, sender);
+
+		expect(
+			await edit("add", "somestreamer", {
+				id: "ttvab-test",
+				url: "https://www.twitch.tv/somestreamer",
+				tab: { id: 1 },
+			}),
+		).toBeUndefined();
+		expect(storageData.ttvAdsAllowedChannels).toEqual([
+			"Zeta_Channel",
+			"bad name!",
+			"alpha",
+		]);
+
+		const [first, second] = await Promise.all([
+			edit("add", " SomeStreamer "),
+			edit("add", "another_one"),
+		]);
+		expect(first).toEqual({
+			ok: true,
+			channels: ["alpha", "somestreamer", "zeta_channel"],
+		});
+		expect(second).toEqual({
+			ok: true,
+			channels: ["alpha", "another_one", "somestreamer", "zeta_channel"],
+		});
+		expect(storageData.ttvAdsAllowedChannels).toEqual([
+			"alpha",
+			"another_one",
+			"somestreamer",
+			"zeta_channel",
+		]);
+		expect(await edit("add", "somestreamer")).toMatchObject({ ok: true });
+		expect(await edit("remove", "alpha")).toEqual({
+			ok: true,
+			channels: ["another_one", "somestreamer", "zeta_channel"],
+		});
+		expect(await edit("remove", "not_listed")).toMatchObject({ ok: true });
+		expect(await edit("add", "not a channel")).toEqual({
+			ok: false,
+			error: "invalid",
+		});
+		expect(await edit("rename", "alpha")).toEqual({
+			ok: false,
+			error: "invalid",
+		});
+
+		storageData = {
+			ttvAdsAllowedChannels: Array.from(
+				{ length: 500 },
+				(_, index) => `channel_${String(index).padStart(3, "0")}`,
+			),
+		};
+		expect(await edit("add", "one_too_many")).toMatchObject({
+			ok: false,
+			error: "full",
+		});
+		expect(storageData.ttvAdsAllowedChannels).toHaveLength(500);
+		expect(await edit("remove", "channel_000")).toMatchObject({ ok: true });
+		expect(await edit("add", "one_too_many")).toMatchObject({ ok: true });
+	});
+
 	it("resets statistics only for the popup and drops work created before the reset", async () => {
 		const now = Date.now();
 		storageData = {

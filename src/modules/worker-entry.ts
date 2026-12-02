@@ -27,6 +27,12 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 			return typeof value === "number" && Number.isFinite(value);
 		case "Ping":
 			return value == null;
+		case "UpdateAdsAllowedChannels":
+			return (
+				Array.isArray(value) &&
+				value.length <= 500 &&
+				value.every((channel) => typeof channel === "string")
+			);
 		case "UpdatePageContext":
 			return _hasWorkerMessageFields(value, {
 				preservedMediaKey: "string",
@@ -241,6 +247,11 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 				break;
 			case "UpdateAdsBlocked":
 				_S.adsBlocked = data.value;
+				break;
+			case "UpdateAdsAllowedChannels":
+				__TTVAB_STATE__.AdsAllowedChannels = _normalizeAdsAllowedChannels(
+					data.value,
+				);
 				break;
 			case "UpdateGQLHash":
 				__TTVAB_STATE__.PlaybackAccessTokenHash = data.value;

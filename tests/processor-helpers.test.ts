@@ -44,6 +44,7 @@ beforeEach(() => {
 		AdSegmentCache: new Map<string, number>(),
 		SegmentCodecOwners: new Map<string, Record<string, unknown>>(),
 		IsAdStrippingEnabled: true,
+		AdsAllowedChannels: [],
 		CurrentAdChannel: null,
 		CurrentAdMediaKey: null,
 		AdPodProgressByMediaKey: Object.create(null),

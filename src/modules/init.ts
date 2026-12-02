@@ -757,6 +757,11 @@ function _collectPageLogContext() {
 					? _isNativeDocumentFocused()
 					: document.hasFocus?.() === true,
 			enabled: state?.IsAdStrippingEnabled === true,
+			adsAllowedOnChannel:
+				typeof _isPageAdsAllowed === "function" && _isPageAdsAllowed(),
+			adsAllowedChannelCount: Array.isArray(state?.AdsAllowedChannels)
+				? state.AdsAllowedChannels.length
+				: 0,
 			adSpoofingEnabled: state?.DisableAdSpoofing !== true,
 			autoplayBackupEnabled: state?.DisableAutoplayBackup !== true,
 			currentAdMediaKey: currentAdMediaKey || null,
@@ -906,14 +911,14 @@ function _initToggleListener() {
 		const enabled = safeDetail.enabled;
 		if (__TTVAB_STATE__.IsAdStrippingEnabled === enabled) {
 			if (typeof _setIndependentVideoAdGuardEnabled === "function") {
-				_setIndependentVideoAdGuardEnabled(enabled);
+				_setIndependentVideoAdGuardEnabled(_isIndependentVideoAdGuardEnabled());
 			}
 			return;
 		}
 		__TTVAB_STATE__.IsAdStrippingEnabled = enabled;
 		if (!enabled) _clearAdTimerOverlay();
 		if (typeof _setIndependentVideoAdGuardEnabled === "function") {
-			_setIndependentVideoAdGuardEnabled(enabled);
+			_setIndependentVideoAdGuardEnabled(_isIndependentVideoAdGuardEnabled());
 		}
 		if (!enabled) {
 			for (const mediaKey of Object.keys(
@@ -1019,6 +1024,31 @@ function _initToggleListener() {
 		const safeDetail = _getStructuredMessageData(detail);
 		if (typeof safeDetail?.enabled !== "boolean") return;
 		_setAdTimerEnabled(safeDetail.enabled);
+	});
+
+	_onInternalMessage("ttvab-allowed-channels", (detail) => {
+		const safeDetail = _getStructuredMessageData(detail);
+		if (!Array.isArray(safeDetail?.channels)) return;
+		const channels = _normalizeAdsAllowedChannels(safeDetail.channels);
+		const previous = __TTVAB_STATE__.AdsAllowedChannels;
+		if (
+			Array.isArray(previous) &&
+			previous.length === channels.length &&
+			previous.every((channel, index) => channel === channels[index])
+		)
+			return;
+		const wasPageAdsAllowed = _isPageAdsAllowed();
+		__TTVAB_STATE__.AdsAllowedChannels = channels;
+		_broadcastWorkers({ key: "UpdateAdsAllowedChannels", value: channels });
+		const isPageAdsAllowed = _isPageAdsAllowed();
+		if (isPageAdsAllowed === wasPageAdsAllowed) return;
+		if (typeof _setIndependentVideoAdGuardEnabled === "function") {
+			_setIndependentVideoAdGuardEnabled(_isIndependentVideoAdGuardEnabled());
+		}
+		_log(
+			`[Allowed] Allowed channel list now ${isPageAdsAllowed ? "includes" : "excludes"} ${__TTVAB_STATE__.PageChannel}`,
+			"info",
+		);
 	});
 
 	_onInternalMessage("ttvab-stats-paused", (detail) => {

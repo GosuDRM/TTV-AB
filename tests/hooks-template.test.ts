@@ -602,7 +602,7 @@ describe("enhanced-codec handoff retirement", () => {
 
 	it("keeps ordinary mixed masters and restricts only exact previews or current handoffs", () => {
 		expect(hooksJs()).toMatch(
-			/const playlist =\s*info\.IsUsingModifiedM3U8 \|\| keepExactPreviewOnAvc\s*\? info\.ModifiedM3U8\s*:\s*info\.EncodingsM3U8/,
+			/const playlist = adsAllowed\s*\? encodings\s*: info\.IsUsingModifiedM3U8 \|\| keepExactPreviewOnAvc\s*\? info\.ModifiedM3U8\s*:\s*info\.EncodingsM3U8/,
 		);
 		expect(hooksJs()).not.toMatch(/const playlist = info\.ModifiedM3U8\s*\?/);
 		expect(hooksJs()).toContain("const activeAdMediaMatches = Boolean(");

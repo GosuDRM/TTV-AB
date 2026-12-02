@@ -558,6 +558,10 @@ describe("settings initialization lifecycle", () => {
 				ttvAdTimerEnabled: { oldValue: false, newValue: true },
 				ttvTurboMode: { oldValue: false, newValue: true },
 				ttvLanguage: { oldValue: "auto", newValue: "de" },
+				ttvAdsAllowedChannels: {
+					oldValue: [],
+					newValue: ["Newer_Channel", "not a channel!", "newer_channel"],
+				},
 			},
 			"local",
 		);
@@ -569,6 +573,7 @@ describe("settings initialization lifecycle", () => {
 			ttvTurboMode: false,
 			ttvAdsBlocked: 7,
 			ttvLanguage: "ja",
+			ttvAdsAllowedChannels: ["stale_channel"],
 		});
 
 		expect(g.bridgeStateReady).toBe(true);
@@ -580,6 +585,7 @@ describe("settings initialization lifecycle", () => {
 			turboMode: true,
 			storedAdsCount: 7,
 			language: "de",
+			adsAllowedChannels: ["newer_channel"],
 		});
 	});
 
@@ -741,6 +747,7 @@ describe("settings initialization lifecycle", () => {
 		Object.assign(g.bridgeState as Record<string, unknown>, {
 			turboMode: true,
 			storedAdsCount: 46,
+			adsAllowedChannels: ["supported_channel"],
 		});
 		const port = makePagePort();
 		g.pageBridgePort = port;
@@ -753,6 +760,10 @@ describe("settings initialization lifecycle", () => {
 			{ type: "ttvab-toggle-ad-spoofing", detail: { enabled: true } },
 			{ type: "ttvab-toggle-autoplay-backup", detail: { enabled: false } },
 			{ type: "ttvab-toggle-ad-timer", detail: { enabled: true } },
+			{
+				type: "ttvab-allowed-channels",
+				detail: { channels: ["supported_channel"] },
+			},
 			{ type: "ttvab-stats-paused", detail: { paused: true } },
 			{ type: "ttvab-init-count", detail: { count: 46 } },
 			{

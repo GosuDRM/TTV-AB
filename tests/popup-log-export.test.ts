@@ -678,10 +678,20 @@ describe("popup log formatting", () => {
 				autoplayBackupEnabled: false,
 			})[0],
 		).toBe(
-			"Settings: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled",
+			"Settings: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled | Allowed channels 0",
 		);
 		expect(format({ autoplayBackupEnabled: true })[0]).toContain(
 			"Low Quality Fallback enabled",
+		);
+		expect(
+			format({
+				enabled: true,
+				adsAllowedOnChannel: true,
+				adsAllowedChannelCount: 3,
+			})[0],
+		).toContain("Allowed channels 3 (ads allowed on this channel)");
+		expect(format({ adsAllowedChannelCount: 9999 })[0]).toContain(
+			"Allowed channels 500",
 		);
 	});
 
