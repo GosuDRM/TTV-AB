@@ -2,6 +2,19 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [29.0.0] - 2026-12-02
+
+Added
+
+- **Channel Whitelist** - Whitelist the channels you want to support so their Twitch ads play normally while ads stay blocked everywhere else. Open Allowed Channels in the popup to whitelist the channel you are watching with one switch, or add channels by name or twitch.tv link, then filter, remove, or undo a removal. The whitelist opens beside the popup and is saved only on this device. A change to the channel you are watching applies when its stream reloads, and the popup offers a button to reload the tab.
+- **Whitelist in Debug Logs** - Show in debug logs how many channels are whitelisted and whether each tab's channel is one of them, so ads playing on a whitelisted channel are not mistaken for a blocking problem.
+- **Supporters List** - Click the heart in the popup to see the people who support TTV AB on Ko-fi, ranked by their support with a crown on the top supporter. The list opens beside the popup, shows names only, and its button opens the Ko-fi page as the heart did before. The list is built into the extension, so it makes no extra requests and updates with each release.
+
+Changed
+
+- **Compact Turbo Mode Card** - Fit Turbo Mode on one row so the whole popup, including the language selector, fits without scrolling.
+- **Offline Channel Status** - Show an offline channel in its statistics card as a still red line with an Offline label, instead of a red heartbeat that looked the same as a live channel's.
+
 ## [28.0.2] - 2026-11-28
 
 Fixed
