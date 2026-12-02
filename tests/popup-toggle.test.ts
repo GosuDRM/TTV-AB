@@ -749,8 +749,15 @@ describe("popup toggle authority", () => {
 		expect(compactRules).toMatch(/\.status-card\s*\{\s*margin-bottom:\s*0;/);
 		expect(compactRules).toMatch(/\.stats-toggle\s*\{\s*margin-top:\s*8px;/);
 		expect(compactRules).toMatch(
-			/\.footer\s*\{[\s\S]*?margin-top:\s*10px;[\s\S]*?padding-top:\s*8px;/,
+			/\.footer\s*\{[\s\S]*?margin-top:\s*8px;[\s\S]*?padding-top:\s*6px;/,
 		);
+		expect(html).toMatch(
+			/\.turbo-card\s*\{[\s\S]*?margin-bottom:\s*12px;\s*padding:\s*4px 12px;/,
+		);
+		expect(html).toMatch(
+			/\.turbo-description\s*\{\s*position:\s*absolute;[\s\S]*?clip-path:\s*inset\(50%\);/,
+		);
+		expect(html).toContain('aria-describedby="turboModeDescription"');
 		expect(html).toContain('id="langSelector"');
 	});
 });

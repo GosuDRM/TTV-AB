@@ -1,6 +1,6 @@
 # Privacy Policy for TTV AB
 
-**Last Updated:** November 26, 2026
+**Last Updated:** December 2, 2026
 
 This Privacy Policy explains how TTV AB ("the Extension") handles data while you use Twitch.
 
@@ -22,6 +22,8 @@ To provide those features, the Extension may:
 - Send a channel login to Twitch while that channel's statistics details are open, so the popup can request its profile image and current live status. The profile image is then loaded from Twitch's image delivery network.
 - Send a VOD ID to Twitch once while that VOD plays, so local statistics can credit its watch time and blocked ads to the channel that streamed it.
 
+On channels you add to Allowed Channels, the Extension leaves Twitch's live stream and its ads unchanged and sends no simulated ad events for them.
+
 These requests are sent only to Twitch-related HTTPS endpoints for the functions described above. Twitch-provided credentials are kept in memory as needed for playback and are not intentionally saved in extension storage or included in exported diagnostic logs.
 
 ## 3. Data Stored on Your Device
@@ -29,6 +31,7 @@ These requests are sent only to Twitch-related HTTPS endpoints for the functions
 The Extension uses browser-local extension storage and bounded entries in Twitch's local site storage. Stored data can include:
 
 - The Ad Blocking enable/disable toggle, plus the Ad Spoofing, Low Quality Fallback, and Turbo Mode settings.
+- The list of channels where you allow ads, kept only in extension storage on your device.
 - The selected language and popup theme.
 - The latest version found by the popup's update check and when it last ran.
 - Local UI data such as welcome/donation reminder dismissal timing and related presentation state.

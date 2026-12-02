@@ -39,6 +39,7 @@ type TTVABPlaybackState = {
 	ActiveCodecHandoffChannel: string | null;
 	ActiveCodecHandoffMediaKey: string | null;
 	IsAdStrippingEnabled: boolean;
+	AdsAllowedChannels: string[];
 	DisableAdSpoofing: boolean;
 	DisableAutoplayBackup: boolean;
 	PageMediaType: TTVABPlaybackContext["MediaType"];

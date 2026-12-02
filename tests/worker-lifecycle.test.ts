@@ -18975,3 +18975,212 @@ describe("picture-by-picture master racing the main master", () => {
 		},
 	);
 });
+
+describe("allowed channels in the injected worker", () => {
+	const usher = (channel: string, sig: string) =>
+		`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8?sig=${sig}&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
+	const master = (channel: string, sig: string) =>
+		`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p60",CODECS="avc1.64002a,mp4a.40.2"\nhttps://edge.example/${channel}/${sig}/1080.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=640x360,VIDEO="360p30",CODECS="avc1.4d401e,mp4a.40.2"\nhttps://edge.example/${channel}/${sig}/360.m3u8`;
+	const adPlaylist = (channel: string) =>
+		`#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="2026-12-01T00:00:00.000Z",DURATION=30\n#EXTINF:2.000,Amazon\nhttps://edge.example/adsquared/${channel}-ad-1.ts\n#EXT-X-TWITCH-PREFETCH:https://edge.example/adsquared/${channel}-ad-2.ts`;
+
+	function startAllowedRuntime(allowed: string[]) {
+		vi.useFakeTimers();
+		vi.setSystemTime(300000);
+		T<(scope: object) => void>("_declareState")(g);
+		(g.__TTVAB_STATE__ as Record<string, unknown>).AdsAllowedChannels = allowed;
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			const masterMatch = url.match(/channel\/hls\/(\w+)\.m3u8\?sig=(\w+)/);
+			if (masterMatch)
+				return new Response(master(masterMatch[1], masterMatch[2]));
+			const mediaMatch = url.match(
+				/edge\.example\/(\w+)\/\w+\/\d+\.m3u8(?:\?|$)/,
+			);
+			if (mediaMatch) return new Response(adPlaylist(mediaMatch[1]));
+			if (url.includes("/adsquared/")) return new Response("ad-bytes");
+			return new Response("unavailable", { status: 503 });
+		});
+		const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+		runtime.scope.Date = Date;
+		runtime.deliverBootstrap();
+		const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+		const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+		const eventKeys = () =>
+			(runtime.scope.postMessage as Mock).mock.calls
+				.map(([value]) => value?.message?.key)
+				.filter(Boolean);
+		const logs = () =>
+			(runtime.scope.postMessage as Mock).mock.calls
+				.map(([value]) => value?.message)
+				.filter((message) => message?.key === "LogEntry")
+				.map((message) => message.value.m as string);
+		return { harness, runtime, rawFetch, state, workerFetch, eventKeys, logs };
+	}
+
+	it("passes an allowed channel's master, ad playlist and ad segments through unchanged", async () => {
+		const { harness, rawFetch, state, workerFetch, eventKeys, logs } =
+			startAllowedRuntime(["supportme"]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			const masterText = await (
+				await workerFetch(usher("supportme", "first"))
+			).text();
+			expect(masterText).toBe(master("supportme", "first"));
+			const mediaText = await (
+				await workerFetch("https://edge.example/supportme/first/1080.m3u8")
+			).text();
+			expect(mediaText).toBe(adPlaylist("supportme"));
+			for (const segment of ["supportme-ad-1.ts", "supportme-ad-2.ts"]) {
+				const response = await workerFetch(
+					`https://edge.example/adsquared/${segment}`,
+				);
+				expect(await response.text()).toBe("ad-bytes");
+			}
+			expect(rawFetch.mock.calls.map(([input]) => String(input))).toContain(
+				"https://edge.example/adsquared/supportme-ad-2.ts",
+			);
+			expect(eventKeys()).not.toContain("AdDetected");
+			expect(eventKeys()).not.toContain("AdBlocked");
+			expect(eventKeys()).toContain("PlaybackWorkerObserved");
+			expect(logs()).toContain(
+				"[Allowed] Ads allowed on supportme; Twitch's stream plays unchanged (player site)",
+			);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it("stops exempting an allowed channel's ad segments once the worker loads another channel", async () => {
+		const { harness, state, workerFetch } = startAllowedRuntime(["supportme"]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			await workerFetch(usher("supportme", "first"));
+			await workerFetch("https://edge.example/supportme/first/1080.m3u8");
+			state.PageMediaKey = "live:otherchan";
+			await workerFetch(usher("otherchan", "first"));
+			const segment = await workerFetch(
+				"https://edge.example/adsquared/supportme-ad-1.ts",
+			).then(
+				(response) => response.text(),
+				(error) => `failed:${error?.name}`,
+			);
+			expect(segment).not.toBe("ad-bytes");
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it("keeps blocking ad segments of channels that are not allowed", async () => {
+		const { harness, state, workerFetch } = startAllowedRuntime(["supportme"]);
+		try {
+			state.PageMediaKey = "live:otherchan";
+			await workerFetch(usher("otherchan", "first"));
+			const media = workerFetch(
+				"https://edge.example/otherchan/first/1080.m3u8",
+			).then(
+				(response) => response.text(),
+				(error) => `failed:${error?.name}`,
+			);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(await media).not.toBe(adPlaylist("otherchan"));
+			const segment = await workerFetch(
+				"https://edge.example/adsquared/otherchan-ad-1.ts",
+			).then(
+				(response) => response.text(),
+				(error) => `failed:${error?.name}`,
+			);
+			expect(segment).not.toBe("ad-bytes");
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it("keeps blocking an allowed channel while its ad break is still being handled", async () => {
+		const { harness, state, workerFetch, logs } = startAllowedRuntime([
+			"supportme",
+		]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			state.CurrentAdChannel = "supportme";
+			state.CurrentAdMediaKey = "live:supportme";
+			await workerFetch(usher("supportme", "first"));
+			const media = workerFetch(
+				"https://edge.example/supportme/first/1080.m3u8",
+			).then(
+				(response) => response.text(),
+				(error) => `failed:${error?.name}`,
+			);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(await media).not.toBe(adPlaylist("supportme"));
+			expect(logs()).toContain(
+				"[Allowed] Ads stay blocked on supportme until its current ad break is over",
+			);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it("applies list changes at the next master load and accepts list updates from the page", async () => {
+		const { harness, runtime, state, workerFetch } = startAllowedRuntime([]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			const update = T<(message: Record<string, unknown>) => unknown>(
+				"_createWorkerBridgeMessage",
+			);
+			runtime.deliver(
+				update({
+					key: "UpdateAdsAllowedChannels",
+					value: ["SupportMe", "bad name", "supportme"],
+				}),
+			);
+			expect(state.AdsAllowedChannels).toEqual(["supportme"]);
+			await workerFetch(usher("supportme", "first"));
+			runtime.deliver(update({ key: "UpdateAdsAllowedChannels", value: [] }));
+			expect(state.AdsAllowedChannels).toEqual([]);
+			expect(
+				await (
+					await workerFetch(
+						"https://edge.example/supportme/first/360.m3u8?_HLS_msn=11",
+					)
+				).text(),
+			).toBe(adPlaylist("supportme"));
+			await workerFetch(usher("supportme", "second"));
+			const media = workerFetch(
+				"https://edge.example/supportme/second/1080.m3u8",
+			).then(
+				(response) => response.text(),
+				(error) => `failed:${error?.name}`,
+			);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(await media).not.toBe(adPlaylist("supportme"));
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it("leaves every channel to the disabled pass-through when blocking is off", async () => {
+		const { harness, state, workerFetch, logs } = startAllowedRuntime([
+			"supportme",
+		]);
+		try {
+			state.IsAdStrippingEnabled = false;
+			state.PageMediaKey = "live:supportme";
+			expect(
+				await (await workerFetch(usher("supportme", "first"))).text(),
+			).toBe(master("supportme", "first"));
+			expect(logs().some((message) => message.startsWith("[Allowed]"))).toBe(
+				false,
+			);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+});

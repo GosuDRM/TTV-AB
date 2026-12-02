@@ -8421,67 +8421,77 @@ describe("_checkCleanPlaybackFailure player lookups", () => {
 		vi.useRealTimers();
 	});
 
-	it("reuses the tick's player and still rebuilds a live player that went empty", () => {
-		let empty = false;
-		let position = 50;
-		const video = document.createElement("video");
-		Object.defineProperties(video, {
-			currentTime: { get: () => (empty ? 0 : position) },
-			paused: { get: () => false },
-			ended: { value: false },
-			readyState: { get: () => (empty ? 0 : 4) },
-			networkState: { get: () => (empty ? 0 : 2) },
-			videoWidth: { get: () => (empty ? 0 : 1920) },
-			buffered: {
-				get: () =>
-					empty
-						? { length: 0 }
-						: { length: 1, start: () => 0, end: () => position + 2 },
-			},
-		});
-		document.body.append(video);
-		const worker = {
-			__TTVABGeneration: 2,
-			__TTVABPageMediaKey: "live:testchannel",
-			__TTVABLastPongAt: Date.now(),
-		};
-		const player = {
-			core: { worker },
-			getHTMLVideoElement: () => video,
-			isPaused: () => false,
-		};
-		const playerState = {
-			props: { content: { type: "live", channelLogin: "testchannel" } },
-			setSrc: () => {},
-		};
-		const lookup = vi.spyOn(g, "_getPlayerAndState");
-		const task = vi.spyOn(g, "_doPlayerTask").mockReturnValue(true);
-		const check = T<(player: unknown, state: unknown) => boolean>(
-			"_checkCleanPlaybackFailure",
-		);
-		const tick = () => {
-			worker.__TTVABLastPongAt = Date.now();
-			return check(player, playerState);
-		};
+	it.each([false, true])(
+		"reuses the tick's player and rebuilds a live player that went empty unless its channel allows ads (allowed: %s)",
+		(allowed) => {
+			(g.__TTVAB_STATE__ as Record<string, unknown>).AdsAllowedChannels =
+				allowed ? ["testchannel"] : [];
+			let empty = false;
+			let position = 50;
+			const video = document.createElement("video");
+			Object.defineProperties(video, {
+				currentTime: { get: () => (empty ? 0 : position) },
+				paused: { get: () => false },
+				ended: { value: false },
+				readyState: { get: () => (empty ? 0 : 4) },
+				networkState: { get: () => (empty ? 0 : 2) },
+				videoWidth: { get: () => (empty ? 0 : 1920) },
+				buffered: {
+					get: () =>
+						empty
+							? { length: 0 }
+							: { length: 1, start: () => 0, end: () => position + 2 },
+				},
+			});
+			document.body.append(video);
+			const worker = {
+				__TTVABGeneration: 2,
+				__TTVABPageMediaKey: "live:testchannel",
+				__TTVABLastPongAt: Date.now(),
+			};
+			const player = {
+				core: { worker },
+				getHTMLVideoElement: () => video,
+				isPaused: () => false,
+			};
+			const playerState = {
+				props: { content: { type: "live", channelLogin: "testchannel" } },
+				setSrc: () => {},
+			};
+			const lookup = vi.spyOn(g, "_getPlayerAndState");
+			const task = vi.spyOn(g, "_doPlayerTask").mockReturnValue(true);
+			const check = T<(player: unknown, state: unknown) => boolean>(
+				"_checkCleanPlaybackFailure",
+			);
+			const tick = () => {
+				worker.__TTVABLastPongAt = Date.now();
+				return check(player, playerState);
+			};
 
-		for (let index = 0; index < 12; index += 1) {
-			expect(tick()).toBe(false);
-			vi.advanceTimersByTime(600);
-			position += 0.6;
-		}
-		empty = true;
-		for (let index = 0; index < 20; index += 1) {
-			expect(tick()).toBe(false);
-			vi.advanceTimersByTime(600);
-		}
-		expect(tick()).toBe(true);
-		expect(task).toHaveBeenCalledExactlyOnceWith(false, true, {
-			reason: "buffer-recovery",
-			mediaKey: "live:testchannel",
-		});
-		expect(lookup).not.toHaveBeenCalled();
-		video.remove();
-	});
+			for (let index = 0; index < 12; index += 1) {
+				expect(tick()).toBe(false);
+				vi.advanceTimersByTime(600);
+				position += 0.6;
+			}
+			empty = true;
+			for (let index = 0; index < 20; index += 1) {
+				expect(tick()).toBe(false);
+				vi.advanceTimersByTime(600);
+			}
+			expect(tick()).toBe(!allowed);
+			if (allowed) {
+				expect(task).not.toHaveBeenCalled();
+			} else {
+				expect(task).toHaveBeenCalledExactlyOnceWith(false, true, {
+					reason: "buffer-recovery",
+					mediaKey: "live:testchannel",
+				});
+			}
+			expect(lookup).not.toHaveBeenCalled();
+			(g.__TTVAB_STATE__ as Record<string, unknown>).AdsAllowedChannels = [];
+			video.remove();
+		},
+	);
 });
 
 describe("_recordPostAdRecoveryTransition checkpoints", () => {

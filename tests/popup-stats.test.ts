@@ -294,6 +294,56 @@ describe("popup statistics", () => {
 		expect(element("timeSaved").textContent).toBe(expected);
 	});
 
+	it("draws an offline channel as a still flat line with an Offline label", () => {
+		const html = readFileSync(
+			resolve(__dirname, "../src/popup/popup.html"),
+			"utf8",
+		);
+		const monitor = html.match(
+			/<div class="channel-modal-pulse" id="channelModalPulse"[\s\S]*?<\/span>/,
+		)?.[0];
+		expect(monitor).toMatch(/<polyline class="pulse-trace pulse-beat"/);
+		expect(monitor).toMatch(/<line class="pulse-trace pulse-flat"/);
+		expect(monitor).toMatch(/<circle class="pulse-flat-dot"/);
+		expect(monitor).toMatch(
+			/<\/div>\s*<span class="channel-modal-offline" data-i18n="channelOffline">Offline<\/span>$/,
+		);
+		const rule = (selector: string) =>
+			html.match(
+				new RegExp(
+					`${selector.replace(/[.+]/g, (c) => `\\${c}`)}\\s*\\{([^}]*)\\}`,
+				),
+			)?.[1] || "";
+		expect(rule(".channel-modal-pulse.is-offline .pulse-beat")).toMatch(
+			/display:\s*none;/,
+		);
+		expect(rule(".channel-modal-pulse.is-offline .pulse-flat")).toMatch(
+			/display:\s*inline;/,
+		);
+		expect(rule(".channel-modal-pulse.is-offline .pulse-flat-dot")).toMatch(
+			/display:\s*inline;/,
+		);
+		expect(rule(".channel-modal-pulse.is-offline .pulse-wave")).toMatch(
+			/animation:\s*none;/,
+		);
+		expect(rule(".channel-modal-offline")).toMatch(/display:\s*none;/);
+		expect(
+			rule(".channel-modal-pulse.is-offline + .channel-modal-offline"),
+		).toMatch(/display:\s*flex;/);
+	});
+
+	it("labels an offline channel in every popup language", () => {
+		const translations = g.TRANSLATIONS as Record<
+			string,
+			Record<string, unknown>
+		>;
+		for (const [language, table] of Object.entries(translations)) {
+			expect(typeof table.channelOffline, language).toBe("string");
+			expect(String(table.channelOffline).length, language).toBeGreaterThan(0);
+		}
+		expect(translations.en.channelOffline).toBe("Offline");
+	});
+
 	it("shows real ads and ad breaks separately in the channel modal", async () => {
 		storageData = {
 			ttvAdsBlocked: 9,

@@ -14,7 +14,7 @@
 
         html {
             width: 320px;
-            max-width: 100vw;
+            max-width: min(320px, 100vw);
             overflow-x: hidden;
             background: #1a1a2e;
             transition: background 0.4s ease;
@@ -74,6 +74,7 @@
         .donate-btn {
             width: 36px;
             height: 36px;
+            padding: 0;
             border-radius: 50%;
             background: linear-gradient(135deg, #ff6b6b 0%, #ee5a5a 100%);
             border: none;
@@ -112,6 +113,11 @@
             outline-offset: 2px;
             animation: none;
             transform: scale(1.08);
+        }
+
+        .donate-btn[aria-expanded="true"] {
+            animation: none;
+            box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 4px 20px rgba(238, 90, 90, 0.6);
         }
 
         .donate-btn svg {
@@ -461,8 +467,8 @@
             justify-content: space-between;
             gap: 12px;
             overflow: hidden;
-            margin-bottom: 16px;
-            padding: 12px 14px;
+            margin-bottom: 12px;
+            padding: 4px 12px;
             border: 1px solid rgba(145, 70, 255, 0.35);
             border-radius: 12px;
             background: linear-gradient(125deg, rgba(145, 70, 255, 0.16), rgba(47, 240, 230, 0.06));
@@ -492,12 +498,12 @@
             flex: 0 0 auto;
             display: grid;
             place-items: center;
-            width: 30px;
-            height: 30px;
-            border-radius: 9px;
+            width: 22px;
+            height: 22px;
+            border-radius: 7px;
             background: rgba(145, 70, 255, 0.18);
             color: #d9ccff;
-            font-size: 17px;
+            font-size: 13px;
             box-shadow: inset 0 0 0 1px rgba(145, 70, 255, 0.24);
             transition: color 0.3s ease, background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
         }
@@ -518,10 +524,12 @@
         }
 
         .turbo-description {
-            color: #8f86a8;
-            font-size: 9px;
-            line-height: 1.35;
-            transition: color 0.3s ease;
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
         }
 
         .turbo-toggle {
@@ -544,10 +552,6 @@
             color: #2ff0e6;
             box-shadow: inset 0 0 0 1px rgba(47, 240, 230, 0.4), 0 0 14px rgba(47, 240, 230, 0.3);
             animation: turbo-charge 1.8s ease-in-out infinite;
-        }
-
-        html.turbo-mode .turbo-description {
-            color: #a9e9e5;
         }
 
         @keyframes turbo-scan {
@@ -1433,6 +1437,71 @@
             }
         }
 
+        .channel-modal-pulse .pulse-flat,
+        .channel-modal-pulse .pulse-flat-dot {
+            display: none;
+        }
+
+        .channel-modal-pulse .pulse-flat-dot {
+            fill: currentColor;
+            filter: drop-shadow(0 0 4px currentColor);
+        }
+
+        .channel-modal-pulse.is-offline {
+            transform: translateY(-85%);
+        }
+
+        .channel-modal-pulse.is-offline .pulse-beat {
+            display: none;
+        }
+
+        .channel-modal-pulse.is-offline .pulse-flat {
+            display: inline;
+            stroke-width: 1.5;
+            opacity: 0.85;
+        }
+
+        .channel-modal-pulse.is-offline .pulse-flat-dot {
+            display: inline;
+        }
+
+        .channel-modal-pulse.is-offline .pulse-wave {
+            animation: none;
+        }
+
+        .channel-modal-offline {
+            position: absolute;
+            top: calc(50% + 2px);
+            right: 24px;
+            width: 84px;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            color: #ff7a82;
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            line-height: 1;
+            text-transform: uppercase;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        .channel-modal-offline::before {
+            content: "";
+            width: 5px;
+            height: 5px;
+            flex: none;
+            border-radius: 50%;
+            background: #ff4d57;
+            box-shadow: 0 0 6px #ff4d57;
+        }
+
+        .channel-modal-pulse.is-offline + .channel-modal-offline {
+            display: flex;
+        }
+
         .channel-modal-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -1958,6 +2027,11 @@
             box-shadow: 0 0 18px rgba(255, 61, 180, 0.9);
         }
 
+        html[data-theme="retro"] .donate-btn[aria-expanded="true"] {
+            animation: none;
+            box-shadow: 0 0 0 2px var(--r-cyan), 0 0 18px rgba(255, 61, 180, 0.9);
+        }
+
         html[data-theme="retro"] .status-card {
             background: var(--r-panel);
             border: 2px solid var(--r-line);
@@ -1981,10 +2055,6 @@
 
         html[data-theme="retro"] .turbo-title {
             color: var(--r-text);
-        }
-
-        html[data-theme="retro"] .turbo-description {
-            color: var(--r-muted);
         }
 
         html[data-theme="retro"].turbo-mode .turbo-card {
@@ -2372,15 +2442,10 @@
 
             .turbo-card {
                 gap: 8px;
-                padding: 10px 12px;
             }
 
             .turbo-card-copy {
                 gap: 8px;
-            }
-
-            .turbo-description {
-                font-size: 8.5px;
             }
 
             .toggle-row {
@@ -2406,7 +2471,7 @@
 
         @media (max-height: 620px) {
             body {
-                padding-block: 14px;
+                padding-block: 12px;
             }
 
             .header,
@@ -2421,12 +2486,12 @@
 
             .status-card {
                 margin-bottom: 0;
-                padding: 14px;
+                padding: 12px 14px;
             }
 
             .counter-row {
-                margin-top: 10px;
-                padding-top: 10px;
+                margin-top: 8px;
+                padding-top: 8px;
             }
 
             .time-saved-row {
@@ -2448,12 +2513,714 @@
             }
 
             .report-bug {
-                margin-top: 10px;
+                margin-top: 8px;
             }
 
             .footer {
-                margin-top: 10px;
-                padding-top: 8px;
+                margin-top: 8px;
+                padding-top: 6px;
+            }
+        }
+
+        html.allowed-panel-open {
+            width: 620px;
+            max-width: none;
+        }
+
+        html.allowed-panel-open body {
+            width: 320px;
+            min-height: 460px;
+            margin-left: 300px;
+            padding: 16px;
+        }
+
+        .allowed-entry {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            margin-top: 10px;
+            padding: 6px 12px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 95, 143, 0.32);
+            background: rgba(255, 95, 143, 0.08);
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+            transition: background 0.2s ease;
+        }
+
+        .allowed-entry:hover {
+            background: rgba(255, 95, 143, 0.14);
+        }
+
+        .allowed-entry-icon {
+            width: 24px;
+            height: 24px;
+            border-radius: 8px;
+            background: rgba(255, 95, 143, 0.18);
+            display: grid;
+            place-items: center;
+            flex: none;
+        }
+
+        .panel-heart {
+            width: 15px;
+            height: 15px;
+            fill: #ff7aa3;
+            flex: none;
+        }
+
+        .allowed-entry-text {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            line-height: 1.15;
+        }
+
+        .allowed-entry-title {
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .allowed-entry-subtitle {
+            font-size: 11px;
+            opacity: 0.75;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .allowed-entry-subtitle.pending {
+            color: #ffcf6b;
+            opacity: 1;
+        }
+
+        .allowed-entry-count {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 1px 7px;
+            border-radius: 9px;
+            background: rgba(255, 255, 255, 0.12);
+        }
+
+        .allowed-entry-chevron {
+            font-size: 16px;
+            line-height: 1;
+            color: #ff7aa3;
+            transition: transform 0.2s ease;
+        }
+
+        .side-panel {
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: 300px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 16px 14px 14px;
+            overflow-y: auto;
+            background: #15152b;
+            border-right: 1px solid rgba(145, 70, 255, 0.45);
+            z-index: 50;
+        }
+
+        .side-panel[hidden] {
+            display: none;
+        }
+
+        .side-panel-title-row {
+            display: grid;
+            grid-template-columns: 28px minmax(0, 1fr) 28px;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .side-panel-title-row::before {
+            content: "";
+        }
+
+        .side-panel-title {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 7px;
+            font-size: 16px;
+            font-weight: 700;
+        }
+
+        .side-panel-desc,
+        .allowed-note,
+        .side-panel-footer {
+            font-size: 11.5px;
+            line-height: 1.4;
+            opacity: 0.8;
+            margin-top: 3px;
+        }
+
+        .side-panel-footer {
+            font-size: 10.5px;
+            opacity: 0.6;
+        }
+
+        .side-panel-close {
+            width: 28px;
+            height: 28px;
+            flex: none;
+            display: grid;
+            place-items: center;
+            border-radius: 7px;
+            border: 1px solid rgba(255, 95, 143, 0.55);
+            background: rgba(255, 95, 143, 0.12);
+            color: #ff9dbb;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+        }
+
+        .side-panel-close svg {
+            width: 12px;
+            height: 12px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2.2;
+            stroke-linecap: round;
+        }
+
+        .side-panel-close:hover {
+            background: #ff5f8f;
+            color: #fff;
+        }
+
+        .side-panel-close:active {
+            transform: scale(0.88);
+        }
+
+        .allowed-banner {
+            font-size: 11.5px;
+            line-height: 1.4;
+            color: #ffe2a3;
+            background: rgba(255, 207, 107, 0.1);
+            border: 1px solid rgba(255, 207, 107, 0.38);
+            border-radius: 8px;
+            padding: 8px 10px;
+        }
+
+        .allowed-now {
+            border-radius: 10px;
+            padding: 10px 12px;
+            background: rgba(145, 70, 255, 0.12);
+            border: 1px solid rgba(145, 70, 255, 0.35);
+        }
+
+        .allowed-now.is-allowed {
+            background: rgba(255, 95, 143, 0.1);
+            border-color: rgba(255, 95, 143, 0.45);
+        }
+
+        .allowed-now-row[hidden] {
+            display: none;
+        }
+
+        .allowed-now-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .side-panel-monogram {
+            width: 32px;
+            height: 32px;
+            flex: none;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            font-size: 13px;
+            font-weight: 700;
+            color: #fff;
+            text-transform: uppercase;
+        }
+
+        .allowed-list .side-panel-monogram {
+            width: 24px;
+            height: 24px;
+            font-size: 11px;
+        }
+
+        .allowed-now-text {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            line-height: 1.25;
+        }
+
+        .allowed-now-label {
+            font-size: 10.5px;
+            opacity: 0.75;
+        }
+
+        .allowed-now-name {
+            font-size: 13.5px;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        .allowed-now-state {
+            font-size: 11px;
+            color: #ff9dbb;
+        }
+
+        .allowed-pending {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 9px;
+            padding-top: 9px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            font-size: 11.5px;
+            color: #ffcf6b;
+        }
+
+        .allowed-pending[hidden] {
+            display: none;
+        }
+
+        .allowed-pending span {
+            flex: 1;
+        }
+
+        .allowed-button {
+            flex: none;
+            padding: 7px 11px;
+            border: none;
+            border-radius: 7px;
+            background: #9146FF;
+            color: #fff;
+            font: 600 12px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .allowed-button:hover {
+            background: #772CE8;
+        }
+
+        .allowed-button:disabled {
+            opacity: 0.6;
+            cursor: progress;
+        }
+
+        .allowed-add {
+            display: flex;
+            gap: 8px;
+        }
+
+        .allowed-input {
+            flex: 1;
+            min-width: 0;
+            padding: 7px 9px;
+            border-radius: 7px;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(255, 255, 255, 0.06);
+            color: inherit;
+            font: 13px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        .allowed-input::placeholder {
+            color: rgba(255, 255, 255, 0.45);
+        }
+
+        .allowed-input[aria-invalid="true"] {
+            border-color: #ff6b6b;
+        }
+
+        .allowed-error {
+            min-height: 15px;
+            margin-top: -4px;
+            font-size: 11px;
+            color: #ff8f8f;
+        }
+
+        .allowed-filter[hidden] {
+            display: none;
+        }
+
+        .allowed-list {
+            list-style: none;
+        }
+
+        .allowed-list li {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 6px 2px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+
+        .allowed-list .allowed-empty {
+            display: block;
+            padding: 12px 2px;
+            font-size: 12px;
+            line-height: 1.45;
+            opacity: 0.7;
+            border-bottom: none;
+        }
+
+        .allowed-list-name {
+            flex: 1;
+            min-width: 0;
+            font-size: 13px;
+            overflow-wrap: anywhere;
+        }
+
+        .allowed-list-tag {
+            font-size: 10px;
+            font-weight: 600;
+            color: #ff9dbb;
+            background: rgba(255, 95, 143, 0.14);
+            border-radius: 6px;
+            padding: 1px 6px;
+        }
+
+        .allowed-remove {
+            width: 26px;
+            height: 26px;
+            flex: none;
+            display: grid;
+            place-items: center;
+            border: none;
+            border-radius: 6px;
+            background: none;
+            color: inherit;
+            font-size: 15px;
+            line-height: 1;
+            opacity: 0.65;
+            cursor: pointer;
+        }
+
+        .allowed-remove:hover,
+        .allowed-remove:focus-visible {
+            opacity: 1;
+            background: rgba(255, 107, 107, 0.16);
+        }
+
+        .allowed-toast {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: #2b2747;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            font-size: 12px;
+        }
+
+        .allowed-toast[hidden] {
+            display: none;
+        }
+
+        .allowed-toast span {
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .allowed-toast .allowed-button {
+            padding: 4px 9px;
+        }
+
+        html.supporters-panel-open {
+            width: 620px;
+            max-width: none;
+        }
+
+        html.supporters-panel-open body {
+            width: 320px;
+            min-height: 460px;
+            margin-right: 300px;
+            padding: 16px;
+        }
+
+        .supporters-panel {
+            left: auto;
+            right: 0;
+            border-right: none;
+            border-left: 1px solid rgba(145, 70, 255, 0.45);
+            padding-bottom: 0;
+        }
+
+        .supporters-top {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            margin-top: 14px;
+            padding: 16px 12px 12px;
+            border: 1px solid rgba(255, 210, 87, 0.7);
+            border-radius: 10px;
+            background: linear-gradient(160deg, rgba(255, 210, 87, 0.16), rgba(255, 61, 180, 0.1));
+            text-align: center;
+        }
+
+        .supporters-top[hidden] {
+            display: none;
+        }
+
+        .supporters-crown {
+            position: absolute;
+            top: -14px;
+            left: 50%;
+            width: 34px;
+            height: 24px;
+            transform: translateX(-50%);
+            filter: drop-shadow(0 0 6px rgba(255, 210, 87, 0.7));
+        }
+
+        .supporters-top .side-panel-monogram {
+            width: 44px;
+            height: 44px;
+            font-size: 18px;
+            box-shadow: 0 0 0 2px #ffd257;
+        }
+
+        .supporters-top-name {
+            font-size: 15px;
+            font-weight: 700;
+            overflow-wrap: anywhere;
+        }
+
+        .supporters-top-label {
+            font-size: 10.5px;
+            font-weight: 600;
+            color: #ffd257;
+        }
+
+        .supporters-list {
+            list-style: none;
+        }
+
+        .supporters-list li {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 6px 2px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            font-size: 13px;
+        }
+
+        .supporters-list .side-panel-monogram {
+            width: 24px;
+            height: 24px;
+            font-size: 11px;
+        }
+
+        .supporters-rank {
+            width: 18px;
+            flex: none;
+            text-align: right;
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+            opacity: 0.65;
+        }
+
+        .supporters-list .supporters-podium .supporters-rank {
+            color: #ffd257;
+            font-weight: 700;
+            opacity: 1;
+        }
+
+        .supporters-name {
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .supporters-kofi {
+            position: sticky;
+            bottom: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            margin-inline: -14px;
+            padding: 11px 14px 12px;
+            background: #15152b;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            color: #fff;
+            font-size: 13px;
+            font-weight: 700;
+            text-decoration: none;
+        }
+
+        .supporters-kofi > span {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 100%;
+            padding: 8px;
+            border-radius: 8px;
+            background: linear-gradient(135deg, #ff6b6b 0%, #ee5a5a 100%);
+        }
+
+        .supporters-kofi svg {
+            width: 15px;
+            height: 15px;
+            fill: currentColor;
+        }
+
+        .supporters-kofi:hover > span {
+            filter: brightness(1.1);
+        }
+
+        .allowed-entry:focus-visible,
+        .supporters-kofi:focus-visible,
+        .side-panel-close:focus-visible,
+        .allowed-button:focus-visible,
+        .allowed-remove:focus-visible {
+            outline: 2px solid rgba(255, 122, 163, 0.9);
+            outline-offset: 2px;
+        }
+
+        .allowed-input:focus-visible {
+            outline: none;
+            border-color: #ff7aa3;
+            box-shadow: inset 0 0 0 1px #ff7aa3;
+        }
+
+        .allowed-input[aria-invalid="true"]:focus-visible {
+            border-color: #ff6b6b;
+            box-shadow: inset 0 0 0 1px #ff6b6b;
+        }
+
+        .allowed-entry[aria-expanded="true"] .allowed-entry-chevron {
+            transform: rotate(180deg);
+        }
+
+        .status-dot.allowed {
+            background: #ff5f8f;
+            box-shadow: 0 0 10px rgba(255, 95, 143, 0.6);
+        }
+
+        html[data-theme="retro"] .status-dot.allowed {
+            background: #ff3db4;
+            box-shadow: 0 0 8px #ff3db4;
+        }
+
+        html[data-theme="retro"] .allowed-entry,
+        html[data-theme="retro"] .allowed-now,
+        html[data-theme="retro"] .allowed-banner,
+        html[data-theme="retro"] .allowed-input,
+        html[data-theme="retro"] .side-panel-close,
+        html[data-theme="retro"] .allowed-button,
+        html[data-theme="retro"] .allowed-toast,
+        html[data-theme="retro"] .allowed-entry-icon,
+        html[data-theme="retro"] .allowed-entry-count,
+        html[data-theme="retro"] .allowed-list-tag,
+        html[data-theme="retro"] .allowed-remove {
+            border-radius: 0;
+        }
+
+        html[data-theme="retro"] .side-panel-close {
+            border: 2px solid var(--r-magenta);
+            background: rgba(255, 61, 180, 0.15);
+            color: var(--r-magenta);
+            box-shadow: 0 0 8px rgba(255, 61, 180, 0.4);
+        }
+
+        html[data-theme="retro"] .allowed-entry {
+            background: var(--r-panel);
+            border: 2px solid var(--r-line);
+        }
+
+        html[data-theme="retro"] .side-panel {
+            background: var(--r-bg2);
+            border-right: 2px solid var(--r-line);
+            color: var(--r-text);
+        }
+
+        html[data-theme="retro"] .supporters-panel {
+            border-right: none;
+            border-left: 2px solid var(--r-line);
+        }
+
+        html[data-theme="retro"] .supporters-top,
+        html[data-theme="retro"] .supporters-kofi > span {
+            border-radius: 0;
+        }
+
+        html[data-theme="retro"] .supporters-kofi {
+            background: var(--r-bg2);
+        }
+
+        html[data-theme="retro"] .allowed-now {
+            background: var(--r-panel);
+            border: 2px solid rgba(47, 240, 230, 0.4);
+        }
+
+        html[data-theme="retro"] .allowed-now.is-allowed {
+            border-color: var(--r-line);
+        }
+
+        html[data-theme="retro"] .allowed-button {
+            background: var(--r-magenta);
+            color: #0d0220;
+        }
+
+        html[data-theme="retro"] .allowed-button:hover {
+            background: var(--r-cyan);
+        }
+
+        html[data-theme="retro"] .side-panel-title,
+        html[data-theme="retro"] .allowed-entry .allowed-entry-chevron {
+            color: var(--r-cyan);
+        }
+
+        .side-panel.is-closing {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+        }
+
+        .side-panel.is-closing .side-panel-close {
+            background: #ff5f8f;
+            color: #fff;
+            animation: side-panel-close-spin 0.2s ease-in forwards;
+        }
+
+        html[data-theme="retro"] .side-panel-close:hover {
+            background: var(--r-magenta);
+            color: #0d0220;
+            box-shadow: 0 0 14px rgba(255, 61, 180, 0.8);
+        }
+
+        html[data-theme="retro"] .side-panel.is-closing .side-panel-close {
+            background: var(--r-magenta);
+            color: #0d0220;
+        }
+
+        @keyframes side-panel-close-spin {
+            to {
+                transform: rotate(90deg) scale(0.75);
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .allowed-entry,
+            .allowed-entry-chevron,
+            .side-panel-close,
+            .side-panel.is-closing {
+                transition: none;
+            }
+
+            .side-panel.is-closing .side-panel-close {
+                animation: none;
             }
         }
 
@@ -2487,7 +3254,6 @@
             .info,
             .turbo-card,
             .turbo-icon,
-            .turbo-description,
             .turbo-collapsible {
                 transition: none;
             }
@@ -2550,14 +3316,14 @@
                 for Twitch.tv</div>
         </div>
         <div class="header-actions">
-            <a class="donate-btn" id="donateBtn" href="https://ko-fi.com/gosudrm" target="_blank" rel="noopener noreferrer"
-                title="Support GosuDRM" aria-label="Support GosuDRM">
+            <button type="button" class="donate-btn" id="donateBtn" title="Support GosuDRM" aria-label="Support GosuDRM"
+                aria-expanded="false" aria-controls="supportersPanel">
                 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                     <title>Support GosuDRM</title>
                     <path
                         d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
                 </svg>
-            </a>
+            </button>
             <div class="theme-toggle" id="themeToggle" role="group" aria-label="Theme">
                 <button type="button" class="theme-dot theme-dot-default" data-theme-value="default"
                     aria-pressed="false" title="Original theme" aria-label="Original theme"></button>
@@ -2744,6 +3510,88 @@
         </div>
     </div>
 
+    <button type="button" class="allowed-entry" id="allowedChannelsButton" aria-expanded="false"
+        aria-controls="allowedChannelsPanel">
+        <span class="allowed-entry-icon"><svg class="panel-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg></span>
+        <span class="allowed-entry-text">
+            <span class="allowed-entry-title" data-i18n="allowedChannels">Allowed Channels</span>
+            <span class="allowed-entry-subtitle" id="allowedChannelsSubtitle"></span>
+        </span>
+        <span class="allowed-entry-count" id="allowedChannelsCount" aria-hidden="true">0</span>
+        <span class="allowed-entry-chevron" aria-hidden="true">&#8249;</span>
+    </button>
+
+    <section class="side-panel supporters-panel" id="supportersPanel" aria-labelledby="supportersTitle" hidden>
+        <div class="side-panel-header">
+            <div class="side-panel-title-row">
+                <h2 class="side-panel-title" id="supportersTitle"><svg class="panel-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg><span
+                        data-i18n="supporters">Supporters</span></h2>
+                <button type="button" class="side-panel-close" id="supportersClose" aria-label="Close Supporters"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+            </div>
+            <p class="side-panel-desc" data-i18n="supportersDesc">People who keep TTV AB free. Thank you!</p>
+        </div>
+        <div class="supporters-top" id="supportersTop">
+            <svg class="supporters-crown" viewBox="0 0 34 24" aria-hidden="true"><path d="M2 20 4 6l8 7 5-11 5 11 8-7 2 14z" fill="#ffd257" stroke="#b7861a" stroke-width="1.2" stroke-linejoin="round"/><rect x="2" y="20" width="30" height="3" rx="1" fill="#e0a92a"/><circle cx="4" cy="6" r="2" fill="#ffe9a8"/><circle cx="17" cy="2.6" r="2" fill="#ffe9a8"/><circle cx="30" cy="6" r="2" fill="#ffe9a8"/></svg>
+            <span class="side-panel-monogram" id="supportersTopMonogram" aria-hidden="true"></span>
+            <span class="supporters-top-name" id="supportersTopName"></span>
+            <span class="supporters-top-label" data-i18n="supportersTop">Top supporter</span>
+        </div>
+        <ol class="supporters-list" id="supportersList"></ol>
+        <p class="side-panel-footer" id="supportersFooter"></p>
+        <a class="supporters-kofi" id="supportersKofi" href="https://ko-fi.com/gosudrm" target="_blank"
+            rel="noopener noreferrer"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h14a4 4 0 0 1 0 8h-1.2A6 6 0 0 1 10 18H8a6 6 0 0 1-6-6V6a1 1 0 0 1 1-1zm13 2v4h1a2 2 0 0 0 0-4h-1z"/></svg><span data-i18n="supportDeveloper">Support GosuDRM</span></span></a>
+    </section>
+
+    <section class="side-panel" id="allowedChannelsPanel" aria-labelledby="allowedChannelsTitle" hidden>
+        <div class="side-panel-header">
+            <div class="side-panel-title-row">
+                <h2 class="side-panel-title" id="allowedChannelsTitle"><svg class="panel-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg><span
+                        data-i18n="allowedChannels">Allowed Channels</span></h2>
+                <button type="button" class="side-panel-close" id="allowedChannelsClose" aria-label="Close Allowed Channels"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+            </div>
+            <p class="side-panel-desc" data-i18n="allowedChannelsDesc">Twitch ads play normally on these channels,
+                    so watching supports the streamer.</p>
+        </div>
+        <p class="allowed-banner" id="allowedBlockingOff" data-i18n="allowedBlockingOff" hidden>Ad Blocking is off, so ads
+            play on every channel. This list applies when it is back on.</p>
+        <div class="allowed-now" id="allowedNowCard" hidden>
+            <div class="allowed-now-row" id="allowedNowRow">
+                <span class="side-panel-monogram" id="allowedNowMonogram" aria-hidden="true"></span>
+                <span class="allowed-now-text">
+                    <span class="allowed-now-label" data-i18n="allowedWatchingNow">Watching now</span>
+                    <span class="allowed-now-name" id="allowedNowName"></span>
+                    <span class="allowed-now-state" id="allowedNowState" data-i18n="allowedAdsPlayHere" hidden>Ads play here</span>
+                </span>
+                <label class="toggle">
+                    <input type="checkbox" id="allowedNowToggle" aria-label="Allow ads on this channel">
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <p class="allowed-note" id="allowedVodNote" data-i18n="allowedVodNote" hidden>This is a video page. Allowing ads
+                works on live channels, so open the channel's page to add it.</p>
+            <div class="allowed-pending" id="allowedPending" hidden>
+                <span data-i18n="allowedPending">Applies when this stream reloads.</span>
+                <button type="button" class="allowed-button" id="allowedReloadButton" data-i18n="allowedReloadTab">Reload
+                    tab</button>
+            </div>
+        </div>
+        <form class="allowed-add" id="allowedAddForm" novalidate>
+            <input type="text" class="allowed-input" id="allowedAddInput" autocomplete="off" spellcheck="false"
+                maxlength="200" aria-describedby="allowedAddError">
+            <button type="submit" class="allowed-button" id="allowedAddButton" data-i18n="allowedAdd">Add</button>
+        </form>
+        <p class="allowed-error" id="allowedAddError" aria-live="polite"></p>
+        <input type="search" class="allowed-input allowed-filter" id="allowedFilterInput" autocomplete="off"
+            spellcheck="false" maxlength="25" hidden>
+        <ul class="allowed-list" id="allowedChannelList"></ul>
+        <div class="allowed-toast" id="allowedToast" role="status" hidden>
+            <span id="allowedToastText"></span>
+            <button type="button" class="allowed-button" id="allowedUndoButton" data-i18n="allowedUndo">Undo</button>
+        </div>
+        <p class="side-panel-footer" data-i18n="allowedFooter">Saved on this device only. Subscribers and Turbo users see no
+            ads on a channel either way. If a channel changes its name, add it again.</p>
+    </section>
+
     <div class="info" id="infoText">
         <span data-i18n="changesInstantly">Changes take effect instantly</span>
     </div>
@@ -2769,11 +3617,14 @@
                     <span class="channel-modal-rank" id="channelModalRank">#1</span>
                 </div>
                 <div class="channel-modal-pulse" id="channelModalPulse" aria-hidden="true">
-                    <svg viewBox="0 0 168 30" preserveAspectRatio="none">
-                        <polyline class="pulse-trace"
+                    <svg class="pulse-wave" viewBox="0 0 168 30" preserveAspectRatio="none">
+                        <polyline class="pulse-trace pulse-beat"
                             points="0,15 12,15 16,12 20,15 28,15 30,18 33,3 36,24 39,15 45,10 51,15 84,15 96,15 100,12 104,15 112,15 114,18 117,3 120,24 123,15 129,10 135,15 168,15" />
+                        <line class="pulse-trace pulse-flat" x1="26" y1="15" x2="66" y2="15" />
+                        <circle class="pulse-flat-dot" cx="69" cy="15" r="2.6" />
                     </svg>
                 </div>
+                <span class="channel-modal-offline" data-i18n="channelOffline">Offline</span>
             </div>
             <div class="channel-modal-grid">
                 <div class="channel-modal-tile">

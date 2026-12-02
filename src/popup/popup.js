@@ -408,6 +408,8 @@ function _formatLogContextLines(value) {
             : "unknown",
         focused: context.focused === true,
         enabled: context.enabled === true,
+        adsAllowedOnChannel: context.adsAllowedOnChannel === true,
+        adsAllowedChannelCount: Math.max(0, Math.min(500, Math.trunc(Number(context.adsAllowedChannelCount) || 0))),
         adSpoofingEnabled: context.adSpoofingEnabled === true,
         autoplayBackupEnabled: context.autoplayBackupEnabled === true,
         currentAdMediaKey: typeof context.currentAdMediaKey === "string"
@@ -428,6 +430,7 @@ function _formatLogContextLines(value) {
         `Ad Blocking ${pageState.enabled ? "enabled" : "disabled"}`,
         `Ad Spoofing ${pageState.adSpoofingEnabled ? "enabled" : "disabled"}`,
         `Low Quality Fallback ${pageState.autoplayBackupEnabled ? "enabled" : "disabled"}`,
+        `Allowed channels ${pageState.adsAllowedChannelCount}${pageState.adsAllowedOnChannel ? " (ads allowed on this channel)" : ""}`,
     ].join(" | ");
     const lines = [
         `Settings: ${settings}`,
@@ -1303,6 +1306,157 @@ async function _checkStoreRelease(runtime, fetchImpl = fetch) {
         return { latest: installedVersion, store: "chrome" };
     return null;
 }
+const _ALLOWED_CHANNELS_MAX = 500;
+const _ALLOWED_CHANNEL_RESERVED_ROUTES = new Set([
+    "activate",
+    "bits",
+    "browse",
+    "clip",
+    "clips",
+    "collections",
+    "dashboard",
+    "directory",
+    "downloads",
+    "drops",
+    "embed",
+    "event",
+    "following",
+    "friends",
+    "inventory",
+    "jobs",
+    "login",
+    "manager",
+    "messages",
+    "moderator",
+    "p",
+    "player",
+    "popout",
+    "prime",
+    "products",
+    "search",
+    "settings",
+    "signup",
+    "store",
+    "subscriptions",
+    "team",
+    "turbo",
+    "u",
+    "user",
+    "video",
+    "videos",
+    "wallet",
+]);
+function _getAllowedChannelName(value) {
+    const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+    return /^[a-z0-9_]{1,25}$/.test(name) &&
+        !_ALLOWED_CHANNEL_RESERVED_ROUTES.has(name)
+        ? name
+        : null;
+}
+function _normalizeAllowedChannels(value) {
+    if (!Array.isArray(value))
+        return [];
+    const channels = new Set();
+    for (const entry of value) {
+        const channel = _getAllowedChannelName(entry);
+        if (channel)
+            channels.add(channel);
+        if (channels.size >= _ALLOWED_CHANNELS_MAX)
+            break;
+    }
+    return [...channels].sort();
+}
+function _getTwitchPageChannel(value) {
+    let url;
+    try {
+        url = new URL(String(value || ""));
+    }
+    catch {
+        return null;
+    }
+    const host = url.hostname.toLowerCase();
+    if ((url.protocol !== "https:" && url.protocol !== "http:") ||
+        !["twitch.tv", "www.twitch.tv", "m.twitch.tv", "player.twitch.tv"].includes(host)) {
+        return null;
+    }
+    if (host === "player.twitch.tv") {
+        if (url.searchParams.get("video"))
+            return { channel: null, vod: true };
+        const channel = _getAllowedChannelName(url.searchParams.get("channel"));
+        return channel ? { channel, vod: false } : null;
+    }
+    const segments = url.pathname
+        .split("/")
+        .filter(Boolean)
+        .map((segment) => segment.toLowerCase());
+    if (segments[0] === "videos" || segments[0] === "video") {
+        return { channel: null, vod: true };
+    }
+    const channel = _getAllowedChannelName(["popout", "embed", "moderator"].includes(segments[0])
+        ? segments[1]
+        : segments[0]);
+    return channel ? { channel, vod: false } : null;
+}
+function _parseAllowedChannelInput(value) {
+    let text = typeof value === "string" ? value.trim() : "";
+    if (text.startsWith("@"))
+        text = text.slice(1);
+    if (/[/.:]/.test(text)) {
+        const page = _getTwitchPageChannel(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+        if (page?.vod)
+            return { error: "video" };
+        return page?.channel ? { channel: page.channel } : { error: "invalid" };
+    }
+    const channel = _getAllowedChannelName(text);
+    return channel ? { channel } : { error: "invalid" };
+}
+const _SUPPORTERS = [
+    "bina7y",
+    "Grateful",
+    "Tom",
+    "shinomoroll",
+    "Clockwork Rex",
+    "NathanTheNath",
+    "Courtney",
+    "NeppyS",
+    "LuisAlecto",
+    "Amnesia",
+    "Martin",
+    "Stephen1R2",
+    "Gaby",
+    "porkofjohn",
+    "secrettippingperson",
+    "Jaegermeistermaschine",
+    "Candidly",
+    "LoveYouBro",
+    "hazunats",
+    "botaine",
+    "detoxdanny",
+    "Alf",
+    "flight",
+    "Laziest Wondering Player",
+    "droolingandtwitching",
+    "macora",
+    "Xerxes",
+    "Belgrin",
+    "zDanergy",
+    "eer1e",
+    "Blackknight",
+    "Richard",
+    "Xaccharine",
+    "Scani0n",
+    "Jeremy",
+    "linus",
+    "YegetaOne",
+    "dead_puppet",
+    "PonyGShock",
+    "The Cook",
+    "psyiox",
+    "SleepyMedic",
+    "KonScanner",
+    "Urakala",
+    "tristin",
+];
 document.addEventListener("DOMContentLoaded", () => {
     const isLogExportPage = _isLogExportPage();
     document.documentElement.classList.toggle("log-export-page", isLogExportPage);
@@ -1410,6 +1564,36 @@ document.addEventListener("DOMContentLoaded", () => {
     const resetStatsConfirm = document.getElementById("resetStatsConfirm");
     const resetStatsCancel = document.getElementById("resetStatsCancel");
     const resetStatsClose = document.getElementById("resetStatsClose");
+    const supportersPanel = document.getElementById("supportersPanel");
+    const supportersClose = document.getElementById("supportersClose");
+    const supportersTop = document.getElementById("supportersTop");
+    const supportersTopMonogram = document.getElementById("supportersTopMonogram");
+    const supportersTopName = document.getElementById("supportersTopName");
+    const supportersList = document.getElementById("supportersList");
+    const supportersFooter = document.getElementById("supportersFooter");
+    const allowedChannelsButton = document.getElementById("allowedChannelsButton");
+    const allowedChannelsSubtitle = document.getElementById("allowedChannelsSubtitle");
+    const allowedChannelsCount = document.getElementById("allowedChannelsCount");
+    const allowedChannelsPanel = document.getElementById("allowedChannelsPanel");
+    const allowedChannelsClose = document.getElementById("allowedChannelsClose");
+    const allowedBlockingOff = document.getElementById("allowedBlockingOff");
+    const allowedNowCard = document.getElementById("allowedNowCard");
+    const allowedNowRow = document.getElementById("allowedNowRow");
+    const allowedNowMonogram = document.getElementById("allowedNowMonogram");
+    const allowedNowName = document.getElementById("allowedNowName");
+    const allowedNowState = document.getElementById("allowedNowState");
+    const allowedNowToggle = document.getElementById("allowedNowToggle");
+    const allowedVodNote = document.getElementById("allowedVodNote");
+    const allowedPending = document.getElementById("allowedPending");
+    const allowedReloadButton = document.getElementById("allowedReloadButton");
+    const allowedAddForm = document.getElementById("allowedAddForm");
+    const allowedAddInput = document.getElementById("allowedAddInput");
+    const allowedAddError = document.getElementById("allowedAddError");
+    const allowedFilterInput = document.getElementById("allowedFilterInput");
+    const allowedChannelList = document.getElementById("allowedChannelList");
+    const allowedToast = document.getElementById("allowedToast");
+    const allowedToastText = document.getElementById("allowedToastText");
+    const allowedUndoButton = document.getElementById("allowedUndoButton");
     const requiredElements = {
         toggle,
         statusDot,
@@ -1491,12 +1675,450 @@ document.addEventListener("DOMContentLoaded", () => {
         resetStatsConfirm,
         resetStatsCancel,
         resetStatsClose,
+        allowedChannelsButton,
+        allowedChannelsSubtitle,
+        allowedChannelsCount,
+        allowedChannelsPanel,
+        allowedChannelsClose,
+        allowedBlockingOff,
+        allowedNowCard,
+        allowedNowRow,
+        allowedNowMonogram,
+        allowedNowName,
+        allowedNowState,
+        allowedNowToggle,
+        allowedVodNote,
+        allowedPending,
+        allowedReloadButton,
+        allowedAddForm,
+        allowedAddInput,
+        allowedAddError,
+        allowedFilterInput,
+        allowedChannelList,
+        allowedToast,
+        allowedToastText,
+        allowedUndoButton,
+        supportersPanel,
+        supportersClose,
+        supportersTop,
+        supportersTopMonogram,
+        supportersTopName,
+        supportersList,
+        supportersFooter,
     };
     for (const [name, element] of Object.entries(requiredElements)) {
         if (element)
             continue;
         console.error(`[TTV AB] Popup missing required element: ${name}`);
         return;
+    }
+    let allowedChannels = [];
+    let allowedChannelsReady = false;
+    let allowedTab = null;
+    let allowedTabInitiallyAllowed = null;
+    let allowedBlockingEnabled = true;
+    let allowedBlockingKnown = false;
+    let allowedFilter = "";
+    let allowedUndoChannel = null;
+    let allowedUndoTimer = null;
+    function isActiveTabAdsAllowed() {
+        return Boolean(allowedTab?.channel && allowedChannels.includes(allowedTab.channel));
+    }
+    function isAllowedChangePending() {
+        return Boolean(allowedBlockingEnabled &&
+            allowedTab?.channel &&
+            allowedTabInitiallyAllowed !== null &&
+            isActiveTabAdsAllowed() !== allowedTabInitiallyAllowed);
+    }
+    function getAllowedText(key, channel = "") {
+        const translations = getTranslations();
+        const english = TRANSLATIONS.en;
+        return String(translations[key] ?? english[key] ?? "").replace("{channel}", channel);
+    }
+    function setAllowedMonogram(element, channel) {
+        let hue = 0;
+        for (const character of channel) {
+            hue = (hue * 31 + character.charCodeAt(0)) % 360;
+        }
+        element.textContent = channel.replace(/_/g, "").charAt(0) || "?";
+        element.style.background = `hsl(${hue} 50% 42%)`;
+    }
+    function setAllowedError(key, channel = "") {
+        allowedAddError.textContent = key ? getAllowedText(key, channel) : "";
+        allowedAddInput.setAttribute("aria-invalid", key ? "true" : "false");
+    }
+    function renderAllowedChannels() {
+        const channel = allowedTab?.channel || null;
+        const allowedHere = isActiveTabAdsAllowed();
+        const pending = isAllowedChangePending();
+        allowedChannelsCount.textContent = String(allowedChannels.length);
+        allowedChannelsSubtitle.classList.toggle("pending", pending);
+        allowedChannelsSubtitle.textContent = pending
+            ? getAllowedText("allowedSubtitlePending")
+            : !allowedBlockingEnabled
+                ? getAllowedText("allowedSubtitleOff")
+                : allowedHere && channel
+                    ? getAllowedText("allowedSubtitleAllowed", channel)
+                    : channel
+                        ? getAllowedText("allowedSubtitleWatching", channel)
+                        : getAllowedText("allowedSubtitleDefault");
+        allowedBlockingOff.hidden = allowedBlockingEnabled;
+        allowedNowCard.hidden = !channel && !allowedTab?.vod;
+        allowedNowCard.classList.toggle("is-allowed", allowedHere);
+        allowedNowRow.hidden = !channel;
+        allowedVodNote.hidden = Boolean(channel) || !allowedTab?.vod;
+        if (channel) {
+            setAllowedMonogram(allowedNowMonogram, channel);
+            allowedNowName.textContent = channel;
+            allowedNowState.hidden = !allowedHere;
+            allowedNowToggle.checked = allowedHere;
+            allowedNowToggle.disabled = !allowedChannelsReady;
+            allowedNowToggle.setAttribute("aria-label", getAllowedText("allowedToggleLabel", channel));
+        }
+        allowedPending.hidden = !pending;
+        const showFilter = allowedChannels.length > 8;
+        allowedFilterInput.hidden = !showFilter;
+        const filter = showFilter ? allowedFilter.trim().toLowerCase() : "";
+        const visibleChannels = allowedChannels.filter((entry) => entry.includes(filter));
+        const items = [];
+        if (!visibleChannels.length) {
+            const empty = document.createElement("li");
+            empty.className = "allowed-empty";
+            empty.textContent = getAllowedText(allowedChannels.length ? "allowedNoMatch" : "allowedEmpty");
+            items.push(empty);
+        }
+        for (const entry of visibleChannels) {
+            const item = document.createElement("li");
+            const monogram = document.createElement("span");
+            monogram.className = "side-panel-monogram";
+            monogram.setAttribute("aria-hidden", "true");
+            setAllowedMonogram(monogram, entry);
+            const name = document.createElement("span");
+            name.className = "allowed-list-name";
+            name.textContent = entry;
+            item.append(monogram, name);
+            if (entry === channel) {
+                const tag = document.createElement("span");
+                tag.className = "allowed-list-tag";
+                tag.textContent = getAllowedText("allowedWatchingTag");
+                item.append(tag);
+            }
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "allowed-remove";
+            remove.dataset.channel = entry;
+            remove.textContent = "\u00d7";
+            remove.setAttribute("aria-label", getAllowedText("allowedRemoveLabel", entry));
+            item.append(remove);
+            items.push(item);
+        }
+        allowedChannelList.replaceChildren(...items);
+    }
+    function refreshAllowedStatus() {
+        if (allowedBlockingKnown) {
+            updateStatus(allowedBlockingEnabled, false);
+        }
+        else {
+            renderAllowedChannels();
+        }
+    }
+    function captureAllowedBaseline() {
+        if (allowedTabInitiallyAllowed === null &&
+            allowedChannelsReady &&
+            allowedTab?.channel) {
+            allowedTabInitiallyAllowed = isActiveTabAdsAllowed();
+        }
+    }
+    function applyAllowedChannels(value) {
+        allowedChannels = _normalizeAllowedChannels(value);
+        allowedChannelsReady = true;
+        captureAllowedBaseline();
+        refreshAllowedStatus();
+    }
+    function hideAllowedUndo() {
+        if (allowedUndoTimer)
+            clearTimeout(allowedUndoTimer);
+        allowedUndoTimer = null;
+        allowedUndoChannel = null;
+        allowedToast.hidden = true;
+    }
+    function showAllowedUndo(channel) {
+        hideAllowedUndo();
+        allowedUndoChannel = channel;
+        allowedToastText.textContent = getAllowedText("allowedRemoved", channel);
+        allowedToast.hidden = false;
+        allowedUndoTimer = setTimeout(hideAllowedUndo, 5000);
+    }
+    function editAllowedChannel(operation, channel) {
+        return new Promise((resolve) => {
+            const fail = (response) => {
+                if (Array.isArray(response?.channels)) {
+                    applyAllowedChannels(response.channels);
+                }
+                setAllowedError(response?.error === "full" ? "allowedErrorFull" : "allowedErrorSave");
+                resolve(false);
+            };
+            try {
+                chrome.runtime.sendMessage({ type: "ttvab-allowed-channels-edit", operation, channel }, (response) => {
+                    if (chrome.runtime.lastError || response?.ok !== true) {
+                        fail(response);
+                        return;
+                    }
+                    applyAllowedChannels(response.channels);
+                    resolve(true);
+                });
+            }
+            catch {
+                fail();
+            }
+        });
+    }
+    function renderSupporters() {
+        const [topSupporter, ...otherSupporters] = _SUPPORTERS;
+        supportersTop.hidden = !topSupporter;
+        if (topSupporter) {
+            setAllowedMonogram(supportersTopMonogram, topSupporter);
+            supportersTopName.textContent = topSupporter;
+        }
+        supportersList.replaceChildren(...otherSupporters.map((name, index) => {
+            const item = document.createElement("li");
+            if (index < 2)
+                item.className = "supporters-podium";
+            const rank = document.createElement("span");
+            rank.className = "supporters-rank";
+            rank.textContent = String(index + 2);
+            const monogram = document.createElement("span");
+            monogram.className = "side-panel-monogram";
+            monogram.setAttribute("aria-hidden", "true");
+            setAllowedMonogram(monogram, name);
+            const label = document.createElement("span");
+            label.className = "supporters-name";
+            label.textContent = name;
+            item.append(rank, monogram, label);
+            return item;
+        }));
+        let version = "";
+        try {
+            version = chrome.runtime.getManifest?.()?.version || "";
+        }
+        catch { }
+        supportersFooter.textContent = getAllowedText("supportersFooter").replace("{version}", version);
+    }
+    const sidePanelCloseTimers = new Map();
+    function cancelSidePanelClose(panel) {
+        const timer = sidePanelCloseTimers.get(panel);
+        if (timer)
+            clearTimeout(timer);
+        sidePanelCloseTimers.delete(panel);
+        panel.classList.remove("is-closing");
+    }
+    function closeSidePanelAnimated(panel, close) {
+        if (panel.hidden || sidePanelCloseTimers.has(panel))
+            return;
+        if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true) {
+            close();
+            return;
+        }
+        panel.classList.add("is-closing");
+        sidePanelCloseTimers.set(panel, setTimeout(() => {
+            cancelSidePanelClose(panel);
+            close();
+        }, 200));
+    }
+    function setSupportersPanelOpen(open, restoreFocus = true) {
+        cancelSidePanelClose(supportersPanel);
+        if (open)
+            setAllowedPanelOpen(false, false);
+        supportersPanel.hidden = !open;
+        document.documentElement.classList.toggle("supporters-panel-open", open);
+        donateButton.setAttribute("aria-expanded", String(open));
+        if (open) {
+            renderSupporters();
+            supportersClose.focus();
+        }
+        else if (restoreFocus) {
+            donateButton.focus();
+        }
+    }
+    function setAllowedPanelOpen(open, restoreFocus = true) {
+        cancelSidePanelClose(allowedChannelsPanel);
+        if (open)
+            setSupportersPanelOpen(false, false);
+        allowedChannelsPanel.hidden = !open;
+        document.documentElement.classList.toggle("allowed-panel-open", open);
+        allowedChannelsButton.setAttribute("aria-expanded", String(open));
+        if (!open) {
+            if (restoreFocus)
+                allowedChannelsButton.focus();
+            return;
+        }
+        if (allowedTab?.channel && !allowedNowToggle.disabled) {
+            allowedNowToggle.focus();
+        }
+        else {
+            allowedAddInput.focus();
+        }
+    }
+    const closeSupportersPanel = () => closeSidePanelAnimated(supportersPanel, () => setSupportersPanelOpen(false));
+    const closeAllowedPanel = () => closeSidePanelAnimated(allowedChannelsPanel, () => setAllowedPanelOpen(false));
+    donateButton.addEventListener("click", () => {
+        if (donateButton.getAttribute("aria-expanded") === "true") {
+            closeSupportersPanel();
+        }
+        else {
+            setSupportersPanelOpen(true);
+        }
+    });
+    supportersClose.addEventListener("click", closeSupportersPanel);
+    supportersPanel.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape")
+            return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeSupportersPanel();
+    });
+    allowedChannelsButton.addEventListener("click", () => {
+        if (allowedChannelsButton.getAttribute("aria-expanded") === "true") {
+            closeAllowedPanel();
+        }
+        else {
+            setAllowedPanelOpen(true);
+        }
+    });
+    allowedChannelsClose.addEventListener("click", closeAllowedPanel);
+    allowedChannelsPanel.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape")
+            return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeAllowedPanel();
+    });
+    allowedNowToggle.addEventListener("change", async () => {
+        const channel = allowedTab?.channel;
+        if (!channel)
+            return;
+        const operation = allowedNowToggle.checked ? "add" : "remove";
+        setAllowedError(null);
+        hideAllowedUndo();
+        allowedNowToggle.disabled = true;
+        const saved = await editAllowedChannel(operation, channel);
+        allowedNowToggle.disabled = false;
+        if (!saved)
+            renderAllowedChannels();
+        else if (operation === "remove")
+            showAllowedUndo(channel);
+        allowedNowToggle.focus();
+    });
+    allowedReloadButton.addEventListener("click", () => {
+        const tabId = allowedTab?.id;
+        if (typeof tabId !== "number")
+            return;
+        allowedReloadButton.disabled = true;
+        const finish = () => {
+            allowedReloadButton.disabled = false;
+            allowedTabInitiallyAllowed = allowedTab?.channel
+                ? isActiveTabAdsAllowed()
+                : null;
+            refreshAllowedStatus();
+        };
+        try {
+            chrome.tabs.reload(tabId, {}, () => {
+                if (chrome.runtime.lastError) {
+                    allowedReloadButton.disabled = false;
+                    return;
+                }
+                finish();
+            });
+        }
+        catch {
+            allowedReloadButton.disabled = false;
+        }
+    });
+    allowedAddForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const parsed = _parseAllowedChannelInput(allowedAddInput.value);
+        if (!("channel" in parsed)) {
+            setAllowedError(parsed.error === "video" ? "allowedErrorVideo" : "allowedErrorInvalid");
+            allowedAddInput.focus();
+            return;
+        }
+        if (allowedChannels.includes(parsed.channel)) {
+            setAllowedError("allowedErrorDuplicate", parsed.channel);
+            allowedAddInput.focus();
+            return;
+        }
+        if (allowedChannels.length >= _ALLOWED_CHANNELS_MAX) {
+            setAllowedError("allowedErrorFull");
+            allowedAddInput.focus();
+            return;
+        }
+        setAllowedError(null);
+        hideAllowedUndo();
+        if (await editAllowedChannel("add", parsed.channel)) {
+            allowedAddInput.value = "";
+        }
+        allowedAddInput.focus();
+    });
+    allowedAddInput.addEventListener("input", () => {
+        if (allowedAddError.textContent)
+            setAllowedError(null);
+    });
+    allowedFilterInput.addEventListener("input", () => {
+        allowedFilter = allowedFilterInput.value;
+        renderAllowedChannels();
+    });
+    allowedChannelList.addEventListener("click", async (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const button = target?.closest("button.allowed-remove");
+        const channel = button?.dataset.channel;
+        if (!button || !channel)
+            return;
+        const index = Array.from(allowedChannelList.querySelectorAll("button.allowed-remove")).indexOf(button);
+        button.disabled = true;
+        setAllowedError(null);
+        if (await editAllowedChannel("remove", channel)) {
+            showAllowedUndo(channel);
+        }
+        else {
+            button.disabled = false;
+        }
+        const remaining = Array.from(allowedChannelList.querySelectorAll("button.allowed-remove"));
+        (remaining[Math.min(index, remaining.length - 1)] || allowedAddInput).focus();
+    });
+    allowedUndoButton.addEventListener("click", async () => {
+        const channel = allowedUndoChannel;
+        hideAllowedUndo();
+        if (channel)
+            await editAllowedChannel("add", channel);
+        allowedAddInput.focus();
+    });
+    if (!isLogExportPage) {
+        chrome.storage.onChanged.addListener((changes, namespace) => {
+            if (namespace !== "local" || !changes.ttvAdsAllowedChannels)
+                return;
+            applyAllowedChannels(changes.ttvAdsAllowedChannels.newValue);
+        });
+        try {
+            chrome.storage.local.get(["ttvAdsAllowedChannels"], (result) => {
+                if (chrome.runtime.lastError)
+                    return;
+                applyAllowedChannels(result?.ttvAdsAllowedChannels);
+            });
+        }
+        catch { }
+        try {
+            chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+                if (chrome.runtime.lastError)
+                    return;
+                const tab = Array.isArray(tabs) ? tabs[0] : null;
+                const page = _getTwitchPageChannel(tab?.url);
+                allowedTab =
+                    page && typeof tab?.id === "number" ? { id: tab.id, ...page } : null;
+                captureAllowedBaseline();
+                refreshAllowedStatus();
+            });
+        }
+        catch { }
     }
     let storeRelease = null;
     let turboModeEnabled = false;
@@ -1723,6 +2345,14 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
         descriptionText.textContent = String(t.descriptionText ?? "");
+        allowedAddInput.placeholder = String(t.allowedInputPlaceholder ?? "");
+        allowedAddInput.setAttribute("aria-label", String(t.allowedInputPlaceholder ?? ""));
+        allowedFilterInput.placeholder = String(t.allowedFilterPlaceholder ?? "");
+        allowedFilterInput.setAttribute("aria-label", String(t.allowedFilterPlaceholder ?? ""));
+        allowedChannelsClose.setAttribute("aria-label", String(t.allowedChannelsClose ?? ""));
+        supportersClose.setAttribute("aria-label", String(t.supportersClose ?? ""));
+        renderAllowedChannels();
+        renderSupporters();
         donateButton.title = String(t.supportDeveloper ?? "Support GosuDRM");
         donateButton.setAttribute("aria-label", String(t.supportDeveloper ?? "Support GosuDRM"));
         langSelector.title = String(t.language ?? "Language");
@@ -3462,9 +4092,14 @@ document.addEventListener("DOMContentLoaded", () => {
             ? "none"
             : "color 0.3s ease";
         if (toggleType === "adblock") {
+            allowedBlockingEnabled = enabled === true;
+            allowedBlockingKnown = true;
+            const adsAllowedHere = allowedBlockingEnabled && isActiveTabAdsAllowed();
             statusDot.classList.toggle("disabled", !enabled);
+            statusDot.classList.toggle("allowed", adsAllowedHere);
             statusText.classList.toggle("disabled", !enabled);
-            statusText.textContent = String(enabled ? t.active : t.inactive);
+            statusText.textContent = String(!enabled ? t.inactive : adsAllowedHere ? t.allowedStatus : t.active);
+            renderAllowedChannels();
         }
         if (!showTransientMessage) {
             renderStatusHelperText(t);

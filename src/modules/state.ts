@@ -910,6 +910,7 @@ function _setPagePlaybackContext(
 		previousPreviewEmergencyAutoplay !== nextPreviewEmergencyAutoplay ||
 		didRouteKeyChange;
 	const didMediaKeyChange = previousMediaKey !== normalizedContext.MediaKey;
+	const wasPageAdsAllowed = _isPageAdsAllowed();
 
 	__TTVAB_STATE__.PageMediaType = normalizedContext.MediaType;
 	__TTVAB_STATE__.PageChannel = normalizedContext.ChannelName;
@@ -918,6 +919,12 @@ function _setPagePlaybackContext(
 	__TTVAB_STATE__.PagePlaybackRouteKey = nextRouteKey;
 	__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup =
 		nextPreviewEmergencyAutoplay;
+	if (
+		_isPageAdsAllowed() !== wasPageAdsAllowed &&
+		typeof _setIndependentVideoAdGuardEnabled === "function"
+	) {
+		_setIndependentVideoAdGuardEnabled(_isIndependentVideoAdGuardEnabled());
+	}
 
 	if (didMediaKeyChange || didRouteKeyChange) {
 		__TTVAB_STATE__.PagePlaybackContextGeneration =
@@ -1601,6 +1608,7 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		SimulatedAdsDepth: 0,
 		V2API: false,
 		IsAdStrippingEnabled: true,
+		AdsAllowedChannels: [],
 		AdSegmentCache: new Map(),
 		SegmentCodecOwners: new Map(),
 		PlayerBufferingDelay: 600,

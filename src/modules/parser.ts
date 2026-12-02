@@ -64,6 +64,32 @@ function _normalizeChannelName(value) {
 	return /^[a-z0-9_]{1,25}$/.test(trimmed) ? trimmed : null;
 }
 
+const _ADS_ALLOWED_CHANNELS_MAX = 500;
+
+function _normalizeAdsAllowedChannels(value): string[] {
+	if (!Array.isArray(value)) return [];
+	const channels = new Set<string>();
+	for (const entry of value) {
+		const channel = _normalizeChannelName(entry);
+		if (channel) channels.add(channel);
+		if (channels.size >= _ADS_ALLOWED_CHANNELS_MAX) break;
+	}
+	return [...channels].sort();
+}
+
+function _isAdsAllowedChannel(channel) {
+	const name = _normalizeChannelName(channel);
+	const channels = __TTVAB_STATE__?.AdsAllowedChannels;
+	return Boolean(name && Array.isArray(channels) && channels.includes(name));
+}
+
+function _isPageAdsAllowed() {
+	return (
+		__TTVAB_STATE__?.PageMediaType === "live" &&
+		_isAdsAllowedChannel(__TTVAB_STATE__.PageChannel)
+	);
+}
+
 function _normalizeVodID(value) {
 	if (typeof value === "number" && Number.isFinite(value)) {
 		value = String(Math.trunc(value));

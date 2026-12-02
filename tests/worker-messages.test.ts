@@ -298,6 +298,7 @@ const commandPayloads = {
 		preservedMediaKey: "live:pip",
 	},
 	UpdatePreferredQualityGroup: "1440p60",
+	UpdateAdsAllowedChannels: ["supported_channel"],
 	UpdatePagePlaybackVisibleSinceAt: 1000,
 	UpdateCurrentAdContext: { channelName: "buildtest" },
 	UpdateLastAdEndContext: {
@@ -412,6 +413,12 @@ describe("worker command boundary", () => {
 	it.each([
 		{ key: "UpdateToggleState", value: "false" },
 		{ key: "UpdateAutoplayBackupState", value: 1 },
+		{ key: "UpdateAdsAllowedChannels", value: "supported_channel" },
+		{ key: "UpdateAdsAllowedChannels", value: ["supported_channel", 7] },
+		{
+			key: "UpdateAdsAllowedChannels",
+			value: Array.from({ length: 501 }, (_, index) => `channel_${index}`),
+		},
 		{ key: "UpdateDeviceId", value: { id: "device" } },
 		{ key: "UpdateAdsBlocked", value: Number.NaN },
 		{ key: "UpdatePagePlaybackVisibleSinceAt", value: Infinity },

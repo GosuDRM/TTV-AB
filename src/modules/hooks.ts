@@ -1239,6 +1239,83 @@ function _hookWorkerFetch() {
 		}
 	};
 	const pictureByPicturePlaylistMediaKeys = new Map<string, string>();
+	const adsAllowedPlaylistMediaKeys = new Map<string, string>();
+	const adsAllowedSegmentUrls = new Map<string, string>();
+	const forgetOtherAdsAllowedMedia = (mediaKey) => {
+		for (const allowed of [
+			adsAllowedPlaylistMediaKeys,
+			adsAllowedSegmentUrls,
+		]) {
+			for (const [key, allowedMediaKey] of allowed) {
+				if (allowedMediaKey !== mediaKey) allowed.delete(key);
+			}
+		}
+	};
+	const isAdsAllowedMaster = (info, playbackContext) => {
+		if (
+			__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
+			playbackContext.MediaType !== "live" ||
+			!_isAdsAllowedChannel(playbackContext.ChannelName)
+		)
+			return false;
+		const mediaKey = _normalizeMediaKey(playbackContext.MediaKey);
+		if (
+			info?.IsShowingAd ||
+			info?.IsHoldingBackupAfterAd ||
+			Number(info?._PendingPostAdNativeMaster?.expiresAt) > Date.now() ||
+			[
+				__TTVAB_STATE__.CurrentAdMediaKey,
+				__TTVAB_STATE__.PinnedBackupPlayerMediaKey,
+				__TTVAB_STATE__.ActiveCodecHandoffMediaKey,
+			].some((key) => _normalizeMediaKey(key) === mediaKey)
+		) {
+			_log(
+				`[Allowed] Ads stay blocked on ${playbackContext.ChannelName} until its current ad break is over`,
+				"info",
+			);
+			return false;
+		}
+		return true;
+	};
+	const rememberAdsAllowedPlaylists = (master, masterUrl, mediaKey) => {
+		for (const line of master.split(/\r?\n/)) {
+			const uri = line.trim();
+			if (!uri || uri.startsWith("#")) continue;
+			let key = null;
+			try {
+				key = _getMediaPlaylistSessionKey(new URL(uri, masterUrl).href);
+			} catch {}
+			if (!key) continue;
+			adsAllowedPlaylistMediaKeys.delete(key);
+			adsAllowedPlaylistMediaKeys.set(key, mediaKey);
+		}
+		while (adsAllowedPlaylistMediaKeys.size > 64)
+			adsAllowedPlaylistMediaKeys.delete(
+				adsAllowedPlaylistMediaKeys.keys().next().value,
+			);
+	};
+	const rememberAdsAllowedSegments = (playlist, playlistUrl, mediaKey) => {
+		for (const line of playlist.split(/\r?\n/)) {
+			const trimmed = line.trim();
+			const uri = trimmed.startsWith("#EXT-X-TWITCH-PREFETCH:")
+				? trimmed.slice("#EXT-X-TWITCH-PREFETCH:".length).trim()
+				: trimmed.startsWith("#")
+					? _getTaggedPlaylistUri(trimmed)
+					: trimmed;
+			if (!uri) continue;
+			let segmentUrl = null;
+			try {
+				segmentUrl = new URL(uri, playlistUrl).href;
+			} catch {}
+			if (!segmentUrl || !_isKnownAdSegmentUrl(segmentUrl)) continue;
+			for (const allowedUrl of new Set([uri, segmentUrl])) {
+				adsAllowedSegmentUrls.delete(allowedUrl);
+				adsAllowedSegmentUrls.set(allowedUrl, mediaKey);
+			}
+		}
+		while (adsAllowedSegmentUrls.size > 256)
+			adsAllowedSegmentUrls.delete(adsAllowedSegmentUrls.keys().next().value);
+	};
 	const getMasterRequestPlayerType = (masterUrl) => {
 		try {
 			const tokenPlayerType = JSON.parse(
@@ -1994,6 +2071,7 @@ function _hookWorkerFetch() {
 			if (
 				shouldBlockAdSegments &&
 				typeof _isKnownAdSegmentUrl === "function" &&
+				!adsAllowedSegmentUrls.has(url) &&
 				_isKnownAdSegmentUrl(url, {
 					includeCached: shouldBlockCachedAdSegments,
 				})
@@ -2196,6 +2274,15 @@ function _hookWorkerFetch() {
 				const serverTime = _getServerTime(encodings);
 				let info = __TTVAB_STATE__.StreamInfos[playbackContext.MediaKey];
 				const requestPlayerType = getMasterRequestPlayerType(url);
+				forgetOtherAdsAllowedMedia(requestMediaKey);
+				const adsAllowed = isAdsAllowedMaster(info, playbackContext);
+				if (adsAllowed) {
+					rememberAdsAllowedPlaylists(encodings, url, requestMediaKey);
+					_log(
+						`[Allowed] Ads allowed on ${playbackContext.ChannelName}; Twitch's stream plays unchanged (player ${requestPlayerType})`,
+						"info",
+					);
+				}
 				if (
 					requestPlayerType === "picture-by-picture" &&
 					playbackContext.MediaType === "live" &&
@@ -2251,12 +2338,14 @@ function _hookWorkerFetch() {
 						getResponseInit(response),
 					);
 				}
-				const recoveredNativeMaster = await getCleanNativeMasterAfterReduction(
-					info,
-					encodings,
-					requestSignal,
-					assertMasterRequestCurrent,
-				);
+				const recoveredNativeMaster = adsAllowed
+					? null
+					: await getCleanNativeMasterAfterReduction(
+							info,
+							encodings,
+							requestSignal,
+							assertMasterRequestCurrent,
+						);
 				assertMasterRequestCurrent();
 				if (recoveredNativeMaster) {
 					encodings = recoveredNativeMaster.master;
@@ -2296,7 +2385,8 @@ function _hookWorkerFetch() {
 					}
 
 					const keepExactPreviewOnAvc = Boolean(
-						__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true &&
+						!adsAllowed &&
+							__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true &&
 							__TTVAB_STATE__.IsAdStrippingEnabled === true &&
 							info.ModifiedM3U8,
 					);
@@ -2306,8 +2396,9 @@ function _hookWorkerFetch() {
 							"info",
 						);
 					}
-					const playlist =
-						info.IsUsingModifiedM3U8 || keepExactPreviewOnAvc
+					const playlist = adsAllowed
+						? encodings
+						: info.IsUsingModifiedM3U8 || keepExactPreviewOnAvc
 							? info.ModifiedM3U8
 							: info.EncodingsM3U8;
 					reportPlaybackWorkerBootstrapObserved(
@@ -2432,6 +2523,34 @@ function _hookWorkerFetch() {
 						requestStartDecoderCodecFamily === "av1",
 				);
 				const mediaRequestSignal = playbackRequestOwner.signal;
+				const adsAllowedMediaKey = adsAllowedPlaylistMediaKeys.get(
+					_getMediaPlaylistSessionKey(url),
+				);
+				if (
+					__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+					adsAllowedMediaKey
+				) {
+					const allowedResponse = await realFetch.apply(
+						this,
+						getFetchArgs(resource, opts, args, url),
+					);
+					if (allowedResponse.status !== 200) return allowedResponse;
+					const allowedText = await allowedResponse.text();
+					rememberAdsAllowedSegments(
+						allowedText,
+						allowedResponse.url || url,
+						adsAllowedMediaKey,
+					);
+					if (requestStartInfo) {
+						reportPlaybackWorkerObserved(
+							requestStartInfo,
+							url,
+							requestStartCodecs,
+							playbackRequestOwner,
+						);
+					}
+					return new Response(allowedText, getResponseInit(allowedResponse));
+				}
 				const response = await realFetch.apply(
 					this,
 					getFetchArgs(
@@ -3798,6 +3917,10 @@ function _syncRevivedWorkerState(worker) {
 		{
 			key: "UpdateToggleState",
 			value: __TTVAB_STATE__.IsAdStrippingEnabled === true,
+		},
+		{
+			key: "UpdateAdsAllowedChannels",
+			value: _normalizeAdsAllowedChannels(__TTVAB_STATE__.AdsAllowedChannels),
 		},
 		{
 			key: "UpdateAdSpoofingState",
@@ -5683,7 +5806,7 @@ function _installPageSideM3U8Override() {
 
 	let retired = false;
 	const fallbackFetch = async function (...args) {
-		if (retired || shouldPassThrough()) {
+		if (retired || shouldPassThrough() || _isPageAdsAllowed()) {
 			return realFetch.apply(this, args);
 		}
 		const [urlOrRequest] = args;
@@ -6227,6 +6350,9 @@ function _hookWorker() {
 							? __TTVAB_STATE__.ActiveCodecHandoffMediaKey
 							: null,
 						IsAdStrippingEnabled: __TTVAB_STATE__.IsAdStrippingEnabled,
+						AdsAllowedChannels: _normalizeAdsAllowedChannels(
+							__TTVAB_STATE__.AdsAllowedChannels,
+						),
 						DisableAdSpoofing: __TTVAB_STATE__.DisableAdSpoofing,
 						DisableAutoplayBackup: __TTVAB_STATE__.DisableAutoplayBackup,
 						PageMediaType: pagePlaybackContext.MediaType,

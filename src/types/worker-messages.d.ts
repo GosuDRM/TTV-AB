@@ -53,6 +53,7 @@ type TTVABWorkerCommandPayloads = {
 		allowPreviewEmergencyAutoplayBackup?: boolean;
 	};
 	UpdatePreferredQualityGroup: TTVABPlaybackState["PreferredQualityGroup"];
+	UpdateAdsAllowedChannels: string[];
 	UpdatePagePlaybackVisibleSinceAt: number;
 	UpdateCurrentAdContext: TTVABPlaybackContextInput | null;
 	UpdateLastAdEndContext: TTVABPlaybackContextInput & {

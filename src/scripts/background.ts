@@ -919,6 +919,45 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 	};
 }
 
+const ADS_ALLOWED_CHANNELS_STORAGE_KEY = "ttvAdsAllowedChannels";
+const MAX_ADS_ALLOWED_CHANNELS = 500;
+
+function normalizeAdsAllowedChannelList(value) {
+	if (!Array.isArray(value)) return [];
+	const channels = new Set<string>();
+	for (const entry of value) {
+		const channel = normalizeChannelName(entry);
+		if (channel) channels.add(channel);
+		if (channels.size >= MAX_ADS_ALLOWED_CHANNELS) break;
+	}
+	return [...channels].sort();
+}
+
+async function editAdsAllowedChannels(detail) {
+	const operation = detail?.operation;
+	const channel = normalizeChannelName(detail?.channel);
+	if ((operation !== "add" && operation !== "remove") || !channel) {
+		return { ok: false, error: "invalid" };
+	}
+	const stored = await storageLocalGet([ADS_ALLOWED_CHANNELS_STORAGE_KEY]);
+	const channels = normalizeAdsAllowedChannelList(
+		stored[ADS_ALLOWED_CHANNELS_STORAGE_KEY],
+	);
+	const isListed = channels.includes(channel);
+	if (operation === "add" ? isListed : !isListed) {
+		return { ok: true, channels };
+	}
+	if (operation === "add" && channels.length >= MAX_ADS_ALLOWED_CHANNELS) {
+		return { ok: false, error: "full", channels };
+	}
+	const nextChannels =
+		operation === "add"
+			? [...channels, channel].sort()
+			: channels.filter((entry) => entry !== channel);
+	await storageLocalSet({ [ADS_ALLOWED_CHANNELS_STORAGE_KEY]: nextChannels });
+	return { ok: true, channels: nextChannels };
+}
+
 async function resetStatistics() {
 	await storageLocalSet({
 		ttvAdsBlocked: 0,
@@ -1236,6 +1275,24 @@ chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
 		void retainDiagnosticCheckpoint(message.detail, sender).then((retained) => {
 			sendResponse({ ok: retained === true });
 		});
+		return true;
+	}
+	if (message?.type === "ttvab-allowed-channels-edit") {
+		if (!isPopupPageSender(sender)) return undefined;
+		enqueuePersist(
+			async () => {
+				try {
+					return await editAdsAllowedChannels(message);
+				} catch (error) {
+					return {
+						ok: false,
+						error: error instanceof Error ? error.message : String(error),
+					};
+				}
+			},
+			null,
+			true,
+		).then(sendResponse);
 		return true;
 	}
 	if (message?.type === "ttvab-reset-statistics") {
