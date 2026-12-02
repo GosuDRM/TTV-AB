@@ -33,6 +33,7 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 - ✅ Removes stale Twitch ad overlays after playback returns
 - ✅ Stops Twitch ads that shrink the stream into a corner, so the stream stays full size
 - ✅ Hides Twitch's promotion banners along the bottom of the page while ad blocking is on
+- ✅ Channel whitelist (Allowed Channels) that lets Twitch ads play on the channels you choose, to support their streamers
 - ✅ Independent, live-updating controls for Ad Blocking, Ad Spoofing, and Low Quality Fallback
 - ✅ Optional Ad Spoofing to reduce anti-adblock detection
 - ✅ Optional Low Quality Fallback for faster recovery; disabling it prioritizes normal-quality sources, with a temporary clean low-quality bridge available during prerolls and midrolls
@@ -52,7 +53,8 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 2. Navigate to [twitch.tv](https://twitch.tv) and open any live stream or VOD
 3. Ads are blocked automatically, no configuration needed
 4. Click the extension icon to view stats or toggle Ad Blocking, Ad Spoofing, Low Quality Fallback, and Ad Break Timer
-5. Change language via the dropdown in the popup footer
+5. Open **Allowed Channels** in the popup to whitelist channels you want to support
+6. Change language via the dropdown in the popup footer
 
 ## ⚙️ How It Works
 
@@ -76,6 +78,17 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v29.0.0 - 2026-12-02
+
+- **Channel Whitelist** - Whitelist the channels you want to support so their Twitch ads play normally while ads stay blocked everywhere else. Open Allowed Channels in the popup to whitelist the channel you are watching with one switch, or add channels by name or twitch.tv link, then filter, remove, or undo a removal. The whitelist opens beside the popup and is saved only on this device. A change to the channel you are watching applies when its stream reloads, and the popup offers a button to reload the tab.
+- **Whitelist in Debug Logs** - Show in debug logs how many channels are whitelisted and whether each tab's channel is one of them, so ads playing on a whitelisted channel are not mistaken for a blocking problem.
+- **Supporters List** - Click the heart in the popup to see the people who support TTV AB on Ko-fi, ranked by their support with a crown on the top supporter. The list opens beside the popup, shows names only, and its button opens the Ko-fi page as the heart did before. The list is built into the extension, so it makes no extra requests and updates with each release.
+
+Changed
+
+- **Compact Turbo Mode Card** - Fit Turbo Mode on one row so the whole popup, including the language selector, fits without scrolling.
+- **Offline Channel Status** - Show an offline channel in its statistics card as a still red line with an Offline label, instead of a red heartbeat that looked the same as a live channel's.
+
 ### v28.0.2 - 2026-11-28
 
 - **Stream Interruptions After a Player Error** - Keep the stream playing when Twitch's player reports an error but keeps working, instead of restarting the player about a second later and interrupting the stream.
@@ -95,15 +108,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Longer Logs for Frozen Tabs** - Keep about four times as many log entries for a tab that stops responding, and say clearly when older entries were not saved.
 - **Shorter Debug Logs** - Record one line per search for an ad-free replacement stream instead of several lines for every stream checked, so logs reach further back.
 - **Exact Browser Version** - Show the browser's full version in debug logs and bug reports instead of the shortened one Chromium browsers report, and recognize Brave even when it presents itself as Chrome.
-
-### v28.0.0 - 2026-11-26
-
-- **Error 4000 During Ad Breaks in Chromium Browsers** - Show the short silent hold when no ad-free replacement stream is ready, in Chrome, Edge, Brave, and other Chromium browsers on channels Twitch delivers as fragmented MP4 video, instead of stopping playback with a player error, such as error 4000, until the ads ended, even after refreshing the page. ([#107](https://github.com/GosuDRM/TTV-AB/issues/107))
-- **Ad Breaks After a Background Tab Slowdown** - Resume full ad break handling when Twitch's player was wrongly treated as stopped while its tab was in the background but kept playing, instead of ignoring it for the rest of the visit, which slowed every search for an ad-free stream by several seconds. ([#106](https://github.com/GosuDRM/TTV-AB/issues/106))
-- **Stream Shrinking During Some Ads** - Stop Twitch from starting ads that shrink the stream into a corner beside a blank ad area, so the stream stays full size and keeps playing. ([#108](https://github.com/GosuDRM/TTV-AB/issues/108))
-- **Extra Requests at the Start of Some Ad Breaks** - Wait the usual retry delay before checking every ad-free replacement stream again when none was found at the start of a break, instead of repeating the whole check right away, which doubled the requests to Twitch.
-- **Post-Ad Rebuild Diagnostics** - Record in debug logs, before each extra player rebuild after an ad break, the state of the video and when the stream last delivered new data, to help track down tabs that freeze after a break.
-- **Background Tab Diagnostics** - Record in debug logs when a tab comes back into view during an ad break after its player stopped receiving the stream while hidden, to help track down breaks that stay black in background tabs.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
