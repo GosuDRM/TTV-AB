@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v29.0.3 - 2026-12-04
+
+- **Tab Freezes While Watching Several Streams** - Stop a stream window that is not in focus from restarting playback again and again right after an ad break, which could freeze the tab when you watch more than one stream at a time.
+
 ### v29.0.2 - 2026-12-04
 
 - **Full-Quality Stream During Start-of-Stream Ads** - When Twitch puts ads on the usual replacement streams during the ads that play as you open a stream, try one more full-quality stream that Twitch usually leaves ad-free, and play it instead of the 360p fallback or a black screen, with Low Quality Fallback on or off. This replaces the extra 360p fallback from 29.0.1, which Twitch gave ads as often as embedded players.
@@ -85,17 +89,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v29.0.1 - 2026-12-03
 
 - **Another 360p Fallback During Ad Breaks** - When Twitch also puts ads on the 360p fallback stream, try the stream Twitch uses for its small picture-by-picture player beside ads, and play it instead of a black screen when it is ad-free. It follows the Low Quality Fallback setting and returns to full quality the same way as the 360p fallback.
-
-### v29.0.0 - 2026-12-02
-
-- **Channel Whitelist** - Whitelist the channels you want to support so their Twitch ads play normally while ads stay blocked everywhere else. Open Allowed Channels in the popup to whitelist the channel you are watching with one switch, or add channels by name or twitch.tv link, then filter, remove, or undo a removal. The whitelist opens beside the popup and is saved only on this device. A change to the channel you are watching applies when its stream reloads, and the popup offers a button to reload the tab.
-- **Whitelist in Debug Logs** - Show in debug logs how many channels are whitelisted and whether each tab's channel is one of them, so ads playing on a whitelisted channel are not mistaken for a blocking problem.
-- **Supporters List** - Click the heart in the popup to see the people who support TTV AB on Ko-fi, ranked by their support with a crown on the top supporter. The list opens beside the popup, shows names only, and its button opens the Ko-fi page as the heart did before. The list is built into the extension, so it makes no extra requests and updates with each release.
-
-Changed
-
-- **Compact Turbo Mode Card** - Fit Turbo Mode on one row so the whole popup, including the language selector, fits without scrolling.
-- **Offline Channel Status** - Show an offline channel in its statistics card as a still red line with an Offline label, instead of a red heartbeat that looked the same as a live channel's.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
