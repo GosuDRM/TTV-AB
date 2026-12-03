@@ -28,7 +28,10 @@ const media = (type: string, height: number, sequence = 400, ad = false) =>
 const master = (type: string, codec: string) =>
 	[
 		"#EXTM3U",
-		...(type === "autoplay" ? [360] : [1440, 1080]).flatMap((height) => [
+		...(type === "autoplay" || type === "picture-by-picture"
+			? [360]
+			: [1440, 1080]
+		).flatMap((height) => [
 			`#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=${resolution(height)},FRAME-RATE=60,CODECS="${codec}",VIDEO="${height}p60"`,
 			`https://cdn.example/${type}/${height}.m3u8`,
 		]),
@@ -204,6 +207,8 @@ function setupEmergencyBridge(roll = "preroll") {
 		normalClean: false,
 		autoplayClean: true,
 		autoplayCodec: "avc1.640033",
+		pictureByPictureClean: false,
+		pictureByPictureUsherStatus: 200,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -224,6 +229,13 @@ function setupEmergencyBridge(roll = "preroll") {
 		}
 		if (url.hostname === "usher.ttvnw.net") {
 			const type = url.searchParams.get("token") || "site";
+			if (
+				type === "picture-by-picture" &&
+				control.pictureByPictureUsherStatus !== 200
+			)
+				return new Response(null, {
+					status: control.pictureByPictureUsherStatus,
+				});
 			return new Response(
 				master(
 					type,
@@ -240,7 +252,9 @@ function setupEmergencyBridge(roll = "preroll") {
 				400 + Math.floor((Date.now() - 1_000_000) / 2000),
 				type === "autoplay"
 					? !control.autoplayClean
-					: !control.normalClean ||
+					: type === "picture-by-picture"
+						? !control.pictureByPictureClean
+						: !control.normalClean ||
 							Boolean(
 								control.normalPlayerType && control.normalPlayerType !== type,
 							),
@@ -320,6 +334,72 @@ describe.each(["preroll", "midroll"])(
 						"warning",
 					],
 				]);
+			},
+		);
+
+		it("serves a clean picture-by-picture token as the 360p fallback when autoplay is ad-marked", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(9000);
+			const output = await response;
+			expect(output).toContain("/picture-by-picture/360/");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.tokens).toEqual([
+				"site",
+				"embed",
+				"popout",
+				"mobile_web",
+				"autoplay",
+				"picture-by-picture",
+			]);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+			expect(f.info.BackupEncodingsM3U8Cache.autoplay.tokenPlayerType).toBe(
+				"picture-by-picture",
+			);
+			expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+			await vi.advanceTimersByTimeAsync(2000);
+			const refresh = f.poll();
+			await vi.advanceTimersByTimeAsync(2000);
+			const refreshed = await refresh;
+			expect(refreshed).toContain("/picture-by-picture/360/");
+			expect(refreshed).not.toContain("stitched-ad");
+			expect(f.tokens).toHaveLength(6);
+			f.control.pictureByPictureClean = false;
+			await vi.advanceTimersByTimeAsync(2000);
+			const renewed = f.poll();
+			await vi.advanceTimersByTimeAsync(10000);
+			const renewedOutput = await renewed;
+			expect(renewedOutput).not.toContain("/picture-by-picture/360/");
+			expect(renewedOutput).not.toContain("stitched-ad");
+			expect(renewedOutput).toContain("__ttvab_empty_hold_segment.ts");
+		});
+
+		it.each([
+			["ad-marked", 200],
+			["unavailable", 404],
+		])(
+			"keeps the hold and the autoplay cooldown when the picture-by-picture token is %s",
+			async (_condition, usherStatus) => {
+				const f = setupEmergencyBridge(roll);
+				f.control.autoplayClean = false;
+				f.control.pictureByPictureUsherStatus = usherStatus;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(9000);
+				const output = await response;
+				expect(output).toContain("__ttvab_empty_hold_segment.ts");
+				expect(output).not.toContain("stitched-ad");
+				expect(output).not.toContain("/picture-by-picture/");
+				expect(
+					f.tokens.filter((type) => type === "picture-by-picture"),
+				).toHaveLength(1);
+				expect(
+					f.info.FailedBackupPlayerTypes.get("autoplay") - Date.now(),
+				).toBeGreaterThan(10000);
 			},
 		);
 
@@ -644,6 +724,44 @@ describe.each(["preroll", "midroll"])(
 			f.state.DisableAutoplayBackup = true;
 			await vi.advanceTimersByTimeAsync(8000);
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.info.LastCleanBackupM3U8).toBeNull();
+		});
+
+		it("tries a picture-by-picture token right after an ad-marked autoplay-first search", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.DisableAutoplayBackup = false;
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3500);
+			const output = await response;
+			expect(output).toContain("/picture-by-picture/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.tokens).toEqual(["autoplay", "picture-by-picture"]);
+			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+		});
+
+		it("does not promote a picture-by-picture token when fallback is switched off in flight", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.DisableAutoplayBackup = false;
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(1700);
+			expect(
+				f.requests.filter((request) => request.includes("gql.twitch.tv")),
+			).toHaveLength(2);
+			f.state.DisableAutoplayBackup = true;
+			await vi.advanceTimersByTimeAsync(8000);
+			const output = await response;
+			expect(f.tokens.slice(0, 2)).toEqual(["autoplay", "picture-by-picture"]);
+			expect(
+				f.requests.some((request) =>
+					request.includes("/picture-by-picture/360.m3u8"),
+				),
+			).toBe(false);
+			expect(output).not.toContain("/picture-by-picture/");
+			expect(output).not.toContain("stitched-ad");
 			expect(f.info.LastCleanBackupM3U8).toBeNull();
 		});
 

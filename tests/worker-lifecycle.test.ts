@@ -16519,7 +16519,10 @@ describe("worker mixed-codec master selection", () => {
 					? new TypeError("Failed to fetch")
 					: retryError;
 			}
-			if (href.includes("sig=autoplay-sig")) {
+			if (
+				href.includes("sig=autoplay-sig") ||
+				href.includes("sig=picture-by-picture-sig")
+			) {
 				return new Response(master, { status: 200 });
 			}
 			if (href === "https://autoplay.example/avc.m3u8") {
@@ -16560,7 +16563,7 @@ describe("worker mixed-codec master selection", () => {
 				retryError,
 			);
 			expect(nativeAttempts).toBe(2);
-			expect(tokenCalls).toEqual(["autoplay"]);
+			expect(tokenCalls).toEqual(["autoplay", "picture-by-picture"]);
 			expect(state.CurrentAdMediaKey).toBe(null);
 			expect(
 				report.mock.calls
