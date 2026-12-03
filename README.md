@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v29.0.1 - 2026-12-03
+
+- **Another 360p Fallback During Ad Breaks** - When Twitch also puts ads on the 360p fallback stream, try the stream Twitch uses for its small picture-by-picture player beside ads, and play it instead of a black screen when it is ad-free. It follows the Low Quality Fallback setting and returns to full quality the same way as the 360p fallback.
+
 ### v29.0.0 - 2026-12-02
 
 - **Channel Whitelist** - Whitelist the channels you want to support so their Twitch ads play normally while ads stay blocked everywhere else. Open Allowed Channels in the popup to whitelist the channel you are watching with one switch, or add channels by name or twitch.tv link, then filter, remove, or undo a removal. The whitelist opens beside the popup and is saved only on this device. A change to the channel you are watching applies when its stream reloads, and the popup offers a button to reload the tab.
@@ -97,17 +101,6 @@ Changed
 - **Slow Ad-Free Stream Searches After a Player Error** - Search for ad-free replacement streams at normal speed after Twitch's player reports an error, instead of waiting 5 seconds on every request to Twitch.
 - **Automatic Refresh When Playback Cannot Recover** - Refresh the tab after a 5-second countdown you can cancel when Twitch's player has stopped and cannot be restarted, instead of showing a notice for 3 seconds and leaving the stream stopped. The countdown waits while you type in chat, pause, or use picture-in-picture, stops if the stream recovers on its own, and runs at most once per tab every 10 minutes.
 - **Development Tools** - Update Biome to 2.6.9 for formatting and linting, and stop using Knip for unused-code checks.
-
-### v28.0.1 - 2026-11-26
-
-- **Update Notice** - The Stable label next to the version changes to Update available when your browser's add-on store has a newer version, and clicking it explains how to get it. The popup checks at most once an hour, and only while it is open.
-- **Debug Logs From Before a Refresh** - Include the last saved log details from before you refreshed a Twitch tab, so a problem that made you refresh can still be traced.
-- **Video Error Details** - Record in debug logs the video error the browser reports, such as error 4000, with its message, even after Twitch's player clears it.
-- **Current Stream Summary** - Show in debug logs whether each tab is playing Twitch's stream, an ad-free replacement, or the silent hold, along with the stream's format and qualities.
-- **Playback Diagnostics** - Record in debug logs when the browser refuses to start playback and when a stream request fails shortly after an ad break.
-- **Longer Logs for Frozen Tabs** - Keep about four times as many log entries for a tab that stops responding, and say clearly when older entries were not saved.
-- **Shorter Debug Logs** - Record one line per search for an ad-free replacement stream instead of several lines for every stream checked, so logs reach further back.
-- **Exact Browser Version** - Show the browser's full version in debug logs and bug reports instead of the shortened one Chromium browsers report, and recognize Brave even when it presents itself as Chrome.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

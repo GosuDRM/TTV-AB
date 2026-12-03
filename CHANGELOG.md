@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [29.0.1] - 2026-12-03
+
+Added
+
+- **Another 360p Fallback During Ad Breaks** - When Twitch also puts ads on the 360p fallback stream, try the stream Twitch uses for its small picture-by-picture player beside ads, and play it instead of a black screen when it is ad-free. It follows the Low Quality Fallback setting and returns to full quality the same way as the 360p fallback.
+
 ## [29.0.0] - 2026-12-02
 
 Added
