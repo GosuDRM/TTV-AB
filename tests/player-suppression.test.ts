@@ -2526,6 +2526,41 @@ describe("_syncPrimaryMediaPlaybackIntent (unfocused pause recovery)", () => {
 		).toBeNull();
 	});
 
+	it("does not answer the pause Twitch sends back for its own post-ad play while unfocused", () => {
+		g._resumeActivePlayerAfterAd = originalAdResume;
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.ShouldResumeAfterAd = true;
+		state.ShouldResumeAfterAdChannel = "testchannel";
+		state.ShouldResumeAfterAdMediaKey = "live:testchannel";
+		state.ShouldResumeAfterAdUntil = Date.now() + 10000;
+		const intentState = g._PlaybackIntentState as Record<string, unknown>;
+		intentState.lastProgrammaticPlayAt = 0;
+		let plays = 0;
+		const player = {
+			isPaused: () => isPaused,
+			getHTMLVideoElement: () => video,
+			play: () => {
+				plays++;
+				if (plays < 20) pause();
+			},
+		};
+		const savedPlayerAndState = g._getPlayerAndState;
+		g._getPlayerAndState = () => ({
+			player,
+			state: { props: { content: {} } },
+		});
+		try {
+			pause();
+			expect(plays).toBe(1);
+
+			intentState.lastProgrammaticPlayAt = Date.now() - 1600;
+			pause();
+			expect(plays).toBe(2);
+		} finally {
+			g._getPlayerAndState = savedPlayerAndState;
+		}
+	});
+
 	it("does not spawn retry batches when environmental pauses repeat", () => {
 		pause();
 		pause();

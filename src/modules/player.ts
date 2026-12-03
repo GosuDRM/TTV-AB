@@ -4698,6 +4698,7 @@ function _rememberPlayerPlaybackForAd(channel = null, mediaKey = null) {
 
 function _resumeActivePlayerAfterAd(channel = null, mediaKey = null) {
 	if (!_canAttemptAdResume(channel, mediaKey)) return false;
+	if (_wasRecentProgrammaticPlaybackAction("play")) return false;
 	return _resumeActivePlayerIfPaused(channel, mediaKey);
 }
 
