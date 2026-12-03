@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [29.0.3] - 2026-12-04
+
+Fixed
+
+- **Tab Freezes While Watching Several Streams** - Stop a stream window that is not in focus from restarting playback again and again right after an ad break, which could freeze the tab when you watch more than one stream at a time.
+
 ## [29.0.2] - 2026-12-04
 
 Changed
