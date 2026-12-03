@@ -28,10 +28,7 @@ const media = (type: string, height: number, sequence = 400, ad = false) =>
 const master = (type: string, codec: string) =>
 	[
 		"#EXTM3U",
-		...(type === "autoplay" || type === "picture-by-picture"
-			? [360]
-			: [1440, 1080]
-		).flatMap((height) => [
+		...(type === "autoplay" ? [360] : [1440, 1080]).flatMap((height) => [
 			`#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=${resolution(height)},FRAME-RATE=60,CODECS="${codec}",VIDEO="${height}p60"`,
 			`https://cdn.example/${type}/${height}.m3u8`,
 		]),
@@ -207,8 +204,8 @@ function setupEmergencyBridge(roll = "preroll") {
 		normalClean: false,
 		autoplayClean: true,
 		autoplayCodec: "avc1.640033",
-		pictureByPictureClean: false,
-		pictureByPictureUsherStatus: 200,
+		ps4Clean: false,
+		ps4UsherStatus: 200,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -221,7 +218,10 @@ function setupEmergencyBridge(roll = "preroll") {
 		await new Promise((resolve) => setTimeout(resolve, control.delayMs));
 		inFlight--;
 		if (url.hostname === "gql.twitch.tv") {
-			const type = JSON.parse(String(options?.body)).variables.playerType;
+			const { playerType, platform } = JSON.parse(
+				String(options?.body),
+			).variables;
+			const type = platform === "ps4" ? `${playerType}-ps4` : playerType;
 			tokens.push(type);
 			return Response.json({
 				data: { streamPlaybackAccessToken: { signature: "test", value: type } },
@@ -229,13 +229,8 @@ function setupEmergencyBridge(roll = "preroll") {
 		}
 		if (url.hostname === "usher.ttvnw.net") {
 			const type = url.searchParams.get("token") || "site";
-			if (
-				type === "picture-by-picture" &&
-				control.pictureByPictureUsherStatus !== 200
-			)
-				return new Response(null, {
-					status: control.pictureByPictureUsherStatus,
-				});
+			if (type === "site-ps4" && control.ps4UsherStatus !== 200)
+				return new Response(null, { status: control.ps4UsherStatus });
 			return new Response(
 				master(
 					type,
@@ -252,8 +247,8 @@ function setupEmergencyBridge(roll = "preroll") {
 				400 + Math.floor((Date.now() - 1_000_000) / 2000),
 				type === "autoplay"
 					? !control.autoplayClean
-					: type === "picture-by-picture"
-						? !control.pictureByPictureClean
+					: type === "site-ps4"
+						? !control.ps4Clean
 						: !control.normalClean ||
 							Boolean(
 								control.normalPlayerType && control.normalPlayerType !== type,
@@ -287,21 +282,21 @@ function setupEmergencyBridge(roll = "preroll") {
 describe.each(["preroll", "midroll"])(
 	"%s emergency bridge with fallback disabled",
 	(roll) => {
+		const normalTokens =
+			roll === "preroll"
+				? ["site", "site-ps4", "embed", "popout", "mobile_web"]
+				: ["site", "embed", "popout", "mobile_web"];
+		const ps4Ms = roll === "preroll" ? 1500 : 0;
+
 		it("tries normal sources sequentially, then serves clean 360p instead of a black hold", async () => {
 			const f = setupEmergencyBridge(roll);
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(7500);
+			await vi.advanceTimersByTimeAsync(9000);
 			const output = await response;
 			expect(output).toContain("/autoplay/360/");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
 			expect(output).not.toContain("stitched-ad");
-			expect(f.tokens).toEqual([
-				"site",
-				"embed",
-				"popout",
-				"mobile_web",
-				"autoplay",
-			]);
+			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 			expect(f.maxInFlight()).toBe(1);
 			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
 			expect(f.context._postWorkerBridgeMessage).not.toHaveBeenCalledWith(
@@ -337,69 +332,61 @@ describe.each(["preroll", "midroll"])(
 			},
 		);
 
-		it("serves a clean picture-by-picture token as the 360p fallback when autoplay is ad-marked", async () => {
+		it("serves a clean ps4 site session in full quality only during a preroll", async () => {
 			const f = setupEmergencyBridge(roll);
-			f.control.autoplayClean = false;
-			f.control.pictureByPictureClean = true;
+			f.control.ps4Clean = true;
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(9000);
 			const output = await response;
-			expect(output).toContain("/picture-by-picture/360/");
-			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
 			expect(output).not.toContain("stitched-ad");
-			expect(f.tokens).toEqual([
-				"site",
-				"embed",
-				"popout",
-				"mobile_web",
-				"autoplay",
-				"picture-by-picture",
-			]);
 			expect(f.maxInFlight()).toBe(1);
-			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
-			expect(f.info.BackupEncodingsM3U8Cache.autoplay.tokenPlayerType).toBe(
-				"picture-by-picture",
-			);
-			expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
-			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+			if (roll !== "preroll") {
+				expect(output).toContain("/autoplay/360/");
+				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+				return;
+			}
+			expect(output).toContain("/site-ps4/1080/");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual(["site", "site-ps4"]);
+			expect(f.info.LastCleanBackupPlayerType).toBe("site");
+			expect(f.info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe("ps4");
+			expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
+			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
 			await vi.advanceTimersByTimeAsync(2000);
 			const refresh = f.poll();
 			await vi.advanceTimersByTimeAsync(2000);
 			const refreshed = await refresh;
-			expect(refreshed).toContain("/picture-by-picture/360/");
+			expect(refreshed).toContain("/site-ps4/1080/");
 			expect(refreshed).not.toContain("stitched-ad");
-			expect(f.tokens).toHaveLength(6);
-			f.control.pictureByPictureClean = false;
+			expect(f.tokens).toHaveLength(2);
+			f.control.ps4Clean = false;
 			await vi.advanceTimersByTimeAsync(2000);
 			const renewed = f.poll();
-			await vi.advanceTimersByTimeAsync(10000);
+			await vi.advanceTimersByTimeAsync(12000);
 			const renewedOutput = await renewed;
-			expect(renewedOutput).not.toContain("/picture-by-picture/360/");
+			expect(renewedOutput).not.toContain("/site-ps4/");
 			expect(renewedOutput).not.toContain("stitched-ad");
-			expect(renewedOutput).toContain("__ttvab_empty_hold_segment.ts");
 		});
 
 		it.each([
 			["ad-marked", 200],
 			["unavailable", 404],
 		])(
-			"keeps the hold and the autoplay cooldown when the picture-by-picture token is %s",
+			"keeps the site cooldown from its web session when the ps4 session is %s",
 			async (_condition, usherStatus) => {
 				const f = setupEmergencyBridge(roll);
-				f.control.autoplayClean = false;
-				f.control.pictureByPictureUsherStatus = usherStatus;
+				f.control.ps4UsherStatus = usherStatus;
 				const response = f.poll();
 				await vi.advanceTimersByTimeAsync(9000);
 				const output = await response;
-				expect(output).toContain("__ttvab_empty_hold_segment.ts");
+				expect(output).toContain("/autoplay/360/");
 				expect(output).not.toContain("stitched-ad");
-				expect(output).not.toContain("/picture-by-picture/");
+				expect(output).not.toContain("/site-ps4/");
+				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 				expect(
-					f.tokens.filter((type) => type === "picture-by-picture"),
-				).toHaveLength(1);
-				expect(
-					f.info.FailedBackupPlayerTypes.get("autoplay") - Date.now(),
-				).toBeGreaterThan(10000);
+					f.info.FailedBackupPlayerTypes.get("site") - Date.now(),
+				).toBeGreaterThan(5000);
+				expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
 			},
 		);
 
@@ -420,7 +407,7 @@ describe.each(["preroll", "midroll"])(
 				f.control.normalClean = true;
 				f.control.normalPlayerType = "mobile_web";
 				expect(await f.poll()).toContain("__ttvab_empty_hold_segment.ts");
-				await vi.advanceTimersByTimeAsync(6500);
+				await vi.advanceTimersByTimeAsync(6500 + ps4Ms);
 				const normal = f.poll();
 				await vi.advanceTimersByTimeAsync(500);
 				expect(await normal).toContain("/mobile_web/1080/");
@@ -478,7 +465,7 @@ describe.each(["preroll", "midroll"])(
 		it("rejects renewed ads on the emergency bridge instead of replaying an expired clean snapshot", async () => {
 			const f = setupEmergencyBridge(roll);
 			const initial = f.poll();
-			await vi.advanceTimersByTimeAsync(7500);
+			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
 			expect(await initial).toContain("/autoplay/360/");
 			f.control.autoplayClean = false;
 			await vi.advanceTimersByTimeAsync(2000);
@@ -651,7 +638,7 @@ describe.each(["preroll", "midroll"])(
 		it("refreshes the 360p bridge through two clean HD checks and promotes without reloading", async () => {
 			const f = setupEmergencyBridge(roll);
 			const initial = f.poll();
-			await vi.advanceTimersByTimeAsync(7500);
+			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
 			expect(await initial).toContain("/autoplay/360/");
 			await vi.advanceTimersByTimeAsync(2000);
 			const refresh = f.poll();
@@ -702,7 +689,7 @@ describe.each(["preroll", "midroll"])(
 			async (change) => {
 				const f = setupEmergencyBridge(roll);
 				const response = f.poll().catch((error: Error) => error);
-				await vi.advanceTimersByTimeAsync(7000);
+				await vi.advanceTimersByTimeAsync(7000 + ps4Ms);
 				expect(f.requests.at(-1)).toContain("/autoplay/360.m3u8");
 				if (change === "page") f.state.PageMediaKey = "live:other";
 				if (change === "generation") f.state.PagePlaybackContextGeneration++;
@@ -727,42 +714,23 @@ describe.each(["preroll", "midroll"])(
 			expect(f.info.LastCleanBackupM3U8).toBeNull();
 		});
 
-		it("tries a picture-by-picture token right after an ad-marked autoplay-first search", async () => {
+		it("tries the ps4 site session after ad-marked autoplay and site only during a preroll", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.state.DisableAutoplayBackup = false;
 			f.control.autoplayClean = false;
-			f.control.pictureByPictureClean = true;
+			f.control.ps4Clean = true;
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(3500);
+			await vi.advanceTimersByTimeAsync(9000);
 			const output = await response;
-			expect(output).toContain("/picture-by-picture/360/");
 			expect(output).not.toContain("stitched-ad");
-			expect(f.tokens).toEqual(["autoplay", "picture-by-picture"]);
-			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
-		});
-
-		it("does not promote a picture-by-picture token when fallback is switched off in flight", async () => {
-			const f = setupEmergencyBridge(roll);
-			f.state.DisableAutoplayBackup = false;
-			f.control.autoplayClean = false;
-			f.control.pictureByPictureClean = true;
-			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(1700);
-			expect(
-				f.requests.filter((request) => request.includes("gql.twitch.tv")),
-			).toHaveLength(2);
-			f.state.DisableAutoplayBackup = true;
-			await vi.advanceTimersByTimeAsync(8000);
-			const output = await response;
-			expect(f.tokens.slice(0, 2)).toEqual(["autoplay", "picture-by-picture"]);
-			expect(
-				f.requests.some((request) =>
-					request.includes("/picture-by-picture/360.m3u8"),
-				),
-			).toBe(false);
-			expect(output).not.toContain("/picture-by-picture/");
-			expect(output).not.toContain("stitched-ad");
-			expect(f.info.LastCleanBackupM3U8).toBeNull();
+			if (roll === "preroll") {
+				expect(output).toContain("/site-ps4/1080/");
+				expect(f.tokens).toEqual(["autoplay", "site", "site-ps4"]);
+				expect(f.info.LastCleanBackupPlayerType).toBe("site");
+			} else {
+				expect(output).toContain("__ttvab_empty_hold_segment.ts");
+				expect(f.tokens).toEqual(["autoplay", ...normalTokens]);
+			}
 		});
 
 		it("does not let minimal-request offsets skip normal sources before emergency autoplay", async () => {
@@ -770,21 +738,15 @@ describe.each(["preroll", "midroll"])(
 			f.info.LastPlayerReload = Date.now();
 			f.state.PlayerReloadMinimalRequestsPlayerIndex = 4;
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(7500);
+			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
 			expect(await response).toContain("/autoplay/360/");
-			expect(f.tokens).toEqual([
-				"site",
-				"embed",
-				"popout",
-				"mobile_web",
-				"autoplay",
-			]);
+			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 		});
 
 		it("retains midroll identity over conflicting preroll metadata within the same owned cycle", async () => {
 			const f = setupEmergencyBridge(roll);
 			const initial = f.poll();
-			await vi.advanceTimersByTimeAsync(7500);
+			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
 			await initial;
 			f.control.roll = "MIDROLL";
 			await f.poll();

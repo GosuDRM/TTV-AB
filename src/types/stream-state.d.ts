@@ -22,7 +22,7 @@ type TTVABBackupMaster = {
 	baseUrl: string;
 	viewerHeadersOmitted: boolean;
 	cycleStartedAt: number;
-	tokenPlayerType?: string;
+	tokenPlatform?: string | null;
 };
 
 type TTVABBackupVariant = {

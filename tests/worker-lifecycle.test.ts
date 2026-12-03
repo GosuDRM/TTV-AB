@@ -11722,8 +11722,10 @@ describe("injected worker ad playlist validation", () => {
 					if (url.pathname.endsWith(".ts")) return new Response("");
 					if (!native) await new Promise((resolve) => setTimeout(resolve, 500));
 					if (url.hostname === "gql.twitch.tv") {
-						const type = JSON.parse(String(options?.body)).variables.playerType;
-						tokens.push(type);
+						const { playerType: type, platform } = JSON.parse(
+							String(options?.body),
+						).variables;
+						tokens.push(platform === "ps4" ? `${type}-ps4` : type);
 						return Response.json({
 							data: {
 								streamPlaybackAccessToken: { signature: "test", value: type },
@@ -11776,8 +11778,9 @@ describe("injected worker ad playlist validation", () => {
 				await workerFetch(masterUrl);
 				const poll = () =>
 					workerFetch(variantUrl).then((response) => response.text());
+				const ps4Ms = roll === "preroll" && disabled ? 1500 : 0;
 				const initial = poll();
-				await vi.advanceTimersByTimeAsync(7500);
+				await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
 				const output = await initial;
 				const info = (
 					state.StreamInfos as Record<string, Record<string, unknown>>
@@ -11786,7 +11789,14 @@ describe("injected worker ad playlist validation", () => {
 				expect(output).not.toContain("stitched-ad");
 				expect(tokens).toEqual(
 					disabled
-						? ["site", "embed", "popout", "mobile_web", "autoplay"]
+						? [
+								"site",
+								...(roll === "preroll" ? ["site-ps4"] : []),
+								"embed",
+								"popout",
+								"mobile_web",
+								"autoplay",
+							]
 						: ["autoplay"],
 				);
 				expect(info.HevcReloadPendingAfterHold).toBe(true);
@@ -16519,10 +16529,7 @@ describe("worker mixed-codec master selection", () => {
 					? new TypeError("Failed to fetch")
 					: retryError;
 			}
-			if (
-				href.includes("sig=autoplay-sig") ||
-				href.includes("sig=picture-by-picture-sig")
-			) {
+			if (href.includes("sig=autoplay-sig")) {
 				return new Response(master, { status: 200 });
 			}
 			if (href === "https://autoplay.example/avc.m3u8") {
@@ -16563,7 +16570,7 @@ describe("worker mixed-codec master selection", () => {
 				retryError,
 			);
 			expect(nativeAttempts).toBe(2);
-			expect(tokenCalls).toEqual(["autoplay", "picture-by-picture"]);
+			expect(tokenCalls).toEqual(["autoplay"]);
 			expect(state.CurrentAdMediaKey).toBe(null);
 			expect(
 				report.mock.calls

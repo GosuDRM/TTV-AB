@@ -1591,7 +1591,10 @@ describe("_findBackupStream fresh-session probation", () => {
 		return info;
 	}
 
-	function setupSweep(siteMedia: () => string) {
+	function setupSweep(
+		siteMedia: () => string,
+		ps4Media: () => string = siteMedia,
+	) {
 		const state = getState();
 		const previous = {
 			types: state.BackupPlayerTypes,
@@ -1607,8 +1610,18 @@ describe("_findBackupStream fresh-session probation", () => {
 			signature: "sig",
 			value: "token",
 		});
-		g._getToken = async (_info: unknown, playerType: unknown) => {
-			activePlayerType = String(playerType);
+		g._getToken = async (
+			_info: unknown,
+			playerType: unknown,
+			_realFetch: unknown,
+			_omitViewerHeaders: unknown,
+			_deadlineAt: unknown,
+			_signal: unknown,
+			platform: unknown,
+		) => {
+			activePlayerType = platform
+				? `${String(playerType)}-${String(platform)}`
+				: String(playerType);
 			tokenCalls.push(activePlayerType);
 			return new Response("{}", { status: 200 });
 		};
@@ -1618,6 +1631,9 @@ describe("_findBackupStream fresh-session probation", () => {
 				return new Response(masterPlaylist(activePlayerType), {
 					status: 200,
 				});
+			}
+			if (href.includes("/site-ps4/")) {
+				return new Response(ps4Media(), { status: 200 });
 			}
 			if (href.includes("/site/")) {
 				return new Response(siteMedia(), { status: 200 });
@@ -2009,7 +2025,7 @@ describe("_findBackupStream fresh-session probation", () => {
 		try {
 			const info = makeHoldInfo();
 			const unavailableBridgeFetch = async (url: string) => {
-				if (/\/(?:autoplay|picture-by-picture)\//.test(String(url))) {
+				if (String(url).includes("/autoplay/")) {
 					return new Response(adPlaylist, { status: 200 });
 				}
 				return sweep.realFetch(url);
@@ -2033,7 +2049,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				{ playerType: "site", omitViewerHeaders: false },
 				{ playerType: "site", omitViewerHeaders: true },
 				{ playerType: "autoplay", omitViewerHeaders: false },
-				{ playerType: "picture-by-picture", omitViewerHeaders: false },
 			]);
 
 			nowSpy.mockReturnValue(1_002_100);
@@ -2053,42 +2068,92 @@ describe("_findBackupStream fresh-session probation", () => {
 		}
 	});
 
-	it("tries a picture-by-picture token after an ad-marked autoplay token only for live media", async () => {
-		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-		try {
-			for (const scenario of ["live", "vod"] as const) {
-				const sweep = setupSweep(() => adPlaylist);
-				try {
-					getState().BackupPlayerTypes = ["autoplay"];
-					const info = makeHoldInfo();
-					info.BackupEncodingsM3U8Cache = Object.create(null);
-					if (scenario === "vod") {
-						info.MediaType = "vod";
-						info.MediaKey = "vod:123456";
-						info.VodID = "123456";
-						activateExactAdCycle(info, 991_000);
-					}
-					const adMarkedBridgeFetch = async (url: string) =>
-						/\/(?:autoplay|picture-by-picture)\//.test(String(url))
-							? new Response(adPlaylist, { status: 200 })
-							: sweep.realFetch(url);
-					const result = await findBackupStream()(
-						info,
-						adMarkedBridgeFetch,
-						0,
-						currentResolution,
-					);
-					expect(result).toEqual({ type: null, m3u8: null });
-					expect(sweep.tokenCalls).toEqual(
-						scenario === "live"
-							? ["autoplay", "picture-by-picture"]
-							: ["autoplay"],
-					);
-				} finally {
-					sweep.restore();
-				}
+	it.each([
+		["preroll", 0, ["site", "site-ps4"]],
+		["midroll", 0, ["site"]],
+		[null, 0, ["site"]],
+		["preroll", 1, ["site"]],
+	] as const)(
+		"retries an ad-marked site token on platform ps4 only for an identified preroll (%s, page generation shift %i)",
+		async (rollType, generationShift, expectedTokens) => {
+			const state = getState();
+			const previousPageMediaKey = state.PageMediaKey;
+			const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			const sweep = setupSweep(() => adPlaylist);
+			try {
+				state.PageMediaKey = "live:testchannel";
+				state.BackupPlayerTypes = ["site"];
+				const info = makeHoldInfo();
+				info.BackupEncodingsM3U8Cache = Object.create(null);
+				info.AdRollContext = rollType
+					? {
+							mediaKey: "live:testchannel",
+							cycleStartedAt: 991_000,
+							pageGeneration:
+								(Number(state.PagePlaybackContextGeneration) || 0) +
+								generationShift,
+							rollType,
+						}
+					: null;
+				const unavailableBridgeFetch = async (url: string) =>
+					String(url).includes("/autoplay/")
+						? new Response(adPlaylist, { status: 200 })
+						: sweep.realFetch(url);
+				const result = await findBackupStream()(
+					info,
+					unavailableBridgeFetch,
+					0,
+					currentResolution,
+				);
+				expect(result).toEqual({ type: null, m3u8: null });
+				expect(sweep.tokenCalls).toEqual(expectedTokens);
+				expect(info.FailedBackupPlayerTypes.get("site")).toBe(1_015_000);
+				expect(info.BackupAdMarkedCounts.get("site")).toBe(1);
+			} finally {
+				sweep.restore();
+				state.PageMediaKey = previousPageMediaKey;
+				nowSpy.mockRestore();
 			}
+		},
+	);
+
+	it("selects a clean ps4 site session during an identified preroll without a bridge", async () => {
+		const state = getState();
+		const previousPageMediaKey = state.PageMediaKey;
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		const sweep = setupSweep(
+			() => adPlaylist,
+			() => sitePlaylist,
+		);
+		try {
+			state.PageMediaKey = "live:testchannel";
+			state.BackupPlayerTypes = ["site"];
+			const info = makeHoldInfo();
+			info.ActiveBackupPlayerType = null;
+			info.LastCleanBackupPlayerType = null;
+			info.LastCleanBackupM3U8 = null;
+			info.LastCleanBackupAt = 0;
+			info.BackupEncodingsM3U8Cache = Object.create(null);
+			info.AdRollContext = {
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 991_000,
+				pageGeneration: Number(state.PagePlaybackContextGeneration) || 0,
+				rollType: "preroll",
+			};
+			const result = await findBackupStream()(
+				info,
+				sweep.realFetch,
+				0,
+				currentResolution,
+			);
+			expect(result).toEqual({ type: "site", m3u8: sitePlaylist });
+			expect(sweep.tokenCalls).toEqual(["site", "site-ps4"]);
+			expect(info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe("ps4");
+			expect(info.FailedBackupPlayerTypes.has("site")).toBe(false);
+			expect(info.LoggedBackupAdsByType.has("site")).toBe(false);
 		} finally {
+			sweep.restore();
+			state.PageMediaKey = previousPageMediaKey;
 			nowSpy.mockRestore();
 		}
 	});
