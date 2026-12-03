@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [29.0.2] - 2026-12-04
+
+Changed
+
+- **Full-Quality Stream During Start-of-Stream Ads** - When Twitch puts ads on the usual replacement streams during the ads that play as you open a stream, try one more full-quality stream that Twitch usually leaves ad-free, and play it instead of the 360p fallback or a black screen, with Low Quality Fallback on or off. This replaces the extra 360p fallback from 29.0.1, which Twitch gave ads as often as embedded players.
+
 ## [29.0.1] - 2026-12-03
 
 Added

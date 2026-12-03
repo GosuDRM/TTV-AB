@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v29.0.2 - 2026-12-04
+
+- **Full-Quality Stream During Start-of-Stream Ads** - When Twitch puts ads on the usual replacement streams during the ads that play as you open a stream, try one more full-quality stream that Twitch usually leaves ad-free, and play it instead of the 360p fallback or a black screen, with Low Quality Fallback on or off. This replaces the extra 360p fallback from 29.0.1, which Twitch gave ads as often as embedded players.
+
 ### v29.0.1 - 2026-12-03
 
 - **Another 360p Fallback During Ad Breaks** - When Twitch also puts ads on the 360p fallback stream, try the stream Twitch uses for its small picture-by-picture player beside ads, and play it instead of a black screen when it is ad-free. It follows the Low Quality Fallback setting and returns to full quality the same way as the 360p fallback.
@@ -92,15 +96,6 @@ Changed
 
 - **Compact Turbo Mode Card** - Fit Turbo Mode on one row so the whole popup, including the language selector, fits without scrolling.
 - **Offline Channel Status** - Show an offline channel in its statistics card as a still red line with an Offline label, instead of a red heartbeat that looked the same as a live channel's.
-
-### v28.0.2 - 2026-11-28
-
-- **Stream Interruptions After a Player Error** - Keep the stream playing when Twitch's player reports an error but keeps working, instead of restarting the player about a second later and interrupting the stream.
-- **Recovery After a Player Crash** - Keep trying to restart Twitch's player while it still responds after a crash, instead of giving up after the first try, and stop waiting once it no longer responds, so a stopped stream is handled in about 20 seconds instead of over a minute.
-- **Ad Breaks After a Player Stops Responding** - Resume full ad break handling when Twitch's player answers again after it stopped responding for a while, instead of ignoring it for the rest of the visit.
-- **Slow Ad-Free Stream Searches After a Player Error** - Search for ad-free replacement streams at normal speed after Twitch's player reports an error, instead of waiting 5 seconds on every request to Twitch.
-- **Automatic Refresh When Playback Cannot Recover** - Refresh the tab after a 5-second countdown you can cancel when Twitch's player has stopped and cannot be restarted, instead of showing a notice for 3 seconds and leaving the stream stopped. The countdown waits while you type in chat, pause, or use picture-in-picture, stops if the stream recovers on its own, and runs at most once per tab every 10 minutes.
-- **Development Tools** - Update Biome to 2.6.9 for formatting and linting, and stop using Knip for unused-code checks.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
