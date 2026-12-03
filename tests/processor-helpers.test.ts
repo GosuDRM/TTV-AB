@@ -2009,7 +2009,7 @@ describe("_findBackupStream fresh-session probation", () => {
 		try {
 			const info = makeHoldInfo();
 			const unavailableBridgeFetch = async (url: string) => {
-				if (String(url).includes("/autoplay/")) {
+				if (/\/(?:autoplay|picture-by-picture)\//.test(String(url))) {
 					return new Response(adPlaylist, { status: 200 });
 				}
 				return sweep.realFetch(url);
@@ -2033,6 +2033,7 @@ describe("_findBackupStream fresh-session probation", () => {
 				{ playerType: "site", omitViewerHeaders: false },
 				{ playerType: "site", omitViewerHeaders: true },
 				{ playerType: "autoplay", omitViewerHeaders: false },
+				{ playerType: "picture-by-picture", omitViewerHeaders: false },
 			]);
 
 			nowSpy.mockReturnValue(1_002_100);
@@ -2049,6 +2050,46 @@ describe("_findBackupStream fresh-session probation", () => {
 		} finally {
 			nowSpy.mockRestore();
 			sweep.restore();
+		}
+	});
+
+	it("tries a picture-by-picture token after an ad-marked autoplay token only for live media", async () => {
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		try {
+			for (const scenario of ["live", "vod"] as const) {
+				const sweep = setupSweep(() => adPlaylist);
+				try {
+					getState().BackupPlayerTypes = ["autoplay"];
+					const info = makeHoldInfo();
+					info.BackupEncodingsM3U8Cache = Object.create(null);
+					if (scenario === "vod") {
+						info.MediaType = "vod";
+						info.MediaKey = "vod:123456";
+						info.VodID = "123456";
+						activateExactAdCycle(info, 991_000);
+					}
+					const adMarkedBridgeFetch = async (url: string) =>
+						/\/(?:autoplay|picture-by-picture)\//.test(String(url))
+							? new Response(adPlaylist, { status: 200 })
+							: sweep.realFetch(url);
+					const result = await findBackupStream()(
+						info,
+						adMarkedBridgeFetch,
+						0,
+						currentResolution,
+					);
+					expect(result).toEqual({ type: null, m3u8: null });
+					expect(sweep.tokenCalls).toEqual(
+						scenario === "live"
+							? ["autoplay", "picture-by-picture"]
+							: ["autoplay"],
+					);
+				} finally {
+					sweep.restore();
+				}
+			}
+		} finally {
+			nowSpy.mockRestore();
 		}
 	});
 

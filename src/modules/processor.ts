@@ -10246,6 +10246,7 @@ async function _searchBackupStream(
 	earlyRetry = null,
 ): Promise<TTVABBackupSearchResult> {
 	let backupType = null;
+	let backupSourceLabel = null;
 	let backupM3u8 = null;
 	let timelineProbation = null;
 	const autoplaySearchInfo =
@@ -10282,8 +10283,12 @@ async function _searchBackupStream(
 				_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ===
 					earlyRetry.mediaKey)) &&
 		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt);
+	let retryCooldownFloorAt = 0;
 	const markRetryCooldown = (playerType, reason) => {
-		if (!earlyRetry) _markBackupPlayerRetryCooldown(info, playerType, reason);
+		if (earlyRetry) return;
+		const retryAt = _markBackupPlayerRetryCooldown(info, playerType, reason);
+		if (retryAt > 0 && retryAt < retryCooldownFloorAt)
+			info.FailedBackupPlayerTypes.set(playerType, retryCooldownFloorAt);
 	};
 	const searchStartedAt = Date.now();
 	const checkedTypes: string[] = [];
@@ -10630,8 +10635,13 @@ async function _searchBackupStream(
 				);
 			};
 			let retryWithoutViewerHeaders = false;
+			let retryWithPictureByPictureToken = false;
 
-			for (let j = 0; j < 2 || retryWithoutViewerHeaders; j++) {
+			for (
+				let j = 0;
+				j < 2 || retryWithoutViewerHeaders || retryWithPictureByPictureToken;
+				j++
+			) {
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
 					return stopSearch();
 				}
@@ -10642,6 +10652,14 @@ async function _searchBackupStream(
 					break;
 				const omitViewerHeaders = retryWithoutViewerHeaders;
 				retryWithoutViewerHeaders = false;
+				const tokenPlayerType = retryWithPictureByPictureToken
+					? "picture-by-picture"
+					: pt;
+				retryWithPictureByPictureToken = false;
+				retryCooldownFloorAt =
+					tokenPlayerType === pt
+						? 0
+						: Number(info.FailedBackupPlayerTypes?.get?.(pt)) || 0;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -10683,11 +10701,13 @@ async function _searchBackupStream(
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
+					if (tokenPlayerType !== pt && checkedTypes.length < 16)
+						checkedTypes.push(tokenPlayerType);
 					try {
 						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
 							_getToken(
 								info,
-								pt,
+								tokenPlayerType,
 								realFetch,
 								omitViewerHeaders,
 								typeDeadlineAt,
@@ -10784,6 +10804,7 @@ async function _searchBackupStream(
 											baseUrl: encBaseUrl,
 											viewerHeadersOmitted: omitViewerHeaders,
 											cycleStartedAt: omitViewerHeaders ? cycleStartedAt : 0,
+											tokenPlayerType,
 										};
 										info.BackupEncodingsM3U8Cache[pt] = activeCacheEntry;
 										isSessionNeutralCandidate = omitViewerHeaders;
@@ -10841,6 +10862,10 @@ async function _searchBackupStream(
 					if (!isFreshM3u8) {
 						_whitelistBackupVariants(info, enc, encBaseUrl, pt);
 					}
+					const sourceLabel =
+						activeCacheEntry?.tokenPlayerType === "picture-by-picture"
+							? `${pt} (picture-by-picture token)`
+							: pt;
 					try {
 						if (
 							pt === "autoplay" &&
@@ -11163,6 +11188,7 @@ async function _searchBackupStream(
 										_clearBackupPlayerRetryCooldown(info, pt);
 										info.LoggedBackupAdsByType?.delete(pt);
 										backupType = pt;
+										backupSourceLabel = sourceLabel;
 										backupM3u8 = m3u8;
 										if (
 											!_commitBackupPlaylist(info, m3u8, selectionSequence, {
@@ -11197,7 +11223,7 @@ async function _searchBackupStream(
 											break;
 										}
 										_log(
-											`[Trace] Selected: ${pt} @ ${selectedResolution || "unknown"}`,
+											`[Trace] Selected: ${sourceLabel} @ ${selectedResolution || "unknown"}`,
 											"success",
 										);
 										break;
@@ -11218,6 +11244,7 @@ async function _searchBackupStream(
 										_clearBackupPlayerRetryCooldown(info, pt);
 										info.LoggedBackupAdsByType?.delete(pt);
 										backupType = pt;
+										backupSourceLabel = sourceLabel;
 										backupM3u8 = m3u8;
 										if (
 											!_commitBackupPlaylist(info, m3u8, selectionSequence, {
@@ -11232,7 +11259,7 @@ async function _searchBackupStream(
 											return stopSearch();
 										}
 										_log(
-											`[Trace] Selected (minimal): ${pt} @ ${selectedResolution || "unknown"}`,
+											`[Trace] Selected (minimal): ${sourceLabel} @ ${selectedResolution || "unknown"}`,
 											"success",
 										);
 										break;
@@ -11290,6 +11317,14 @@ async function _searchBackupStream(
 												) || 0,
 											) !== cycleStartedAt,
 									);
+									retryWithPictureByPictureToken = Boolean(
+										pt === "autoplay" &&
+											tokenPlayerType === pt &&
+											isFreshM3u8 &&
+											!isExactEnhancedPass &&
+											info?.MediaType === "live" &&
+											promotionPolicy.reason === "ad-marked",
+									);
 									if (canRetryWithoutViewerHeaders) {
 										retryWithoutViewerHeaders = true;
 										_log(
@@ -11298,7 +11333,7 @@ async function _searchBackupStream(
 										);
 									}
 									_log(
-										`[Trace] Rejected ${pt} (${promotionPolicy.reason})`,
+										`[Trace] Rejected ${sourceLabel} (${promotionPolicy.reason})`,
 										"warning",
 									);
 									invalidateCache = true;
@@ -11355,7 +11390,9 @@ async function _searchBackupStream(
 				if (
 					earlyRetry ||
 					rejectedActiveAdSession ||
-					(isFreshM3u8 && !retryWithoutViewerHeaders)
+					(isFreshM3u8 &&
+						!retryWithoutViewerHeaders &&
+						!retryWithPictureByPictureToken)
 				)
 					break;
 			}
@@ -11376,7 +11413,7 @@ async function _searchBackupStream(
 	}
 	if (!earlyRetry && checkedTypes.length > 0)
 		_log(
-			`[Trace] Backup search ${((Date.now() - searchStartedAt) / 1000).toFixed(1)}s: checked ${checkedTypes.join(", ")}; ${backupM3u8 ? `using ${backupType}` : "no clean source"}`,
+			`[Trace] Backup search ${((Date.now() - searchStartedAt) / 1000).toFixed(1)}s: checked ${checkedTypes.join(", ")}; ${backupM3u8 ? `using ${backupSourceLabel || backupType}` : "no clean source"}`,
 			"info",
 		);
 
