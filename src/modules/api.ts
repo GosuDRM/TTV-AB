@@ -285,6 +285,7 @@ async function _getToken(
 	omitViewerHeaders = false,
 	requestDeadlineAt = 0,
 	requestSignal = null,
+	platform = null,
 ) {
 	if (requestSignal?.aborted) {
 		throw _createRequestAbortError(requestSignal);
@@ -320,7 +321,7 @@ async function _getToken(
 			isVod: isVodRequest,
 			vodID: isVodRequest ? normalizedContext.VodID || "" : "",
 			playerType: reqPlayerType,
-			platform: reqPlayerType === "autoplay" ? "android" : "web",
+			platform: platform || (reqPlayerType === "autoplay" ? "android" : "web"),
 		},
 	};
 

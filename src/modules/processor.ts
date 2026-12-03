@@ -660,23 +660,27 @@ function _recordNativeAdRollType(info: TTVABStreamInfo, text) {
 	}
 }
 
-function _isLiveAdAutoplayBackupAllowed(info: TTVABStreamInfo) {
+function _getIdentifiedLiveAdRollType(info: TTVABStreamInfo) {
 	const context = info?.AdRollContext;
-	return Boolean(
-		__TTVAB_STATE__?.IsAdStrippingEnabled === true &&
-			info?.MediaType === "live" &&
-			(context?.rollType === "preroll" || context?.rollType === "midroll") &&
-			context.cycleStartedAt > 0 &&
-			context.mediaKey === _normalizeMediaKey(info.MediaKey) &&
-			context.mediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
-			context.pageGeneration ===
-				(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) &&
-			_isBackupSearchContextCurrent(
-				info,
-				info.BackupSearchEpoch,
-				context.cycleStartedAt,
-			),
-	);
+	return __TTVAB_STATE__?.IsAdStrippingEnabled === true &&
+		info?.MediaType === "live" &&
+		(context?.rollType === "preroll" || context?.rollType === "midroll") &&
+		context.cycleStartedAt > 0 &&
+		context.mediaKey === _normalizeMediaKey(info.MediaKey) &&
+		context.mediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
+		context.pageGeneration ===
+			(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) &&
+		_isBackupSearchContextCurrent(
+			info,
+			info.BackupSearchEpoch,
+			context.cycleStartedAt,
+		)
+		? context.rollType
+		: null;
+}
+
+function _isLiveAdAutoplayBackupAllowed(info: TTVABStreamInfo) {
+	return Boolean(_getIdentifiedLiveAdRollType(info));
 }
 
 function _isAutoplayBackupAvailableForSearch(
@@ -10283,12 +10287,10 @@ async function _searchBackupStream(
 				_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ===
 					earlyRetry.mediaKey)) &&
 		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt);
-	let retryCooldownFloorAt = 0;
+	let isPlatformRetry = false;
 	const markRetryCooldown = (playerType, reason) => {
-		if (earlyRetry) return;
-		const retryAt = _markBackupPlayerRetryCooldown(info, playerType, reason);
-		if (retryAt > 0 && retryAt < retryCooldownFloorAt)
-			info.FailedBackupPlayerTypes.set(playerType, retryCooldownFloorAt);
+		if (!earlyRetry && !isPlatformRetry)
+			_markBackupPlayerRetryCooldown(info, playerType, reason);
 	};
 	const searchStartedAt = Date.now();
 	const checkedTypes: string[] = [];
@@ -10635,11 +10637,11 @@ async function _searchBackupStream(
 				);
 			};
 			let retryWithoutViewerHeaders = false;
-			let retryWithPictureByPictureToken = false;
+			let retryWithPs4Platform = false;
 
 			for (
 				let j = 0;
-				j < 2 || retryWithoutViewerHeaders || retryWithPictureByPictureToken;
+				j < 2 || retryWithoutViewerHeaders || retryWithPs4Platform;
 				j++
 			) {
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
@@ -10652,14 +10654,9 @@ async function _searchBackupStream(
 					break;
 				const omitViewerHeaders = retryWithoutViewerHeaders;
 				retryWithoutViewerHeaders = false;
-				const tokenPlayerType = retryWithPictureByPictureToken
-					? "picture-by-picture"
-					: pt;
-				retryWithPictureByPictureToken = false;
-				retryCooldownFloorAt =
-					tokenPlayerType === pt
-						? 0
-						: Number(info.FailedBackupPlayerTypes?.get?.(pt)) || 0;
+				const tokenPlatform = retryWithPs4Platform ? "ps4" : null;
+				retryWithPs4Platform = false;
+				isPlatformRetry = Boolean(tokenPlatform);
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -10701,17 +10698,18 @@ async function _searchBackupStream(
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
-					if (tokenPlayerType !== pt && checkedTypes.length < 16)
-						checkedTypes.push(tokenPlayerType);
+					if (tokenPlatform && checkedTypes.length < 16)
+						checkedTypes.push(`${pt}/${tokenPlatform}`);
 					try {
 						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
 							_getToken(
 								info,
-								tokenPlayerType,
+								pt,
 								realFetch,
 								omitViewerHeaders,
 								typeDeadlineAt,
 								typeSignal,
+								tokenPlatform,
 							),
 							typeDeadlineAt,
 							onTypeTimeout,
@@ -10804,7 +10802,7 @@ async function _searchBackupStream(
 											baseUrl: encBaseUrl,
 											viewerHeadersOmitted: omitViewerHeaders,
 											cycleStartedAt: omitViewerHeaders ? cycleStartedAt : 0,
-											tokenPlayerType,
+											tokenPlatform,
 										};
 										info.BackupEncodingsM3U8Cache[pt] = activeCacheEntry;
 										isSessionNeutralCandidate = omitViewerHeaders;
@@ -10862,10 +10860,9 @@ async function _searchBackupStream(
 					if (!isFreshM3u8) {
 						_whitelistBackupVariants(info, enc, encBaseUrl, pt);
 					}
-					const sourceLabel =
-						activeCacheEntry?.tokenPlayerType === "picture-by-picture"
-							? `${pt} (picture-by-picture token)`
-							: pt;
+					const sourceLabel = activeCacheEntry?.tokenPlatform
+						? `${pt}/${activeCacheEntry.tokenPlatform}`
+						: pt;
 					try {
 						if (
 							pt === "autoplay" &&
@@ -11300,6 +11297,7 @@ async function _searchBackupStream(
 									const canRetryWithoutViewerHeaders = Boolean(
 										isFreshM3u8 &&
 											!omitViewerHeaders &&
+											!tokenPlatform &&
 											pt !== "autoplay" &&
 											!isExactEnhancedPass &&
 											info?.MediaType !== "vod" &&
@@ -11317,13 +11315,14 @@ async function _searchBackupStream(
 												) || 0,
 											) !== cycleStartedAt,
 									);
-									retryWithPictureByPictureToken = Boolean(
-										pt === "autoplay" &&
-											tokenPlayerType === pt &&
+									retryWithPs4Platform = Boolean(
+										pt === "site" &&
+											!tokenPlatform &&
+											!omitViewerHeaders &&
 											isFreshM3u8 &&
 											!isExactEnhancedPass &&
-											info?.MediaType === "live" &&
-											promotionPolicy.reason === "ad-marked",
+											promotionPolicy.reason === "ad-marked" &&
+											_getIdentifiedLiveAdRollType(info) === "preroll",
 									);
 									if (canRetryWithoutViewerHeaders) {
 										retryWithoutViewerHeaders = true;
@@ -11390,9 +11389,7 @@ async function _searchBackupStream(
 				if (
 					earlyRetry ||
 					rejectedActiveAdSession ||
-					(isFreshM3u8 &&
-						!retryWithoutViewerHeaders &&
-						!retryWithPictureByPictureToken)
+					(isFreshM3u8 && !retryWithoutViewerHeaders && !retryWithPs4Platform)
 				)
 					break;
 			}
