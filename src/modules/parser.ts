@@ -1307,6 +1307,17 @@ const _FINISHED_AD_BLOCK_UNSUPPORTED_RE =
 const _FINISHED_AD_BLOCK_SEGMENT_TAG_RE =
 	/^#(?:EXTINF:|EXT-X-PROGRAM-DATE-TIME:|EXT-X-DISCONTINUITY$|EXT-X-MAP:|EXT-X-BITRATE:|EXT-X-TWITCH-LIVE-SEQUENCE:|EXT-X-TWITCH-PREFETCH:)/;
 
+function _isStitchedAdDateRange(attrs) {
+	const id = attrs?.ID;
+	return (
+		typeof id === "string" &&
+		id.length > 0 &&
+		id.length <= 256 &&
+		!/\p{Cc}/u.test(id) &&
+		(attrs.CLASS === "twitch-stitched-ad" || id.startsWith("stitched-ad-"))
+	);
+}
+
 function _isFinishedAdBlockTag(line) {
 	return (
 		line.startsWith("#") &&
@@ -1371,7 +1382,7 @@ function _releaseFinishedAdBlock(text) {
 		if (line.startsWith("#EXT-X-DATERANGE:")) {
 			const attrs = _parseAttrs(line.slice(17));
 			const startsAt = Date.parse(attrs["START-DATE"] || "");
-			if (attrs.CLASS === "twitch-stitched-ad") {
+			if (_isStitchedAdDateRange(attrs)) {
 				const duration = Number(attrs.DURATION);
 				const length = Number(attrs["X-TV-TWITCH-AD-POD-LENGTH"]);
 				const position = Number(attrs["X-TV-TWITCH-AD-POD-POSITION"]);

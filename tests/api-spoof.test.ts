@@ -145,6 +145,36 @@ describe("_recordAdDurations", () => {
 		]);
 	});
 
+	it("measures stitched ads by class when Twitch changes their IDs", () => {
+		const messages: Array<Record<string, unknown>> = [];
+		g._postWorkerBridgeMessage = (
+			_target: unknown,
+			message: Record<string, unknown>,
+		) => {
+			messages.push(message);
+			return true;
+		};
+		const info = makeInfo();
+
+		record()(
+			[
+				"#EXTM3U",
+				'#EXT-X-DATERANGE:ID="pod-ad-7",CLASS="twitch-stitched-ad",START-DATE="2026-08-12T10:00:00.000Z",DURATION=15.000',
+				'#EXT-X-DATERANGE:ID="quartile-7-0",CLASS="twitch-ad-quartile",START-DATE="2026-08-12T10:00:00.000Z",DURATION=15.000',
+			].join("\n"),
+			info,
+		);
+
+		expect(messages).toHaveLength(1);
+		expect(messages[0].measurements).toEqual([
+			{
+				id: "pod-ad-7",
+				durationMilliseconds: 15000,
+				startDateMilliseconds: Date.parse("2026-08-12T10:00:00.000Z"),
+			},
+		]);
+	});
+
 	it("rejects invalid, planned-only, and unbounded durations", () => {
 		const messages: Array<Record<string, unknown>> = [];
 		g._postWorkerBridgeMessage = (
@@ -923,6 +953,53 @@ describe("_notifyAdComplete", () => {
 			["stitched-ad-1", "rad-1"],
 		]);
 		expect([...info.SpoofedAdIds]).toEqual(["stitched-ad-0", "stitched-ad-1"]);
+	});
+
+	it("tracks stitched ads by class when Twitch changes their IDs", async () => {
+		const notify =
+			T<
+				(
+					text: string,
+					info: Record<string, unknown> & {
+						ObservedAdPodIds: Set<string>;
+						CurrentAdPod: { adIds: Set<string>; length: number } | null;
+					},
+				) => Promise<void>
+			>("_notifyAdComplete");
+		const capture = captureWorkerMessages();
+		(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAdSpoofing = true;
+		const info = {
+			SpoofedAdIds: new Set<string>(),
+			ObservedAdPodIds: new Set<string>(),
+			ExpectedAdPodLength: 0,
+			CurrentAdPod: null,
+			VisibleAdStartedAt: 777,
+			ChannelName: "testchannel",
+			MediaKey: "live:testchannel",
+		};
+		const renamed = (id: number) =>
+			`#EXT-X-DATERANGE:ID="pod-ad-${id}",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`;
+
+		try {
+			await notify(
+				[
+					"#EXTM3U",
+					renamed(0),
+					'#EXT-X-DATERANGE:ID="quartile-0-0",CLASS="twitch-ad-quartile",X-TV-TWITCH-AD-POD-POSITION="0"',
+					renamed(1),
+				].join("\n"),
+				info,
+			);
+		} finally {
+			capture.restore();
+		}
+
+		expect([...info.ObservedAdPodIds]).toEqual(["pod-ad-0", "pod-ad-1"]);
+		expect([...(info.CurrentAdPod?.adIds || [])]).toEqual([
+			"pod-ad-0",
+			"pod-ad-1",
+		]);
+		expect(info.CurrentAdPod?.length).toBe(2);
 	});
 
 	it("keeps spoofing later ads across polls when no pod length is declared", async () => {

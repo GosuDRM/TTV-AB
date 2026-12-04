@@ -1540,6 +1540,34 @@ describe("worker log ingestion", () => {
 		}
 	});
 
+	it("relays measured ads whose IDs Twitch renamed and drops empty or control-character IDs", () => {
+		const bridge = vi
+			.spyOn(g, "_sendBridgeMessage")
+			.mockImplementation(() => true);
+		const { worker, restore } = installWorkerMessageHarness();
+		const measurement = (id: string) => ({
+			id,
+			durationMilliseconds: 15000,
+			startDateMilliseconds: 1000,
+		});
+		try {
+			worker.emitMessage({
+				key: "AdSecondsBlocked",
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 1000,
+				measurements: ["pod-ad-renamed", "", "pod-ad-\u0007"].map(measurement),
+			});
+			expect(bridge).toHaveBeenCalledExactlyOnceWith(
+				"ttvab-ad-seconds",
+				expect.objectContaining({
+					measurements: [measurement("pod-ad-renamed")],
+				}),
+			);
+		} finally {
+			restore();
+		}
+	});
+
 	it("tags, bounds, normalizes, and redacts worker log entries", () => {
 		delete g.__TTVAB_LOGS__;
 		const { worker, restore } = installWorkerMessageHarness();
@@ -10631,7 +10659,9 @@ describe("page-side M3U8 fallback", () => {
 		const playlistFor = (id: number) =>
 			[
 				"#EXTM3U",
-				`#EXT-X-DATERANGE:ID="stitched-ad-${id}",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}"`,
+				id === 1
+					? `#EXT-X-DATERANGE:ID="stitched-ad-${id}",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}"`
+					: `#EXT-X-DATERANGE:ID="pod-ad-${id}",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}"`,
 				"#EXTINF:15.000,",
 				`ad-${id}.ts`,
 			].join("\n");
@@ -10651,7 +10681,7 @@ describe("page-side M3U8 fallback", () => {
 			)["live:testchannel"];
 
 			expect(secondCycle).toBe(firstCycle);
-			expect(progress.adIds).toEqual(["stitched-ad-1", "stitched-ad-2"]);
+			expect(progress.adIds).toEqual(["stitched-ad-1", "pod-ad-2"]);
 			expect(progress.expectedPodLength).toBe(2);
 			expect(progress.maxAdPodPosition).toBe(2);
 			expect((g._S as { adsBlocked: number }).adsBlocked).toBe(1);

@@ -5634,8 +5634,7 @@ function _ensurePageSideFallbackAdCycle(url, _codec = null, playlistText = "") {
 	for (const line of String(playlistText || "").split("\n")) {
 		if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
 		const attrs = _parseAttrs(line.slice("#EXT-X-DATERANGE:".length));
-		const adId = typeof attrs.ID === "string" ? attrs.ID : null;
-		if (adId?.startsWith("stitched-ad-")) observedAdIds.push(adId);
+		if (_isStitchedAdDateRange(attrs)) observedAdIds.push(attrs.ID);
 		expectedPodLength = Math.max(
 			expectedPodLength,
 			Math.max(0, Number(attrs["X-TV-TWITCH-AD-POD-LENGTH"]) || 0),
@@ -6982,8 +6981,9 @@ function _hookWorker() {
 											};
 											const id =
 												typeof entry.id === "string" &&
-												entry.id.startsWith("stitched-ad-") &&
-												entry.id.length <= 256
+												entry.id.length > 0 &&
+												entry.id.length <= 256 &&
+												!/\p{Cc}/u.test(entry.id)
 													? entry.id
 													: null;
 											const durationMilliseconds =

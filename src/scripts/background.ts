@@ -501,7 +501,7 @@ function normalizeAchievementList(value, measuredMilliseconds = 0) {
 
 function normalizeAdMeasurementId(value) {
 	return typeof value === "string" &&
-		value.startsWith("stitched-ad-") &&
+		value.length > 0 &&
 		value.length <= 256 &&
 		!/\p{Cc}/u.test(value)
 		? value
