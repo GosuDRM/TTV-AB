@@ -78,6 +78,12 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v30.0.0 - 2026-12-04
+
+- **Shorter Black Screen After Ads** - When Twitch also puts ads on every ad-free replacement stream, return to the stream as soon as Twitch starts sending it again after the last ad of the break, instead of waiting about 30 seconds more until Twitch stops listing the finished ad. This includes channels Twitch delivers as fragmented MP4 video.
+- **Sooner Return to Full Quality After Ads** - When an ad-free replacement stream, such as the 360p fallback, plays during an ad break, switch back to your normal stream about 30 seconds sooner after the last ad instead of waiting for Twitch to stop listing the finished ad.
+- **Ad Breaks If Twitch Renames Its Ads** - Recognize Twitch's ads by their type as well as their name, so an ad break still waits for every ad, Ad Spoofing still reports each ad, and Time Saved still counts them if Twitch changes how it names its ads.
+
 ### v29.0.3 - 2026-12-04
 
 - **Tab Freezes While Watching Several Streams** - Stop a stream window that is not in focus from restarting playback again and again right after an ad break, which could freeze the tab when you watch more than one stream at a time.
@@ -85,10 +91,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v29.0.2 - 2026-12-04
 
 - **Full-Quality Stream During Start-of-Stream Ads** - When Twitch puts ads on the usual replacement streams during the ads that play as you open a stream, try one more full-quality stream that Twitch usually leaves ad-free, and play it instead of the 360p fallback or a black screen, with Low Quality Fallback on or off. This replaces the extra 360p fallback from 29.0.1, which Twitch gave ads as often as embedded players.
-
-### v29.0.1 - 2026-12-03
-
-- **Another 360p Fallback During Ad Breaks** - When Twitch also puts ads on the 360p fallback stream, try the stream Twitch uses for its small picture-by-picture player beside ads, and play it instead of a black screen when it is ad-free. It follows the Low Quality Fallback setting and returns to full quality the same way as the 360p fallback.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

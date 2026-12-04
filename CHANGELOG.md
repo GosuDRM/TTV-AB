@@ -2,6 +2,17 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [30.0.0] - 2026-12-04
+
+Fixed
+
+- **Shorter Black Screen After Ads** - When Twitch also puts ads on every ad-free replacement stream, return to the stream as soon as Twitch starts sending it again after the last ad of the break, instead of waiting about 30 seconds more until Twitch stops listing the finished ad. This includes channels Twitch delivers as fragmented MP4 video.
+- **Sooner Return to Full Quality After Ads** - When an ad-free replacement stream, such as the 360p fallback, plays during an ad break, switch back to your normal stream about 30 seconds sooner after the last ad instead of waiting for Twitch to stop listing the finished ad.
+
+Changed
+
+- **Ad Breaks If Twitch Renames Its Ads** - Recognize Twitch's ads by their type as well as their name, so an ad break still waits for every ad, Ad Spoofing still reports each ad, and Time Saved still counts them if Twitch changes how it names its ads.
+
 ## [29.0.3] - 2026-12-04
 
 Fixed
