@@ -423,7 +423,7 @@ function normalizeAdMeasurement(value, fallbackContext = null) {
 	const safeFallback = getBridgeMessageData(fallbackContext);
 	const id =
 		typeof safeValue?.id === "string" &&
-		safeValue.id.startsWith("stitched-ad-") &&
+		safeValue.id.length > 0 &&
 		safeValue.id.length <= 256 &&
 		!/\p{Cc}/u.test(safeValue.id)
 			? safeValue.id

@@ -471,15 +471,8 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 		for (const line of textStr.split(/\r?\n/)) {
 			if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
 			const attr = _parseAttrs(line.slice("#EXT-X-DATERANGE:".length));
-			const stitchedAdId = attr.ID || "";
-			if (
-				typeof stitchedAdId !== "string" ||
-				!stitchedAdId.startsWith("stitched-ad-") ||
-				stitchedAdId.length > 256 ||
-				/\p{Cc}/u.test(stitchedAdId)
-			) {
-				continue;
-			}
+			if (!_isStitchedAdDateRange(attr)) continue;
+			const stitchedAdId = attr.ID;
 			const measurementKey = `${cycleStartedAt}:${stitchedAdId}`;
 			const standardDurationSeconds = parseSeconds(attr.DURATION);
 			const twitchDurationSeconds = parseSeconds(
@@ -655,9 +648,7 @@ async function _notifyAdComplete(
 		for (const line of textStr.split(/\r?\n/)) {
 			if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
 			const attr = _parseAttrs(line.slice("#EXT-X-DATERANGE:".length));
-			if (typeof attr.ID === "string" && attr.ID.startsWith("stitched-ad-")) {
-				matches.push(attr);
-			}
+			if (_isStitchedAdDateRange(attr)) matches.push(attr);
 		}
 		const podLenMatch = textStr.match(/X-TV-TWITCH-AD-POD-LENGTH="(\d+)"/);
 		const parsedPodLength = podLenMatch

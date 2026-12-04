@@ -3,6 +3,7 @@ export type HeldAd = {
 	length: number;
 	segments: number;
 	roll?: string;
+	id?: string;
 };
 
 export type HeldAdPlaylistOptions = {
@@ -46,7 +47,7 @@ export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
 	ads.forEach((ad, index) => {
 		const duration = ad.segments * 2;
 		header.push(
-			`#EXT-X-DATERANGE:ID="stitched-ad-${index}",CLASS="twitch-stitched-ad",START-DATE="${iso(adTime)}",DURATION=${duration.toFixed(3)},X-TV-TWITCH-AD-POD-LENGTH="${ad.length}",X-TV-TWITCH-AD-POD-POSITION="${ad.position}",X-TV-TWITCH-AD-ROLL-TYPE="${ad.roll ?? "MIDROLL"}"`,
+			`#EXT-X-DATERANGE:ID="${ad.id ?? `stitched-ad-${index}`}",CLASS="twitch-stitched-ad",START-DATE="${iso(adTime)}",DURATION=${duration.toFixed(3)},X-TV-TWITCH-AD-POD-LENGTH="${ad.length}",X-TV-TWITCH-AD-POD-POSITION="${ad.position}",X-TV-TWITCH-AD-ROLL-TYPE="${ad.roll ?? "MIDROLL"}"`,
 			`#EXT-X-DATERANGE:ID="source-ad-${index}",CLASS="twitch-stream-source",START-DATE="${iso(adTime)}",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="DCM|${index}"`,
 			`#EXT-X-DATERANGE:ID="quartile-${index}-0",CLASS="twitch-ad-quartile",START-DATE="${iso(adTime)}",DURATION=2.000,X-TV-TWITCH-AD-QUARTILE="0"`,
 		);

@@ -1252,6 +1252,32 @@ describe("_releaseFinishedAdBlock", () => {
 		},
 	);
 
+	it("recognizes stitched ads by class when Twitch changes their IDs", () => {
+		const renamed = (position: number) => ({
+			id: `pod-ad-${position}`,
+			position,
+			length: 2,
+			segments: 2,
+		});
+		expect(
+			release()(makeHeldAdPlaylist({ ads: [renamed(0), renamed(1)] }))
+				?.releasedSegments,
+		).toBe(4);
+		expect(release()(makeHeldAdPlaylist({ ads: [renamed(0)] }))).toBeNull();
+		const unfinishedByIdOnly = makeHeldAdPlaylist({
+			ads: [
+				renamed(0),
+				renamed(1),
+				{ id: "stitched-ad-9", position: 0, length: 2, segments: 2 },
+			],
+		}).replace(
+			'ID="stitched-ad-9",CLASS="twitch-stitched-ad"',
+			'ID="stitched-ad-9",CLASS="twitch-ad"',
+		);
+		expect(unfinishedByIdOnly).toContain('CLASS="twitch-ad"');
+		expect(release()(unfinishedByIdOnly)).toBeNull();
+	});
+
 	it("accepts pod positions counted from one", () => {
 		expect(
 			release()(

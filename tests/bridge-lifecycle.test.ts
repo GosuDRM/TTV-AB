@@ -1452,7 +1452,7 @@ describe("measured ad duration batching", () => {
 						durationMilliseconds: 15050,
 						startDateMilliseconds,
 					},
-					{ id: "not-stitched", durationMilliseconds: 30000 },
+					{ id: "", durationMilliseconds: 30000 },
 				],
 			},
 		});
@@ -2466,6 +2466,25 @@ describe("statistic field fallbacks", () => {
 			},
 		});
 		expect(g.pendingAdChannels).toEqual({ somestreamer: 1 });
+	});
+
+	it("keeps measured ads whose IDs Twitch renamed and drops empty or control-character IDs", () => {
+		handlePageMessage({
+			type: "ttvab-ad-seconds",
+			detail: {
+				mediaKey: "live:somestreamer",
+				measurements: ["pod-ad-renamed", "", "pod-ad-\u0007"].map((id) => ({
+					id,
+					durationMilliseconds: 15000,
+				})),
+			},
+		});
+		expect(
+			Array.from(
+				(g.pendingAdMeasurements as Map<string, { id: string }>).values(),
+				(measurement) => measurement.id,
+			),
+		).toEqual(["pod-ad-renamed"]);
 	});
 
 	it("falls back to the message media key when a measurement's key is invalid", () => {

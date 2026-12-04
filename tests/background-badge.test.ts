@@ -1224,6 +1224,24 @@ describe("measured ad duration persistence", () => {
 		expect(stats().channels.somestreamer.adMilliseconds).toBe(120000);
 	});
 
+	it("saves time for measured ads whose IDs Twitch renamed", async () => {
+		await persist()(
+			{
+				flushId: "flush:test:renamed-0001",
+				adsDelta: 1,
+				channelDeltas: { somestreamer: 1 },
+				adMeasurements: ["pod-ad-renamed", "", "pod-ad-\u0007"].map((id) => ({
+					id,
+					durationMilliseconds: 30000,
+					mediaKey: "live:somestreamer",
+					channel: "somestreamer",
+				})),
+			},
+			7,
+		);
+		expect(stats().adMillisecondsSaved).toBe(30000);
+	});
+
 	it("deduplicates the same creative across flushes and worker replacements", async () => {
 		const measurement = {
 			id: "stitched-ad-replacement",
