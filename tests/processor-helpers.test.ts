@@ -9,6 +9,10 @@ import {
 	it,
 	vi,
 } from "vitest";
+import {
+	HELD_SEGMENT_HOST,
+	makeHeldAdPlaylist,
+} from "./helpers/held-ad-playlist";
 import { loadModule, snapshotGlobals, T } from "./helpers/runtime";
 
 const g = globalThis as Record<string, unknown>;
@@ -9186,7 +9190,7 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 				),
 			).toBe("wait");
 			expect(info.NativeRecoveryCandidateCleanCount).toBe(0);
-			expect(info.NativeRecoveryCandidateLastMediaSequence).toBe(700);
+			expect(info.NativeRecoveryCandidateLastMediaSequence).toBe(702);
 
 			vi.setSystemTime(510000);
 			expect(
@@ -9202,7 +9206,7 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 				),
 			).toBe("wait");
 			expect(info.NativeRecoveryCandidateCleanCount).toBe(0);
-			expect(info.NativeRecoveryCandidateLastMediaSequence).toBe(699);
+			expect(info.NativeRecoveryCandidateLastMediaSequence).toBe(701);
 
 			const adMarked = [
 				"#EXTM3U",
@@ -9517,7 +9521,7 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 			expect(info.NativeRecoveryProbeStreamUrl).toBe(
 				"https://edge.example/live/index.m3u8",
 			);
-			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(103);
+			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(105);
 		} finally {
 			chain.restore();
 		}
@@ -9530,6 +9534,10 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 			'#EXT-X-DATERANGE:ID="stitched-ad-probe",CLASS="twitch-stitched-ad"',
 			"#EXTINF:2.000,live",
 			"ad-102.ts",
+			"#EXTINF:2.000,live",
+			"ad-103.ts",
+			"#EXTINF:2.000,live",
+			"ad-104.ts",
 		].join("\n");
 		const playlists = [
 			makePlaylist(100, 3),
@@ -9556,7 +9564,7 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 			expect(chain.tokenCalls.count).toBe(1);
 			expect(chain.mediaCalls.count).toBe(6);
 			expect(info.NativeRecoveryProbeMediaKey).toBe("live:testchannel");
-			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(105);
+			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(107);
 		} finally {
 			chain.restore();
 		}
@@ -9577,7 +9585,7 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 			}
 
 			expect(chain.tokenCalls.count).toBe(2);
-			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(200);
+			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(202);
 			expect(info.NativeRecoveryCleanCount).toBe(0);
 		} finally {
 			chain.restore();
@@ -9605,7 +9613,7 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 			expect(chain.tokenCalls.count).toBe(2);
 			expect(chain.mediaCalls.count).toBe(3);
 			expect(info.NativeRecoveryProbeMediaKey).toBe("live:testchannel");
-			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(200);
+			expect(info.NativeRecoveryProbeLastMediaSequence).toBe(202);
 		} finally {
 			chain.restore();
 		}
@@ -14505,5 +14513,155 @@ describe("failed playlist request logging", () => {
 		);
 		logFailure()(makeInfo(), abort(), { aborted: true }, 999_000);
 		expect(logs).toEqual([]);
+	});
+});
+
+describe("_processM3U8 finished ad block release", () => {
+	const NATIVE_URL =
+		"https://video-weaver.example.ttvnw.net/v1/playlist/held-native.m3u8";
+	const processM3U8 = () =>
+		T<
+			(
+				url: string,
+				text: string,
+				realFetch: (...args: unknown[]) => Promise<unknown>,
+			) => Promise<string>
+		>("_processM3U8");
+	const noFetch = () => Promise.reject(new Error("unexpected fetch"));
+	const sentKeys = () =>
+		(g._postWorkerBridgeMessage as ReturnType<typeof vi.fn>).mock.calls.map(
+			(call) => (call[1] as Record<string, unknown>).key,
+		);
+	let restore: () => void = () => {};
+
+	function setupHeldBreak(podLength = 1) {
+		restore = snapshotGlobals([
+			"postMessage",
+			"_log",
+			"_postWorkerBridgeMessage",
+			"_createPageScopedWorkerEvent",
+			"_findBackupStream",
+			"_notifyAdComplete",
+			"_recordAdDurations",
+		]);
+		g.postMessage = () => {};
+		g._log = vi.fn();
+		g._postWorkerBridgeMessage = vi.fn();
+		g._createPageScopedWorkerEvent = (value: unknown) => value;
+		g._findBackupStream = async () => ({ type: null, m3u8: null });
+		g._notifyAdComplete = () => Promise.resolve();
+		g._recordAdDurations = () => {};
+		const info = makeInfo({
+			IsShowingAd: true,
+			VisibleAdStartedAt: Date.now() - 40000,
+			NumStrippedAdSegments: 3,
+			_LastServedPlaylistKind: "hold",
+			_LastBackupSearchCompletedAt: Date.now(),
+			ObservedAdPodIds: new Set(["stitched-ad-0"]),
+			ExpectedAdPodLength: podLength,
+			ObservedZeroAdPodPosition: true,
+		});
+		declareAvcPlaybackUrl(info, NATIVE_URL);
+		getState().StreamInfosByUrl = { [NATIVE_URL]: info };
+		activateExactAdCycle(info, Number(info.VisibleAdStartedAt));
+		return info;
+	}
+
+	afterEach(() => {
+		restore();
+		restore = () => {};
+	});
+
+	it("ends a held break on the live stream Twitch queues behind the finished ad", async () => {
+		const info = setupHeldBreak();
+		const waiting = await processM3U8()(
+			NATIVE_URL,
+			makeHeldAdPlaylist({ liveSegments: 1 }),
+			noFetch,
+		);
+		expect(waiting).toContain("__ttvab_empty_hold_segment.ts");
+		expect(info.PendingAdEndAt).toBeFalsy();
+
+		const first = await processM3U8()(
+			NATIVE_URL,
+			makeHeldAdPlaylist({ liveSegments: 2 }),
+			noFetch,
+		);
+		expect(first).toContain("__ttvab_empty_hold_segment.ts");
+		expect(info.PendingAdEndAt).toBeGreaterThan(0);
+		info.PendingAdEndAt = Number(info.PendingAdEndAt) - 1000;
+
+		let output = "";
+		for (
+			let liveSegments = 3;
+			liveSegments <= 6 && info.IsShowingAd;
+			liveSegments++
+		) {
+			output = await processM3U8()(
+				NATIVE_URL,
+				makeHeldAdPlaylist({ liveSegments }),
+				noFetch,
+			);
+		}
+
+		expect(info.IsShowingAd).toBe(false);
+		expect(sentKeys()).toEqual(
+			expect.arrayContaining(["AdEnded", "ReloadPlayer"]),
+		);
+		expect(output).toContain(`${HELD_SEGMENT_HOST}/live-0.ts`);
+		expect(output).not.toContain("/ad-0-");
+		expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+		expect(output).not.toMatch(/stitched|twitch-ad-quartile/);
+		await processM3U8()(
+			NATIVE_URL,
+			makeHeldAdPlaylist({ liveSegments: 8 }),
+			noFetch,
+		);
+		expect(
+			(g._log as ReturnType<typeof vi.fn>).mock.calls.filter(([message]) =>
+				String(message).includes("still lists 3 segments of a finished ad"),
+			),
+		).toHaveLength(1);
+	});
+
+	it("keeps holding while the finished ad belongs to an unfinished pod", async () => {
+		const info = setupHeldBreak(2);
+		for (let liveSegments = 2; liveSegments <= 6; liveSegments++) {
+			const output = await processM3U8()(
+				NATIVE_URL,
+				makeHeldAdPlaylist({
+					ads: [{ position: 0, length: 2, segments: 3 }],
+					liveSegments,
+				}),
+				noFetch,
+			);
+			expect(output).toContain("__ttvab_empty_hold_segment.ts");
+		}
+		expect(info.IsShowingAd).toBe(true);
+		expect(info.PendingAdEndAt).toBeFalsy();
+		expect(sentKeys()).not.toContain("AdEnded");
+	});
+
+	it("releases only Twitch's own live playlists while blocking is on", () => {
+		const releaseNative = T<
+			(info: unknown, url: string, text: string) => string
+		>("_releaseFinishedNativeAdBlock");
+		const held = makeHeldAdPlaylist();
+		const info = makeInfo();
+		declareAvcPlaybackUrl(info, NATIVE_URL);
+		expect(releaseNative(info, NATIVE_URL, held)).not.toBe(held);
+		expect(
+			releaseNative(
+				info,
+				"https://video-weaver.example.ttvnw.net/v1/playlist/backup.m3u8",
+				held,
+			),
+		).toBe(held);
+		expect(releaseNative(null, NATIVE_URL, held)).toBe(held);
+		expect(releaseNative({ ...info, MediaType: "vod" }, NATIVE_URL, held)).toBe(
+			held,
+		);
+		getState().IsAdStrippingEnabled = false;
+		expect(releaseNative(info, NATIVE_URL, held)).toBe(held);
 	});
 });

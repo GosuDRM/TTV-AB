@@ -923,12 +923,14 @@ function _hookWorkerFetch() {
 									: `http-${probe.value.status}`;
 							break;
 						}
-						const text = await probe.value.text();
+						const probedText = await probe.value.text();
 						assertCurrent();
 						if (Date.now() >= deadlineAt) {
 							result = "deadline";
 							break;
 						}
+						const text =
+							_releaseFinishedAdBlock(probedText)?.text ?? probedText;
 						const sequence = _parsePlaylistFirstMediaSequence(text);
 						if (
 							_hasPlaylistAdMarkers(text) ||

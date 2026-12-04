@@ -1,0 +1,84 @@
+export type HeldAd = {
+	position: number;
+	length: number;
+	segments: number;
+	roll?: string;
+};
+
+export type HeldAdPlaylistOptions = {
+	sequence?: number;
+	adStartedAt?: number;
+	ads?: HeldAd[];
+	liveSegments?: number;
+	liveMarkerAt?: number | null;
+	discontinuitySequence?: number;
+	lineEnding?: string;
+	mapped?: boolean;
+};
+
+export const HELD_SEGMENT_HOST = "https://edge.example.ttvnw.net/v1/segment";
+
+export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
+	const sequence = options.sequence ?? 500;
+	const adStartedAt = options.adStartedAt ?? Date.now() - 40000;
+	const ads = options.ads ?? [{ position: 0, length: 1, segments: 3 }];
+	const liveSegments = options.liveSegments ?? 3;
+	const extension = options.mapped ? "mp4" : "ts";
+	const iso = (time: number) => new Date(time).toISOString();
+	const header = [
+		"#EXTM3U",
+		"#EXT-X-VERSION:3",
+		"#EXT-X-TARGETDURATION:6",
+		`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+	];
+	if (options.discontinuitySequence != null)
+		header.push(
+			`#EXT-X-DISCONTINUITY-SEQUENCE:${options.discontinuitySequence}`,
+		);
+	header.push(
+		"#EXT-X-TWITCH-ELAPSED-SECS:1200.000",
+		`#EXT-X-DATERANGE:ID="playlist-session-1",CLASS="twitch-session",START-DATE="${iso(adStartedAt - 600000)}",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="session-1"`,
+	);
+	const adLines: string[] = ["#EXT-X-DISCONTINUITY"];
+	if (options.mapped)
+		adLines.push(`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/ad-init.mp4"`);
+	let adTime = adStartedAt;
+	ads.forEach((ad, index) => {
+		const duration = ad.segments * 2;
+		header.push(
+			`#EXT-X-DATERANGE:ID="stitched-ad-${index}",CLASS="twitch-stitched-ad",START-DATE="${iso(adTime)}",DURATION=${duration.toFixed(3)},X-TV-TWITCH-AD-POD-LENGTH="${ad.length}",X-TV-TWITCH-AD-POD-POSITION="${ad.position}",X-TV-TWITCH-AD-ROLL-TYPE="${ad.roll ?? "MIDROLL"}"`,
+			`#EXT-X-DATERANGE:ID="source-ad-${index}",CLASS="twitch-stream-source",START-DATE="${iso(adTime)}",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="DCM|${index}"`,
+			`#EXT-X-DATERANGE:ID="quartile-${index}-0",CLASS="twitch-ad-quartile",START-DATE="${iso(adTime)}",DURATION=2.000,X-TV-TWITCH-AD-QUARTILE="0"`,
+		);
+		for (let segment = 0; segment < ad.segments; segment++) {
+			adLines.push(
+				`#EXT-X-PROGRAM-DATE-TIME:${iso(adTime + segment * 2000)}`,
+				`#EXTINF:2.000,DCM|${index}`,
+				`${HELD_SEGMENT_HOST}/ad-${index}-${segment}.${extension}`,
+			);
+		}
+		adTime += duration * 1000;
+	});
+	const liveMarkerAt =
+		options.liveMarkerAt === undefined ? adTime : options.liveMarkerAt;
+	const liveLines: string[] = [];
+	if (liveMarkerAt != null)
+		liveLines.push(
+			`#EXT-X-DATERANGE:ID="source-live",CLASS="twitch-stream-source",START-DATE="${iso(liveMarkerAt)}",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"`,
+		);
+	liveLines.push("#EXT-X-DISCONTINUITY");
+	if (options.mapped)
+		liveLines.push(`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/live-init.mp4"`);
+	liveLines.push(`#EXT-X-TWITCH-LIVE-SEQUENCE:${sequence + 100}`);
+	for (let segment = 0; segment < liveSegments; segment++) {
+		liveLines.push(
+			`#EXT-X-PROGRAM-DATE-TIME:${iso(adTime + segment * 2000)}`,
+			"#EXTINF:2.000,live",
+			`${HELD_SEGMENT_HOST}/live-${segment}.${extension}`,
+		);
+	}
+	liveLines.push(
+		`#EXT-X-TWITCH-PREFETCH:${HELD_SEGMENT_HOST}/live-next.${extension}`,
+	);
+	return [...header, ...adLines, ...liveLines].join(options.lineEnding ?? "\n");
+}

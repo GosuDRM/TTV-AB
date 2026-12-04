@@ -1300,6 +1300,234 @@ function _stripAds(
 	return result.join("\n");
 }
 
+const _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS = 50;
+const _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS = 2;
+const _FINISHED_AD_BLOCK_UNSUPPORTED_RE =
+	/^#EXT-X-(?:ENDLIST|PLAYLIST-TYPE|SKIP|PART|PRELOAD-HINT|BYTERANGE|KEY|GAP)\b/m;
+const _FINISHED_AD_BLOCK_SEGMENT_TAG_RE =
+	/^#(?:EXTINF:|EXT-X-PROGRAM-DATE-TIME:|EXT-X-DISCONTINUITY$|EXT-X-MAP:|EXT-X-BITRATE:|EXT-X-TWITCH-LIVE-SEQUENCE:|EXT-X-TWITCH-PREFETCH:)/;
+
+function _isFinishedAdBlockTag(line) {
+	return (
+		line.startsWith("#") &&
+		(_AD_METADATA_RE.test(line) ||
+			(line.startsWith("#EXT-X-DATERANGE:") &&
+				/[:,]CLASS="twitch-stream-source"/.test(line) &&
+				!line.includes('X-TV-TWITCH-STREAM-SOURCE="live"')))
+	);
+}
+
+function _isLatestListedAdPodComplete(ads) {
+	const ordered = ads.sort((a, b) => a.startsAt - b.startsAt);
+	const latest = ordered.at(-1);
+	if (!latest) return false;
+	let podAds = 1;
+	let startsAtZero = latest.position === 0;
+	for (
+		let index = ordered.length - 2;
+		index >= 0 && podAds < latest.length;
+		index--
+	) {
+		const ad = ordered[index];
+		if (
+			ad.roll !== latest.roll ||
+			ad.length !== latest.length ||
+			ad.position >= ordered[index + 1].position
+		)
+			break;
+		podAds++;
+		startsAtZero ||= ad.position === 0;
+	}
+	return (
+		podAds >= latest.length ||
+		(startsAtZero ? latest.position + 1 : latest.position) >= latest.length
+	);
+}
+
+function _releaseFinishedAdBlock(text) {
+	if (
+		typeof text !== "string" ||
+		!text.includes('CLASS="twitch-stitched-ad"') ||
+		!text.includes('X-TV-TWITCH-STREAM-SOURCE="live"') ||
+		_FINISHED_AD_BLOCK_UNSUPPORTED_RE.test(text)
+	)
+		return null;
+	const lines = text.split("\n");
+	let adEndsAt = 0;
+	let liveStartsAt = 0;
+	let adSourceStartsAt = 0;
+	const ads = new Map();
+	let mediaSequence = -1;
+	let discontinuitySequence = 0;
+	const segments = [];
+	let tagStart = 0;
+	let durationIndex = -1;
+	let programDateTime = Number.NaN;
+	let discontinuity = false;
+	let map = false;
+	let hasMap = false;
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index].trim();
+		if (line.startsWith("#EXT-X-DATERANGE:")) {
+			const attrs = _parseAttrs(line.slice(17));
+			const startsAt = Date.parse(attrs["START-DATE"] || "");
+			if (attrs.CLASS === "twitch-stitched-ad") {
+				const duration = Number(attrs.DURATION);
+				const length = Number(attrs["X-TV-TWITCH-AD-POD-LENGTH"]);
+				const position = Number(attrs["X-TV-TWITCH-AD-POD-POSITION"]);
+				if (
+					!Number.isFinite(startsAt) ||
+					!(duration > 0) ||
+					!Number.isInteger(length) ||
+					length < 1 ||
+					!Number.isInteger(position) ||
+					position < 0
+				)
+					return null;
+				adEndsAt = Math.max(adEndsAt, startsAt + duration * 1000);
+				if (!ads.has(attrs.ID))
+					ads.set(attrs.ID, {
+						startsAt,
+						roll: String(attrs["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase(),
+						length,
+						position,
+					});
+			} else if (attrs.CLASS === "twitch-stream-source") {
+				if (!Number.isFinite(startsAt)) return null;
+				if (attrs["X-TV-TWITCH-STREAM-SOURCE"] === "live")
+					liveStartsAt = Math.max(liveStartsAt, startsAt);
+				else adSourceStartsAt = Math.max(adSourceStartsAt, startsAt);
+			}
+		} else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+			mediaSequence = Number(line.slice(22));
+		} else if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+			discontinuitySequence = Number(line.slice(30));
+			if (!Number.isSafeInteger(discontinuitySequence)) return null;
+		} else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
+			programDateTime = Date.parse(line.slice(25));
+		} else if (line === "#EXT-X-DISCONTINUITY") {
+			discontinuity = true;
+		} else if (line.startsWith("#EXT-X-MAP:")) {
+			map = true;
+			hasMap = true;
+		} else if (line.startsWith("#EXTINF:")) {
+			if (durationIndex >= 0) return null;
+			durationIndex = index;
+		} else if (line && !line.startsWith("#")) {
+			if (durationIndex < 0) return null;
+			const durationLine = lines[durationIndex].trim();
+			const comma = durationLine.indexOf(",");
+			const duration = Number(
+				durationLine.slice(8, comma < 0 ? undefined : comma),
+			);
+			if (!(duration > 0)) return null;
+			segments.push({
+				tagStart,
+				durationIndex,
+				duration,
+				live: comma >= 0 && durationLine.slice(comma + 1).trim() === "live",
+				programDateTime,
+				discontinuity,
+				map,
+			});
+			tagStart = index + 1;
+			durationIndex = -1;
+			programDateTime = Number.NaN;
+			discontinuity = false;
+			map = false;
+		}
+	}
+	if (
+		durationIndex >= 0 ||
+		!Number.isSafeInteger(mediaSequence) ||
+		mediaSequence < 0 ||
+		adEndsAt <= 0 ||
+		liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt ||
+		adSourceStartsAt > liveStartsAt ||
+		!_isLatestListedAdPodComplete(Array.from(ads.values()))
+	)
+		return null;
+	let keepFrom = segments.length;
+	while (keepFrom > 0 && segments[keepFrom - 1].live) keepFrom--;
+	while (
+		keepFrom < segments.length &&
+		!(
+			segments[keepFrom].programDateTime >=
+			liveStartsAt - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS
+		)
+	)
+		keepFrom++;
+	const kept = segments.slice(keepFrom);
+	const dropped = segments.slice(0, keepFrom);
+	if (
+		kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS ||
+		!dropped.some((segment) => !segment.live) ||
+		kept.slice(1).some((segment) => segment.discontinuity || segment.map) ||
+		(hasMap && !kept[0].map)
+	)
+		return null;
+	const droppedSeconds = dropped.reduce(
+		(total, segment) => total + segment.duration,
+		0,
+	);
+	const releasedDiscontinuities = segments
+		.slice(0, keepFrom + 1)
+		.filter((segment) => segment.discontinuity).length;
+	const firstKept = kept[0];
+	const output = [];
+	for (let index = 0; index < lines.length; index++) {
+		const rawLine = lines[index];
+		const line = rawLine.trim();
+		const lineEnd = rawLine.endsWith("\r") ? "\r" : "";
+		if (_isFinishedAdBlockTag(line) || line.startsWith("#EXT-X-START:"))
+			continue;
+		if (index < firstKept.tagStart) {
+			if (!line.startsWith("#") || _FINISHED_AD_BLOCK_SEGMENT_TAG_RE.test(line))
+				continue;
+			if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+				output.push(
+					`#EXT-X-MEDIA-SEQUENCE:${mediaSequence + keepFrom}${lineEnd}`,
+				);
+				continue;
+			}
+			if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+				output.push(
+					`#EXT-X-DISCONTINUITY-SEQUENCE:${discontinuitySequence + releasedDiscontinuities}${lineEnd}`,
+				);
+				continue;
+			}
+			const elapsedSeconds = line.startsWith("#EXT-X-TWITCH-ELAPSED-SECS:")
+				? Number(line.slice(27))
+				: Number.NaN;
+			if (Number.isFinite(elapsedSeconds)) {
+				output.push(
+					`#EXT-X-TWITCH-ELAPSED-SECS:${(elapsedSeconds + droppedSeconds).toFixed(3)}${lineEnd}`,
+				);
+				continue;
+			}
+		} else if (
+			index < firstKept.durationIndex &&
+			line === "#EXT-X-DISCONTINUITY"
+		) {
+			continue;
+		}
+		output.push(rawLine);
+	}
+	const released = output.join("\n");
+	const adSignifier = String(__TTVAB_STATE__?.AdSignifier || "").trim();
+	if (
+		_hasExplicitAdMetadata(released) ||
+		released.includes(adSignifier || "stitched") ||
+		_playlistHasKnownAdSegments(released)
+	)
+		return null;
+	return {
+		text: released,
+		releasedSegments: keepFrom,
+		liveSeconds: kept.reduce((total, segment) => total + segment.duration, 0),
+	};
+}
+
 function _extractPlaylistHeaders(text) {
 	if (typeof text !== "string" || !text) return null;
 	const lines = text.split("\n");
