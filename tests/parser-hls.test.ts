@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import {
+	HELD_SEGMENT_HOST,
+	makeHeldAdPlaylist,
+} from "./helpers/held-ad-playlist";
 import { T } from "./setup";
 
 const g = globalThis as Record<string, unknown>;
@@ -1126,5 +1130,330 @@ describe("parser log and cache bounds", () => {
 			].join("\n"),
 		);
 		expect(headers).toBe("#EXTM3U\n#EXT-X-TARGETDURATION:2");
+	});
+});
+
+describe("_releaseFinishedAdBlock", () => {
+	type Released = {
+		text: string;
+		releasedSegments: number;
+		liveSeconds: number;
+	} | null;
+	const release = () =>
+		T<(text: unknown) => Released>("_releaseFinishedAdBlock");
+	const segmentUrls = (text: string) =>
+		text
+			.split(/\r?\n/)
+			.filter((line) => line.startsWith("https://"))
+			.map((line) => line.trim());
+
+	it("serves the live stream Twitch queues behind a finished ad", () => {
+		const released = release()(makeHeldAdPlaylist({ liveSegments: 2 }));
+		expect(released).not.toBeNull();
+		const text = String(released?.text);
+		expect(released?.releasedSegments).toBe(3);
+		expect(released?.liveSeconds).toBe(4);
+		expect(text).toContain("#EXT-X-MEDIA-SEQUENCE:503");
+		expect(segmentUrls(text)).toEqual([
+			`${HELD_SEGMENT_HOST}/live-0.ts`,
+			`${HELD_SEGMENT_HOST}/live-1.ts`,
+		]);
+		expect(text).toContain(
+			`#EXT-X-TWITCH-PREFETCH:${HELD_SEGMENT_HOST}/live-next.ts`,
+		);
+		expect(text).toContain('X-TV-TWITCH-STREAM-SOURCE="live"');
+		expect(text).toContain('CLASS="twitch-session"');
+		expect(text).not.toMatch(/stitched|twitch-ad-quartile|DCM\|/);
+		expect(text).not.toContain("#EXT-X-DISCONTINUITY\n");
+		expect(T<(t: string) => boolean>("_hasExplicitAdMetadata")(text)).toBe(
+			false,
+		);
+		const lines = text.split("\n");
+		expect(lines.indexOf("#EXTINF:2.000,live")).toBeGreaterThan(
+			lines.findIndex((line) => line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")),
+		);
+		expect(lines[0]).toBe("#EXTM3U");
+	});
+
+	it("waits until two live segments follow the finished ad", () => {
+		expect(release()(makeHeldAdPlaylist({ liveSegments: 1 }))).toBeNull();
+		expect(release()(makeHeldAdPlaylist({ liveSegments: 0 }))).toBeNull();
+	});
+
+	it("keeps an ad pod whose last ad has not been listed", () => {
+		expect(
+			release()(
+				makeHeldAdPlaylist({ ads: [{ position: 0, length: 2, segments: 3 }] }),
+			),
+		).toBeNull();
+		expect(
+			release()(
+				makeHeldAdPlaylist({ ads: [{ position: 1, length: 2, segments: 3 }] }),
+			),
+		).toBeNull();
+		const complete = release()(
+			makeHeldAdPlaylist({
+				ads: [
+					{ position: 0, length: 2, segments: 3 },
+					{ position: 1, length: 2, segments: 1 },
+				],
+			}),
+		);
+		expect(complete?.releasedSegments).toBe(4);
+		expect(complete?.text).toContain("#EXT-X-MEDIA-SEQUENCE:504");
+	});
+
+	it.each([
+		{
+			name: "a finished preroll pod listed before an unfinished midroll pod",
+			ads: [
+				{ roll: "PREROLL", position: 0, length: 3, segments: 1 },
+				{ roll: "PREROLL", position: 1, length: 3, segments: 1 },
+				{ roll: "PREROLL", position: 2, length: 3, segments: 1 },
+				{ position: 0, length: 2, segments: 3 },
+			],
+			released: false,
+		},
+		{
+			name: "an unfinished pod of the same shape after a finished one",
+			ads: [
+				{ position: 0, length: 2, segments: 1 },
+				{ position: 1, length: 2, segments: 1 },
+				{ position: 0, length: 2, segments: 3 },
+			],
+			released: false,
+		},
+		{
+			name: "a newer pod of another length after one Twitch left unfilled",
+			ads: [
+				{ position: 0, length: 2, segments: 1 },
+				{ position: 0, length: 3, segments: 1 },
+				{ position: 1, length: 3, segments: 1 },
+				{ position: 2, length: 3, segments: 1 },
+			],
+			released: true,
+		},
+		{
+			name: "two finished pods of the same shape",
+			ads: [
+				{ position: 0, length: 2, segments: 1 },
+				{ position: 1, length: 2, segments: 1 },
+				{ position: 0, length: 2, segments: 1 },
+				{ position: 1, length: 2, segments: 1 },
+			],
+			released: true,
+		},
+	])(
+		"judges only the latest pod when Twitch lists $name",
+		({ ads, released }) => {
+			const result = release()(makeHeldAdPlaylist({ ads }));
+			expect(result != null).toBe(released);
+			if (released) expect(result?.releasedSegments).toBe(4);
+		},
+	);
+
+	it("accepts pod positions counted from one", () => {
+		expect(
+			release()(
+				makeHeldAdPlaylist({ ads: [{ position: 2, length: 2, segments: 3 }] }),
+			)?.releasedSegments,
+		).toBe(3);
+	});
+
+	it("ignores a live marker that does not follow every listed ad", () => {
+		const adStartedAt = Date.now() - 40000;
+		expect(
+			release()(
+				makeHeldAdPlaylist({ adStartedAt, liveMarkerAt: adStartedAt + 2000 }),
+			),
+		).toBeNull();
+		expect(release()(makeHeldAdPlaylist({ liveMarkerAt: null }))).toBeNull();
+		const playlist = makeHeldAdPlaylist({ adStartedAt });
+		const laterAdSource = playlist.replace(
+			"#EXT-X-TWITCH-PREFETCH:",
+			`#EXT-X-DATERANGE:ID="source-next",CLASS="twitch-stream-source",START-DATE="${new Date(adStartedAt + 9000).toISOString()}",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="DCM|9"\n#EXT-X-TWITCH-PREFETCH:`,
+		);
+		expect(release()(laterAdSource)).toBeNull();
+		const laterAd = playlist.replace(
+			"#EXT-X-TWITCH-PREFETCH:",
+			`#EXT-X-DATERANGE:ID="stitched-ad-next",CLASS="twitch-stitched-ad",START-DATE="${new Date(adStartedAt + 9000).toISOString()}",DURATION=15.000,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"\n#EXT-X-TWITCH-PREFETCH:`,
+		);
+		expect(release()(laterAd)).toBeNull();
+	});
+
+	it("drops live-titled segments dated before the live marker", () => {
+		const playlist = makeHeldAdPlaylist().replace(
+			'#EXT-X-DATERANGE:ID="source-live"',
+			[
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(Date.now() - 40000 + 4000).toISOString()}`,
+				"#EXTINF:2.000,live",
+				`${HELD_SEGMENT_HOST}/disguised-ad.ts`,
+				'#EXT-X-DATERANGE:ID="source-live"',
+			].join("\n"),
+		);
+		const released = release()(playlist);
+		expect(released?.releasedSegments).toBe(4);
+		expect(segmentUrls(String(released?.text))).toEqual([
+			`${HELD_SEGMENT_HOST}/live-0.ts`,
+			`${HELD_SEGMENT_HOST}/live-1.ts`,
+			`${HELD_SEGMENT_HOST}/live-2.ts`,
+		]);
+	});
+
+	it("requires dated live segments", () => {
+		const undated = makeHeldAdPlaylist()
+			.split("\n")
+			.filter(
+				(line, index, lines) =>
+					!(
+						line.startsWith("#EXT-X-PROGRAM-DATE-TIME:") &&
+						lines[index + 1] === "#EXTINF:2.000,live"
+					),
+			)
+			.join("\n");
+		expect(release()(undated)).toBeNull();
+	});
+
+	it("drops the start offset and advances elapsed time like Twitch's own drop", () => {
+		const released = release()(
+			makeHeldAdPlaylist().replace(
+				"#EXT-X-TWITCH-ELAPSED-SECS:1200.000",
+				"#EXT-X-START:TIME-OFFSET=0.000\n#EXT-X-TWITCH-ELAPSED-SECS:1200.000",
+			),
+		);
+		expect(released?.text).not.toContain("#EXT-X-START");
+		expect(released?.text).toContain("#EXT-X-TWITCH-ELAPSED-SECS:1206.000");
+		expect(
+			release()(
+				makeHeldAdPlaylist({
+					ads: [
+						{ position: 0, length: 2, segments: 3 },
+						{ position: 1, length: 2, segments: 2 },
+					],
+				}),
+			)?.text,
+		).toContain("#EXT-X-TWITCH-ELAPSED-SECS:1210.000");
+	});
+
+	it("leaves client-side ad slot markers for the served-playlist cleanup", () => {
+		const slot =
+			'#EXT-X-DATERANGE:ID="maf-ad-1",CLASS="twitch-maf-ad",START-DATE="2026-12-03T04:43:09.474Z",PLANNED-DURATION=30.000,X-TTV-MAF-AD-PRIMARY-POD="6"';
+		const released = release()(
+			makeHeldAdPlaylist().replace(
+				"#EXT-X-TWITCH-ELAPSED",
+				`${slot}\n#EXT-X-TWITCH-ELAPSED`,
+			),
+		);
+		expect(released?.text).toContain(slot);
+	});
+
+	it("releases fragmented MP4 media when the live stream declares its own init segment", () => {
+		const released = release()(makeHeldAdPlaylist({ mapped: true }));
+		expect(released?.releasedSegments).toBe(3);
+		const lines = released?.text.split("\n") || [];
+		expect(lines.filter((line) => line.startsWith("#EXT-X-MAP:"))).toEqual([
+			`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/live-init.mp4"`,
+		]);
+		expect(
+			lines.findIndex((line) => line.startsWith("#EXT-X-MAP:")),
+		).toBeLessThan(lines.indexOf(`${HELD_SEGMENT_HOST}/live-0.mp4`));
+		expect(released?.text).not.toContain("ad-init.mp4");
+		expect(released?.text).not.toContain("/ad-0-");
+		expect(released?.text).toContain("#EXT-X-MEDIA-SEQUENCE:503");
+	});
+
+	it("declines fragmented MP4 media whose live segments would inherit another init segment", () => {
+		const mapped = makeHeldAdPlaylist({ mapped: true });
+		expect(
+			release()(
+				mapped.replace(
+					`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/live-init.mp4"\n`,
+					"",
+				),
+			),
+		).toBeNull();
+		expect(
+			release()(
+				mapped.replace(
+					`${HELD_SEGMENT_HOST}/live-1.mp4`,
+					`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/other-init.mp4"\n${HELD_SEGMENT_HOST}/live-1.mp4`,
+				),
+			),
+		).toBeNull();
+	});
+
+	it("declines playlists it cannot rewrite safely", () => {
+		const playlist = makeHeldAdPlaylist();
+		for (const tag of [
+			"#EXT-X-BYTERANGE:100@0",
+			'#EXT-X-PART:DURATION=0.5,URI="part.ts"',
+			"#EXT-X-SKIP:SKIPPED-SEGMENTS=2",
+			'#EXT-X-KEY:METHOD=AES-128,URI="key"',
+			"#EXT-X-ENDLIST",
+		]) {
+			expect(
+				release()(
+					playlist.replace(
+						"#EXT-X-TWITCH-ELAPSED",
+						`${tag}\n#EXT-X-TWITCH-ELAPSED`,
+					),
+				),
+			).toBeNull();
+		}
+		expect(
+			release()(playlist.replace("#EXTINF:2.000,DCM|0", "#EXTINF:0,DCM|0")),
+		).toBeNull();
+		expect(
+			release()(
+				playlist.replace(
+					`${HELD_SEGMENT_HOST}/live-2.ts`,
+					`#EXT-X-DISCONTINUITY\n${HELD_SEGMENT_HOST}/live-2.ts`,
+				),
+			),
+		).toBeNull();
+		expect(
+			release()(
+				playlist.replace(
+					'X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0",',
+					"",
+				),
+			),
+		).toBeNull();
+	});
+
+	it("declines when a queued segment is a known ad", () => {
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		const cache = state.AdSegmentCache as Map<string, number>;
+		cache.set(`${HELD_SEGMENT_HOST}/live-1.ts`, Date.now());
+		try {
+			expect(release()(makeHeldAdPlaylist())).toBeNull();
+		} finally {
+			cache.delete(`${HELD_SEGMENT_HOST}/live-1.ts`);
+		}
+	});
+
+	it("advances an explicit discontinuity sequence past the released block", () => {
+		const released = release()(
+			makeHeldAdPlaylist({ discontinuitySequence: 7 }),
+		);
+		expect(released?.text).toContain("#EXT-X-DISCONTINUITY-SEQUENCE:9");
+	});
+
+	it("keeps CRLF line endings", () => {
+		const released = release()(makeHeldAdPlaylist({ lineEnding: "\r\n" }));
+		expect(released?.text).toContain("#EXT-X-MEDIA-SEQUENCE:503\r\n");
+		expect(
+			released?.text
+				.split("\n")
+				.slice(0, -1)
+				.every((line) => line.endsWith("\r")),
+		).toBe(true);
+	});
+
+	it("leaves clean playlists and running ads alone", () => {
+		expect(release()(cleanTwitchPlaylist)).toBeNull();
+		expect(release()(null)).toBeNull();
+		const running = makeHeldAdPlaylist({ liveMarkerAt: null, liveSegments: 0 });
+		expect(release()(running)).toBeNull();
 	});
 });

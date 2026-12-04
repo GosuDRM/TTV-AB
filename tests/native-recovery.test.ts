@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
 
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
@@ -310,6 +311,41 @@ function setupEnhancedNativeReturn(codec = hevc) {
 }
 
 describe("compatible native playlist return", () => {
+	it.each([false, true])(
+		"returns from a held backup while Twitch still lists the finished ad, owned native check=%s",
+		async (ownedCheck) => {
+			const f = setupHdNativeReturn();
+			f.info.HevcReloadPendingAfterHold = ownedCheck;
+			const adStartedAt = 1791335710000 + Date.now() + 4000 - 12000;
+			let liveSegments = 1;
+			const held = () =>
+				makeHeldAdPlaylist({
+					adStartedAt,
+					ads: [
+						{ position: 0, length: 2, segments: 3 },
+						{ position: 1, length: 2, segments: 3 },
+					],
+					liveSegments,
+				});
+			f.target.mockImplementation(async () => new Response(held()));
+			let output = "";
+			let polls = 0;
+			while (polls < 12 && !f.restored()) {
+				f.advance(2000);
+				liveSegments++;
+				polls++;
+				output = await f.context._processM3U8(nativeUrl, held(), f.fetch);
+			}
+			expect(f.restored()).toBeDefined();
+			expect(polls).toBeLessThan(12);
+			expect(held()).toContain("#EXT-X-MEDIA-SEQUENCE:500");
+			if (!ownedCheck) {
+				expect(output).toContain("/live-");
+				expect(output).not.toMatch(/stitched|\/ad-[01]-/);
+			}
+		},
+	);
+
 	it.each([false, true])(
 		"returns from a complete pod's HD backup by playlist without a rebuild latch, fallback disabled=%s",
 		async (disabled) => {
@@ -1156,6 +1192,7 @@ describe("owned native recovery after a codec fallback", () => {
 			"missing-sequence",
 			"rewound",
 			"http-error",
+			"unfinished-ad",
 		].flatMap((failure) =>
 			([false, true, "unavailable"] as const).map((reducedRefresh) => ({
 				failure,
@@ -1190,6 +1227,10 @@ describe("owned native recovery after a codec fallback", () => {
 				if (failure === "ended") text += "\n#EXT-X-ENDLIST";
 				if (failure === "missing-sequence")
 					text = text.replace(/#EXT-X-MEDIA-SEQUENCE:\d+\n/, "");
+				if (failure === "unfinished-ad")
+					text = makeHeldAdPlaylist({
+						ads: [{ position: 0, length: 2, segments: 3 }],
+					});
 				return new Response(text);
 			});
 			await context._refreshNativeRecoveryMaster(info, fetch);
@@ -1209,6 +1250,22 @@ describe("owned native recovery after a codec fallback", () => {
 			expect(
 				fetch.mock.calls.filter(([url]) => String(url) === masterUrl),
 			).toHaveLength(2);
+		},
+	);
+
+	it.each([false, true, "unavailable"] as const)(
+		"accepts retained media whose finished ad Twitch still lists with reduced refresh=%s",
+		async (reducedRefresh) => {
+			const { context, info, fetch, target } = await setupRefreshedNativeMaster(
+				null,
+				reducedRefresh,
+			);
+			target.mockImplementation(async () => new Response(makeHeldAdPlaylist()));
+			await context._refreshNativeRecoveryMaster(info, fetch);
+			expect(target).toHaveBeenCalledTimes(2);
+			expect(context._getNativeRecoveryMaster(info).master).toContain(
+				nativeUrl,
+			);
 		},
 	);
 
@@ -2419,11 +2476,11 @@ describe("owned native recovery after a codec fallback", () => {
 });
 
 describe("bounded native session preservation", () => {
-	it.each(["none", "stall", "ad"])(
+	it.each(["none", "stall", "ad", "finished-ad", "running-ad"])(
 		"validates responsive quality options within the deadline with a %s failure",
 		async (failure) => {
 			const stalled = failure === "stall";
-			const rejected = failure !== "none";
+			const rejected = failure !== "none" && failure !== "finished-ad";
 			const { context, info, state, fetch, serve, restored } = setup();
 			state.PreferredQualityGroup = "1080p60";
 			for (let index = 0; index < 30 && !restored(); index++) await serve();
@@ -2452,6 +2509,18 @@ describe("bounded native session preservation", () => {
 				return new Promise<Response>((resolve) =>
 					setTimeout(() => {
 						active--;
+						if (input === extras[0].url && failure.endsWith("-ad")) {
+							resolve(
+								new Response(
+									makeHeldAdPlaylist(
+										failure === "running-ad"
+											? { ads: [{ position: 0, length: 2, segments: 3 }] }
+											: {},
+									),
+								),
+							);
+							return;
+						}
 						resolve(
 							new Response(
 								playlist(

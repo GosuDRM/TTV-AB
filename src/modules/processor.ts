@@ -995,8 +995,10 @@ async function _refreshNativeRecoveryMaster(
 					)
 						return;
 					stage = `media-validation-${look + 1}`;
-					const media = await mediaProbe.value.text();
+					const probedMedia = await mediaProbe.value.text();
 					if (!isCurrent()) return;
+					const media =
+						_releaseFinishedAdBlock(probedMedia)?.text ?? probedMedia;
 					const sequence = _parsePlaylistFirstMediaSequence(media);
 					if (
 						_hasPlaylistAdMarkers(media) ||
@@ -1531,7 +1533,7 @@ function _advanceExactNativeRecoveryCandidate(
 		info.NativeRecoveryCandidateStartedAt = Date.now();
 	}
 
-	const mediaSequence = _parsePlaylistFirstMediaSequence(candidateText);
+	const mediaSequence = _parsePlaylistNewestMediaSequence(candidateText);
 	if (mediaSequence == null) {
 		_resetNativeRecoveryCandidateState(info);
 		return "pending";
@@ -2402,6 +2404,13 @@ function _parsePlaylistFirstMediaSequence(text) {
 	if (!m) return null;
 	const seq = parseInt(m[1], 10);
 	return Number.isNaN(seq) ? null : seq;
+}
+
+function _parsePlaylistNewestMediaSequence(text) {
+	const firstSequence = _parsePlaylistFirstMediaSequence(text);
+	if (firstSequence == null) return null;
+	const segmentCount = text.match(/^#EXTINF:/gm)?.length || 0;
+	return segmentCount > 0 ? firstSequence + segmentCount - 1 : null;
 }
 
 function _parsePlaylistDiscontinuitySequence(text) {
@@ -5027,10 +5036,13 @@ async function _canReloadNativePlayerAfterAd(
 			return false;
 		}
 
-		const nativeM3u8 = await streamRes.text();
+		const probedM3u8 = await streamRes.text();
 		if (probeInvalidated()) {
 			return cancelProbe();
 		}
+		const nativeM3u8 = ownedNativeRecoveryTarget
+			? (_releaseFinishedAdBlock(probedM3u8)?.text ?? probedM3u8)
+			: probedM3u8;
 		if (!_playlistHasMediaSegments(nativeM3u8)) {
 			_resetNativeRecoveryReadyState(info, true);
 			_markNativeRecoveryProbeFailed(info);
@@ -5048,7 +5060,7 @@ async function _canReloadNativePlayerAfterAd(
 		const observedAt = Date.now();
 		let liveSequenceAdvanced = !probeIsLive;
 		if (probeIsLive) {
-			const mediaSequence = _parsePlaylistFirstMediaSequence(nativeM3u8);
+			const mediaSequence = _parsePlaylistNewestMediaSequence(nativeM3u8);
 			const lastMediaSequence =
 				info.NativeRecoveryProbeLastMediaSequence != null &&
 				Number.isFinite(Number(info.NativeRecoveryProbeLastMediaSequence))
@@ -6557,6 +6569,29 @@ function _logFirstBreakRequestFailure(
 	);
 }
 
+function _releaseFinishedNativeAdBlock(
+	info: TTVABStreamInfo | null,
+	url,
+	text,
+) {
+	if (
+		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
+		info?.MediaType !== "live" ||
+		!info.Urls ||
+		!Object.hasOwn(info.Urls, _getMediaPlaylistSessionKey(url) || "")
+	)
+		return text;
+	const released = _releaseFinishedAdBlock(text);
+	if (!released) return text;
+	if (info.IsShowingAd || info.IsHoldingBackupAfterAd)
+		_logOncePerAdBreak(
+			info,
+			"finished-ad-block",
+			`[Trace] Twitch's playlist still lists ${released.releasedSegments} segments of a finished ad; serving the ${released.liveSeconds.toFixed(1)}s of stream queued behind them`,
+		);
+	return released.text;
+}
+
 async function _processM3U8Attempt(
 	url,
 	text,
@@ -6566,6 +6601,7 @@ async function _processM3U8Attempt(
 	awaitAdStartBackup = false,
 ) {
 	const initialInfo = _getStreamInfoForPlaylist(url);
+	text = _releaseFinishedNativeAdBlock(initialInfo, url, text);
 	const initialPageMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey);
 	const initialPageGeneration =
 		Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0;
