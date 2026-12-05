@@ -488,6 +488,8 @@ describe("ad break timer updates", () => {
 			expect.any(Function),
 			true,
 		);
+		expect(remove).toHaveBeenCalledWith("scroll", expect.any(Function), true);
+		expect(remove).toHaveBeenCalledWith("resize", expect.any(Function));
 	});
 
 	it("marks its text with the language it is written in", () => {
@@ -505,6 +507,71 @@ describe("ad break timer updates", () => {
 		});
 		toggle(true);
 		expect(overlay()?.style.top).toBe("12px");
+	});
+
+	describe("inside a page area that scrolls below a fixed top bar", () => {
+		let scroller: HTMLDivElement;
+		const placeVideo = (top: number, bottom: number) => {
+			vi.mocked(video.getBoundingClientRect).mockReturnValue({
+				...video.getBoundingClientRect(),
+				top,
+				bottom,
+			});
+		};
+
+		beforeEach(() => {
+			scroller = document.createElement("div");
+			scroller.style.overflowY = "auto";
+			document.body.append(scroller);
+			scroller.append(video);
+			vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+				...video.getBoundingClientRect(),
+				top: 50,
+				bottom: 900,
+			});
+		});
+
+		it("stays below the top bar while the stream is scrolled under it", () => {
+			placeVideo(10, 460);
+			toggle(true);
+			expect(overlay()?.style.top).toBe("62px");
+		});
+
+		it("hides once less than 80px of the stream shows in that area", () => {
+			placeVideo(-300, 120);
+			toggle(true);
+			expect(overlay()).toBeNull();
+		});
+
+		it("is not cut off by that area when the player is fixed on the page", () => {
+			const fixedPlayer = document.createElement("div");
+			fixedPlayer.style.position = "fixed";
+			scroller.append(fixedPlayer);
+			fixedPlayer.append(video);
+			placeVideo(10, 460);
+			toggle(true);
+			expect(overlay()?.style.top).toBe("22px");
+		});
+
+		it("follows scrolling and resizing at once but ignores other scrolling areas", () => {
+			placeVideo(100, 550);
+			toggle(true);
+			expect(overlay()?.style.top).toBe("112px");
+
+			placeVideo(60, 510);
+			scroller.dispatchEvent(new Event("scroll"));
+			expect(overlay()?.style.top).toBe("72px");
+
+			const chat = document.createElement("div");
+			document.body.append(chat);
+			placeVideo(200, 650);
+			chat.dispatchEvent(new Event("scroll"));
+			expect(overlay()?.style.top).toBe("72px");
+
+			window.dispatchEvent(new Event("resize"));
+			expect(overlay()?.style.top).toBe("212px");
+			expect(vi.getTimerCount()).toBe(1);
+		});
 	});
 });
 
