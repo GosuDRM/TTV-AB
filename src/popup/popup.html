@@ -3734,8 +3734,8 @@
     <div class="modal-overlay" id="adSpoofingTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="adSpoofingModalTitle">
             <p><strong id="adSpoofingModalTitle" data-i18n="adSpoofing">Ad Spoofing</strong></p>
-            <p data-i18n="adSpoofingDesc">When TTV AB blocks an ad, this sends Twitch the impression, progress, and completion events its player normally reports, and outside midrolls requests the ad's segments in the background, so the break looks completed without playing the ad.</p>
-            <p data-i18n="adSpoofingFootnote">It does not block ads by itself. Turning it off stops only these requests; ad blocking keeps working.</p>
+            <p data-i18n="adSpoofingDesc">Tells Twitch each blocked ad was watched, so the ad break counts as finished. Outside midrolls, it also downloads the ad in the background without playing it.</p>
+            <p data-i18n="adSpoofingFootnote">It doesn't block ads by itself, and turning it off doesn't affect ad blocking.</p>
             <button type="button" class="modal-close" id="adSpoofingModalClose" data-i18n="adSpoofingGotIt">Got it</button>
         </div>
     </div>
@@ -3743,8 +3743,8 @@
     <div class="modal-overlay" id="autoplayBackupTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="autoplayBackupModalTitle">
             <p><strong id="autoplayBackupModalTitle" data-i18n="autoplayBackup">Low Quality Fallback</strong></p>
-            <p data-i18n="autoplayBackupDesc">On by default. During an ad break, starts the ad-free stream sooner, usually at 360p, then switches to a verified higher-quality backup without restarting the player. If the break ends at 360p, the player restarts once to return to full quality.</p>
-            <p data-i18n="autoplayBackupWarning">When off, normal-quality sources are tried first. If none is ad-free during a preroll or midroll, a low-quality stream can still play temporarily while higher quality is checked. Ad breaks can take a few seconds longer to show video.</p>
+            <p data-i18n="autoplayBackupDesc">On by default. Shows an ad-free 360p stream first during ad breaks so video returns sooner, then switches to higher quality once it's ad-free. If the break ends at 360p, the player reloads once for full quality.</p>
+            <p data-i18n="autoplayBackupWarning">When off, full quality is tried first, so video can take a few seconds longer to appear during ad breaks. If no full-quality stream is ad-free, 360p can still play in the meantime.</p>
             <button type="button" class="modal-close" id="autoplayBackupModalClose" data-i18n="autoplayBackupGotIt">Got it</button>
         </div>
     </div>
@@ -3752,8 +3752,8 @@
     <div class="modal-overlay" id="turboModeTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="turboModeModalTitle">
             <p><strong id="turboModeModalTitle" data-i18n="turboMode">Turbo Mode</strong></p>
-            <p data-i18n="turboModeDetails">Off by default. Pauses statistics, achievements, and the count on the toolbar icon, for example if you have Twitch Turbo and see no ads, or simply don't want the counters.</p>
-            <p data-i18n="turboModeFootnote">Ad blocking and every other setting keep working. Your existing statistics are kept, and counting continues from them when you turn Turbo Mode off. Nothing that happens while it is on is added later.</p>
+            <p data-i18n="turboModeDetails">Off by default. Pauses statistics, achievements and the toolbar icon count. Handy if you have Twitch Turbo or just don't want the counters.</p>
+            <p data-i18n="turboModeFootnote">Ad blocking and other settings keep working. Your existing statistics stay, but nothing is counted while it's on.</p>
             <button type="button" class="modal-close" id="turboModeModalClose" data-i18n="turboModeGotIt">Got it</button>
         </div>
     </div>
@@ -3761,8 +3761,8 @@
     <div class="modal-overlay" id="adTimerTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="adTimerModalTitle">
             <p><strong id="adTimerModalTitle" data-i18n="adTimer">Ad Break Timer</strong></p>
-            <p data-i18n="adTimerDetails">Off by default. Shows a small timer in the stream's top-right corner during an ad break, counting how long it has run. It disappears when the break ends.</p>
-            <p data-i18n="adTimerFootnote">It does not predict when full quality returns, and turning it on or off does not change ad blocking or playback.</p>
+            <p data-i18n="adTimerDetails">Off by default. Shows how long the current ad break has been running in the stream's top-right corner, and hides when the break ends.</p>
+            <p data-i18n="adTimerFootnote">It can't tell when the break will end, and it doesn't affect ad blocking or playback.</p>
             <button type="button" class="modal-close" id="adTimerModalClose" data-i18n="adTimerGotIt">Got it</button>
         </div>
     </div>

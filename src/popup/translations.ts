@@ -14,9 +14,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Statistics and achievements are active.",
 		turboModeInfoLabel: "About Turbo Mode",
 		turboModeDetails:
-			"Off by default. Pauses statistics, achievements, and the count on the toolbar icon, for example if you have Twitch Turbo and see no ads, or simply don't want the counters.",
+			"Off by default. Pauses statistics, achievements and the toolbar icon count. Handy if you have Twitch Turbo or just don't want the counters.",
 		turboModeFootnote:
-			"Ad blocking and every other setting keep working. Your existing statistics are kept, and counting continues from them when you turn Turbo Mode off. Nothing that happens while it is on is added later.",
+			"Ad blocking and other settings keep working. Your existing statistics stay, but nothing is counted while it's on.",
 		turboModeGotIt: "Got it",
 		last7Days: "Last 7 Days",
 		topChannels: "Top Channels",
@@ -26,25 +26,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Ad Spoofing",
 		adSpoofingInfoLabel: "About Ad Spoofing",
 		adSpoofingDesc:
-			"When TTV AB blocks an ad, this sends Twitch the impression, progress, and completion events its player normally reports, and outside midrolls requests the ad's segments in the background, so the break looks completed without playing the ad.",
+			"Tells Twitch each blocked ad was watched, so the ad break counts as finished. Outside midrolls, it also downloads the ad in the background without playing it.",
 		adSpoofingFootnote:
-			"It does not block ads by itself. Turning it off stops only these requests; ad blocking keeps working.",
+			"It doesn't block ads by itself, and turning it off doesn't affect ad blocking.",
 		adSpoofingGotIt: "Got it",
 		adTimer: "Ad Break Timer",
 		adTimerDesc:
 			"Shows how long the ad break has been running over the stream.",
 		adTimerInfoLabel: "About Ad Break Timer",
 		adTimerDetails:
-			"Off by default. Shows a small timer in the stream's top-right corner during an ad break, counting how long it has run. It disappears when the break ends.",
+			"Off by default. Shows how long the current ad break has been running in the stream's top-right corner, and hides when the break ends.",
 		adTimerFootnote:
-			"It does not predict when full quality returns, and turning it on or off does not change ad blocking or playback.",
+			"It can't tell when the break will end, and it doesn't affect ad blocking or playback.",
 		adTimerGotIt: "Got it",
 		autoplayBackup: "Low Quality Fallback",
 		autoplayBackupInfoLabel: "About Low Quality Fallback",
 		autoplayBackupDesc:
-			"On by default. During an ad break, starts the ad-free stream sooner, usually at 360p, then switches to a verified higher-quality backup without restarting the player. If the break ends at 360p, the player restarts once to return to full quality.",
+			"On by default. Shows an ad-free 360p stream first during ad breaks so video returns sooner, then switches to higher quality once it's ad-free. If the break ends at 360p, the player reloads once for full quality.",
 		autoplayBackupWarning:
-			"When off, normal-quality sources are tried first. If none is ad-free during a preroll or midroll, a low-quality stream can still play temporarily while higher quality is checked. Ad breaks can take a few seconds longer to show video.",
+			"When off, full quality is tried first, so video can take a few seconds longer to appear during ad breaks. If no full-quality stream is ad-free, 360p can still play in the meantime.",
 		autoplayBackupGotIt: "Got it",
 		stable: "Stable",
 		updateAvailable: "Update available",
@@ -194,9 +194,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Las estadísticas y los logros están activos.",
 		turboModeInfoLabel: "Acerca del modo Turbo",
 		turboModeDetails:
-			"Desactivado de forma predeterminada. Pausa las estadísticas, los logros y el contador del icono de la barra de herramientas; útil, por ejemplo, si tienes Twitch Turbo y no ves anuncios, o si simplemente no quieres los contadores.",
+			"Desactivado de forma predeterminada. Pausa las estadísticas, los logros y el contador del icono de la barra de herramientas. Útil si tienes Twitch Turbo o simplemente no quieres los contadores.",
 		turboModeFootnote:
-			"El bloqueo de anuncios y el resto de opciones siguen funcionando. Tus estadísticas actuales se conservan y el recuento continúa desde ellas cuando desactivas el modo Turbo. No se añade después nada de lo ocurrido mientras estaba activado.",
+			"El bloqueo de anuncios y el resto de opciones siguen funcionando. Tus estadísticas se conservan, pero no se cuenta nada mientras está activado.",
 		turboModeGotIt: "Entendido",
 		last7Days: "Últimos 7 días",
 		topChannels: "Canales principales",
@@ -206,25 +206,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Simulación de anuncios",
 		adSpoofingInfoLabel: "Acerca de la simulación de anuncios",
 		adSpoofingDesc:
-			"Cuando TTV AB bloquea un anuncio, envía a Twitch los eventos de impresión, progreso y finalización que su reproductor notifica normalmente y, excepto en los midrolls, solicita en segundo plano los segmentos del anuncio, para que la pausa figure como completada sin reproducir el anuncio.",
+			"Le indica a Twitch que cada anuncio bloqueado se ha visto, para que la pausa publicitaria cuente como terminada. Fuera de los midrolls, también descarga el anuncio en segundo plano sin reproducirlo.",
 		adSpoofingFootnote:
-			"No bloquea anuncios por sí sola. Al desactivarla solo se detienen estas solicitudes; el bloqueo de anuncios sigue funcionando.",
+			"No bloquea anuncios por sí sola, y desactivarla no afecta al bloqueo de anuncios.",
 		adSpoofingGotIt: "Entendido",
 		adTimer: "Temporizador de anuncios",
 		adTimerDesc:
 			"Muestra el tiempo transcurrido de la pausa publicitaria sobre el directo.",
 		adTimerInfoLabel: "Acerca del temporizador de anuncios",
 		adTimerDetails:
-			"Desactivado de forma predeterminada. Muestra un pequeño temporizador en la esquina superior derecha del directo durante una pausa publicitaria, con el tiempo que lleva. Desaparece cuando termina la pausa.",
+			"Desactivado de forma predeterminada. Muestra en la esquina superior derecha del directo cuánto lleva la pausa publicitaria, y desaparece cuando termina.",
 		adTimerFootnote:
-			"No predice cuándo volverá la calidad completa, y activarlo o desactivarlo no cambia el bloqueo de anuncios ni la reproducción.",
+			"No puede saber cuándo terminará la pausa y no afecta al bloqueo de anuncios ni a la reproducción.",
 		adTimerGotIt: "Entendido",
 		autoplayBackup: "Respaldo de baja calidad",
 		autoplayBackupInfoLabel: "Acerca del respaldo de baja calidad",
 		autoplayBackupDesc:
-			"Activado por defecto. Durante una pausa publicitaria, empieza antes el directo sin anuncios, normalmente a 360p, y después cambia a un respaldo verificado de mayor calidad sin reiniciar el reproductor. Si la pausa termina en 360p, el reproductor se reinicia una vez para volver a la calidad completa.",
+			"Activado por defecto. En las pausas publicitarias muestra primero un directo sin anuncios a 360p para que el vídeo vuelva antes, y pasa a mayor calidad en cuanto haya una sin anuncios. Si la pausa termina en 360p, el reproductor se recarga una vez para recuperar la calidad completa.",
 		autoplayBackupWarning:
-			"Al desactivarlo, se prueban primero las fuentes de calidad normal. Si ninguna está libre de anuncios durante un preroll o midroll, puede reproducirse temporalmente una emisión de baja calidad mientras se comprueba una calidad superior. Las pausas publicitarias pueden tardar unos segundos más en mostrar vídeo.",
+			"Al desactivarlo, se prueba primero la calidad completa, así que el vídeo puede tardar unos segundos más en aparecer durante las pausas publicitarias. Si no hay ningún directo en calidad completa sin anuncios, mientras tanto puede verse a 360p.",
 		autoplayBackupGotIt: "Entendido",
 		stable: "Estable",
 		updateAvailable: "Actualización disponible",
@@ -388,9 +388,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Les statistiques et les succès sont actifs.",
 		turboModeInfoLabel: "À propos du mode Turbo",
 		turboModeDetails:
-			"Désactivé par défaut. Met en pause les statistiques, les succès et le compteur de l’icône de la barre d’outils, par exemple si vous avez Twitch Turbo et ne voyez pas de pubs, ou si vous ne voulez simplement pas de compteurs.",
+			"Désactivé par défaut. Met en pause les statistiques, les succès et le compteur de l’icône de la barre d’outils. Pratique si vous avez Twitch Turbo ou ne voulez simplement pas de compteurs.",
 		turboModeFootnote:
-			"Le blocage des pubs et tous les autres réglages continuent de fonctionner. Vos statistiques actuelles sont conservées et le décompte reprend à partir d’elles quand vous désactivez le mode Turbo. Rien de ce qui se passe pendant qu’il est activé n’est ajouté ensuite.",
+			"Le blocage des pubs et les autres réglages continuent de fonctionner. Vos statistiques sont conservées, mais rien n’est compté tant qu’il est activé.",
 		turboModeGotIt: "Compris",
 		last7Days: "7 derniers jours",
 		topChannels: "Chaînes principales",
@@ -400,25 +400,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Simulation de pubs",
 		adSpoofingInfoLabel: "À propos de la simulation de pubs",
 		adSpoofingDesc:
-			"Lorsque TTV AB bloque une publicité, cette option envoie à Twitch les événements de diffusion, de progression et de fin que son lecteur transmet habituellement et, hors mid-rolls, demande en arrière-plan les segments de la publicité, afin que la coupure semble terminée sans diffuser la publicité.",
+			"Indique à Twitch que chaque publicité bloquée a été vue, pour que la pause publicitaire soit considérée comme terminée. Hors mid-rolls, elle télécharge aussi la publicité en arrière-plan sans la lire.",
 		adSpoofingFootnote:
-			"Elle ne bloque pas les publicités à elle seule. La désactiver arrête uniquement ces requêtes ; le blocage des publicités continue de fonctionner.",
+			"Elle ne bloque pas les publicités à elle seule, et la désactiver n’a aucun effet sur le blocage des publicités.",
 		adSpoofingGotIt: "Compris",
 		adTimer: "Chronomètre publicitaire",
 		adTimerDesc:
 			"Affiche le temps écoulé de la pause publicitaire sur le stream.",
 		adTimerInfoLabel: "À propos du chronomètre publicitaire",
 		adTimerDetails:
-			"Désactivé par défaut. Affiche un petit chronomètre en haut à droite du stream pendant une pause publicitaire, indiquant depuis combien de temps elle dure. Il disparaît à la fin de la pause.",
+			"Désactivé par défaut. Affiche en haut à droite du stream depuis combien de temps dure la pause publicitaire, et disparaît à la fin de celle-ci.",
 		adTimerFootnote:
-			"Il ne prédit pas le retour de la qualité complète, et l’activer ou le désactiver ne change ni le blocage des publicités ni la lecture.",
+			"Il ne peut pas savoir quand la pause se terminera et n’a aucun effet sur le blocage des publicités ni sur la lecture.",
 		adTimerGotIt: "Compris",
 		autoplayBackup: "Secours basse qualité",
 		autoplayBackupInfoLabel: "À propos du secours basse qualité",
 		autoplayBackupDesc:
-			"Activée par défaut. Pendant une pause publicitaire, elle lance plus tôt le flux sans publicité, généralement en 360p, puis passe à un secours vérifié de meilleure qualité sans redémarrer le lecteur. Si la pause se termine en 360p, le lecteur redémarre une fois pour retrouver la qualité complète.",
+			"Activée par défaut. Pendant les pauses publicitaires, affiche d’abord un flux sans publicité en 360p pour que la vidéo revienne plus vite, puis passe à une meilleure qualité dès qu’elle est sans publicité. Si la pause se termine en 360p, le lecteur se recharge une fois pour retrouver la qualité complète.",
 		autoplayBackupWarning:
-			"Désactivée, cette option privilégie les sources de qualité normale. Si aucune n’est sans publicité pendant un pré-roll ou un mid-roll, un flux de faible qualité peut être utilisé temporairement pendant la vérification d’une qualité supérieure. Les pauses publicitaires peuvent mettre quelques secondes de plus à afficher la vidéo.",
+			"Désactivée, la qualité complète est essayée en premier, donc la vidéo peut mettre quelques secondes de plus à apparaître pendant les pauses publicitaires. Si aucun flux en qualité complète n’est sans publicité, le 360p peut s’afficher en attendant.",
 		autoplayBackupGotIt: "Compris",
 		stable: "Stable",
 		updateAvailable: "Mise à jour disponible",
@@ -589,9 +589,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Statistiken und Erfolge sind aktiv.",
 		turboModeInfoLabel: "Über den Turbo-Modus",
 		turboModeDetails:
-			"Standardmäßig ausgeschaltet. Pausiert Statistiken, Erfolge und den Zähler am Symbol in der Symbolleiste, etwa wenn du Twitch Turbo hast und keine Werbung siehst oder die Zähler einfach nicht möchtest.",
+			"Standardmäßig ausgeschaltet. Pausiert Statistiken, Erfolge und den Zähler am Symbol in der Symbolleiste. Praktisch, wenn du Twitch Turbo hast oder die Zähler einfach nicht brauchst.",
 		turboModeFootnote:
-			"Die Werbeblockierung und alle anderen Einstellungen funktionieren weiter. Deine bisherigen Statistiken bleiben erhalten, und die Zählung läuft beim Ausschalten des Turbo-Modus von dort aus weiter. Was in der Zwischenzeit passiert, wird nicht nachträglich hinzugefügt.",
+			"Die Werbeblockierung und alle anderen Einstellungen funktionieren weiter. Deine Statistiken bleiben erhalten, aber solange der Modus an ist, wird nichts gezählt.",
 		turboModeGotIt: "Verstanden",
 		last7Days: "Letzte 7 Tage",
 		topChannels: "Top-Kanäle",
@@ -601,24 +601,24 @@ const TRANSLATIONS = {
 		adSpoofing: "Werbe-Spoofing",
 		adSpoofingInfoLabel: "Über Werbe-Spoofing",
 		adSpoofingDesc:
-			"Wenn TTV AB Werbung blockiert, sendet diese Option an Twitch die Meldungen zu Einblendung, Fortschritt und Abschluss, die der Player normalerweise übermittelt, und fordert außerhalb von Mid-Rolls die Werbesegmente im Hintergrund an. So erscheint die Werbepause als abgeschlossen, ohne die Werbung abzuspielen.",
+			"Meldet Twitch jede blockierte Werbung als angesehen, damit die Werbepause als beendet gilt. Außerhalb von Mid-Rolls wird die Werbung zusätzlich im Hintergrund geladen, aber nicht abgespielt.",
 		adSpoofingFootnote:
-			"Die Funktion blockiert selbst keine Werbung. Wenn du sie deaktivierst, stoppen nur diese Anfragen; die Werbeblockierung funktioniert weiter.",
+			"Die Funktion blockiert selbst keine Werbung. Wenn du sie ausschaltest, funktioniert die Werbeblockierung trotzdem.",
 		adSpoofingGotIt: "Verstanden",
 		adTimer: "Werbepausen-Timer",
 		adTimerDesc: "Zeigt die verstrichene Werbepausenzeit über dem Stream an.",
 		adTimerInfoLabel: "Über den Werbepausen-Timer",
 		adTimerDetails:
-			"Standardmäßig ausgeschaltet. Zeigt während einer Werbepause oben rechts im Stream einen kleinen Timer, der anzeigt, wie lange sie schon läuft. Er verschwindet, sobald die Pause endet.",
+			"Standardmäßig ausgeschaltet. Zeigt oben rechts im Stream, wie lange die aktuelle Werbepause schon läuft, und verschwindet, sobald sie endet.",
 		adTimerFootnote:
-			"Er sagt nicht voraus, wann die volle Qualität zurückkehrt, und das Ein- oder Ausschalten ändert weder die Werbeblockierung noch die Wiedergabe.",
+			"Er weiß nicht, wann die Pause endet, und hat keinen Einfluss auf Werbeblockierung oder Wiedergabe.",
 		adTimerGotIt: "Verstanden",
 		autoplayBackup: "Fallback mit niedriger Qualität",
 		autoplayBackupInfoLabel: "Über den Fallback mit niedriger Qualität",
 		autoplayBackupDesc:
-			"Standardmäßig aktiviert. Während einer Werbepause startet der werbefreie Stream schneller, meist in 360p, und wechselt dann ohne Neustart des Players zu einem geprüften Backup mit besserer Qualität. Endet die Pause noch in 360p, startet der Player einmal neu, um zur vollen Qualität zurückzukehren.",
+			"Standardmäßig aktiviert. In Werbepausen läuft zuerst ein werbefreier 360p-Stream, damit das Video schneller zurück ist, dann wird zu höherer Qualität gewechselt, sobald diese werbefrei ist. Endet die Pause noch in 360p, lädt der Player einmal neu, um die volle Qualität wiederherzustellen.",
 		autoplayBackupWarning:
-			"Wenn die Option aus ist, werden zuerst Quellen mit normaler Qualität geprüft. Ist bei einem Pre-Roll oder Mid-Roll keine davon werbefrei, kann vorübergehend ein Stream mit niedriger Qualität laufen, während höhere Qualität geprüft wird. Bei Werbepausen kann es dadurch einige Sekunden länger dauern, bis das Video erscheint.",
+			"Ist die Option aus, wird zuerst die volle Qualität versucht. Bei Werbepausen kann das Video dadurch einige Sekunden später erscheinen. Ist kein Stream in voller Qualität werbefrei, kann so lange 360p laufen.",
 		autoplayBackupGotIt: "Verstanden",
 		stable: "Stabil",
 		updateAvailable: "Update verfügbar",
@@ -797,9 +797,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "As estatísticas e conquistas estão ativas.",
 		turboModeInfoLabel: "Sobre o Modo Turbo",
 		turboModeDetails:
-			"Desativado por padrão. Pausa as estatísticas, as conquistas e o contador no ícone da barra de ferramentas, por exemplo se você tem Twitch Turbo e não vê anúncios ou simplesmente não quer os contadores.",
+			"Desativado por padrão. Pausa as estatísticas, as conquistas e o contador no ícone da barra de ferramentas. Útil se você tem Twitch Turbo ou simplesmente não quer os contadores.",
 		turboModeFootnote:
-			"O bloqueio de anúncios e todas as outras configurações continuam funcionando. Suas estatísticas atuais são mantidas, e a contagem continua a partir delas quando você desativa o Modo Turbo. Nada do que acontecer enquanto ele estiver ativado é adicionado depois.",
+			"O bloqueio de anúncios e as outras configurações continuam funcionando. Suas estatísticas são mantidas, mas nada é contado enquanto ele estiver ativado.",
 		turboModeGotIt: "Entendi",
 		last7Days: "Últimos 7 dias",
 		topChannels: "Principais canais",
@@ -809,25 +809,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Simulação de anúncios",
 		adSpoofingInfoLabel: "Sobre a simulação de anúncios",
 		adSpoofingDesc:
-			"Quando o TTV AB bloqueia um anúncio, esta opção envia à Twitch os eventos de impressão, progresso e conclusão que o player normalmente envia e, fora dos midrolls, solicita em segundo plano os segmentos do anúncio, para que o intervalo apareça como concluído sem reproduzir o anúncio.",
+			"Informa à Twitch que cada anúncio bloqueado foi assistido, para que o intervalo conte como concluído. Fora dos midrolls, também baixa o anúncio em segundo plano sem reproduzi-lo.",
 		adSpoofingFootnote:
-			"Ela não bloqueia anúncios por conta própria. Ao desativá-la, apenas essas solicitações param; o bloqueio de anúncios continua funcionando.",
+			"Ela não bloqueia anúncios sozinha, e desativá-la não afeta o bloqueio de anúncios.",
 		adSpoofingGotIt: "Entendi",
 		adTimer: "Temporizador de anúncios",
 		adTimerDesc:
 			"Mostra o tempo decorrido do intervalo de anúncios sobre a transmissão.",
 		adTimerInfoLabel: "Sobre o temporizador de anúncios",
 		adTimerDetails:
-			"Desativado por padrão. Mostra um pequeno temporizador no canto superior direito da transmissão durante um intervalo de anúncios, indicando há quanto tempo ele dura. Ele desaparece quando o intervalo termina.",
+			"Desativado por padrão. Mostra no canto superior direito da transmissão há quanto tempo dura o intervalo de anúncios e some quando ele termina.",
 		adTimerFootnote:
-			"Ele não prevê quando a qualidade total vai voltar, e ativá-lo ou desativá-lo não altera o bloqueio de anúncios nem a reprodução.",
+			"Ele não sabe quando o intervalo vai acabar e não afeta o bloqueio de anúncios nem a reprodução.",
 		adTimerGotIt: "Entendi",
 		autoplayBackup: "Reserva de baixa qualidade",
 		autoplayBackupInfoLabel: "Sobre a reserva de baixa qualidade",
 		autoplayBackupDesc:
-			"Ativado por padrão. Durante um intervalo de anúncios, inicia mais cedo a transmissão sem anúncios, geralmente em 360p, e depois muda para uma fonte de reserva verificada de melhor qualidade sem reiniciar o player. Se o intervalo terminar em 360p, o player reinicia uma vez para voltar à qualidade total.",
+			"Ativado por padrão. Nos intervalos de anúncios, mostra primeiro uma transmissão sem anúncios em 360p para o vídeo voltar mais rápido e muda para uma qualidade maior assim que houver uma sem anúncios. Se o intervalo terminar em 360p, o player recarrega uma vez para voltar à qualidade total.",
 		autoplayBackupWarning:
-			"Quando desativado, as fontes de qualidade normal são testadas primeiro. Se nenhuma estiver livre de anúncios durante um preroll ou midroll, um fluxo de baixa qualidade pode ser usado temporariamente enquanto uma qualidade superior é verificada. Os intervalos de anúncios podem levar alguns segundos a mais para mostrar o vídeo.",
+			"Quando desativado, a qualidade total é testada primeiro, então o vídeo pode levar alguns segundos a mais para aparecer nos intervalos de anúncios. Se nenhuma transmissão em qualidade total estiver sem anúncios, o 360p pode ser usado enquanto isso.",
 		autoplayBackupGotIt: "Entendi",
 		stable: "Estável",
 		updateAvailable: "Atualização disponível",
@@ -990,9 +990,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Statistiche e obiettivi sono attivi.",
 		turboModeInfoLabel: "Informazioni sulla modalità Turbo",
 		turboModeDetails:
-			"Disattivata per impostazione predefinita. Mette in pausa statistiche, obiettivi e il contatore sull’icona della barra degli strumenti, ad esempio se hai Twitch Turbo e non vedi pubblicità o semplicemente non vuoi i contatori.",
+			"Disattivata per impostazione predefinita. Mette in pausa statistiche, obiettivi e il contatore sull’icona della barra degli strumenti. Utile se hai Twitch Turbo o semplicemente non vuoi i contatori.",
 		turboModeFootnote:
-			"Il blocco degli annunci e tutte le altre impostazioni continuano a funzionare. Le statistiche attuali vengono conservate e il conteggio riprende da lì quando disattivi la modalità Turbo. Nulla di ciò che accade mentre è attiva viene aggiunto in seguito.",
+			"Il blocco degli annunci e le altre impostazioni continuano a funzionare. Le statistiche restano, ma finché è attiva non viene contato nulla.",
 		turboModeGotIt: "Capito",
 		last7Days: "Ultimi 7 giorni",
 		topChannels: "Canali principali",
@@ -1002,25 +1002,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Spoofing annunci",
 		adSpoofingInfoLabel: "Informazioni sullo spoofing annunci",
 		adSpoofingDesc:
-			"Quando TTV AB blocca un annuncio, questa opzione invia a Twitch gli eventi di visualizzazione, avanzamento e completamento che il player segnala normalmente e, al di fuori dei midroll, richiede in background i segmenti dell'annuncio, così la pausa risulta completata senza riprodurre l'annuncio.",
+			"Comunica a Twitch che ogni annuncio bloccato è stato visto, così la pausa pubblicitaria risulta conclusa. Al di fuori dei midroll, scarica anche l'annuncio in background senza riprodurlo.",
 		adSpoofingFootnote:
-			"Non blocca gli annunci da sola. Disattivandola si fermano solo queste richieste; il blocco degli annunci continua a funzionare.",
+			"Non blocca gli annunci da sola, e disattivarla non influisce sul blocco degli annunci.",
 		adSpoofingGotIt: "Capito",
 		adTimer: "Timer pubblicità",
 		adTimerDesc:
 			"Mostra il tempo trascorso della pausa pubblicitaria sullo stream.",
 		adTimerInfoLabel: "Informazioni sul timer pubblicità",
 		adTimerDetails:
-			"Disattivato per impostazione predefinita. Mostra un piccolo timer nell’angolo in alto a destra della diretta durante una pausa pubblicitaria, indicando da quanto dura. Scompare quando la pausa finisce.",
+			"Disattivato per impostazione predefinita. Mostra nell’angolo in alto a destra della diretta da quanto dura la pausa pubblicitaria, e scompare quando finisce.",
 		adTimerFootnote:
-			"Non prevede quando tornerà la qualità piena, e attivarlo o disattivarlo non cambia il blocco degli annunci né la riproduzione.",
+			"Non può sapere quando finirà la pausa e non influisce sul blocco degli annunci né sulla riproduzione.",
 		adTimerGotIt: "Capito",
 		autoplayBackup: "Riserva a bassa qualità",
 		autoplayBackupInfoLabel: "Informazioni sulla riserva a bassa qualità",
 		autoplayBackupDesc:
-			"Attivata per impostazione predefinita. Durante una pausa pubblicitaria avvia prima il flusso senza pubblicità, di solito a 360p, poi passa a una riserva verificata di qualità superiore senza riavviare il player. Se la pausa finisce a 360p, il player si riavvia una volta per tornare alla qualità piena.",
+			"Attivata per impostazione predefinita. Durante le pause pubblicitarie mostra subito un flusso senza pubblicità a 360p, così il video torna prima, poi passa a una qualità superiore appena ce n'è una senza pubblicità. Se la pausa finisce a 360p, il player si ricarica una volta per tornare alla qualità piena.",
 		autoplayBackupWarning:
-			"Quando è disattivata, vengono provate prima le fonti di qualità normale. Se nessuna è priva di annunci durante un preroll o un midroll, può essere riprodotto temporaneamente un flusso di bassa qualità mentre si verifica una qualità superiore. Le pause pubblicitarie possono impiegare qualche secondo in più a mostrare il video.",
+			"Quando è disattivata, viene provata prima la qualità piena, quindi durante le pause pubblicitarie il video può comparire qualche secondo più tardi. Se nessun flusso a qualità piena è senza pubblicità, nel frattempo può essere riprodotto a 360p.",
 		autoplayBackupGotIt: "Capito",
 		stable: "Stabile",
 		updateAvailable: "Aggiornamento disponibile",
@@ -1184,9 +1184,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "統計と実績は有効です。",
 		turboModeInfoLabel: "ターボモードについて",
 		turboModeDetails:
-			"初期設定ではオフです。統計、実績、ツールバーのアイコンのカウンターを一時停止します。Twitch Turbo を利用していて広告が表示されない場合や、カウンターが不要な場合に便利です。",
+			"初期設定ではオフです。統計、実績、ツールバーのアイコンのカウンターを一時停止します。Twitch Turbo を利用している場合や、カウンターが不要な場合に便利です。",
 		turboModeFootnote:
-			"広告ブロックやその他の設定はすべて引き続き機能します。これまでの統計はそのまま残り、ターボモードをオフにするとそこからカウントが再開されます。オンの間の記録が後から追加されることはありません。",
+			"広告ブロックやその他の設定はそのまま機能します。これまでの統計は残りますが、オンの間は何もカウントされません。",
 		turboModeGotIt: "わかりました",
 		last7Days: "過去7日間",
 		topChannels: "上位チャンネル",
@@ -1196,24 +1196,24 @@ const TRANSLATIONS = {
 		adSpoofing: "広告スプーフィング",
 		adSpoofingInfoLabel: "広告スプーフィングについて",
 		adSpoofingDesc:
-			"TTV AB が広告をブロックすると、Twitch プレーヤーが通常送信する広告の表示、進行状況、完了の各イベントを代わりに送信し、ミッドロール以外では広告のセグメントをバックグラウンドで取得します。広告を再生せずに、その広告ブレイクが完了済みとして扱われるようにする機能です。",
+			"ブロックした広告を視聴済みとして Twitch に伝え、広告ブレイクが終わったものとして扱わせます。ミッドロール以外では、広告をバックグラウンドで読み込みますが、再生はしません。",
 		adSpoofingFootnote:
-			"この機能自体は広告をブロックしません。無効にしても停止するのはこれらのリクエストだけで、広告ブロックは引き続き機能します。",
+			"この機能自体は広告をブロックしません。オフにしても広告ブロックには影響しません。",
 		adSpoofingGotIt: "わかりました",
 		adTimer: "広告タイマー",
 		adTimerDesc: "広告中の経過時間を配信画面に表示します。",
 		adTimerInfoLabel: "広告タイマーについて",
 		adTimerDetails:
-			"初期設定ではオフです。広告中は配信画面の右上に小さなタイマーを表示し、広告が始まってからの経過時間を示します。広告が終わると消えます。",
+			"初期設定ではオフです。広告が始まってからの時間を配信画面の右上に表示し、広告が終わると消えます。",
 		adTimerFootnote:
-			"元の画質に戻る時期は予測しません。タイマーのオン・オフは、広告ブロックや再生には影響しません。",
+			"広告がいつ終わるかはわかりません。広告ブロックや再生には影響しません。",
 		adTimerGotIt: "わかりました",
 		autoplayBackup: "低画質フォールバック",
 		autoplayBackupInfoLabel: "低画質フォールバックについて",
 		autoplayBackupDesc:
-			"初期設定では有効です。広告中は広告のない配信を早めに開始し（通常は 360p）、プレーヤーを再起動せずに、確認済みのより高画質なバックアップへ切り替えます。360p のまま広告が終わった場合は、元の画質に戻すためにプレーヤーが一度再起動します。",
+			"初期設定では有効です。広告中はまず広告のない 360p の配信を再生して映像を早く戻し、広告のない高画質の配信が見つかり次第そちらに切り替えます。360p のまま広告が終わった場合は、元の画質に戻すためにプレーヤーを一度読み込み直します。",
 		autoplayBackupWarning:
-			"オフの場合は通常画質の配信を先に確認します。プリロールやミッドロールの広告中に広告のない配信が見つからなければ、高画質を確認する間、一時的に低画質の配信が再生されることがあります。広告中に映像が表示されるまで、数秒長くかかることがあります。",
+			"オフにすると高画質の配信を先に試すため、広告中に映像が表示されるまで数秒長くかかることがあります。広告のない高画質の配信がない間は、360p で再生されることがあります。",
 		autoplayBackupGotIt: "わかりました",
 		stable: "安定版",
 		updateAvailable: "アップデートあり",
@@ -1390,9 +1390,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "통계와 업적이 활성화되어 있습니다.",
 		turboModeInfoLabel: "터보 모드 안내",
 		turboModeDetails:
-			"기본 설정은 꺼짐입니다. 통계, 업적, 툴바 아이콘의 카운터를 일시 중지합니다. Twitch Turbo를 사용해 광고가 나오지 않거나 카운터가 필요 없을 때 유용합니다.",
+			"기본 설정은 꺼짐입니다. 통계, 업적, 툴바 아이콘의 카운터를 일시 중지합니다. Twitch Turbo를 사용하거나 카운터가 필요 없을 때 유용합니다.",
 		turboModeFootnote:
-			"광고 차단과 다른 모든 설정은 계속 작동합니다. 기존 통계는 그대로 유지되며, 터보 모드를 끄면 그 시점부터 다시 집계됩니다. 켜져 있는 동안의 기록은 나중에 추가되지 않습니다.",
+			"광고 차단과 다른 설정은 계속 작동합니다. 기존 통계는 유지되지만, 켜져 있는 동안에는 아무것도 집계되지 않습니다.",
 		turboModeGotIt: "확인",
 		last7Days: "최근 7일",
 		topChannels: "상위 채널",
@@ -1402,24 +1402,24 @@ const TRANSLATIONS = {
 		adSpoofing: "광고 스푸핑",
 		adSpoofingInfoLabel: "광고 스푸핑 안내",
 		adSpoofingDesc:
-			"TTV AB가 광고를 차단하면 Twitch 플레이어가 일반적으로 보내는 광고 노출, 진행 상황, 완료 이벤트를 대신 전송하고, 미드롤이 아닌 경우 광고 세그먼트를 백그라운드에서 요청합니다. 광고를 재생하지 않고도 해당 광고 구간이 완료된 것으로 처리되게 하려는 기능입니다.",
+			"차단한 광고를 시청한 것으로 Twitch에 알려 광고 시간이 끝난 것으로 처리되게 합니다. 미드롤이 아닐 때는 광고를 재생하지 않고 백그라운드에서 내려받기도 합니다.",
 		adSpoofingFootnote:
-			"이 기능 자체로는 광고를 차단하지 않습니다. 꺼도 이러한 요청만 중단되며 광고 차단은 계속 작동합니다.",
+			"이 기능 자체로는 광고를 차단하지 않으며, 꺼도 광고 차단에는 영향이 없습니다.",
 		adSpoofingGotIt: "확인",
 		adTimer: "광고 타이머",
 		adTimerDesc: "방송 화면에 광고가 시작된 후 지난 시간을 표시합니다.",
 		adTimerInfoLabel: "광고 타이머 안내",
 		adTimerDetails:
-			"기본 설정은 꺼짐입니다. 광고 중에 방송 화면 오른쪽 위에 작은 타이머를 표시해 광고가 얼마나 진행됐는지 보여 줍니다. 광고 시간이 끝나면 사라집니다.",
+			"기본 설정은 꺼짐입니다. 광고가 시작된 지 얼마나 됐는지 방송 화면 오른쪽 위에 표시하고, 광고가 끝나면 사라집니다.",
 		adTimerFootnote:
-			"원래 화질이 언제 돌아올지는 예측하지 않으며, 타이머를 켜거나 꺼도 광고 차단과 재생에는 영향이 없습니다.",
+			"광고가 언제 끝날지는 알 수 없으며, 광고 차단이나 재생에는 영향이 없습니다.",
 		adTimerGotIt: "확인",
 		autoplayBackup: "저화질 폴백",
 		autoplayBackupInfoLabel: "저화질 폴백 안내",
 		autoplayBackupDesc:
-			"기본적으로 켜져 있습니다. 광고 중에 광고 없는 스트림을 더 빨리 시작하고(보통 360p), 플레이어를 다시 시작하지 않고 검증된 더 높은 화질의 백업으로 전환합니다. 360p 상태로 광고가 끝나면 원래 화질로 돌아가기 위해 플레이어가 한 번 다시 시작됩니다.",
+			"기본적으로 켜져 있습니다. 광고 중에는 광고 없는 360p 스트림을 먼저 재생해 영상을 빨리 보여 주고, 광고 없는 고화질 스트림을 찾으면 바로 전환합니다. 360p 상태로 광고가 끝나면 원래 화질로 돌아가기 위해 플레이어를 한 번 다시 불러옵니다.",
 		autoplayBackupWarning:
-			"끄면 일반 화질 소스를 먼저 확인합니다. 프리롤이나 미드롤 중에 광고 없는 소스를 찾지 못하면, 더 높은 화질을 확인하는 동안 저화질 스트림이 임시로 재생될 수 있습니다. 광고 시간에 영상이 표시되기까지 몇 초 더 걸릴 수 있습니다.",
+			"끄면 고화질을 먼저 시도하므로 광고 중에 영상이 나오기까지 몇 초 더 걸릴 수 있습니다. 광고 없는 고화질 스트림이 없으면 그동안 360p로 재생될 수 있습니다.",
 		autoplayBackupGotIt: "확인",
 		stable: "안정판",
 		updateAvailable: "업데이트 있음",
@@ -1571,9 +1571,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "统计和成就已启用。",
 		turboModeInfoLabel: "关于 Turbo 模式",
 		turboModeDetails:
-			"默认关闭。暂停统计、成就和工具栏图标上的计数，适合已开通 Twitch Turbo、看不到广告，或不需要这些计数的用户。",
+			"默认关闭。暂停统计、成就和工具栏图标上的计数，适合已开通 Twitch Turbo 或不需要这些计数的用户。",
 		turboModeFootnote:
-			"广告拦截和其他所有设置都会继续工作。现有统计会保留，关闭 Turbo 模式后会在此基础上继续计数。开启期间的记录不会在之后补算。",
+			"广告拦截和其他设置照常工作。现有统计会保留，但开启期间不会计入任何数据。",
 		turboModeGotIt: "知道了",
 		last7Days: "最近 7 天",
 		topChannels: "主要频道",
@@ -1583,24 +1583,22 @@ const TRANSLATIONS = {
 		adSpoofing: "广告伪装",
 		adSpoofingInfoLabel: "关于广告伪装",
 		adSpoofingDesc:
-			"TTV AB 拦截广告后，会代替 Twitch 播放器发送通常上报的广告展示、播放进度和完成事件，并在插播广告以外的时段于后台请求广告片段，让该广告时段在不播放广告的情况下被视为已完成。",
-		adSpoofingFootnote:
-			"此功能本身不会拦截广告。关闭后只会停止这些请求，广告拦截仍会正常工作。",
+			"告诉 Twitch 每条被拦截的广告都已看完，让该广告时段算作已结束。在插播广告以外的时段，还会在后台下载广告，但不会播放。",
+		adSpoofingFootnote: "此功能本身不会拦截广告，关闭它也不影响广告拦截。",
 		adSpoofingGotIt: "知道了",
 		adTimer: "广告计时器",
 		adTimerDesc: "在直播画面上显示广告时段已持续的时间。",
 		adTimerInfoLabel: "关于广告计时器",
 		adTimerDetails:
-			"默认关闭。广告时段内会在直播画面右上角显示一个小计时器，显示广告已经持续了多久，并在广告时段结束后消失。",
-		adTimerFootnote:
-			"它无法预测何时恢复完整画质，开启或关闭计时器都不会影响广告拦截和播放。",
+			"默认关闭。在直播画面右上角显示当前广告时段已持续多久，广告结束后自动消失。",
+		adTimerFootnote: "它无法得知广告何时结束，也不会影响广告拦截和播放。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低画质备选流",
 		autoplayBackupInfoLabel: "关于低画质备选流",
 		autoplayBackupDesc:
-			"默认开启。广告时段内会更快开始播放无广告直播（通常为 360p），然后在不重启播放器的情况下切换到经过验证的更高画质备选流。如果广告时段结束时仍为 360p，播放器会重启一次以恢复完整画质。",
+			"默认开启。广告时段内先播放无广告的 360p 直播，让视频更快恢复；找到无广告的更高画质后立即切换。如果广告结束时仍为 360p，播放器会重新加载一次以恢复完整画质。",
 		autoplayBackupWarning:
-			"关闭时会优先尝试正常画质的来源。如果片头广告或插播广告期间没有无广告来源，可能会临时播放低画质直播，同时检查更高画质。广告时段可能需要多等几秒才会显示视频。",
+			"关闭后会先尝试完整画质，因此广告时段内视频可能要多等几秒才会出现。如果没有无广告的完整画质直播，期间可能会先播放 360p。",
 		autoplayBackupGotIt: "知道了",
 		stable: "稳定版",
 		updateAvailable: "有可用更新",
@@ -1736,9 +1734,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "統計與成就已啟用。",
 		turboModeInfoLabel: "關於 Turbo 模式",
 		turboModeDetails:
-			"預設為關閉。暫停統計、成就和工具列圖示上的計數，適合已訂閱 Twitch Turbo、看不到廣告，或不需要這些計數的使用者。",
+			"預設為關閉。暫停統計、成就和工具列圖示上的計數，適合已訂閱 Twitch Turbo 或不需要這些計數的使用者。",
 		turboModeFootnote:
-			"廣告攔截和其他所有設定都會繼續運作。現有統計會保留，關閉 Turbo 模式後會從這裡繼續計數。開啟期間的記錄不會在之後補算。",
+			"廣告攔截和其他設定照常運作。現有統計會保留，但開啟期間不會計入任何資料。",
 		turboModeGotIt: "知道了",
 		last7Days: "最近 7 天",
 		topChannels: "主要頻道",
@@ -1748,24 +1746,22 @@ const TRANSLATIONS = {
 		adSpoofing: "廣告偽裝",
 		adSpoofingInfoLabel: "關於廣告偽裝",
 		adSpoofingDesc:
-			"TTV AB 攔截廣告後，會代替 Twitch 播放器傳送通常回報的廣告曝光、播放進度與完成事件，並在插播廣告以外的時段於背景請求廣告片段，讓該廣告時段在不播放廣告的情況下被視為已完成。",
-		adSpoofingFootnote:
-			"此功能本身不會攔截廣告。停用後只會停止這些請求，廣告攔截仍會正常運作。",
+			"告訴 Twitch 每則被攔截的廣告都已看完，讓該廣告時段視為已結束。在插播廣告以外的時段，還會在背景下載廣告，但不會播放。",
+		adSpoofingFootnote: "此功能本身不會攔截廣告，停用後也不影響廣告攔截。",
 		adSpoofingGotIt: "知道了",
 		adTimer: "廣告計時器",
 		adTimerDesc: "在實況畫面上顯示廣告時段已持續的時間。",
 		adTimerInfoLabel: "關於廣告計時器",
 		adTimerDetails:
-			"預設為關閉。廣告時段內會在實況畫面右上角顯示一個小計時器，顯示廣告已經持續多久，並在廣告時段結束後消失。",
-		adTimerFootnote:
-			"它無法預測何時恢復完整畫質，開啟或關閉計時器都不會影響廣告攔截和播放。",
+			"預設為關閉。在實況畫面右上角顯示目前廣告時段已持續多久，廣告結束後自動消失。",
+		adTimerFootnote: "它無法得知廣告何時結束，也不會影響廣告攔截和播放。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低畫質備選串流",
 		autoplayBackupInfoLabel: "關於低畫質備選串流",
 		autoplayBackupDesc:
-			"預設開啟。廣告時段內會更快開始播放無廣告實況（通常為 360p），再於不重新啟動播放器的情況下切換到經過驗證的較高畫質備選串流。如果廣告時段結束時仍為 360p，播放器會重新啟動一次以恢復完整畫質。",
+			"預設開啟。廣告時段內先播放無廣告的 360p 實況，讓影片更快恢復；找到無廣告的更高畫質後立即切換。如果廣告結束時仍為 360p，播放器會重新載入一次以恢復完整畫質。",
 		autoplayBackupWarning:
-			"關閉時會優先嘗試正常畫質的來源。如果片頭廣告或插播廣告期間沒有無廣告來源，可能會暫時播放低畫質實況，同時檢查更高畫質。廣告時段可能需要多等幾秒才會顯示影片。",
+			"關閉後會先嘗試完整畫質，因此廣告時段內影片可能要多等幾秒才會出現。如果沒有無廣告的完整畫質實況，期間可能會先播放 360p。",
 		autoplayBackupGotIt: "知道了",
 		stable: "穩定版",
 		updateAvailable: "有可用更新",
@@ -1901,9 +1897,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Статистика и достижения активны.",
 		turboModeInfoLabel: "О турборежиме",
 		turboModeDetails:
-			"По умолчанию выключен. Приостанавливает статистику, достижения и счётчик на значке панели инструментов. Пригодится, например, если у вас Twitch Turbo и вы не видите рекламы или вам просто не нужны счётчики.",
+			"По умолчанию выключен. Приостанавливает статистику, достижения и счётчик на значке панели инструментов. Пригодится, если у вас Twitch Turbo или вам просто не нужны счётчики.",
 		turboModeFootnote:
-			"Блокировка рекламы и все остальные настройки продолжают работать. Текущая статистика сохраняется, и после выключения турборежима подсчёт продолжится с неё. То, что происходило, пока он был включён, позже не добавляется.",
+			"Блокировка рекламы и остальные настройки продолжают работать. Статистика сохраняется, но пока режим включён, ничего не подсчитывается.",
 		turboModeGotIt: "Понятно",
 		last7Days: "Последние 7 дней",
 		topChannels: "Топ-каналы",
@@ -1913,25 +1909,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Подмена рекламы",
 		adSpoofingInfoLabel: "О подмене рекламы",
 		adSpoofingDesc:
-			"Когда TTV AB блокирует рекламу, эта функция отправляет Twitch те же события показа, прогресса и завершения, которые обычно передаёт плеер, а вне мидроллов запрашивает в фоне сегменты рекламы. Так заблокированный рекламный блок может считаться завершённым без воспроизведения рекламы.",
+			"Сообщает Twitch, что каждая заблокированная реклама просмотрена, чтобы рекламная пауза считалась завершённой. Вне мидроллов также загружает рекламу в фоне, не воспроизводя её.",
 		adSpoofingFootnote:
-			"Сама функция рекламу не блокирует. Если её отключить, прекратятся только эти запросы, а блокировка рекламы продолжит работать.",
+			"Сама функция рекламу не блокирует, и её отключение не влияет на блокировку рекламы.",
 		adSpoofingGotIt: "Понятно",
 		adTimer: "Таймер рекламы",
 		adTimerDesc:
 			"Показывает прошедшее время рекламной паузы поверх трансляции.",
 		adTimerInfoLabel: "О таймере рекламы",
 		adTimerDetails:
-			"По умолчанию выключен. Во время рекламной паузы в правом верхнем углу трансляции показывает небольшой таймер с её длительностью. Он исчезает, когда пауза заканчивается.",
+			"По умолчанию выключен. Показывает в правом верхнем углу трансляции, сколько длится текущая рекламная пауза, и исчезает, когда она заканчивается.",
 		adTimerFootnote:
-			"Он не предсказывает, когда вернётся полное качество, а его включение или выключение не влияет на блокировку рекламы и воспроизведение.",
+			"Он не знает, когда закончится пауза, и не влияет на блокировку рекламы и воспроизведение.",
 		adTimerGotIt: "Понятно",
 		autoplayBackup: "Резерв низкого качества",
 		autoplayBackupInfoLabel: "О резерве низкого качества",
 		autoplayBackupDesc:
-			"По умолчанию включено. Во время рекламной паузы поток без рекламы запускается быстрее, обычно в 360p, а затем без перезапуска плеера переключается на проверенный резерв лучшего качества. Если пауза закончится в 360p, плеер один раз перезапустится, чтобы вернуть полное качество.",
+			"По умолчанию включено. Во время рекламной паузы сначала включается поток без рекламы в 360p, чтобы видео вернулось быстрее, а как только найдётся качество выше без рекламы, плеер переключается на него. Если пауза закончится в 360p, плеер один раз перезагрузится, чтобы вернуть полное качество.",
 		autoplayBackupWarning:
-			"При отключённой настройке сначала проверяются источники обычного качества. Если во время преролла или мидролла среди них нет потока без рекламы, временно может воспроизводиться поток низкого качества, пока проверяется более высокое. Во время рекламы видео может появляться на несколько секунд позже.",
+			"Если настройка выключена, сначала пробуется полное качество, поэтому во время рекламы видео может появляться на несколько секунд позже. Если потока в полном качестве без рекламы нет, пока может идти 360p.",
 		autoplayBackupGotIt: "Понятно",
 		stable: "Стабильная",
 		updateAvailable: "Доступно обновление",
@@ -2109,9 +2105,9 @@ const TRANSLATIONS = {
 		turboModeDisabled: "Статистика й досягнення активні.",
 		turboModeInfoLabel: "Про турборежим",
 		turboModeDetails:
-			"За замовчуванням вимкнено. Призупиняє статистику, досягнення й лічильник на значку панелі інструментів. Знадобиться, наприклад, якщо у вас Twitch Turbo і ви не бачите реклами або вам просто не потрібні лічильники.",
+			"За замовчуванням вимкнено. Призупиняє статистику, досягнення й лічильник на значку панелі інструментів. Знадобиться, якщо у вас Twitch Turbo або вам просто не потрібні лічильники.",
 		turboModeFootnote:
-			"Блокування реклами та всі інші налаштування й далі працюють. Наявна статистика зберігається, і після вимкнення турборежиму підрахунок продовжиться з неї. Те, що відбувалося, поки він був увімкнений, пізніше не додається.",
+			"Блокування реклами та інші налаштування й далі працюють. Статистика зберігається, але поки режим увімкнено, нічого не підраховується.",
 		turboModeGotIt: "Зрозуміло",
 		last7Days: "Останні 7 днів",
 		topChannels: "Топ-канали",
@@ -2121,25 +2117,25 @@ const TRANSLATIONS = {
 		adSpoofing: "Підміна реклами",
 		adSpoofingInfoLabel: "Про підміну реклами",
 		adSpoofingDesc:
-			"Коли TTV AB блокує рекламу, ця функція надсилає Twitch ті самі події показу, прогресу та завершення, які зазвичай передає програвач, а поза мідроллами запитує у фоні сегменти реклами. Так заблокований рекламний блок може вважатися завершеним без відтворення реклами.",
+			"Повідомляє Twitch, що кожну заблоковану рекламу переглянуто, щоб рекламна пауза вважалася завершеною. Поза мідроллами також завантажує рекламу у фоні, не відтворюючи її.",
 		adSpoofingFootnote:
-			"Сама функція рекламу не блокує. Якщо її вимкнути, припиняться лише ці запити, а блокування реклами й далі працюватиме.",
+			"Сама функція рекламу не блокує, і її вимкнення не впливає на блокування реклами.",
 		adSpoofingGotIt: "Зрозуміло",
 		adTimer: "Таймер реклами",
 		adTimerDesc:
 			"Показує час, що минув від початку рекламної паузи, поверх трансляції.",
 		adTimerInfoLabel: "Про таймер реклами",
 		adTimerDetails:
-			"За замовчуванням вимкнено. Під час рекламної паузи у верхньому правому куті трансляції показує невеликий таймер з її тривалістю. Він зникає, коли пауза закінчується.",
+			"За замовчуванням вимкнено. Показує у верхньому правому куті трансляції, скільки триває поточна рекламна пауза, і зникає, коли вона закінчується.",
 		adTimerFootnote:
-			"Він не передбачає, коли повернеться повна якість, а його ввімкнення чи вимкнення не впливає на блокування реклами й відтворення.",
+			"Він не знає, коли закінчиться пауза, і не впливає на блокування реклами й відтворення.",
 		adTimerGotIt: "Зрозуміло",
 		autoplayBackup: "Резерв низької якості",
 		autoplayBackupInfoLabel: "Про резерв низької якості",
 		autoplayBackupDesc:
-			"За замовчуванням увімкнено. Під час рекламної паузи потік без реклами запускається швидше, зазвичай у 360p, а потім без перезапуску програвача перемикається на перевірений резерв кращої якості. Якщо пауза закінчиться в 360p, програвач один раз перезапуститься, щоб повернути повну якість.",
+			"За замовчуванням увімкнено. Під час рекламної паузи спершу вмикається потік без реклами в 360p, щоб відео повернулося швидше, а щойно знайдеться вища якість без реклами, програвач перемикається на неї. Якщо пауза закінчиться в 360p, програвач один раз перезавантажиться, щоб повернути повну якість.",
 		autoplayBackupWarning:
-			"Коли налаштування вимкнено, спочатку перевіряються джерела звичайної якості. Якщо під час прероллу або мідроллу серед них немає потоку без реклами, тимчасово може відтворюватися потік низької якості, поки перевіряється вища. Під час реклами відео може з’являтися на кілька секунд пізніше.",
+			"Коли налаштування вимкнено, спершу пробується повна якість, тож під час реклами відео може з’являтися на кілька секунд пізніше. Якщо потоку в повній якості без реклами немає, доти може йти 360p.",
 		autoplayBackupGotIt: "Зрозуміло",
 		stable: "Стабільна",
 		updateAvailable: "Доступне оновлення",
