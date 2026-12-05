@@ -589,6 +589,23 @@ describe("Low Quality Fallback toggle log", () => {
 	});
 });
 
+describe("Ad Spoofing setting", () => {
+	it("stays off until the saved setting arrives, then follows it", () => {
+		const state = g.__TTVAB_STATE__ as unknown as Record<string, unknown>;
+		state.DisableAdSpoofing = true;
+		handlers.get("ttvab-toggle-ad-spoofing")?.({ enabled: false });
+		expect(g._broadcastWorkers).not.toHaveBeenCalled();
+		handlers.get("ttvab-toggle-ad-spoofing")?.({ enabled: true });
+		expect(state.DisableAdSpoofing).toBe(false);
+		expect(g._broadcastWorkers).toHaveBeenCalledExactlyOnceWith({
+			key: "UpdateAdSpoofingState",
+			value: false,
+		});
+		handlers.get("ttvab-toggle-ad-spoofing")?.({ enabled: true });
+		expect(g._broadcastWorkers).toHaveBeenCalledOnce();
+	});
+});
+
 describe("ad blocking master toggle", () => {
 	it("releases page ad ownership and resets workers when turned off", () => {
 		const state = g.__TTVAB_STATE__ as unknown as Record<string, unknown>;

@@ -786,6 +786,7 @@ describe("_notifyAdComplete", () => {
 		await notify(["#EXTM3U", adRange(1)].join("\n"), {
 			SpoofedAdIds: new Set<string>(),
 			ActiveBackupPlayerType: "autoplay",
+			_LastServedPlaylistKind: "backup",
 		});
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		const messages = log.mock.calls.map(([message]) => String(message));
@@ -796,6 +797,112 @@ describe("_notifyAdComplete", () => {
 			"[Trace] Sent ad completion for 1 new ad(s) (1/2 pod) — roll: preroll, serving: autoplay, pod-complete: no",
 		);
 	});
+
+	it("retries a report lost in transit once on a later poll, pod-complete included", async () => {
+		const log = vi.fn();
+		g._log = log;
+		const polls: string[][] = [];
+		g._fetchViaWorkerBridge = async (
+			_url: string,
+			options: { body: string },
+		) => {
+			polls
+				.at(-1)
+				?.push(
+					...(JSON.parse(options.body) as GqlPacket[]).map(
+						(packet) =>
+							`${JSON.parse(packet.variables?.input?.eventPayload || "{}").ad_id} ${packet.variables?.input?.eventName}`,
+					),
+				);
+			throw new Error("fetch relay timeout");
+		};
+		const notify =
+			T<(text: string, info: Record<string, unknown>) => Promise<void>>(
+				"_notifyAdComplete",
+			);
+		const info = {
+			SpoofedAdIds: new Set<string>(),
+			VisibleAdStartedAt: 5000,
+			ChannelName: "testchannel",
+			MediaKey: "live:testchannel",
+			_LastServedPlaylistKind: "hold",
+		};
+		const playlist = ["#EXTM3U", adRange(0), adRange(1)].join("\n");
+		const poll = async () => {
+			polls.push([]);
+			await notify(playlist, info);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		};
+		const events = (poll: string[], name: string) =>
+			poll.filter((event) => event.endsWith(` ${name}`));
+		await poll();
+		expect(events(polls[0], "video_ad_impression")).toEqual([
+			"stitched-ad-0 video_ad_impression",
+			"stitched-ad-1 video_ad_impression",
+		]);
+		expect(events(polls[0], "video_ad_pod_complete")).toHaveLength(1);
+		(g.__TTVAB_STATE__ as Record<string, unknown>).AdPodProgressByMediaKey = {
+			"live:testchannel": {
+				adIds: ["stitched-ad-0", "stitched-ad-1"],
+				reportedAdIds: ["stitched-ad-0", "stitched-ad-1"],
+				cycleStartedAt: 5000,
+			},
+		};
+		await poll();
+		expect(events(polls[1], "video_ad_impression")).toEqual(
+			events(polls[0], "video_ad_impression"),
+		);
+		expect(events(polls[1], "video_ad_pod_complete")).toHaveLength(1);
+		await poll();
+		expect(polls[2]).toEqual([]);
+		expect(
+			log.mock.calls
+				.map(([message]) => String(message))
+				.filter((message) => message.startsWith("[Trace] Sent ad completion")),
+		).toEqual([
+			"[Trace] Sent ad completion for 2 new ad(s) (2/2 pod) — roll: preroll, serving: hold, pod-complete: yes",
+			"[Trace] Sent ad completion for 0 new ad(s) and retried 2 failed report(s) (2/2 pod) — roll: preroll, serving: hold, pod-complete: yes",
+		]);
+	});
+
+	it.each([
+		["a server error", true, () => new Response(null, { status: 503 })],
+		["a rejection", false, () => new Response(null, { status: 403 })],
+		[
+			"a GraphQL error",
+			false,
+			() =>
+				Response.json([{ errors: [{ message: "failed integrity check" }] }]),
+		],
+	])(
+		"retries a report that failed with %s: %s",
+		async (_name, retried, respond) => {
+			const sent: string[] = [];
+			g._fetchViaWorkerBridge = async (
+				_url: string,
+				options: { body: string },
+			) => {
+				for (const packet of JSON.parse(options.body) as GqlPacket[])
+					if (packet.variables?.input?.eventName === "video_ad_impression")
+						sent.push(
+							JSON.parse(packet.variables?.input?.eventPayload || "{}").ad_id,
+						);
+				return respond();
+			};
+			const notify =
+				T<(text: string, info: Record<string, unknown>) => Promise<void>>(
+					"_notifyAdComplete",
+				);
+			const info = { SpoofedAdIds: new Set<string>() };
+			for (let poll = 0; poll < 3; poll++) {
+				await notify(["#EXTM3U", adRange(1)].join("\n"), info);
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			}
+			expect(sent).toEqual(
+				retried ? ["stitched-ad-1", "stitched-ad-1"] : ["stitched-ad-1"],
+			);
+		},
+	);
 
 	it("warns about missing ad metadata once per ad break", async () => {
 		const log = vi.fn();

@@ -1643,7 +1643,7 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		PendingFetchRequests: new Map(),
 		FetchRequestSeq: 0,
 		_AdRecoveryConsecutiveFailures: 0,
-		DisableAdSpoofing: false,
+		DisableAdSpoofing: true,
 		DisableAutoplayBackup: false,
 		AdSpoofFailureCount: 0,
 		LastAdSpoofFailureLogAt: 0,

@@ -8722,7 +8722,9 @@ async function _processM3U8Core(
 					info.RequestedAds.add(mediaUrl);
 					const controller = new AbortController();
 					info._AdRequestController = controller;
+					const timeout = setTimeout(() => controller.abort(), 10000);
 					const release = () => {
+						clearTimeout(timeout);
 						if (info._AdRequestController === controller)
 							info._AdRequestController = null;
 					};
