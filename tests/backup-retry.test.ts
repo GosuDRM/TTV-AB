@@ -241,6 +241,46 @@ function setup(
 }
 
 describe("bounded recovery with low quality fallback disabled", () => {
+	it("rechecks the channel page and dashboard sessions like the other full-quality sources", async () => {
+		const fullQualityTypes = [
+			"site",
+			"channel_home_live",
+			"dashboard",
+			"embed",
+			"popout",
+			"mobile_web",
+		];
+		const fixture = setup(
+			Object.fromEntries(fullQualityTypes.map((type) => [type, 500])),
+		);
+		fixture.state.BackupPlayerTypes = runInContext(
+			"[..._C.PLAYER_TYPES]",
+			fixture.context,
+		);
+		const first = fixture.process();
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(await first).toContain("__ttvab_empty_hold_segment.ts");
+		expect(fixture.tokens).toEqual(fullQualityTypes);
+		expect([...fixture.info._NoBackupRecoveryCandidates.keys()]).toEqual(
+			fullQualityTypes,
+		);
+
+		const completedAt = fixture.info._LastBackupSearchCompletedAt;
+		fixture.controls.clean = true;
+		fixture.controls.cleanType = "dashboard";
+		for (let attempt = 0; attempt < 2; attempt++) {
+			vi.setSystemTime(completedAt + 1000 + attempt * 3000);
+			expect(await fixture.process()).toContain(
+				"__ttvab_empty_hold_segment.ts",
+			);
+			await vi.advanceTimersByTimeAsync(2500);
+		}
+		expect(fixture.info.LastCleanBackupPlayerType).toBe("dashboard");
+		expect(fixture.info.LastCleanBackupM3U8).toContain("/content-");
+		expect(fixture.tokens).toEqual(fullQualityTypes);
+		expect(fixture.concurrency()).toBe(1);
+	});
+
 	it.each(["hev1.1.6.L153.B0", "av01.0.13M.08"])(
 		"rechecks retained AVC media promptly when the preferred target advertises %s",
 		async (enhancedCodec) => {

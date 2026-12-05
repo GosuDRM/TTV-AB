@@ -333,6 +333,38 @@ describe.each(["preroll", "midroll"])(
 			);
 		});
 
+		const fullQualityTokens =
+			roll === "preroll"
+				? ["site", "site-ps4", "channel_home_live", "dashboard"]
+				: ["site", "channel_home_live", "dashboard"];
+
+		it("tries the channel page and dashboard streams right after site", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.BackupPlayerTypes = runInContext(
+				"[..._C.PLAYER_TYPES]",
+				f.context,
+			);
+			f.control.normalClean = true;
+			f.control.normalPlayerType = "dashboard";
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(9000);
+			const output = await response;
+			expect(output).toContain("/dashboard/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual(fullQualityTokens);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"dashboard 1920x1080",
+			);
+			expect(
+				f.info._PlaylistContinuityDiagnostics?.adBreak?.steps.map(
+					(step: { source: string }) => step.source,
+				),
+			).toContain("dashboard 1920x1080");
+			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+		});
+
 		it.each(["", "unknown"])(
 			"does not acquire autoplay for a %s break",
 			async (roll) => {
