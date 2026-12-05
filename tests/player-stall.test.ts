@@ -2782,7 +2782,7 @@ describe("_monitorPlayerBuffering active-ad player ownership", () => {
 	});
 
 	afterEach(() => {
-		stopPlayerBufferMonitor(false);
+		stopPlayerBufferMonitor();
 		for (const video of mountedVideos) video.remove();
 		mountedVideos.length = 0;
 		window.removeEventListener(
@@ -3065,7 +3065,7 @@ describe("_monitorPlayerBuffering post-ad transaction ordering", () => {
 		savedGlobals = Object.fromEntries(
 			replacedGlobals.map((name) => [name, g[name]]),
 		);
-		stopPlayerBufferMonitor(false);
+		stopPlayerBufferMonitor();
 		T<() => void>("_resetPostAdRecoveryTransaction")();
 		T<() => void>("_resetPostAdRecoveryMonitorSamples")();
 		tasks = [];
@@ -3160,7 +3160,7 @@ describe("_monitorPlayerBuffering post-ad transaction ordering", () => {
 	});
 
 	afterEach(() => {
-		stopPlayerBufferMonitor(false);
+		stopPlayerBufferMonitor();
 		window.removeEventListener(
 			"pagehide",
 			g._flushWatchTimeOnPageExit as EventListener,

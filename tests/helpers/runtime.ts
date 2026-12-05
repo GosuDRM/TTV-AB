@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 export function loadModule(modulePath: string, preserveFunctionNames = false) {
 	const js = readFileSync(resolve(__dirname, "..", modulePath), "utf8")
 		.replace(/^"use strict";\s*/m, "")
-		.replace(/^const (_\w+|_C|_S)\s*=/gm, "globalThis.$1 =")
+		.replace(/^const (_\w+)\s*=/gm, "globalThis.$1 =")
 		.replace(/^let\s+(_\w+)/gm, "globalThis.$1")
 		.replace(
 			/^(async\s+)?function (_\w+)/gm,

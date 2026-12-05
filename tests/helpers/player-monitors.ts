@@ -6,20 +6,14 @@ function call(name: string, ...args: unknown[]) {
 	return fn(...args);
 }
 
-export function stopPlayerBufferMonitor(resetBufferState = true) {
-	const bufferState = g._PlayerBufferState as Record<string, unknown>;
-	bufferState.cleanPlayback = null;
+export function stopPlayerBufferMonitor() {
+	(g._PlayerBufferState as Record<string, unknown>).cleanPlayback = null;
 	if (g._playerBufferMonitorTimer) {
 		clearTimeout(g._playerBufferMonitorTimer as ReturnType<typeof setTimeout>);
 	}
 	g._playerBufferMonitorTimer = null;
 	g._playerBufferMonitorStarted = false;
 	call("_clearCachedPlayerRef");
-	if (resetBufferState) {
-		call("_resetPlayerBufferMonitorState");
-		bufferState.postAdUnhealthyCount = 0;
-		bufferState.postAdRecoveryStartedAt = 0;
-	}
 }
 
 export function stopPlaybackIntentMonitor(detachObservedMedia = false) {
