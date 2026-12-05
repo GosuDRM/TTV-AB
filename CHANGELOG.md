@@ -2,6 +2,19 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [31.0.0] - 2026-12-05
+
+Added
+
+- **Android App Stream During Ad Breaks When Signed In** - When Twitch puts ads on the usual replacement streams during an ad break and you are signed in to Twitch, try the full-quality stream Twitch sends its Android app and switch to it when it is ad-free, instead of staying on the 360p fallback or a black screen.
+- **Picture-by-Picture Stream Instead of a Black Screen When Signed In** - When you are signed in to Twitch and Twitch puts ads on every replacement stream, including the 360p fallback, try the stream Twitch plays in its small picture-by-picture player beside ads and show it at 360p instead of a black screen. It follows the Low Quality Fallback setting and switches to full quality as soon as a full-quality stream is ad-free. Thanks [@ersefx](https://github.com/ersefx) for finding it.
+- **Picture-by-Picture Stream in Debug Logs** - After each ad break, log whether the stream Twitch plays in its small picture-by-picture player beside ads stayed ad-free, and at what quality. This shows whether that stream could replace the black screen when Twitch puts ads on every ad-free replacement stream.
+
+Fixed
+
+- **Ad Break Timer While Scrolling** - The Ad Break Timer stays on the stream instead of covering Twitch's top bar when you scroll down a channel page, and follows the stream right away when you scroll or resize the window.
+- **Building on Windows** - `npm run build` works on Windows again instead of failing while it prepares the playback worker. Thanks [@ersefx](https://github.com/ersefx) ([#117](https://github.com/GosuDRM/TTV-AB/pull/117)).
+
 ## [30.0.1] - 2026-12-05
 
 Fixed
