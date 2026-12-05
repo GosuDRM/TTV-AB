@@ -1778,6 +1778,7 @@ const _SUPPORTERS = [
 	"PonyGShock",
 	"The Cook",
 	"psyiox",
+	"megabotus",
 	"SleepyMedic",
 	"KonScanner",
 	"Urakala",
