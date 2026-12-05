@@ -3395,7 +3395,7 @@ function _logPlaylistContinuity(
 				: ["site", "embed", "popout", "mobile_web", "autoplay"].includes(
 							metadata.playerType,
 						)
-					? metadata.playerType
+					? _describeBackupSource(metadata)
 					: "backup";
 		if (output != null) {
 			request.lastServedSourceId = source.id;
@@ -3808,6 +3808,16 @@ function _describeStreamCatalog(info: Partial<TTVABStreamInfo>) {
 	return `${families.length === 1 ? `${families[0]} only` : families.join(" + ")}: ${names.join(", ")}`;
 }
 
+function _describeBackupSource(
+	metadata: Partial<TTVABBackupVariant> | null | undefined,
+) {
+	const playerType = String(metadata?.playerType || "").slice(0, 24);
+	const tokenVariant = String(metadata?.tokenVariant || "");
+	return playerType && /^[a-z0-9-]{1,24}$/.test(tokenVariant)
+		? `${playerType}/${tokenVariant}`
+		: playerType;
+}
+
 function _getServedPlaylistReport(info: Partial<TTVABStreamInfo>) {
 	return info ? _ServedPlaylistReports.get(info) || null : null;
 }
@@ -3827,7 +3837,7 @@ function _recordServedPlaylist(
 			return false;
 		const source =
 			served === "backup"
-				? `${String(backupMetadata?.playerType || "backup").slice(0, 24)} ${String(backupMetadata?.resolution || "unknown").slice(0, 16)}`
+				? `${_describeBackupSource(backupMetadata) || "backup"} ${String(backupMetadata?.resolution || "unknown").slice(0, 16)}`
 				: served;
 		const container = /(?:^|\n)\s*#EXT-X-MAP:/.test(output)
 			? "fragmented MP4"
@@ -6035,6 +6045,7 @@ function _rememberBackupPlaylistMetadata(
 		playlistUrl: _getExactPlaylistUrlKey(variant?.playlistUrl),
 		sessionUrl: _getExactPlaylistUrlKey(variant?.sessionUrl),
 		playerType: variant?.playerType || null,
+		tokenVariant: variant?.tokenVariant || null,
 		resolution: variant?.resolution || null,
 		ambiguous: false,
 	};
@@ -9856,6 +9867,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 				playlistUrl: streamUrl,
 				sessionUrl: encBaseUrl,
 				playerType: "autoplay",
+				tokenVariant: encCache?.tokenVariant || null,
 				resolution: selectedResolution,
 				codecFamily: selectedCodecFamily,
 				codec: selectedCodecIdentity,
@@ -10011,6 +10023,7 @@ async function _refreshActiveBackupMediaPlaylist(
 				playlistUrl: streamUrl,
 				sessionUrl: encBaseUrl,
 				playerType: pt,
+				tokenVariant: encCache?.tokenVariant || null,
 				resolution: selectedResolution,
 				codecFamily: selectedCodecFamily,
 				codec: selectedCodecIdentity,
@@ -11376,6 +11389,7 @@ async function _searchBackupStream(
 												playlistUrl: streamUrl,
 												sessionUrl: encBaseUrl,
 												playerType: pt,
+												tokenVariant: activeCacheEntry?.tokenVariant || null,
 												resolution: selectedResolution,
 												codecFamily: selectedCodecFamily,
 												codec: selectedCodecIdentity,
@@ -11432,6 +11446,7 @@ async function _searchBackupStream(
 												playlistUrl: streamUrl,
 												sessionUrl: encBaseUrl,
 												playerType: pt,
+												tokenVariant: activeCacheEntry?.tokenVariant || null,
 												resolution: selectedResolution,
 												codecFamily: selectedCodecFamily,
 												codec: selectedCodecIdentity,

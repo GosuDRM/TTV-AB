@@ -412,6 +412,14 @@ describe.each(["preroll", "midroll"])(
 			expect(output).not.toContain("stitched-ad");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).toEqual(signedInTokens);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"site/android 1920x1080",
+			);
+			expect(
+				f.info._PlaylistContinuityDiagnostics?.adBreak?.steps.map(
+					(step: { source: string }) => step.source,
+				),
+			).toContain("site/android 1920x1080");
 			expect(f.maxInFlight()).toBe(1);
 			expect(f.info.LastCleanBackupPlayerType).toBe("site");
 			expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe("android");
@@ -556,6 +564,14 @@ describe.each(["preroll", "midroll"])(
 			expect(output).toContain("/picture-by-picture/360/");
 			expect(output).not.toContain("stitched-ad");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"autoplay/picture-by-picture 640x360",
+			);
+			expect(
+				f.info._PlaylistContinuityDiagnostics?.adBreak?.steps.map(
+					(step: { source: string }) => step.source,
+				),
+			).toContain("autoplay/picture-by-picture 640x360");
 			expect(f.tokens).toEqual([
 				...signedInTokens,
 				...normalTokens.filter((type) => !type.startsWith("site")),
