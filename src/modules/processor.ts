@@ -3496,6 +3496,14 @@ function _logAdBreakSummary(
 		`[Break] ${outcome} ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}${timeline.rollType ? ` (${timeline.rollType})` : ""}: ${path || "no media served"}${timeline.dropped > 0 ? ` (${timeline.dropped} earlier steps omitted)` : ""}${timeline.nativeReturn ? `; native return by ${timeline.nativeReturn}` : ""}; ${measuredSummary}`,
 		"info",
 	);
+	const pictureByPicture = _PictureByPictureEvidence.get(info);
+	if (pictureByPicture?.cycleStartedAt === timeline.cycleStartedAt) {
+		_PictureByPictureEvidence.delete(info);
+		_log(
+			`[Break] picture-by-picture ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream was ad-free in ${pictureByPicture.adFree} of ${pictureByPicture.playlists} playlists${pictureByPicture.firstAdFreeAt > 0 ? `, first at ${((pictureByPicture.firstAdFreeAt - timeline.cycleStartedAt) / 1000).toFixed(1)}s` : ""} (${pictureByPicture.quality})`,
+			"info",
+		);
+	}
 	const evidence = _AdSegmentEvidence.get(info);
 	if (evidence?.cycleStartedAt !== timeline.cycleStartedAt) return;
 	_AdSegmentEvidence.delete(info);
@@ -3554,6 +3562,42 @@ function _noteAdSegmentEvidence(
 		evidence.markedNative++;
 		if (hasAdSegments) evidence.nativeWithAdSegments++;
 	}
+}
+
+const _PictureByPictureEvidence = new WeakMap<
+	object,
+	{
+		cycleStartedAt: number;
+		playlists: number;
+		adFree: number;
+		firstAdFreeAt: number;
+		quality: string;
+	}
+>();
+
+function _notePictureByPictureEvidence(
+	info: Partial<TTVABStreamInfo> | undefined,
+	adFree: boolean,
+	quality: string,
+) {
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	if (info?.MediaType !== "live" || cycleStartedAt <= 0) return;
+	let evidence = _PictureByPictureEvidence.get(info);
+	if (evidence?.cycleStartedAt !== cycleStartedAt) {
+		evidence = {
+			cycleStartedAt,
+			playlists: 0,
+			adFree: 0,
+			firstAdFreeAt: 0,
+			quality,
+		};
+		_PictureByPictureEvidence.set(info, evidence);
+	}
+	evidence.playlists++;
+	evidence.quality = quality;
+	if (!adFree) return;
+	evidence.adFree++;
+	if (evidence.firstAdFreeAt <= 0) evidence.firstAdFreeAt = Date.now();
 }
 
 function _getNativePlaylistReturnBlocker(
