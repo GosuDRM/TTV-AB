@@ -78,6 +78,17 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v32.0.0 - 2026-12-06
+
+- **Black Screen Checks in Debug Logs** - After an ad break with a black screen, log how often the replacement streams with ads were checked again, how many checks found them ad-free, and which stream then played.
+- **Back to Video Sooner When Every Stream Has Ads** - When Twitch puts ads on every replacement stream during an ad break, the streams it already sent are checked again while the screen is black, and playback switches back to one as soon as its ad is over, instead of only waiting for new streams. This works with Low Quality Fallback on or off and asks Twitch for no extra streams.
+- **Tests Closer to Real Twitch Playlists** - The tests for skipping a finished ad that Twitch still lists now use the header lines Twitch really sends and check that Twitch's own stream tags are kept, and a test helper no longer offers an option that never worked.
+- **Picture-by-Picture Ads Kept Separate** - When Twitch's small picture-by-picture player shows ads, they no longer start or lengthen the ad break on the main stream, count as blocked ads, add to Time Saved, or get ad reports. The small player waits while its stream has ads, and the main stream returns to Twitch's stream on time.
+- **Ad Spoofing Off From the Start** - With Ad Spoofing turned off, nothing is sent to Twitch while a page is still loading your settings.
+- **Lost Ad Reports Sent Again** - With Ad Spoofing on, a report that never reached Twitch or hit a Twitch server error is sent once more. Reports Twitch rejects are not repeated.
+- **Stalled Ad Downloads No Longer Block the Next** - With Ad Spoofing on, an ad download that stalls for 10 seconds is dropped so the next one can start.
+- **Clearer Ad Report Logs** - Debug logs for ad reports now say whether the black screen, a replacement stream or Twitch's stream was playing.
+
 ### v31.0.1 - 2026-12-05
 
 - **More Full-Quality Streams During Ad Breaks** - When Twitch puts ads on the usual full-quality replacement stream, try the streams Twitch uses for its channel page player and the creator dashboard next, so more ad breaks stay in full quality instead of dropping to the 360p fallback or a black screen. Thanks [@ersefx](https://github.com/ersefx) ([#119](https://github.com/GosuDRM/TTV-AB/pull/119)).
@@ -91,10 +102,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Picture-by-Picture Stream in Debug Logs** - After each ad break, log whether the stream Twitch plays in its small picture-by-picture player beside ads stayed ad-free, and at what quality. This shows whether that stream could replace the black screen when Twitch puts ads on every ad-free replacement stream.
 - **Ad Break Timer While Scrolling** - The Ad Break Timer stays on the stream instead of covering Twitch's top bar when you scroll down a channel page, and follows the stream right away when you scroll or resize the window.
 - **Building on Windows** - `npm run build` works on Windows again instead of failing while it prepares the playback worker. Thanks [@ersefx](https://github.com/ersefx) ([#117](https://github.com/GosuDRM/TTV-AB/pull/117)).
-
-### v30.0.1 - 2026-12-05
-
-- **Black Screen Coming Back After Ads** - When Twitch puts ads on every ad-free replacement stream, returning to your stream after the ad no longer starts a new Twitch session that can get another ad right away, which could keep the screen black for several ads in a row. The stream continues on the session that already finished its ad.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
