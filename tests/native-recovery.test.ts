@@ -226,6 +226,7 @@ function setup(withCodecHandoff = true) {
 		fetch,
 		target,
 		token,
+		report,
 		serve,
 		checkRecovery,
 		restored,
@@ -2965,6 +2966,110 @@ describe("bounded native session preservation", () => {
 		expect(rebuiltMaster).toContain(nativeUrl);
 		expect(rebuiltMaster).not.toContain("token=fresh");
 	});
+
+	it.each([
+		["the stream", false, false],
+		["the stream queued behind Twitch's finished ad", false, true],
+		["a renewed ad", true, false],
+	])(
+		"keeps the ad-free session through a hold-only soft reload and serves %s",
+		async (_outcome, renewedAd, finishedAdListed) => {
+			const { context, info, state, fetch, target, report, serve } =
+				setup(false);
+			Object.assign(info, {
+				IsShowingAd: true,
+				IsHoldingBackupAfterAd: false,
+				IsUsingBackupStream: false,
+				IsUsingModifiedM3U8: false,
+				HevcReloadPendingAfterHold: false,
+				ModifiedM3U8: null,
+				SilentBackupHoldStartedAt: 0,
+				ActiveBackupPlayerType: null,
+				ActiveBackupResolution: null,
+				LastCleanBackupM3U8: null,
+				LastCleanBackupPlayerType: null,
+				LastCleanBackupResolution: null,
+				LastCleanBackupAt: 0,
+				NumStrippedAdSegments: 4,
+				ExpectedAdPodLength: 2,
+				SustainedNativeResolution: info.ResolutionList[1],
+			});
+			state.PreferredQualityGroup = "1080p60";
+			const sent = (key: string) =>
+				report.mock.calls
+					.map(([, message]) => message)
+					.filter((message) => message.key === key);
+			for (let index = 0; index < 30 && !sent("ReloadPlayer").length; index++)
+				await serve();
+			expect(sent("ReloadPlayer")).toEqual([
+				expect.objectContaining({
+					reason: "post-ad",
+					refreshAccessToken: false,
+					newMediaPlayerInstance: false,
+					cycleStartedAt: 100000,
+				}),
+			]);
+			expect(info._PendingPostAdNativeMaster).toMatchObject({
+				master,
+				masterUrl,
+				playlistUrl: nativeUrl,
+				cycleStartedAt: 100000,
+				consumed: false,
+			});
+			const reload = {
+				mediaKey: info.MediaKey,
+				cycleStartedAt: 100000,
+				reloadAt: Date.now(),
+				reason: "post-ad",
+				preserveNativeSession: true,
+			};
+			context._updatePostAdNativeMasterReload(info, reload, true);
+			context._invalidateNativeRecoveryAfterPlayerReload(info, true);
+			context._updatePostAdNativeMasterReload(info, reload);
+			if (finishedAdListed) {
+				let liveSegments = 3;
+				target.mockImplementation(
+					async () =>
+						new Response(
+							makeHeldAdPlaylist({
+								adStartedAt: Date.now() - 12000,
+								ads: [
+									{ position: 0, length: 2, segments: 3 },
+									{ position: 1, length: 2, segments: 3 },
+								],
+								liveSegments: liveSegments++,
+							}),
+						),
+				);
+			}
+			context.fetch = fetch;
+			context._hookWorkerFetch();
+			const reloadedMaster = await (
+				await context.fetch(masterUrl.replaceAll("owned", "fresh"))
+			).text();
+			expect(reloadedMaster).toContain(nativeUrl);
+			expect(reloadedMaster).not.toContain("token=fresh");
+			if (renewedAd)
+				target.mockImplementationOnce(
+					async () => new Response(playlist(2000, "advertisement", true)),
+				);
+			const media = await (await context.fetch(nativeUrl)).text();
+			expect(media).not.toContain("advertisement-");
+			expect(media).not.toContain("twitch-stitched-ad");
+			if (renewedAd) {
+				expect(info._PendingPostAdNativeMaster).toBeNull();
+				expect(info.IsShowingAd).toBe(true);
+			} else {
+				expect(media).toContain(finishedAdListed ? "/live-" : "avc-");
+				expect(media).not.toMatch(/\/ad-\d-/);
+				expect(info._PendingPostAdNativeMaster).toMatchObject({
+					consumed: true,
+					reloadCount: 1,
+				});
+				expect(sent("AdDetected")).toEqual([]);
+			}
+		},
+	);
 
 	it("retains the verified session for a second bounded rebuild after native media was fetched", async () => {
 		const { context, info, state, fetch, serve, restored } = setup();

@@ -41,6 +41,45 @@ function _reportPostAdNativeSession(
 	} catch {}
 }
 
+function _createPostAdNativeSession(
+	info: TTVABStreamInfo,
+	requestUrl,
+	target,
+	cycleStartedAt,
+	createdAt,
+	consumed,
+): TTVABPendingNativeMaster | null {
+	if (
+		info.MediaType === "vod" ||
+		typeof info.EncodingsM3U8 !== "string" ||
+		!info.EncodingsM3U8 ||
+		typeof info.UsherBaseUrl !== "string" ||
+		!info.UsherBaseUrl ||
+		!requestUrl
+	)
+		return null;
+	const playlistUrl = target?.playlistUrl || requestUrl;
+	return {
+		master: target?.master || info.EncodingsM3U8,
+		masterUrl: target?.masterUrl || info.UsherBaseUrl,
+		playlistUrl,
+		codec: target?.codec || info.Urls?.[playlistUrl]?.Codecs || null,
+		resolution:
+			target?.resolution || info.Urls?.[playlistUrl]?.Resolution || null,
+		mediaKey: info.MediaKey,
+		cycleStartedAt,
+		expiresAt: createdAt + 30000,
+		pageGeneration: Math.max(
+			0,
+			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+		),
+		masterServedAt: 0,
+		reloadAt: 0,
+		reloadCount: 0,
+		consumed,
+	};
+}
+
 function _updatePostAdNativeMasterReload(
 	info: TTVABStreamInfo,
 	reload: TTVABReloadContext,
@@ -54,7 +93,8 @@ function _updatePostAdNativeMasterReload(
 	if (
 		reload?.preserveNativeSession !== true ||
 		(reload.reason !== "post-ad-native-restore" &&
-			reload.reason !== "ad-recovery") ||
+			reload.reason !== "ad-recovery" &&
+			reload.reason !== "post-ad") ||
 		reloadAt <= 0 ||
 		reloadAt < (Number(session.reloadAt) || 0) ||
 		reloadAt > Date.now() ||
@@ -8048,45 +8088,15 @@ async function _processM3U8Core(
 									backupCodecIdentity !== enhancedDecoderCodecIdentity))),
 				);
 				const pendingPostAdNativeMaster =
-					(requiresReload || continuePlayback) &&
-					exactNativeRecoveryOwned &&
-					info.MediaType !== "vod" &&
-					typeof info.EncodingsM3U8 === "string" &&
-					info.EncodingsM3U8 &&
-					typeof info.UsherBaseUrl === "string" &&
-					info.UsherBaseUrl &&
-					exactRequestUrl
-						? {
-								master:
-									verifiedNativeRecoveryTarget?.master || info.EncodingsM3U8,
-								masterUrl:
-									verifiedNativeRecoveryTarget?.masterUrl || info.UsherBaseUrl,
-								playlistUrl:
-									verifiedNativeRecoveryTarget?.playlistUrl || exactRequestUrl,
-								codec:
-									verifiedNativeRecoveryTarget?.codec ||
-									info.Urls?.[
-										verifiedNativeRecoveryTarget?.playlistUrl || exactRequestUrl
-									]?.Codecs ||
-									null,
-								resolution:
-									verifiedNativeRecoveryTarget?.resolution ||
-									info.Urls?.[
-										verifiedNativeRecoveryTarget?.playlistUrl || exactRequestUrl
-									]?.Resolution ||
-									null,
-								mediaKey: info.MediaKey,
-								cycleStartedAt: restoredCycleStartedAt,
-								expiresAt: restoredAt + 30000,
-								pageGeneration: Math.max(
-									0,
-									Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
-								),
-								masterServedAt: 0,
-								reloadAt: 0,
-								reloadCount: 0,
-								consumed: continuePlayback,
-							}
+					(requiresReload || continuePlayback) && exactNativeRecoveryOwned
+						? _createPostAdNativeSession(
+								info,
+								exactRequestUrl,
+								verifiedNativeRecoveryTarget,
+								restoredCycleStartedAt,
+								restoredAt,
+								continuePlayback,
+							)
 						: null;
 				if (exactNativeRecoveryReady) {
 					info.LastCleanNativeM3U8 = text;
@@ -9417,6 +9427,17 @@ async function _processM3U8Core(
 				info.LastPlayerReload = Date.now();
 				info.LastAdEndReloadKind = reloadKind;
 				if (reuseExactNativeSession) {
+					if (reloadKind === "post-ad") {
+						info._PendingPostAdNativeMaster = _createPostAdNativeSession(
+							info,
+							exactRequestUrl,
+							requestAdContext?.verifiedNativeRecoveryTarget,
+							endedCycleStartedAt,
+							adEndedAt,
+							false,
+						);
+						_reportPostAdNativeSession(info, "prepared");
+					}
 					_log(
 						"[Trace] Reusing exact native playback session for post-ad soft reload",
 						"success",
