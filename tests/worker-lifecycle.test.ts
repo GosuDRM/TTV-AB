@@ -5585,6 +5585,62 @@ describe("worker recovery lifecycle", () => {
 		},
 	);
 
+	it("tells the bridge whether the page's current stream lets ads play", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(100000);
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.PagePlaybackContextGeneration = 7;
+		const harness = installWorkerMessageHarness();
+		const player = { core: { worker: harness.worker } };
+		vi.stubGlobal("_getPlayerAndState", () => ({
+			player,
+			state: {
+				props: { content: { type: "live", channelLogin: "testchannel" } },
+			},
+		}));
+		vi.stubGlobal("_getPlayerCore", (value: typeof player) => value?.core);
+		const bridgeMessages: unknown[][] = [];
+		const previousSend = g._sendBridgeMessage;
+		g._sendBridgeMessage = (...args: unknown[]) => {
+			bridgeMessages.push(args);
+			return true;
+		};
+		const report = (fields: Record<string, unknown>) =>
+			harness.worker.emitMessage({
+				key: "PlaybackWorkerBootstrapObserved",
+				mediaType: "live",
+				channel: "testchannel",
+				mediaKey: "live:testchannel",
+				pageMediaKey: "live:testchannel",
+				pageContextGeneration: 7,
+				...fields,
+			});
+		try {
+			report({});
+			report({ adsAllowed: true, pageContextGeneration: 6 });
+			report({
+				adsAllowed: true,
+				channel: "featuredchannel",
+				mediaKey: "live:featuredchannel",
+			});
+			expect(bridgeMessages).toEqual([]);
+			report({ adsAllowed: true });
+			report({ adsAllowed: true });
+			report({ adsAllowed: false });
+			expect(bridgeMessages).toEqual([
+				["ttvab-ads-allowed-stream", { channel: "testchannel", allowed: true }],
+				[
+					"ttvab-ads-allowed-stream",
+					{ channel: "testchannel", allowed: false },
+				],
+			]);
+		} finally {
+			g._sendBridgeMessage = previousSend;
+			harness.restore();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it.each([
 		"missing page owner",
 		"stale page owner",
@@ -19253,12 +19309,33 @@ describe("allowed channels in the injected worker", () => {
 				.map(([value]) => value?.message)
 				.filter((message) => message?.key === "LogEntry")
 				.map((message) => message.value.m as string);
-		return { harness, runtime, rawFetch, state, workerFetch, eventKeys, logs };
+		const streamDecisions = () =>
+			(runtime.scope.postMessage as Mock).mock.calls
+				.map(([value]) => value?.message)
+				.filter((message) => message?.key === "PlaybackWorkerBootstrapObserved")
+				.map((message) => message.adsAllowed);
+		return {
+			harness,
+			runtime,
+			rawFetch,
+			state,
+			workerFetch,
+			eventKeys,
+			logs,
+			streamDecisions,
+		};
 	}
 
 	it("passes an allowed channel's master, ad playlist and ad segments through unchanged", async () => {
-		const { harness, rawFetch, state, workerFetch, eventKeys, logs } =
-			startAllowedRuntime(["supportme"]);
+		const {
+			harness,
+			rawFetch,
+			state,
+			workerFetch,
+			eventKeys,
+			logs,
+			streamDecisions,
+		} = startAllowedRuntime(["supportme"]);
 		try {
 			state.PageMediaKey = "live:supportme";
 			const masterText = await (
@@ -19284,6 +19361,7 @@ describe("allowed channels in the injected worker", () => {
 			expect(logs()).toContain(
 				"[Allowed] Ads allowed on supportme; Twitch's stream plays unchanged (player site)",
 			);
+			expect(streamDecisions()).toEqual([true]);
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();
@@ -19338,9 +19416,8 @@ describe("allowed channels in the injected worker", () => {
 	});
 
 	it("keeps blocking an allowed channel while its ad break is still being handled", async () => {
-		const { harness, state, workerFetch, logs } = startAllowedRuntime([
-			"supportme",
-		]);
+		const { harness, state, workerFetch, logs, streamDecisions } =
+			startAllowedRuntime(["supportme"]);
 		try {
 			state.PageMediaKey = "live:supportme";
 			state.CurrentAdChannel = "supportme";
@@ -19354,9 +19431,15 @@ describe("allowed channels in the injected worker", () => {
 			);
 			await vi.advanceTimersByTimeAsync(8000);
 			expect(await media).not.toBe(adPlaylist("supportme"));
-			expect(logs()).toContain(
-				"[Allowed] Ads stay blocked on supportme until its current ad break is over",
-			);
+			await workerFetch(usher("supportme", "second"));
+			expect(
+				logs().filter((message) =>
+					message.startsWith("[Allowed] Ads stay blocked on supportme"),
+				),
+			).toEqual([
+				"[Allowed] Ads stay blocked on supportme until its stream reloads after this ad break",
+			]);
+			expect(streamDecisions()).toEqual([false, false]);
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();

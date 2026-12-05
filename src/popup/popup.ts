@@ -2260,6 +2260,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	let allowedTab: { id: number; channel: string | null; vod: boolean } | null =
 		null;
 	let allowedTabInitiallyAllowed: boolean | null = null;
+	let allowedTabStreamAllowed: boolean | null = null;
 	let allowedBlockingEnabled = true;
 	let allowedBlockingKnown = false;
 	let allowedFilter = "";
@@ -2272,12 +2273,17 @@ document.addEventListener("DOMContentLoaded", () => {
 		);
 	}
 
+	function getActiveTabAppliedAdsAllowed() {
+		return allowedTabStreamAllowed ?? allowedTabInitiallyAllowed;
+	}
+
 	function isAllowedChangePending() {
+		const applied = getActiveTabAppliedAdsAllowed();
 		return Boolean(
 			allowedBlockingEnabled &&
 				allowedTab?.channel &&
-				allowedTabInitiallyAllowed !== null &&
-				isActiveTabAdsAllowed() !== allowedTabInitiallyAllowed,
+				applied !== null &&
+				isActiveTabAdsAllowed() !== applied,
 		);
 	}
 
@@ -2607,6 +2613,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		allowedReloadButton.disabled = true;
 		const finish = () => {
 			allowedReloadButton.disabled = false;
+			allowedTabStreamAllowed = null;
 			allowedTabInitiallyAllowed = allowedTab?.channel
 				? isActiveTabAdsAllowed()
 				: null;
@@ -2708,7 +2715,33 @@ document.addEventListener("DOMContentLoaded", () => {
 					page && typeof tab?.id === "number" ? { id: tab.id, ...page } : null;
 				captureAllowedBaseline();
 				refreshAllowedStatus();
+				if (allowedTab?.channel) readActiveTabStreamAdsAllowed(allowedTab);
 			});
+		} catch {}
+	}
+
+	function readActiveTabStreamAdsAllowed(tab: { id: number; channel: string }) {
+		try {
+			chrome.tabs.sendMessage(
+				tab.id,
+				{ type: "ttvab-get-ads-allowed-stream" },
+				{ frameId: 0 },
+				(response) => {
+					if (chrome.runtime.lastError) return;
+					const stream = (response as PlainObject | undefined)?.stream as
+						| PlainObject
+						| null
+						| undefined;
+					if (
+						allowedTab !== tab ||
+						stream?.channel !== tab.channel ||
+						typeof stream?.allowed !== "boolean"
+					)
+						return;
+					allowedTabStreamAllowed = stream.allowed;
+					refreshAllowedStatus();
+				},
+			);
 		} catch {}
 	}
 
@@ -5074,7 +5107,11 @@ document.addEventListener("DOMContentLoaded", () => {
 		if (toggleType === "adblock") {
 			allowedBlockingEnabled = enabled === true;
 			allowedBlockingKnown = true;
-			const adsAllowedHere = allowedBlockingEnabled && isActiveTabAdsAllowed();
+			const adsAllowedHere =
+				allowedBlockingEnabled &&
+				(isAllowedChangePending()
+					? getActiveTabAppliedAdsAllowed() === true
+					: isActiveTabAdsAllowed());
 			statusDot.classList.toggle("disabled", !enabled);
 			statusDot.classList.toggle("allowed", adsAllowedHere);
 			statusText.classList.toggle("disabled", !enabled);

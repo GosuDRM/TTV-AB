@@ -1246,6 +1246,7 @@ function _hookWorkerFetch() {
 	>();
 	const adsAllowedPlaylistMediaKeys = new Map<string, string>();
 	const adsAllowedSegmentUrls = new Map<string, string>();
+	let adsAllowedRefusalLoggedFor: string | null = null;
 	const forgetOtherAdsAllowedMedia = (mediaKey) => {
 		for (const allowed of [
 			adsAllowedPlaylistMediaKeys,
@@ -1274,12 +1275,16 @@ function _hookWorkerFetch() {
 				__TTVAB_STATE__.ActiveCodecHandoffMediaKey,
 			].some((key) => _normalizeMediaKey(key) === mediaKey)
 		) {
-			_log(
-				`[Allowed] Ads stay blocked on ${playbackContext.ChannelName} until its current ad break is over`,
-				"info",
-			);
+			if (adsAllowedRefusalLoggedFor !== mediaKey) {
+				adsAllowedRefusalLoggedFor = mediaKey;
+				_log(
+					`[Allowed] Ads stay blocked on ${playbackContext.ChannelName} until its stream reloads after this ad break`,
+					"info",
+				);
+			}
 			return false;
 		}
+		adsAllowedRefusalLoggedFor = null;
 		return true;
 	};
 	const rememberAdsAllowedPlaylists = (master, masterUrl, mediaKey) => {
@@ -1447,7 +1452,11 @@ function _hookWorkerFetch() {
 		}
 		return true;
 	};
-	const reportPlaybackWorkerBootstrapObserved = (context, requestOwner) => {
+	const reportPlaybackWorkerBootstrapObserved = (
+		context,
+		requestOwner,
+		adsAllowed: boolean | null = null,
+	) => {
 		if (!isPlaybackObservationCurrent(requestOwner)) return false;
 		const observedContext = _normalizePlaybackContext(context);
 		if (!observedContext.MediaKey) return false;
@@ -1461,6 +1470,7 @@ function _hookWorkerFetch() {
 					mediaKey: observedContext.MediaKey,
 					pageMediaKey: requestOwner.pageMediaKey,
 					pageContextGeneration: requestOwner.pageContextGeneration,
+					...(typeof adsAllowed === "boolean" ? { adsAllowed } : {}),
 				});
 				return true;
 			} catch {}
@@ -2349,6 +2359,7 @@ function _hookWorkerFetch() {
 					reportPlaybackWorkerBootstrapObserved(
 						playbackContext,
 						playbackRequestOwner,
+						adsAllowed,
 					);
 					return new Response(
 						_replaceServerTime(pendingPostAdNativeMaster, serverTime),
@@ -2421,6 +2432,7 @@ function _hookWorkerFetch() {
 					reportPlaybackWorkerBootstrapObserved(
 						playbackContext,
 						playbackRequestOwner,
+						adsAllowed,
 					);
 					return new Response(
 						_replaceServerTime(playlist, serverTime),
@@ -2451,6 +2463,7 @@ function _hookWorkerFetch() {
 							reportPlaybackWorkerBootstrapObserved(
 								playbackContext,
 								playbackRequestOwner,
+								adsAllowed,
 							);
 							return new Response(
 								_replaceServerTime(filteredMaster, serverTime),
@@ -2462,6 +2475,7 @@ function _hookWorkerFetch() {
 					reportPlaybackWorkerBootstrapObserved(
 						playbackContext,
 						playbackRequestOwner,
+						adsAllowed,
 					);
 					return new Response(encodings, getResponseInit(response));
 				}
@@ -6832,6 +6846,22 @@ function _hookWorker() {
 							this.__TTVABPlaybackPageContext = observedPageContext;
 							if (observationMatchesWorkerContext) {
 								_rememberWorkerPageContext(this, observedContext);
+							}
+							const pageMediaKey = _normalizeMediaKey(
+								__TTVAB_STATE__.PageMediaKey,
+							);
+							if (
+								typeof data.adsAllowed === "boolean" &&
+								observedContext.MediaType === "live" &&
+								observedContext.MediaKey === pageMediaKey &&
+								_normalizeMediaKey(data.pageMediaKey) === pageMediaKey &&
+								data.pageContextGeneration ===
+									(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0)
+							) {
+								_setPageAdsAllowedStream(
+									observedContext.ChannelName,
+									data.adsAllowed,
+								);
 							}
 							break;
 						}

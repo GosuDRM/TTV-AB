@@ -173,6 +173,7 @@ const MAX_PENDING_PAGE_MESSAGES = 64;
 let pageBridgePort = null;
 const supersededPageBridgePorts = [];
 let pageBridgeConnected = false;
+let pageAdsAllowedStream: { channel: string; allowed: boolean } | null = null;
 let handshakeRetryTimeout = null;
 let bridgeSessionToken = null;
 let bridgeStateReady = false;
@@ -1427,6 +1428,15 @@ function handlePageBridgeMessage(rawMessage) {
 		broadcastState();
 		return;
 	}
+	if (message.type === "ttvab-ads-allowed-stream") {
+		const detail = getBridgeMessageData(message.detail);
+		const [channel] = normalizeAdsAllowedChannels([detail?.channel]);
+		pageAdsAllowedStream =
+			channel && typeof detail?.allowed === "boolean"
+				? { channel, allowed: detail.allowed }
+				: null;
+		return;
+	}
 	if (message.type === "ttvab-request-state") {
 		broadcastState();
 		return;
@@ -2265,6 +2275,10 @@ chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
 		if (!sender?.tab) {
 			retainPreviewFailureDiagnostic(message.detail);
 		}
+		return undefined;
+	}
+	if (message?.type === "ttvab-get-ads-allowed-stream") {
+		sendResponse({ ok: true, stream: pageAdsAllowedStream });
 		return undefined;
 	}
 	if (message?.type !== "ttvab-collect-logs") {
