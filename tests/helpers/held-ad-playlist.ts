@@ -28,7 +28,7 @@ export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
 	const iso = (time: number) => new Date(time).toISOString();
 	const header = [
 		"#EXTM3U",
-		"#EXT-X-VERSION:3",
+		"#EXT-X-VERSION:6",
 		"#EXT-X-TARGETDURATION:6",
 		`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
 	];
@@ -38,6 +38,9 @@ export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
 		);
 	header.push(
 		"#EXT-X-TWITCH-ELAPSED-SECS:1200.000",
+		"#EXT-X-TWITCH-TOTAL-SECS:1260.000",
+		`#EXT-X-DATERANGE:ID="playlist-creation-1",CLASS="timestamp",START-DATE="${iso(adStartedAt - 600000)}",END-ON-NEXT=YES,X-SERVER-TIME="1789834393.98"`,
+		`#EXT-X-DATERANGE:ID="trigger-1",CLASS="twitch-trigger",START-DATE="${iso(adStartedAt - 600000)}",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://video-weaver.example.hls.ttvnw.net/trigger/abc"`,
 		`#EXT-X-DATERANGE:ID="playlist-session-1",CLASS="twitch-session",START-DATE="${iso(adStartedAt - 600000)}",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="session-1"`,
 	);
 	const adLines: string[] = ["#EXT-X-DISCONTINUITY"];

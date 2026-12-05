@@ -1163,6 +1163,8 @@ describe("_releaseFinishedAdBlock", () => {
 		);
 		expect(text).toContain('X-TV-TWITCH-STREAM-SOURCE="live"');
 		expect(text).toContain('CLASS="twitch-session"');
+		expect(text).toContain('CLASS="twitch-trigger"');
+		expect(text).toContain('CLASS="timestamp"');
 		expect(text).not.toMatch(/stitched|twitch-ad-quartile|DCM\|/);
 		expect(text).not.toContain("#EXT-X-DISCONTINUITY\n");
 		expect(T<(t: string) => boolean>("_hasExplicitAdMetadata")(text)).toBe(
