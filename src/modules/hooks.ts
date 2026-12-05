@@ -1242,7 +1242,7 @@ function _hookWorkerFetch() {
 	};
 	const pictureByPicturePlaylists = new Map<
 		string,
-		{ mediaKey: string; quality: string }
+		{ mediaKey: string; quality: string; adsLogged?: boolean }
 	>();
 	const adsAllowedPlaylistMediaKeys = new Map<string, string>();
 	const adsAllowedSegmentUrls = new Map<string, string>();
@@ -2634,20 +2634,31 @@ function _hookWorkerFetch() {
 					const pictureByPicture = pictureByPicturePlaylists.get(
 						_getMediaPlaylistSessionKey(url),
 					);
-					if (
-						pictureByPicture &&
-						pictureByPicture.mediaKey ===
-							_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey)
-					) {
+					if (pictureByPicture) {
 						const adFree =
 							!_hasPlaylistAdMarkers(text) &&
 							!_playlistHasKnownAdSegments(text, { includeCached: true });
-						_notePictureByPictureEvidence(
-							__TTVAB_STATE__.StreamInfos[pictureByPicture.mediaKey],
-							adFree,
-							pictureByPicture.quality,
-						);
-						if (adFree) return new Response(text, getResponseInit(response));
+						if (
+							pictureByPicture.mediaKey ===
+							_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey)
+						) {
+							_notePictureByPictureEvidence(
+								__TTVAB_STATE__.StreamInfos[pictureByPicture.mediaKey],
+								adFree,
+								pictureByPicture.quality,
+							);
+							if (adFree) return new Response(text, getResponseInit(response));
+						}
+						if (!adFree) {
+							if (!pictureByPicture.adsLogged) {
+								pictureByPicture.adsLogged = true;
+								_log(
+									`[Trace] Picture-by-picture player's stream has ads; its playlist request fails so the main stream's ad state stays unchanged (${pictureByPicture.quality})`,
+									"info",
+								);
+							}
+							throw _createRequestAbortError(mediaRequestSignal);
+						}
 					}
 					const responseMediaKey = _normalizeMediaKey(responseInfo?.MediaKey);
 					const responseHasExactActiveAdContext = Boolean(
