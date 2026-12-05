@@ -55,7 +55,7 @@ const eventPayloads = {
 			since: 1200,
 		},
 	},
-	PlaybackWorkerBootstrapObserved: {},
+	PlaybackWorkerBootstrapObserved: { adsAllowed: true },
 	MediaBootstrapRecoveryNeeded: {},
 	VodAdRequestBlocked: { sessionID: "vod-session" },
 	PreviewMasterRecoveryFailed: {
@@ -228,6 +228,7 @@ describe("worker event boundary", () => {
 		{ key: "PlaybackWorkerObserved", decoderCodec: [] },
 		{ key: "PlaybackWorkerObserved", requestStartedAt: "1200" },
 		{ key: "PlaybackWorkerBootstrapObserved", vodID: {} },
+		{ key: "PlaybackWorkerBootstrapObserved", adsAllowed: "true" },
 		{ key: "MediaBootstrapRecoveryNeeded", cycleStartedAt: Infinity },
 		{ key: "VodAdRequestBlocked", sessionID: {} },
 		{ key: "PreviewMasterRecoveryFailed", reportedAt: "1200" },

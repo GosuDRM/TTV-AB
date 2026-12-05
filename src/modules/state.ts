@@ -30,6 +30,7 @@ let _bridgeSessionToken: string | null = null;
 let _bridgeTokenRequestTimer: ReturnType<typeof setTimeout> | null = null;
 let _bridgeTokenRequestCount = 0;
 let _bridgePortAttachedAt = 0;
+let _pageAdsAllowedStreamKey = "";
 
 function _createBridgeSessionToken() {
 	const values = globalThis.crypto.getRandomValues(new Uint8Array(24));
@@ -389,6 +390,13 @@ function _sendBridgeMessage(type, detail = null) {
 	return false;
 }
 
+function _setPageAdsAllowedStream(channel: string | null, allowed: boolean) {
+	const key = channel ? `${channel}|${allowed}` : "";
+	if (key === _pageAdsAllowedStreamKey) return;
+	_pageAdsAllowedStreamKey = key;
+	_sendBridgeMessage("ttvab-ads-allowed-stream", { channel, allowed });
+}
+
 function _createWorkerBridgeMessage(message) {
 	if (!message || typeof message !== "object" || Array.isArray(message)) {
 		return null;
@@ -601,6 +609,7 @@ function _isWorkerEvent(
 						!Array.isArray(message.serving)))
 			);
 		case "PlaybackWorkerBootstrapObserved":
+			return _hasWorkerMessageFields(message, { adsAllowed: "boolean" });
 		case "MediaBootstrapRecoveryNeeded":
 		case "PauseResumePlayer":
 			return true;
@@ -932,6 +941,7 @@ function _setPagePlaybackContext(
 			1;
 	}
 	if (didMediaKeyChange) {
+		_setPageAdsAllowedStream(null, false);
 		if (typeof _clearWorkerRecoveryNotice === "function") {
 			_clearWorkerRecoveryNotice();
 		}

@@ -120,6 +120,32 @@ describe("allowed channels on the page", () => {
 		expect(guardStyle()).toBeNull();
 	});
 
+	it("forgets the reported stream decision when the page moves to other media", () => {
+		const bridgeMessages: unknown[][] = [];
+		const previousSend = g._sendBridgeMessage;
+		g._sendBridgeMessage = (...args: unknown[]) => {
+			bridgeMessages.push(args);
+			return true;
+		};
+		try {
+			setPage("supportme");
+			T<(channel: string | null, allowed: boolean) => void>(
+				"_setPageAdsAllowedStream",
+			)("supportme", true);
+			setPage("supportme");
+			expect(bridgeMessages).toEqual([
+				["ttvab-ads-allowed-stream", { channel: "supportme", allowed: true }],
+			]);
+			setPage("otherchan");
+			expect(bridgeMessages.at(-1)).toEqual([
+				"ttvab-ads-allowed-stream",
+				{ channel: null, allowed: false },
+			]);
+		} finally {
+			g._sendBridgeMessage = previousSend;
+		}
+	});
+
 	it("reports the allowed state in Generate Log context", () => {
 		g._getPlayerAndState = () => ({ player: null });
 		setPage("supportme");

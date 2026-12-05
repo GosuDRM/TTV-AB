@@ -117,6 +117,7 @@ beforeEach(() => {
 	(g.supersededPageBridgePorts as unknown[]).length = 0;
 	g.pageBridgePort = null;
 	g.pageBridgeConnected = false;
+	g.pageAdsAllowedStream = null;
 	g.bridgeSessionToken = null;
 	g.bridgeStateReady = false;
 	g.handshakeRetryCount = 0;
@@ -188,6 +189,46 @@ function handlePageMessage(message: Record<string, unknown>) {
 		g.handlePageBridgeMessage as (value: Record<string, unknown>) => unknown
 	)(message);
 }
+
+describe("allowed channel stream state", () => {
+	it("keeps the page's latest stream decision for the popup", () => {
+		const ask = () => {
+			const sendResponse = vi.fn();
+			dispatchRuntimeMessage(
+				{ type: "ttvab-get-ads-allowed-stream" },
+				{ id: "ttvab-test" },
+				sendResponse,
+			);
+			return sendResponse.mock.calls[0]?.[0];
+		};
+		expect(ask()).toEqual({ ok: true, stream: null });
+		handlePageMessage({
+			type: "ttvab-ads-allowed-stream",
+			detail: { channel: "SupportMe", allowed: false },
+		});
+		expect(ask()).toEqual({
+			ok: true,
+			stream: { channel: "supportme", allowed: false },
+		});
+		handlePageMessage({
+			type: "ttvab-ads-allowed-stream",
+			detail: { channel: "bad name", allowed: true },
+		});
+		expect(ask()).toEqual({ ok: true, stream: null });
+		handlePageMessage({
+			type: "ttvab-ads-allowed-stream",
+			detail: { channel: "supportme", allowed: "yes" },
+		});
+		expect(ask()).toEqual({ ok: true, stream: null });
+		const foreign = vi.fn();
+		dispatchRuntimeMessage(
+			{ type: "ttvab-get-ads-allowed-stream" },
+			{ id: "another-extension" },
+			foreign,
+		);
+		expect(foreign).not.toHaveBeenCalled();
+	});
+});
 
 describe("pre-freeze diagnostic forwarding", () => {
 	it("redacts crash stacks and URLs before sending a checkpoint outside the tab", () => {

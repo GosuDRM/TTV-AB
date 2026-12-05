@@ -536,8 +536,8 @@ describe("popup side panels", () => {
 		});
 		expect(storageData.ttvAdsAllowedChannels).toEqual(["supportme"]);
 		expect(toggle.checked).toBe(true);
-		expect(element("statusText").textContent).toBe("Ads allowed");
-		expect(element("statusDot").classList.contains("allowed")).toBe(true);
+		expect(element("statusText").textContent).toBe("Active");
+		expect(element("statusDot").classList.contains("allowed")).toBe(false);
 		expect(element("allowedPending").hidden).toBe(false);
 		expect(element("allowedChannelsSubtitle").textContent).toBe(
 			"Reload the tab to apply",
@@ -551,6 +551,78 @@ describe("popup side panels", () => {
 		expect(element("allowedChannelsSubtitle").textContent).toBe(
 			"Ads allowed on supportme",
 		);
+		expect(element("statusText").textContent).toBe("Ads allowed");
+	});
+
+	it("keeps offering the reload when the popup reopens before the stream reloads", async () => {
+		const sendMessage = vi.fn(
+			(
+				_tabId: number,
+				_message: unknown,
+				_options: unknown,
+				callback?: (response: unknown) => void,
+			) =>
+				callback?.({
+					ok: true,
+					stream: { channel: "supportme", allowed: false },
+				}),
+		);
+		const chromeMock = globalThis.chrome as unknown as {
+			tabs: { sendMessage: typeof sendMessage };
+		};
+		chromeMock.tabs.sendMessage = sendMessage;
+		storageData.ttvAdsAllowedChannels = ["supportme"];
+		mountPopup();
+		await settle();
+		expect(sendMessage).toHaveBeenCalledWith(
+			7,
+			{ type: "ttvab-get-ads-allowed-stream" },
+			{ frameId: 0 },
+			expect.any(Function),
+		);
+		expect(element("statusText").textContent).toBe("Active");
+		expect(element("allowedPending").hidden).toBe(false);
+		expect(element("allowedChannelsSubtitle").textContent).toBe(
+			"Reload the tab to apply",
+		);
+		element<HTMLButtonElement>("allowedReloadButton").click();
+		await settle();
+		expect(element("allowedPending").hidden).toBe(true);
+		expect(element("statusText").textContent).toBe("Ads allowed");
+	});
+
+	it("shows ads still playing after a channel is removed until the stream reloads", async () => {
+		const chromeMock = globalThis.chrome as unknown as {
+			tabs: { sendMessage: unknown };
+		};
+		chromeMock.tabs.sendMessage = (
+			_tabId: number,
+			_message: unknown,
+			_options: unknown,
+			callback?: (response: unknown) => void,
+		) =>
+			callback?.({ ok: true, stream: { channel: "supportme", allowed: true } });
+		mountPopup();
+		await settle();
+		expect(element("statusText").textContent).toBe("Ads allowed");
+		expect(element("allowedPending").hidden).toBe(false);
+	});
+
+	it("ignores stream state reported for another channel", async () => {
+		const chromeMock = globalThis.chrome as unknown as {
+			tabs: { sendMessage: unknown };
+		};
+		chromeMock.tabs.sendMessage = (
+			_tabId: number,
+			_message: unknown,
+			_options: unknown,
+			callback?: (response: unknown) => void,
+		) =>
+			callback?.({ ok: true, stream: { channel: "otherchan", allowed: true } });
+		mountPopup();
+		await settle();
+		expect(element("statusText").textContent).toBe("Active");
+		expect(element("allowedPending").hidden).toBe(true);
 	});
 
 	it("checks typed channels before saving and explains each problem", async () => {

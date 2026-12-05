@@ -181,7 +181,7 @@ type TTVABWorkerEventPayloads = {
 			since: number;
 		} | null;
 	};
-	PlaybackWorkerBootstrapObserved: Record<never, never>;
+	PlaybackWorkerBootstrapObserved: { adsAllowed?: boolean };
 	MediaBootstrapRecoveryNeeded: Record<never, never>;
 	VodAdRequestBlocked: { sessionID?: string | null };
 	PreviewMasterRecoveryFailed: {
