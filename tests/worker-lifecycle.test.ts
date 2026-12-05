@@ -18786,7 +18786,12 @@ describe("ad break backup joining at the served end in the injected worker", () 
 		const masterUrl =
 			"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
 		const nativeUrl = "https://video-weaver.example.ttvnw.net/native.m3u8";
-		const control = { offset: 0, adFrom: Number.POSITIVE_INFINITY };
+		const pictureByPictureMediaUrl = "https://edge.example/pbp/index.m3u8";
+		const control = {
+			offset: 0,
+			adFrom: Number.POSITIVE_INFINITY,
+			pictureByPictureAdMarked: false,
+		};
 		const master = (type: string) =>
 			`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=2560x1440,VIDEO="chunked",CODECS="${codec},mp4a.40.2"\n${type === "native" ? nativeUrl : `https://edge.example/${type}/index.m3u8`}`;
 		const media = (type: string) => {
@@ -18800,7 +18805,10 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			];
 			const isMarked = (sequence: number) =>
 				sequence >= control.adFrom &&
-				(type === "native" || options.backupAdMarked === true);
+				(type === "native" ||
+					(type === "pbp"
+						? control.pictureByPictureAdMarked
+						: options.backupAdMarked === true));
 			const isAd = (sequence: number) =>
 				type === "native" && !options.markersOnly && isMarked(sequence);
 			for (let sequence = newest - 3; sequence <= newest; sequence++) {
@@ -18835,9 +18843,15 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				if (url.hostname === "usher.ttvnw.net") {
 					const token = url.searchParams.get("token");
 					if (token) await new Promise((resolve) => setTimeout(resolve, 150));
+					if (token?.includes("picture-by-picture"))
+						return new Response(
+							`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,VIDEO="360p30",CODECS="avc1.4D401E,mp4a.40.2"\n${pictureByPictureMediaUrl}`,
+						);
 					return new Response(master(token || "native"));
 				}
 				if (url.href === nativeUrl) return new Response(media("native"));
+				if (url.href === pictureByPictureMediaUrl)
+					return new Response(media("pbp"));
 				await new Promise((resolve) => setTimeout(resolve, 150));
 				return new Response(media("site"));
 			},
@@ -18888,6 +18902,14 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			control.adFrom = 503 + control.offset / 2000;
 			expect((await poll()).text).not.toContain("/ad-segment-");
 		};
+		const fetchText = async (url: string) => {
+			const pending = workerFetch(url).then(
+				(response) => response.text(),
+				(error) => `failed:${error?.name}`,
+			);
+			await vi.advanceTimersByTimeAsync(200);
+			return pending;
+		};
 		return {
 			harness,
 			control,
@@ -18897,6 +18919,9 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			logs,
 			poll,
 			startBreak,
+			fetchText,
+			masterUrl,
+			pictureByPictureMediaUrl,
 		};
 	}
 
@@ -18985,6 +19010,50 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			}
 		},
 	);
+
+	it("reports whether Twitch's picture-by-picture stream stayed ad-free during the break", async () => {
+		const f = setupServedEndJoin("avc1.64002a", 0);
+		try {
+			await f.startBreak();
+			const info = (
+				f.state.StreamInfos as Record<string, Record<string, unknown>>
+			)["live:testchannel"];
+			const cycleStartedAt = Number(info.VisibleAdStartedAt);
+			expect(cycleStartedAt).toBeGreaterThan(0);
+			expect(
+				await f.fetchText(
+					`${f.masterUrl}?token=${encodeURIComponent(JSON.stringify({ player_type: "picture-by-picture" }))}`,
+				),
+			).toContain(f.pictureByPictureMediaUrl);
+			f.control.pictureByPictureAdMarked = true;
+			expect(await f.fetchText(f.pictureByPictureMediaUrl)).not.toContain(
+				"twitch-stitched-ad",
+			);
+			f.control.pictureByPictureAdMarked = false;
+			const firstAdFreeAt = Date.now();
+			const adFree = await f.fetchText(f.pictureByPictureMediaUrl);
+			expect(adFree).not.toContain("twitch-stitched-ad");
+			expect(adFree).toContain("/pbp/segment-");
+			await f.fetchText(f.pictureByPictureMediaUrl);
+			f.control.adFrom = Number.POSITIVE_INFINITY;
+			for (
+				let index = 0;
+				index < 120 && !f.logs("[Break] ended ").length;
+				index++
+			) {
+				await f.poll();
+				if (index % 2 === 1) f.control.offset += 2000;
+			}
+			expect(f.logs("[Break] ended ")).toHaveLength(1);
+			await f.fetchText(f.pictureByPictureMediaUrl);
+			expect(f.logs("[Break] picture-by-picture ")).toEqual([
+				`[Break] picture-by-picture live:testchannel cycle ${cycleStartedAt}: Twitch's stream was ad-free in 2 of 3 playlists, first at ${((firstAdFreeAt - cycleStartedAt) / 1000).toFixed(1)}s (640x360 avc)`,
+			]);
+		} finally {
+			f.harness.restore();
+			vi.clearAllTimers();
+		}
+	});
 
 	it.each(["hev1.1.6.L150.90.0.0.0.0.0", "av01.0.13M.08"])(
 		"logs one failure while a %s backup that starts behind the served end catches up",

@@ -1240,7 +1240,10 @@ function _hookWorkerFetch() {
 			return null;
 		}
 	};
-	const pictureByPicturePlaylistMediaKeys = new Map<string, string>();
+	const pictureByPicturePlaylists = new Map<
+		string,
+		{ mediaKey: string; quality: string }
+	>();
 	const adsAllowedPlaylistMediaKeys = new Map<string, string>();
 	const adsAllowedSegmentUrls = new Map<string, string>();
 	const forgetOtherAdsAllowedMedia = (mediaKey) => {
@@ -1333,21 +1336,33 @@ function _hookWorkerFetch() {
 	};
 	const rememberPictureByPicturePlaylists = (master, masterUrl, mediaKey) => {
 		let count = 0;
+		let quality = "";
 		for (const line of master.split(/\r?\n/)) {
 			const uri = line.trim();
+			if (uri.startsWith("#EXT-X-STREAM-INF")) {
+				const attrs = _parseAttrs(uri);
+				quality = [attrs.RESOLUTION, _getVideoCodecFamily(attrs.CODECS)]
+					.filter(Boolean)
+					.join(" ");
+				continue;
+			}
 			if (!uri || uri.startsWith("#")) continue;
 			let key = null;
 			try {
 				key = _getMediaPlaylistSessionKey(new URL(uri, masterUrl).href);
 			} catch {}
 			if (!key) continue;
-			pictureByPicturePlaylistMediaKeys.delete(key);
-			pictureByPicturePlaylistMediaKeys.set(key, mediaKey);
+			pictureByPicturePlaylists.delete(key);
+			pictureByPicturePlaylists.set(key, {
+				mediaKey,
+				quality: quality || "unknown quality",
+			});
+			quality = "";
 			count++;
 		}
-		while (pictureByPicturePlaylistMediaKeys.size > 32)
-			pictureByPicturePlaylistMediaKeys.delete(
-				pictureByPicturePlaylistMediaKeys.keys().next().value,
+		while (pictureByPicturePlaylists.size > 32)
+			pictureByPicturePlaylists.delete(
+				pictureByPicturePlaylists.keys().next().value,
 			);
 		return count;
 	};
@@ -2602,18 +2617,23 @@ function _hookWorkerFetch() {
 					if (!isPlaybackObservationCurrent(playbackRequestOwner)) {
 						throw _createCodecHandoffAbortError(mediaRequestSignal);
 					}
-					const pictureByPictureMediaKey =
-						pictureByPicturePlaylistMediaKeys.get(
-							_getMediaPlaylistSessionKey(url),
-						);
+					const pictureByPicture = pictureByPicturePlaylists.get(
+						_getMediaPlaylistSessionKey(url),
+					);
 					if (
-						pictureByPictureMediaKey &&
-						pictureByPictureMediaKey ===
-							_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) &&
-						!_hasPlaylistAdMarkers(text) &&
-						!_playlistHasKnownAdSegments(text, { includeCached: true })
+						pictureByPicture &&
+						pictureByPicture.mediaKey ===
+							_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey)
 					) {
-						return new Response(text, getResponseInit(response));
+						const adFree =
+							!_hasPlaylistAdMarkers(text) &&
+							!_playlistHasKnownAdSegments(text, { includeCached: true });
+						_notePictureByPictureEvidence(
+							__TTVAB_STATE__.StreamInfos[pictureByPicture.mediaKey],
+							adFree,
+							pictureByPicture.quality,
+						);
+						if (adFree) return new Response(text, getResponseInit(response));
 					}
 					const responseMediaKey = _normalizeMediaKey(responseInfo?.MediaKey);
 					const responseHasExactActiveAdContext = Boolean(
