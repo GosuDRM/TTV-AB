@@ -1072,7 +1072,10 @@ describe("bounded recovery with low quality fallback disabled", () => {
 		if (mode === "enabled") fixture.state.DisableAutoplayBackup = false;
 		if (mode === "blocking-disabled")
 			fixture.state.IsAdStrippingEnabled = false;
-		if (mode === "held") fixture.info.LastCleanBackupAt = Date.now();
+		if (mode === "held") {
+			fixture.info.LastCleanBackupAt = Date.now();
+			fixture.info._LastServedPlaylistKind = "backup";
+		}
 		if (mode === "hevc") fixture.info.EnhancedDecoderCodecFamily = "hevc";
 		if (mode === "av1") requestCodecs = "av01.0.08M.08,mp4a.40.2";
 		if (mode === "unknown") requestCodecs = "";
@@ -1093,5 +1096,157 @@ describe("bounded recovery with low quality fallback disabled", () => {
 			fixture.context._getEarlyNoBackupRetry(fixture.info, 0, requestCodecs),
 		).toBeNull();
 		expect(fixture.tokens).toHaveLength(4);
+	});
+});
+
+describe("rechecking ad-marked sessions while the hold plays", () => {
+	const holdSetup = () => {
+		const fixture = setup({
+			site: 500,
+			embed: 500,
+			popout: 500,
+			mobile_web: 500,
+			autoplay: 500,
+		});
+		fixture.state.DisableAutoplayBackup = false;
+		const logs: string[] = [];
+		fixture.context._log = (message: string) => logs.push(message);
+		const poll = async () => {
+			let output: string | null = null;
+			fixture.process().then(
+				(text) => {
+					output = text;
+				},
+				(error) => {
+					output = `error ${error?.name}`;
+				},
+			);
+			for (let step = 0; output === null && step < 400; step++)
+				await vi.advanceTimersByTimeAsync(50);
+			return String(output);
+		};
+		const loseServedBackup = async () => {
+			fixture.controls.clean = true;
+			fixture.controls.cleanType = "site";
+			expect(await poll()).toContain("/content-");
+			fixture.controls.clean = false;
+			for (let step = 0; step < 12; step++) {
+				await vi.advanceTimersByTimeAsync(1000);
+				if ((await poll()).includes("__ttvab_empty_hold_segment.ts")) break;
+			}
+			expect(fixture.info._LastServedPlaylistKind).toBe("hold");
+			expect(fixture.info.LastCleanBackupM3U8).toBeTruthy();
+			expect(
+				[...fixture.info._NoBackupRecoveryCandidates.keys()].sort(),
+			).toEqual(["embed", "mobile_web", "popout", "site"]);
+		};
+		return { ...fixture, logs, poll, loseServedBackup };
+	};
+
+	it("brings back a session whose ads ended without requesting new tokens when every source is ad-marked", async () => {
+		const fixture = holdSetup();
+		await fixture.loseServedBackup();
+		const tokens = [...fixture.tokens];
+		const cycleStartedAt = fixture.info.VisibleAdStartedAt;
+		const rejections = () =>
+			fixture.logs.filter((line) => line.startsWith("[Trace] Rejected "))
+				.length;
+		const rejectedBeforeRechecks = rejections();
+		fixture.controls.clean = true;
+		fixture.controls.cleanType = "popout";
+		let output = "";
+		for (let step = 0; step < 6 && !output.includes("/content-"); step++) {
+			await vi.advanceTimersByTimeAsync(1000);
+			output = await fixture.poll();
+		}
+		expect(output).toContain("/content-");
+		expect(fixture.info.ActiveBackupPlayerType).toBe("popout");
+		expect(fixture.tokens).toEqual(tokens);
+		expect(rejections()).toBe(rejectedBeforeRechecks);
+		expect(
+			fixture.logs.some((line) => line.startsWith("[Recovery] Rechecking")),
+		).toBe(false);
+		expect(fixture.concurrency()).toBe(1);
+
+		const evidence = runInContext(
+			"_HoldSessionRecheckEvidence",
+			fixture.context,
+		).get(fixture.info);
+		expect(evidence.checks).toBeGreaterThanOrEqual(3);
+		expect(evidence.adFree).toBeGreaterThanOrEqual(2);
+		expect(evidence.selectedType).toBe("popout");
+		fixture.context._logAdBreakSummary(
+			fixture.info,
+			{ cycleStartedAt, steps: [], dropped: 0, nativeReturn: null },
+			"ended",
+		);
+		const summary = fixture.logs.filter((line) =>
+			line.startsWith("[Break] held sessions "),
+		);
+		expect(summary).toEqual([
+			`[Break] held sessions live:testchannel cycle ${cycleStartedAt}: rechecked ad-marked replacements ${evidence.checks} times during the hold; ${evidence.adFree} ad-free, first at ${((evidence.firstAdFreeAt - cycleStartedAt) / 1000).toFixed(1)}s; popout played from ${((evidence.selectedAt - cycleStartedAt) / 1000).toFixed(1)}s`,
+		]);
+	});
+
+	it("answers hold polls at once during a recheck and hands over to a search that has a source to try", async () => {
+		const fixture = holdSetup();
+		await fixture.loseServedBackup();
+		fixture.controls.hang = "media";
+		await vi.advanceTimersByTimeAsync(1000);
+		const requests = fixture.mediaRequests.length;
+		expect(await fixture.poll()).toContain("__ttvab_empty_hold_segment.ts");
+		await vi.advanceTimersByTimeAsync(100);
+		expect(fixture.mediaRequests.length).toBe(requests + 1);
+		expect(fixture.info._BackupSearchPromises.size).toBe(1);
+
+		let output: string | null = null;
+		fixture.process().then((text) => {
+			output = text;
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(output).toContain("__ttvab_empty_hold_segment.ts");
+		expect(fixture.mediaRequests.length).toBe(requests + 1);
+
+		const tokens = fixture.tokens.length;
+		fixture.controls.hang = "";
+		fixture.info.FailedBackupPlayerTypes.set("embed", Date.now() - 1);
+		expect(await fixture.poll()).toContain("__ttvab_empty_hold_segment.ts");
+		expect(fixture.aborted).toContain("media");
+		expect(fixture.tokens.slice(tokens)).toEqual(["embed"]);
+		expect(fixture.info._BackupSearchPromises.size).toBe(0);
+		expect(fixture.concurrency()).toBe(1);
+	});
+
+	it("rechecks only while the hold is served and no regular search has work", async () => {
+		const fixture = holdSetup();
+		await fixture.loseServedBackup();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(fixture.earlyRetry()).toMatchObject({ holdRecheck: true });
+
+		fixture.info._LastServedPlaylistKind = "backup";
+		expect(fixture.earlyRetry()).toBeNull();
+		fixture.info._LastServedPlaylistKind = "hold";
+
+		fixture.info.FailedBackupPlayerTypes.set("mobile_web", Date.now() - 1);
+		expect(fixture.earlyRetry()).toBeNull();
+		fixture.info.FailedBackupPlayerTypes.set("mobile_web", Date.now() + 10000);
+		expect(fixture.earlyRetry()).toMatchObject({ holdRecheck: true });
+
+		for (const type of fixture.info.FailedBackupPlayerTypes.keys())
+			fixture.info.FailedBackupPlayerTypes.set(type, Date.now() + 30000);
+		vi.setSystemTime(fixture.info.VisibleAdStartedAt + 9000);
+		fixture.info.LastCleanBackupAt = fixture.info.VisibleAdStartedAt + 500;
+		expect(fixture.earlyRetry()).toBeNull();
+		fixture.info.LastCleanBackupAt = fixture.info.VisibleAdStartedAt + 2000;
+		expect(fixture.earlyRetry()).toMatchObject({ holdRecheck: true });
+	});
+
+	it("rechecks after a backup played with Low Quality Fallback off", async () => {
+		const fixture = setup(loggedSweepDurations);
+		await fixture.firstFailure();
+		vi.setSystemTime(startedAt + 5000);
+		fixture.info.LastCleanBackupAt = startedAt + 4000;
+		expect(fixture.info._LastServedPlaylistKind).toBe("hold");
+		expect(fixture.earlyRetry()).toMatchObject({ holdRecheck: true });
 	});
 });
