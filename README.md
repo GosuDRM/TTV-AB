@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v30.0.1 - 2026-12-05
+
+- **Black Screen Coming Back After Ads** - When Twitch puts ads on every ad-free replacement stream, returning to your stream after the ad no longer starts a new Twitch session that can get another ad right away, which could keep the screen black for several ads in a row. The stream continues on the session that already finished its ad.
+
 ### v30.0.0 - 2026-12-04
 
 - **Shorter Black Screen After Ads** - When Twitch also puts ads on every ad-free replacement stream, return to the stream as soon as Twitch starts sending it again after the last ad of the break, instead of waiting about 30 seconds more until Twitch stops listing the finished ad. This includes channels Twitch delivers as fragmented MP4 video.
@@ -87,10 +91,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v29.0.3 - 2026-12-04
 
 - **Tab Freezes While Watching Several Streams** - Stop a stream window that is not in focus from restarting playback again and again right after an ad break, which could freeze the tab when you watch more than one stream at a time.
-
-### v29.0.2 - 2026-12-04
-
-- **Full-Quality Stream During Start-of-Stream Ads** - When Twitch puts ads on the usual replacement streams during the ads that play as you open a stream, try one more full-quality stream that Twitch usually leaves ad-free, and play it instead of the 360p fallback or a black screen, with Low Quality Fallback on or off. This replaces the extra 360p fallback from 29.0.1, which Twitch gave ads as often as embedded players.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

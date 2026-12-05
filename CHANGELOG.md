@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [30.0.1] - 2026-12-05
+
+Fixed
+
+- **Black Screen Coming Back After Ads** - When Twitch puts ads on every ad-free replacement stream, returning to your stream after the ad no longer starts a new Twitch session that can get another ad right away, which could keep the screen black for several ads in a row. The stream continues on the session that already finished its ad.
+
 ## [30.0.0] - 2026-12-04
 
 Fixed
