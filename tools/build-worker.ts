@@ -14,8 +14,12 @@ export function minifyJavaScript(source: string) {
 }
 
 function createWorkerProgram(source: string) {
-	const fileName = resolve("playback-worker.js");
-	const globalsName = resolve("playback-worker-globals.d.ts");
+	// TypeScript asks the host for forward-slash paths, also on Windows
+	const fileName = resolve("playback-worker.js").replace(/\\/g, "/");
+	const globalsName = resolve("playback-worker-globals.d.ts").replace(
+		/\\/g,
+		"/",
+	);
 	const options: ts.CompilerOptions = {
 		allowJs: true,
 		checkJs: true,
