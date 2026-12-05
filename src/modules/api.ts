@@ -580,6 +580,8 @@ function _reportAdCompletionFailure(reason: string) {
 	);
 }
 
+const _AdReportRetryIds = new WeakMap<TTVABStreamInfo, Set<string>>();
+
 function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 	const pods = new Map<string, TTVABAdPod | null>();
 	const seenBefore =
@@ -747,6 +749,7 @@ async function _notifyAdComplete(
 			const recentSpoofedSet = info.RecentSpoofedAdIds || null;
 			const podLength = hasExplicitPodLength ? parsedPodLength : matches.length;
 			let newSpoofed = 0;
+			let retried = 0;
 			let firstRollType = "";
 			let podCompleteSent = false;
 			let lastSpoofedPod: TTVABAdPod | null = null;
@@ -754,15 +757,18 @@ async function _notifyAdComplete(
 			for (let i = 0; i < matches.length; i++) {
 				const attr = matches[i];
 				const stitchedAdId = attr.ID;
+				const retrying =
+					_AdReportRetryIds.get(info)?.delete(stitchedAdId) === true;
 				if (
-					recentSpoofedSet?.has?.(stitchedAdId) ||
-					sharedReportedAdIds.has(stitchedAdId)
+					!retrying &&
+					(recentSpoofedSet?.has?.(stitchedAdId) ||
+						sharedReportedAdIds.has(stitchedAdId))
 				) {
 					spoofedSet.add(stitchedAdId);
 					pods.get(stitchedAdId)?.spoofedAdIds.add(stitchedAdId);
 					continue;
 				}
-				if (spoofedSet.has(stitchedAdId)) {
+				if (!retrying && spoofedSet.has(stitchedAdId)) {
 					continue;
 				}
 				if (pods.has(stitchedAdId) && pods.get(stitchedAdId) === null) {
@@ -843,16 +849,28 @@ async function _notifyAdComplete(
 					makePacket("video_ad_quartile_complete", { quartile: 3 }),
 					makePacket("video_ad_quartile_complete", { quartile: 4 }),
 				];
-				if (
+				const includesPodComplete = Boolean(
 					pod &&
-					pod.length > 0 &&
-					!pod.completeSent &&
-					pod.spoofedAdIds.size >= pod.length
-				) {
+						pod.length > 0 &&
+						!pod.completeSent &&
+						pod.spoofedAdIds.size >= pod.length,
+				);
+				if (includesPodComplete && pod) {
 					batch.push(makePacket("video_ad_pod_complete"));
 					podCompleteSent = true;
-					if (pod) pod.completeSent = true;
+					pod.completeSent = true;
 				}
+				const retryLater = () => {
+					if (retrying) return;
+					let retryIds = _AdReportRetryIds.get(info);
+					if (!retryIds) {
+						retryIds = new Set();
+						_AdReportRetryIds.set(info, retryIds);
+					}
+					if (retryIds.size >= 50) return;
+					retryIds.add(stitchedAdId);
+					if (includesPodComplete && pod) pod.completeSent = false;
+				};
 
 				const headers: Record<string, string> = {
 					"Client-ID": _C.CLIENT_ID,
@@ -883,6 +901,7 @@ async function _notifyAdComplete(
 					.then(async (response: Response | null) => {
 						if (!response) return;
 						if (response.status !== 200) {
+							if (response.status >= 500) retryLater();
 							_reportAdCompletionFailure(
 								`GQL response status ${response.status}`,
 							);
@@ -909,22 +928,31 @@ async function _notifyAdComplete(
 							);
 					})
 					.catch((error) => {
+						retryLater();
 						_reportAdCompletionFailure(
 							error?.message ? String(error.message) : "request failed",
 						);
 					});
 
-				reportedAdIds.push(stitchedAdId);
-				newSpoofed++;
+				if (retrying) {
+					retried++;
+				} else {
+					reportedAdIds.push(stitchedAdId);
+					newSpoofed++;
+				}
 			}
 
-			if (newSpoofed > 0) {
+			if (newSpoofed + retried > 0) {
 				const total = lastSpoofedPod
 					? lastSpoofedPod.spoofedAdIds.size
 					: spoofedSet.size;
-				const serving = info.ActiveBackupPlayerType || "native";
+				const served = info._LastServedPlaylistKind;
+				const serving =
+					served === "backup"
+						? info.ActiveBackupPlayerType || "backup"
+						: served || "nothing yet";
 				_log(
-					`[Trace] Sent ad completion for ${newSpoofed} new ad(s) (${total}/${lastSpoofedPod?.length || (hasExplicitPodLength ? podLength : "?")} pod) — roll: ${firstRollType}, serving: ${serving}, pod-complete: ${podCompleteSent ? "yes" : "no"}`,
+					`[Trace] Sent ad completion for ${newSpoofed} new ad(s)${retried > 0 ? ` and retried ${retried} failed report(s)` : ""} (${total}/${lastSpoofedPod?.length || (hasExplicitPodLength ? podLength : "?")} pod) — roll: ${firstRollType}, serving: ${serving}, pod-complete: ${podCompleteSent ? "yes" : "no"}`,
 					"info",
 				);
 			}

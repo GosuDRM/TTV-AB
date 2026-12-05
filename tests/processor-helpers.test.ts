@@ -10362,7 +10362,7 @@ describe("processor tunables are seeded in state", () => {
 		T<(s: Record<string, unknown>) => void>("_declareState")(scope);
 		const declared = scope.__TTVAB_STATE__ as Record<string, unknown>;
 		expect(declared.IsAdStrippingEnabled).toBe(true);
-		expect(declared.DisableAdSpoofing).toBe(false);
+		expect(declared.DisableAdSpoofing).toBe(true);
 		expect(declared.DisableAutoplayBackup).toBe(false);
 		expect(declared.AllowPreviewEmergencyAutoplayBackup).toBe(false);
 		expect(declared.SilentBackupHoldMaxMs).toBe(120000);
@@ -10588,6 +10588,70 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			]);
 			expect(requested[0]?.signal.aborted).toBe(false);
 		} finally {
+			state.DisableAdSpoofing = previousSpoofing;
+		}
+	});
+
+	it("gives up on a stalled ad segment after 10 seconds so the next one can start", async () => {
+		const info = makeInfo({
+			LastCleanNativeM3U8: cleanNative,
+			LastCleanNativeUrl: bridgeUrl,
+			LastCleanNativePlaylistAt: Date.now(),
+		});
+		declareAvcPlaybackUrl(info, bridgeUrl);
+		g._getStreamInfoForPlaylist = () => info;
+		g._findBackupStream = () => new Promise(() => {});
+		const requested: { url: string; signal: AbortSignal }[] = [];
+		const realFetch = vi.fn(
+			(url: string, options: { signal: AbortSignal }) =>
+				new Promise<Response>((_resolve, reject) => {
+					requested.push({ url: String(url), signal: options.signal });
+					options.signal.addEventListener("abort", () =>
+						reject(options.signal.reason),
+					);
+				}),
+		);
+		const timeouts: (() => void)[] = [];
+		const realSetTimeout = globalThis.setTimeout;
+		const setTimeoutSpy = vi
+			.spyOn(globalThis, "setTimeout")
+			.mockImplementation(((
+				callback: () => void,
+				delay?: number,
+				...args: unknown[]
+			) => {
+				if (delay === 10000) {
+					timeouts.push(callback);
+					return 0;
+				}
+				return realSetTimeout(callback, delay, ...args);
+			}) as typeof setTimeout);
+		const core =
+			T<(url: string, text: string, realFetch: unknown) => Promise<string>>(
+				"_processM3U8Core",
+			);
+		const state = getState();
+		const previousSpoofing = state.DisableAdSpoofing;
+		const nextAd = adLadenNative.replace(
+			"https://edge.example/stitched-ad-99.ts",
+			"https://edge.example/stitched-ad-100.ts",
+		);
+		try {
+			state.DisableAdSpoofing = false;
+			await core(bridgeUrl, adLadenNative, realFetch);
+			await core(bridgeUrl, nextAd, realFetch);
+			expect(requested).toHaveLength(1);
+			expect(timeouts).toHaveLength(1);
+			timeouts[0]();
+			expect(requested[0]?.signal.aborted).toBe(true);
+			for (let index = 0; index < 5; index++) await Promise.resolve();
+			await core(bridgeUrl, nextAd, realFetch);
+			expect(requested.map(({ url }) => url)).toEqual([
+				"https://edge.example/stitched-ad-99.ts",
+				"https://edge.example/stitched-ad-100.ts",
+			]);
+		} finally {
+			setTimeoutSpy.mockRestore();
 			state.DisableAdSpoofing = previousSpoofing;
 		}
 	});
