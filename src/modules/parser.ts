@@ -513,63 +513,6 @@ function _playlistHasKnownAdSegments(
 	return _playlistLinesHaveKnownAdSegments(text.split("\n"), options);
 }
 
-// Diagnostic only: a ,live label is evidence, not proof that bytes are ad-free.
-function _summarizeRejectedMedia(text) {
-	const lines = String(text || "").split(/\r?\n/);
-	let live = 0;
-	let other = 0;
-	let knownAd = 0;
-	let liveSeconds = 0;
-	let totalSeconds = 0;
-	let clock = Number.NaN;
-	let start = Number.NaN;
-	let end = Number.NaN;
-	let parts = 0;
-	for (let index = 0; index < lines.length; index++) {
-		const line = lines[index].trim();
-		if (line === "#EXT-X-DISCONTINUITY") clock = Number.NaN;
-		if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
-			clock = Date.parse(line.slice(25));
-		if (_isMediaPartLine(line)) parts++;
-		if (!line.startsWith("#EXTINF:")) continue;
-		const uriIndex = _getMediaSegmentUriIndex(lines, index);
-		if (uriIndex < 0) continue;
-		const comma = line.indexOf(",");
-		const duration = Number(line.slice(8, comma < 0 ? undefined : comma));
-		if (!(duration > 0) || !Number.isFinite(duration)) continue;
-		const isAd = _isKnownAdSegmentUrl(lines[uriIndex], {
-			includeCached: false,
-		});
-		const liveLabel = comma >= 0 && line.slice(comma + 1).trim() === "live";
-		if (isAd) knownAd++;
-		if (liveLabel && !isAd) {
-			live++;
-			liveSeconds += duration;
-			if (Number.isFinite(clock)) {
-				start = Number.isFinite(start) ? Math.min(start, clock) : clock;
-				end = Math.max(
-					Number.isFinite(end) ? end : clock,
-					clock + duration * 1000,
-				);
-			}
-		} else other++;
-		totalSeconds += duration;
-		if (Number.isFinite(clock)) clock += duration * 1000;
-	}
-	const released = _releaseFinishedAdBlock(text);
-	return {
-		liveLabelSegments: live,
-		otherSegments: other,
-		knownAdSegments: knownAd,
-		liveLabelSeconds: Number(liveSeconds.toFixed(3)),
-		totalSeconds: Number(totalSeconds.toFixed(3)),
-		liveStart: Number.isFinite(start) ? new Date(start).toISOString() : null,
-		liveEnd: Number.isFinite(end) ? new Date(end).toISOString() : null,
-		parts,
-		finishedAdLiveSeconds: released?.liveSeconds || 0,
-	};
-}
-
 function _describeAdMarkedPlaylist(text, includeCached = false) {
 	const lines = typeof text === "string" ? text.split(/\r?\n/) : [];
 	let live = 0;
