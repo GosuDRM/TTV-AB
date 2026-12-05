@@ -9628,6 +9628,117 @@ function _getFallbackPromotionPolicy({
 	return { allowSelectedPromotion: true, reason: "clean-playable" };
 }
 
+const _RejectedMediaDiagnostics = new WeakMap();
+
+function _diagnoseRejectedBackupMedia(
+	info: TTVABStreamInfo,
+	realFetch,
+	sourceLabel: string,
+	master: string,
+	baseUrl: string,
+	selectedUrl: string,
+	media: string,
+) {
+	// Background observation only. Do not delay selection or promote a ,live label.
+	if (!("WorkerGlobalScope" in globalThis)) return;
+	const cycle = Number(info.VisibleAdStartedAt) || 0;
+	if (!cycle) return;
+	let state = _RejectedMediaDiagnostics.get(info);
+	if (!state || state.cycle !== cycle) {
+		state = { cycle, seen: new Set(), sessions: 0 };
+		_RejectedMediaDiagnostics.set(info, state);
+	}
+	const key = `${sourceLabel}:${_getExactPlaylistUrlKey(selectedUrl)}`;
+	if (state.seen.has(key)) return;
+	state.seen.add(key);
+	_log(
+		`[Media-Probe] ${sourceLabel} selected: ${JSON.stringify(_summarizeRejectedMedia(media))}`,
+		"info",
+	);
+	// Bound additional traffic to four sessions, six alternate renditions each.
+	if (state.sessions >= 4) return;
+	state.sessions++;
+	const generation = __TTVAB_STATE__.PagePlaybackContextGeneration;
+	const signal = info._AdCycleRequestController?.signal;
+	const current = () =>
+		!signal?.aborted &&
+		info.VisibleAdStartedAt === cycle &&
+		(info.IsShowingAd || info.IsHoldingBackupAfterAd) &&
+		__TTVAB_STATE__.PagePlaybackContextGeneration === generation &&
+		_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) ===
+			_normalizeMediaKey(info.MediaKey);
+	const selectedCodec = _getBackupVariantCodecIdentity(
+		master,
+		selectedUrl,
+		baseUrl,
+	);
+	const variants: Array<{ url: string; resolution: string }> = [];
+	const seenUrls = new Set([_getExactPlaylistUrlKey(selectedUrl)]);
+	const lines = master.split(/\r?\n/);
+	let eligible = 0;
+	for (let index = 0; index < lines.length - 1; index++) {
+		if (!lines[index].startsWith("#EXT-X-STREAM-INF:")) continue;
+		const attrs = _parseAttrs(lines[index]);
+		if (!/^\d+x\d+$/.test(attrs.RESOLUTION || "")) continue;
+		const url = _getExactPlaylistUrlKey(lines[index + 1]?.trim(), baseUrl);
+		if (
+			!url ||
+			seenUrls.has(url) ||
+			!selectedCodec ||
+			_getVideoCodecIdentity(attrs.CODECS) !== selectedCodec
+		)
+			continue;
+		seenUrls.add(url);
+		eligible++;
+		if (variants.length < 6)
+			variants.push({ url, resolution: attrs.RESOLUTION });
+	}
+	_log(
+		`[Media-Probe] ${sourceLabel}: checking ${variants.length}/${eligible} alternate renditions with the same codec`,
+		"info",
+	);
+	let next = 0;
+	const deadline = Date.now() + 10000;
+	const worker = async () => {
+		while (current() && Date.now() < deadline && next < variants.length) {
+			const variant = variants[next++];
+			try {
+				const response = await _fetchWithTimeout(
+					realFetch,
+					variant.url,
+					{ signal },
+					3000,
+				);
+				if (!current()) return;
+				if (!response.ok) {
+					_log(
+						`[Media-Probe] ${sourceLabel} ${variant.resolution}: HTTP ${response.status}`,
+						"info",
+					);
+					continue;
+				}
+				const text = await response.text();
+				if (!current()) return;
+				const adMarked =
+					_hasPlaylistAdMarkers(text) ||
+					_playlistHasKnownAdSegments(text, { includeCached: false });
+				const clean = !adMarked && _playlistHasMediaSegments(text);
+				_log(
+					`[Media-Probe] ${sourceLabel} ${variant.resolution}: ${clean ? "CLEAN" : adMarked ? "ad-marked" : "empty"} ${JSON.stringify(_summarizeRejectedMedia(text))}`,
+					clean ? "success" : "info",
+				);
+			} catch (error) {
+				if (current())
+					_log(
+						`[Media-Probe] ${sourceLabel} ${variant.resolution}: ${String(error?.name || "error")}`,
+						"info",
+					);
+			}
+		}
+	};
+	void Promise.all([worker(), worker()]).catch(() => {});
+}
+
 function _getResolvedLqHqHoldMinMs() {
 	return Math.max(
 		0,
@@ -11145,6 +11256,17 @@ async function _searchBackupStream(
 										_playlistHasKnownAdSegments(m3u8, {
 											includeCached: false,
 										});
+									if (candidateHasAds && pt !== "autoplay") {
+										_diagnoseRejectedBackupMedia(
+											info,
+											realFetch,
+											sourceLabel,
+											compatibleMaster,
+											encBaseUrl,
+											streamUrl,
+											m3u8,
+										);
+									}
 									const simulatedAdsDepthSatisfied =
 										__TTVAB_STATE__.SimulatedAdsDepth === 0 ||
 										configuredPlayerTypeIndex >=
