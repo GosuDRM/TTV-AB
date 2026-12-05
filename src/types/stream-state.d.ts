@@ -29,6 +29,7 @@ type TTVABBackupVariant = {
 	playlistUrl: string | null;
 	sessionUrl: string | null;
 	playerType: string | null;
+	tokenVariant?: string | null;
 	resolution: string | null;
 	codecFamily: TTVABVideoCodecFamily | null;
 	codec: string | null;
