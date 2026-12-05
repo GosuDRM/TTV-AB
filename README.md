@@ -78,6 +78,12 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v31.0.1 - 2026-12-05
+
+- **More Full-Quality Streams During Ad Breaks** - When Twitch puts ads on the usual full-quality replacement stream, try the streams Twitch uses for its channel page player and the creator dashboard next, so more ad breaks stay in full quality instead of dropping to the 360p fallback or a black screen. Thanks [@ersefx](https://github.com/ersefx) ([#119](https://github.com/GosuDRM/TTV-AB/pull/119)).
+- **Clearer Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback, Ad Break Timer and Turbo Mode are shorter and easier to understand, in all 12 languages.
+- **Allowed Channels Status Matches the Stream** - After you add or remove a channel, the popup keeps saying the tab needs a reload until it does, even after you close and reopen it, instead of showing the new setting as already active.
+
 ### v31.0.0 - 2026-12-05
 
 - **Android App Stream During Ad Breaks When Signed In** - When Twitch puts ads on the usual replacement streams during an ad break and you are signed in to Twitch, try the full-quality stream Twitch sends its Android app and switch to it when it is ad-free, instead of staying on the 360p fallback or a black screen.
@@ -89,12 +95,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v30.0.1 - 2026-12-05
 
 - **Black Screen Coming Back After Ads** - When Twitch puts ads on every ad-free replacement stream, returning to your stream after the ad no longer starts a new Twitch session that can get another ad right away, which could keep the screen black for several ads in a row. The stream continues on the session that already finished its ad.
-
-### v30.0.0 - 2026-12-04
-
-- **Shorter Black Screen After Ads** - When Twitch also puts ads on every ad-free replacement stream, return to the stream as soon as Twitch starts sending it again after the last ad of the break, instead of waiting about 30 seconds more until Twitch stops listing the finished ad. This includes channels Twitch delivers as fragmented MP4 video.
-- **Sooner Return to Full Quality After Ads** - When an ad-free replacement stream, such as the 360p fallback, plays during an ad break, switch back to your normal stream about 30 seconds sooner after the last ad instead of waiting for Twitch to stop listing the finished ad.
-- **Ad Breaks If Twitch Renames Its Ads** - Recognize Twitch's ads by their type as well as their name, so an ad break still waits for every ad, Ad Spoofing still reports each ad, and Time Saved still counts them if Twitch changes how it names its ads.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
