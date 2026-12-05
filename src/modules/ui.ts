@@ -37,13 +37,49 @@ function _setAdTimerEnabled(enabled) {
 
 let _adTimerTickTimer: ReturnType<typeof setTimeout> | null = null;
 let _adTimerRefreshListening = false;
+let _adTimerVideo: WeakRef<HTMLVideoElement> | null = null;
+
+function _onAdTimerScroll(event: Event) {
+	const video = _adTimerVideo?.deref();
+	const target = event.target;
+	if (
+		target === document ||
+		(video && target instanceof Node && target.contains(video))
+	)
+		_updateAdTimerOverlay();
+}
 
 function _setAdTimerRefreshListening(listening) {
 	if (_adTimerRefreshListening === listening) return;
 	_adTimerRefreshListening = listening;
 	const method = listening ? "addEventListener" : "removeEventListener";
 	window[method]("visibilitychange", _updateAdTimerOverlay, true);
+	window[method]("scroll", _onAdTimerScroll, true);
+	window[method]("resize", _updateAdTimerOverlay);
 	document[method]("fullscreenchange", _updateAdTimerOverlay);
+}
+
+function _getAdTimerVisibleSpan(
+	video: HTMLVideoElement,
+	rect: DOMRect,
+	host: Element,
+) {
+	let top = Math.max(rect.top, 0);
+	let bottom = Math.min(rect.bottom, window.innerHeight);
+	for (
+		let element: Element | null = video;
+		element && element !== host && element !== document.body;
+		element = element.parentElement
+	) {
+		const style = window.getComputedStyle(element);
+		if (element !== video && /^(?:auto|scroll)$/.test(style.overflowY)) {
+			const box = element.getBoundingClientRect();
+			top = Math.max(top, box.top);
+			bottom = Math.min(bottom, box.bottom);
+		}
+		if (style.position === "fixed") break;
+	}
+	return { top, bottom };
 }
 
 function _cancelAdTimerTick() {
@@ -55,6 +91,7 @@ function _cancelAdTimerTick() {
 function _clearAdTimerOverlay() {
 	_cancelAdTimerTick();
 	_setAdTimerRefreshListening(false);
+	_adTimerVideo = null;
 	try {
 		document.getElementById("ttvab-ad-timer")?.remove();
 	} catch {}
@@ -107,8 +144,12 @@ function _updateAdTimerOverlay() {
 			return;
 		}
 		const rect = video.getBoundingClientRect();
-		const visibleTop = Math.max(rect.top, 0);
-		const visibleBottom = Math.min(rect.bottom, window.innerHeight);
+		const host = fullscreen || document.body;
+		const { top: visibleTop, bottom: visibleBottom } = _getAdTimerVisibleSpan(
+			video,
+			rect,
+			host,
+		);
 		const visibility = window.getComputedStyle(video).visibility;
 		if (
 			visibility === "hidden" ||
@@ -131,7 +172,6 @@ function _updateAdTimerOverlay() {
 			overlay.style.cssText =
 				"position:fixed;z-index:2147483646;pointer-events:none;user-select:none;padding:5px 9px;border-radius:5px;background:rgba(14,14,16,.72);color:#efeff1;font:12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden";
 		}
-		const host = fullscreen || document.body;
 		if (overlay.parentElement !== host) host.appendChild(overlay);
 		overlay.style.top = `${visibleTop + 12}px`;
 		const viewportWidth =
@@ -144,6 +184,7 @@ function _updateAdTimerOverlay() {
 		if (overlay.lang !== localeTag) overlay.lang = localeTag;
 		const text = `${_getPageText().adBreak} · ${elapsed}`;
 		if (overlay.textContent !== text) overlay.textContent = text;
+		if (_adTimerVideo?.deref() !== video) _adTimerVideo = new WeakRef(video);
 		_setAdTimerRefreshListening(true);
 		_cancelAdTimerTick();
 		const hidden =
