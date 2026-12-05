@@ -11059,7 +11059,9 @@ async function _searchBackupStream(
 					}
 					const sourceLabel = activeCacheEntry?.tokenVariant
 						? `${pt}/${activeCacheEntry.tokenVariant}`
-						: pt;
+						: activeCacheEntry?.viewerHeadersOmitted
+							? `${pt}/without-viewer-headers`
+							: pt;
 					try {
 						if (
 							pt === "autoplay" &&
@@ -11502,11 +11504,17 @@ async function _searchBackupStream(
 											info?.MediaType !== "vod" &&
 											!String(info?.MediaKey || "").startsWith("vod:") &&
 											cycleStartedAt > 0 &&
-											promotionPolicy.reason === "not-playable" &&
-											!candidateHasAds &&
+											((promotionPolicy.reason === "not-playable" &&
+												!candidateHasAds &&
+												_shouldBridgeHeldAutoplayDuringSearch(info)) ||
+												(promotionPolicy.reason === "ad-marked" &&
+													[
+														"picture-by-picture",
+														"channel_home_live",
+														"dashboard",
+													].includes(pt))) &&
 											(__TTVAB_STATE__?.AuthorizationHeader ||
 												__TTVAB_STATE__?.ClientIntegrityHeader) &&
-											_shouldBridgeHeldAutoplayDuringSearch(info) &&
 											Math.max(
 												0,
 												Number(
@@ -11529,7 +11537,7 @@ async function _searchBackupStream(
 									if (canRetryWithoutViewerHeaders) {
 										retryWithoutViewerHeaders = true;
 										_log(
-											`[Trace] Retrying ${pt} without viewer headers after an empty media playlist`,
+											`[Trace] Retrying ${pt} without viewer headers after ${promotionPolicy.reason}`,
 											"info",
 										);
 									}

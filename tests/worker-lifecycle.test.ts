@@ -18863,6 +18863,8 @@ describe("ad break backup joining at the served end in the injected worker", () 
 		const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 		Object.assign(state, {
 			PageMediaKey: "live:testchannel",
+			// This fixture models a site handoff; keep its source set explicit.
+			BackupPlayerTypes: ["site", "embed", "popout", "mobile_web", "autoplay"],
 			PreferredQualityGroup: "chunked",
 			DisableAutoplayBackup: true,
 			DisableAdSpoofing: true,

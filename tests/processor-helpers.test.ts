@@ -1668,6 +1668,7 @@ describe("_findBackupStream fresh-session probation", () => {
 		authenticatedSiteMedia: () => string,
 		neutralSiteMedia: () => string,
 		onToken?: (omitViewerHeaders: boolean) => void,
+		playerType = "site",
 	) {
 		const state = getState();
 		const previous = {
@@ -1685,7 +1686,7 @@ describe("_findBackupStream fresh-session probation", () => {
 		let activePlayerType = "";
 		let activeOmitViewerHeaders = false;
 		let autoplayRefreshes = 0;
-		state.BackupPlayerTypes = ["site", "autoplay"];
+		state.BackupPlayerTypes = [playerType, "autoplay"];
 		state.DisableAutoplayBackup = false;
 		state.AuthorizationHeader = "OAuth viewer";
 		state.ClientIntegrityHeader = "integrity";
@@ -1721,7 +1722,11 @@ describe("_findBackupStream fresh-session probation", () => {
 					status: 200,
 				});
 			}
-			if (/\/(?:site|embed|popout|mobile_web)\//.test(href)) {
+			if (
+				/\/(?:site|embed|popout|mobile_web|picture-by-picture|channel_home_live|dashboard)\//.test(
+					href,
+				)
+			) {
 				return new Response(
 					href.includes("profile=session-neutral")
 						? neutralSiteMedia()
@@ -1758,6 +1763,122 @@ describe("_findBackupStream fresh-session probation", () => {
 			getAutoplayRefreshes: () => autoplayRefreshes,
 		};
 	}
+
+	it.each(["picture-by-picture", "channel_home_live", "dashboard"])(
+		"retains and confirms a clean %s session after retrying ad-marked viewer headers",
+		async (playerType) => {
+			const sweep = setupSessionNeutralSweep(
+				() => adPlaylist,
+				() => sitePlaylist,
+				undefined,
+				playerType,
+			);
+			const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			try {
+				const info = makeHoldInfo();
+				await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+				expect(sweep.tokenCalls).toEqual([
+					{ playerType, omitViewerHeaders: false },
+					{ playerType, omitViewerHeaders: true },
+				]);
+				expect(info.LastSessionNeutralBackupProbeCycleStartedAt).toBe(991_000);
+				nowSpy.mockReturnValue(1_006_100);
+				const result = await findBackupStream()(
+					info,
+					sweep.realFetch,
+					0,
+					currentResolution,
+				);
+				expect(result).toEqual({ type: playerType, m3u8: sitePlaylist });
+				expect(sweep.tokenCalls).toHaveLength(2);
+				expect(
+					info.BackupEncodingsM3U8Cache[playerType].viewerHeadersOmitted,
+				).toBe(true);
+			} finally {
+				nowSpy.mockRestore();
+				sweep.restore();
+			}
+		},
+	);
+
+	it("tries omitted headers at stream start without an existing clean bridge", async () => {
+		const playerType = "picture-by-picture";
+		const sweep = setupSessionNeutralSweep(
+			() => adPlaylist,
+			() => sitePlaylist,
+			undefined,
+			playerType,
+		);
+		getState().BackupPlayerTypes = [playerType];
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		try {
+			const info = makeHoldInfo();
+			info.ActiveBackupPlayerType = null;
+			info.LastCleanBackupPlayerType = null;
+			info.LastCleanBackupM3U8 = null;
+			info.LastCleanBackupAt = 0;
+			info.BackupEncodingsM3U8Cache = {};
+			info._LqHoldStartAt = 0;
+			const result = await findBackupStream()(
+				info,
+				sweep.realFetch,
+				0,
+				currentResolution,
+			);
+			expect(sweep.tokenCalls).toEqual([
+				{ playerType, omitViewerHeaders: false },
+				{ playerType, omitViewerHeaders: true },
+			]);
+			expect(result).toEqual({ type: null, m3u8: null });
+			nowSpy.mockReturnValue(1_006_100);
+			const confirmed = await findBackupStream()(
+				info,
+				sweep.realFetch,
+				0,
+				currentResolution,
+			);
+			expect(confirmed).toEqual({ type: playerType, m3u8: sitePlaylist });
+			expect(sweep.tokenCalls).toHaveLength(2);
+			expect(
+				info.BackupEncodingsM3U8Cache[playerType].viewerHeadersOmitted,
+			).toBe(true);
+		} finally {
+			nowSpy.mockRestore();
+			sweep.restore();
+		}
+	});
+
+	it("rejects an ad-marked header retry without repeatedly minting neutral sessions", async () => {
+		const playerType = "picture-by-picture";
+		const sweep = setupSessionNeutralSweep(
+			() => adPlaylist,
+			() => adPlaylist,
+			undefined,
+			playerType,
+		);
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		try {
+			const info = makeHoldInfo();
+			const result = await findBackupStream()(
+				info,
+				sweep.realFetch,
+				0,
+				currentResolution,
+			);
+			expect(result).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
+			expect(
+				sweep.tokenCalls.filter((call) => call.omitViewerHeaders),
+			).toHaveLength(1);
+			nowSpy.mockReturnValue(1_020_000);
+			await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+			expect(
+				sweep.tokenCalls.filter((call) => call.omitViewerHeaders),
+			).toHaveLength(1);
+		} finally {
+			nowSpy.mockRestore();
+			sweep.restore();
+		}
+	});
 
 	it("retries one empty authenticated source without viewer headers while keeping autoplay live", async () => {
 		const sweep = setupSessionNeutralSweep(
