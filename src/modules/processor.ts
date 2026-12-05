@@ -505,7 +505,11 @@ function _getEarlyNoBackupRetry(
 		return null;
 	}
 	const candidates = _getOrderedBackupPlayerTypes(info, startIdx)
-		.filter((type) => ["site", "embed", "popout", "mobile_web"].includes(type))
+		.filter((type) =>
+			["picture-by-picture", "site", "embed", "popout", "mobile_web"].includes(
+				type,
+			),
+		)
 		.map((playerType) => ({
 			playerType,
 			candidate: info._NoBackupRecoveryCandidates?.get?.(playerType),
@@ -3316,9 +3320,14 @@ function _logPlaylistContinuity(
 			? "hold"
 			: !metadata
 				? "native"
-				: ["site", "embed", "popout", "mobile_web", "autoplay"].includes(
-							metadata.playerType,
-						)
+				: [
+							"picture-by-picture",
+							"site",
+							"embed",
+							"popout",
+							"mobile_web",
+							"autoplay",
+						].includes(metadata.playerType)
 					? metadata.playerType
 					: "backup";
 		if (output != null) {
@@ -11045,7 +11054,13 @@ async function _searchBackupStream(
 										__TTVAB_STATE__?.DisableAutoplayBackup === true &&
 										info.MediaType === "live" &&
 										cycleStartedAt > 0 &&
-										["site", "embed", "popout", "mobile_web"].includes(pt) &&
+										[
+											"picture-by-picture",
+											"site",
+											"embed",
+											"popout",
+											"mobile_web",
+										].includes(pt) &&
 										!isSessionNeutralCandidate &&
 										!info.IsUsingModifiedM3U8 &&
 										!info.EnhancedDecoderCodecFamily &&

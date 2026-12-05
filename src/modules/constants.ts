@@ -13,7 +13,15 @@ const _C = {
 	},
 	AD_SIGNIFIER: "stitched",
 	CLIENT_ID: "kimne78kx3ncx6brgo4mv6wki5h1ko",
-	PLAYER_TYPES: ["site", "embed", "popout", "mobile_web", "autoplay"],
+	// picture-by-picture first: on 2026-12-05 it was the only ad-free source left
+	PLAYER_TYPES: [
+		"picture-by-picture",
+		"site",
+		"embed",
+		"popout",
+		"mobile_web",
+		"autoplay",
+	],
 	FALLBACK_TYPE: "embed",
 	RELOAD_TIME: 1500,
 	PLAYER_RELOAD_DEBOUNCE_MS: 1500,
