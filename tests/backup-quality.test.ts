@@ -206,6 +206,8 @@ function setupEmergencyBridge(roll = "preroll") {
 		autoplayCodec: "avc1.640033",
 		ps4Clean: false,
 		ps4UsherStatus: 200,
+		androidClean: false,
+		androidTokenDelayMs: 0,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -215,13 +217,28 @@ function setupEmergencyBridge(roll = "preroll") {
 		if (url.pathname.endsWith(".ts")) return new Response("");
 		requests.push(String(input));
 		maxInFlight = Math.max(maxInFlight, ++inFlight);
-		await new Promise((resolve) => setTimeout(resolve, control.delayMs));
+		const variables =
+			url.hostname === "gql.twitch.tv"
+				? JSON.parse(String(options?.body)).variables
+				: null;
+		await new Promise((resolve) =>
+			setTimeout(
+				resolve,
+				variables?.platform === "android" &&
+					variables.playerType !== "autoplay" &&
+					control.androidTokenDelayMs > 0
+					? control.androidTokenDelayMs
+					: control.delayMs,
+			),
+		);
 		inFlight--;
-		if (url.hostname === "gql.twitch.tv") {
-			const { playerType, platform } = JSON.parse(
-				String(options?.body),
-			).variables;
-			const type = platform === "ps4" ? `${playerType}-ps4` : playerType;
+		if (variables) {
+			const { playerType, platform } = variables;
+			const type =
+				platform === "ps4" ||
+				(platform === "android" && playerType !== "autoplay")
+					? `${playerType}-${platform}`
+					: playerType;
 			tokens.push(type);
 			return Response.json({
 				data: { streamPlaybackAccessToken: { signature: "test", value: type } },
@@ -249,10 +266,12 @@ function setupEmergencyBridge(roll = "preroll") {
 					? !control.autoplayClean
 					: type === "site-ps4"
 						? !control.ps4Clean
-						: !control.normalClean ||
-							Boolean(
-								control.normalPlayerType && control.normalPlayerType !== type,
-							),
+						: type === "site-android"
+							? !control.androidClean
+							: !control.normalClean ||
+								Boolean(
+									control.normalPlayerType && control.normalPlayerType !== type,
+								),
 			),
 		);
 	});
@@ -366,6 +385,192 @@ describe.each(["preroll", "midroll"])(
 			const renewedOutput = await renewed;
 			expect(renewedOutput).not.toContain("/site-ps4/");
 			expect(renewedOutput).not.toContain("stitched-ad");
+		});
+
+		const signedInTokens =
+			roll === "preroll"
+				? ["site", "site-ps4", "site-android"]
+				: ["site", "site-android"];
+
+		it("serves a clean Android site session in full quality for a signed-in viewer", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.androidClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(9000);
+			const output = await response;
+			expect(output).toContain("/site-android/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual(signedInTokens);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.info.LastCleanBackupPlayerType).toBe("site");
+			expect(f.info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe(
+				"android",
+			);
+			expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
+			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+			f.control.androidClean = false;
+			await vi.advanceTimersByTimeAsync(2000);
+			const renewed = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			const renewedOutput = await renewed;
+			expect(renewedOutput).not.toContain("/site-android/");
+			expect(renewedOutput).not.toContain("stitched-ad");
+		});
+
+		it("asks for the Android site session once per break when it has ads too", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(11000);
+			const output = await response;
+			expect(output).toContain("/autoplay/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("/site-android/");
+			expect(f.tokens).toEqual([
+				...signedInTokens,
+				...normalTokens.filter((type) => !type.startsWith("site")),
+				"autoplay",
+			]);
+			expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+			expect(f.maxInFlight()).toBe(1);
+			f.control.autoplayClean = false;
+			for (let index = 0; index < 4; index++) {
+				await vi.advanceTimersByTimeAsync(16000);
+				f.state.BackupSearchForceRefreshAt = Date.now();
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				expect(await next).not.toContain("stitched-ad");
+			}
+			expect(f.tokens.filter((type) => type === "site").length).toBeGreaterThan(
+				1,
+			);
+			expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(
+				1,
+			);
+		});
+
+		it.each([
+			["unavailable", 404],
+			["ad-marked", 200],
+		])(
+			"moves on to the Android site session in the same search when the ps4 one is %s",
+			async (_condition, usherStatus) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.ps4UsherStatus = usherStatus;
+				f.control.androidClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(9000);
+				const output = await response;
+				expect(output).toContain("/site-android/1080/");
+				expect(output).not.toContain("stitched-ad");
+				expect(f.tokens).toEqual(signedInTokens);
+				expect(f.maxInFlight()).toBe(1);
+			},
+		);
+
+		it("asks for the Android site session again in a later search when it did not answer in time", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.androidTokenDelayMs = 20000;
+			f.control.autoplayClean = false;
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			const androidSiteAsks = () =>
+				f.fetch.mock.calls.filter(([input, options]) => {
+					if (!String(input).includes("gql.twitch.tv")) return false;
+					const { playerType, platform } = JSON.parse(
+						String(options?.body),
+					).variables;
+					return playerType === "site" && platform === "android";
+				}).length;
+			const first = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(await first).not.toContain("stitched-ad");
+			expect(androidSiteAsks()).toBe(1);
+			expect(logs).toContain(
+				"[Trace] site/android did not answer within 8s; checking the next source",
+			);
+			f.control.androidTokenDelayMs = 0;
+			f.control.androidClean = true;
+			let output = "";
+			for (
+				let index = 0;
+				index < 6 && !output.includes("/site-android/");
+				index++
+			) {
+				await vi.advanceTimersByTimeAsync(16000);
+				f.state.BackupSearchForceRefreshAt = Date.now();
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				output = await next;
+				expect(output).not.toContain("stitched-ad");
+			}
+			expect(output).toContain("/site-android/1080/");
+			expect(androidSiteAsks()).toBe(2);
+		});
+
+		it.each([
+			null,
+			"",
+			"OAuth undefined",
+			"OAuth null",
+			"Bearer 0123456789abcdefghijklmnopqrst",
+		])(
+			"does not ask for an Android site session for a signed-out viewer (%s)",
+			async (authorization) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = authorization;
+				f.control.androidClean = true;
+				const logs: string[] = [];
+				f.context._log = (message: string) => logs.push(message);
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(9000);
+				expect(await response).toContain("/autoplay/360/");
+				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+				expect(
+					logs.filter((message) => message.includes("Android site session")),
+				).toEqual([
+					"[Trace] Not asking for an Android site session: Twitch gives signed-out Android sessions the same ads",
+				]);
+			},
+		);
+
+		it("does not ask for an Android site session for an unidentified break", async () => {
+			const f = setupEmergencyBridge("");
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.androidClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(7500);
+			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual(["site", "embed", "popout", "mobile_web"]);
+		});
+
+		it("asks for each other-platform site session at most once per break when it is unavailable", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.ps4UsherStatus = 404;
+			f.control.autoplayClean = false;
+			for (let index = 0; index < 4; index++) {
+				if (index > 0) {
+					await vi.advanceTimersByTimeAsync(61000);
+					f.state.BackupSearchForceRefreshAt = Date.now();
+				}
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				expect(await next).not.toContain("stitched-ad");
+			}
+			expect(f.tokens.filter((type) => type === "site").length).toBeGreaterThan(
+				1,
+			);
+			expect(f.tokens.filter((type) => type === "site-ps4")).toHaveLength(
+				roll === "preroll" ? 1 : 0,
+			);
+			expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(
+				1,
+			);
 		});
 
 		it.each([
@@ -817,6 +1022,74 @@ function setupProbation() {
 }
 
 describe("HD backup probation through playlist polling", () => {
+	it.each([
+		["signed in", "OAuth 0123456789abcdefghijklmnopqrst", true],
+		["signed out", null, false],
+	])(
+		"promotes a clean Android site session over the held 360p bridge when %s",
+		async (_viewer, authorization, promotes) => {
+			const f = setupProbation();
+			f.state.AuthorizationHeader = authorization;
+			f.info.AdRollContext = {
+				rollType: "midroll",
+				mediaKey: f.info.MediaKey,
+				pageGeneration: f.state.PagePlaybackContextGeneration || 0,
+				cycleStartedAt: f.info.VisibleAdStartedAt,
+			};
+			f.fetch.mockImplementation(async (input, options) => {
+				const url = String(input);
+				if (url.includes("gql.twitch.tv")) {
+					const { playerType, platform } = JSON.parse(
+						String(options?.body),
+					).variables;
+					const type =
+						platform === "android" && playerType !== "autoplay"
+							? `${playerType}-android`
+							: playerType;
+					f.tokens.push(type);
+					return Response.json({
+						data: {
+							streamPlaybackAccessToken: { signature: "test", value: type },
+						},
+					});
+				}
+				if (url.includes("usher.ttvnw.net"))
+					return new Response(
+						master(
+							new URL(url).searchParams.get("token") || "site",
+							"avc1.640033",
+						),
+					);
+				if (url.includes("/autoplay/"))
+					return new Response(media("autoplay", 360));
+				const type = url.includes("/site-android/") ? "site-android" : "site";
+				return new Response(media(type, 1080, 400, type === "site"));
+			});
+			f.advance(7000);
+			expect(await f.poll()).toContain("/autoplay/360/");
+			await f.info._BackupSearchPromise;
+			expect(f.tokens).toEqual(promotes ? ["site", "site-android"] : ["site"]);
+			let output = "";
+			for (let look = 0; look < 12; look++) {
+				f.advance(1500);
+				output = await f.poll();
+				await f.info._BackupSearchPromise;
+			}
+			expect(output).not.toContain("stitched-ad");
+			if (promotes) {
+				expect(output).toContain("/site-android/1080/");
+				expect(f.info.ActiveBackupPlayerType).toBe("site");
+				expect(f.info.ActiveBackupResolution).toBe("1920x1080");
+				expect(f.info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe(
+					"android",
+				);
+			} else {
+				expect(output).toContain("/autoplay/360/");
+				expect(f.tokens).not.toContain("site-android");
+			}
+		},
+	);
+
 	it.each(
 		[false, true].flatMap((holding) =>
 			[0, 1000].map((nextPollDelay) => ({ holding, nextPollDelay })),
