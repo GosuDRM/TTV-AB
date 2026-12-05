@@ -2152,7 +2152,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			);
 			expect(result).toEqual({ type: "site", m3u8: sitePlaylist });
 			expect(sweep.tokenCalls).toEqual(["site", "site-ps4"]);
-			expect(info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe("ps4");
+			expect(info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe("ps4");
 			expect(info.FailedBackupPlayerTypes.has("site")).toBe(false);
 			expect(info.LoggedBackupAdsByType.has("site")).toBe(false);
 		} finally {

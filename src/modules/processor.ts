@@ -719,10 +719,15 @@ function _getIdentifiedLiveAdRollType(info: TTVABStreamInfo) {
 		: null;
 }
 
-const _RequestedBackupTokenPlatforms = new WeakMap<
+const _RequestedBackupTokenVariants = new WeakMap<
 	object,
-	{ cycleStartedAt: number; platforms: Set<string> }
+	{ cycleStartedAt: number; variants: Set<string> }
 >();
+
+const _SIGNED_IN_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
+	android: "an Android site session",
+	"picture-by-picture": "a picture-by-picture session",
+};
 
 function _hasSignedInViewerAuthorization() {
 	return /^OAuth\s+[a-z0-9]{20,}$/i.test(
@@ -730,58 +735,64 @@ function _hasSignedInViewerAuthorization() {
 	);
 }
 
-function _getNextBackupTokenPlatform(
+function _getBackupTokenVariants(info: TTVABStreamInfo, playerType: string) {
+	if (info?.MediaType !== "live") return [];
+	if (playerType === "autoplay") return ["picture-by-picture"];
+	const rollType = _getIdentifiedLiveAdRollType(info);
+	if (playerType !== "site" || !rollType) return [];
+	return rollType === "preroll" ? ["ps4", "android"] : ["android"];
+}
+
+function _getNextBackupTokenVariant(
 	info: TTVABStreamInfo,
 	playerType: string,
-	previousPlatform: string | null,
+	previousVariant: string | null,
 	cycleStartedAt: number,
 ) {
-	const rollType = _getIdentifiedLiveAdRollType(info);
-	if (playerType !== "site" || !rollType || cycleStartedAt <= 0) return null;
-	const platforms = rollType === "preroll" ? ["ps4", "android"] : ["android"];
-	const requested = _RequestedBackupTokenPlatforms.get(info);
+	if (cycleStartedAt <= 0) return null;
+	const variants = _getBackupTokenVariants(info, playerType);
+	const requested = _RequestedBackupTokenVariants.get(info);
 	const usedUp =
-		requested?.cycleStartedAt === cycleStartedAt ? requested.platforms : null;
-	for (const platform of platforms.slice(
-		platforms.indexOf(previousPlatform) + 1,
-	)) {
-		if (usedUp?.has(platform)) continue;
-		if (platform === "android" && !_hasSignedInViewerAuthorization()) {
+		requested?.cycleStartedAt === cycleStartedAt ? requested.variants : null;
+	for (const variant of variants.slice(variants.indexOf(previousVariant) + 1)) {
+		if (usedUp?.has(variant)) continue;
+		const signedInSession = _SIGNED_IN_BACKUP_TOKEN_VARIANTS[variant];
+		if (signedInSession && !_hasSignedInViewerAuthorization()) {
 			_logOncePerAdBreak(
 				info,
-				"android-site-signed-out",
-				"[Trace] Not asking for an Android site session: Twitch gives signed-out Android sessions the same ads",
+				`signed-out-token:${variant}`,
+				`[Trace] Not asking for ${signedInSession}: Twitch gives signed-out viewers the same ads there`,
 				"info",
 			);
 			continue;
 		}
-		return platform;
+		return variant;
 	}
 	return null;
 }
 
-function _noteRequestedBackupTokenPlatform(
+function _noteRequestedBackupTokenVariant(
 	info: TTVABStreamInfo,
-	platform: string | null | undefined,
+	variant: string | null | undefined,
 	cycleStartedAt: number,
 ) {
-	if (typeof platform !== "string" || !platform || cycleStartedAt <= 0) return;
-	let record = _RequestedBackupTokenPlatforms.get(info);
+	if (typeof variant !== "string" || !variant || cycleStartedAt <= 0) return;
+	let record = _RequestedBackupTokenVariants.get(info);
 	if (record?.cycleStartedAt !== cycleStartedAt) {
-		record = { cycleStartedAt, platforms: new Set() };
-		_RequestedBackupTokenPlatforms.set(info, record);
+		record = { cycleStartedAt, variants: new Set() };
+		_RequestedBackupTokenVariants.set(info, record);
 	}
-	record.platforms.add(platform);
+	record.variants.add(variant);
 }
 
-function _forgetRequestedBackupTokenPlatform(
+function _forgetRequestedBackupTokenVariant(
 	info: TTVABStreamInfo,
-	platform: string,
+	variant: string,
 	cycleStartedAt: number,
 ) {
-	const record = _RequestedBackupTokenPlatforms.get(info);
+	const record = _RequestedBackupTokenVariants.get(info);
 	if (record?.cycleStartedAt === cycleStartedAt)
-		record.platforms.delete(platform);
+		record.variants.delete(variant);
 }
 
 function _isLiveAdAutoplayBackupAllowed(info: TTVABStreamInfo) {
@@ -10453,9 +10464,9 @@ async function _searchBackupStream(
 				_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ===
 					earlyRetry.mediaKey)) &&
 		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt);
-	let isPlatformRetry = false;
+	let isTokenVariantRetry = false;
 	const markRetryCooldown = (playerType, reason) => {
-		if (!earlyRetry && !isPlatformRetry)
+		if (!earlyRetry && !isTokenVariantRetry)
 			_markBackupPlayerRetryCooldown(info, playerType, reason);
 	};
 	const searchStartedAt = Date.now();
@@ -10793,22 +10804,22 @@ async function _searchBackupStream(
 						? typeController.signal
 						: requestSignal;
 			let typeTimedOut = false;
-			let attemptTokenPlatform: string | null = null;
+			let attemptTokenVariant: string | null = null;
 			const onTypeTimeout = () => {
 				typeController?.abort();
 				if (typeTimedOut || typeDeadlineAt !== typeBudgetAt) return;
 				typeTimedOut = true;
 				_log(
-					`[Trace] ${attemptTokenPlatform ? `${pt}/${attemptTokenPlatform}` : pt} did not answer within ${_BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS / 1000}s; checking the next source`,
+					`[Trace] ${attemptTokenVariant ? `${pt}/${attemptTokenVariant}` : pt} did not answer within ${_BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS / 1000}s; checking the next source`,
 					"warning",
 				);
 			};
 			let retryWithoutViewerHeaders = false;
-			let nextTokenPlatform: string | null = null;
+			let nextTokenVariant: string | null = null;
 
 			for (
 				let j = 0;
-				j < 2 || retryWithoutViewerHeaders || nextTokenPlatform;
+				j < 2 || retryWithoutViewerHeaders || nextTokenVariant;
 				j++
 			) {
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
@@ -10821,11 +10832,15 @@ async function _searchBackupStream(
 					break;
 				const omitViewerHeaders = retryWithoutViewerHeaders;
 				retryWithoutViewerHeaders = false;
-				const tokenPlatform = nextTokenPlatform;
-				nextTokenPlatform = null;
-				attemptTokenPlatform = tokenPlatform;
-				_noteRequestedBackupTokenPlatform(info, tokenPlatform, cycleStartedAt);
-				isPlatformRetry = Boolean(tokenPlatform);
+				const tokenVariant = nextTokenVariant;
+				nextTokenVariant = null;
+				attemptTokenVariant = tokenVariant;
+				_noteRequestedBackupTokenVariant(info, tokenVariant, cycleStartedAt);
+				isTokenVariantRetry = Boolean(tokenVariant);
+				const tokenPlayerType =
+					tokenVariant === "picture-by-picture" ? tokenVariant : pt;
+				const tokenPlatform =
+					tokenVariant && tokenPlayerType === pt ? tokenVariant : null;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -10867,13 +10882,13 @@ async function _searchBackupStream(
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
-					if (tokenPlatform && checkedTypes.length < 16)
-						checkedTypes.push(`${pt}/${tokenPlatform}`);
+					if (tokenVariant && checkedTypes.length < 16)
+						checkedTypes.push(`${pt}/${tokenVariant}`);
 					try {
 						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
 							_getToken(
 								info,
-								pt,
+								tokenPlayerType,
 								realFetch,
 								omitViewerHeaders,
 								typeDeadlineAt,
@@ -10971,7 +10986,7 @@ async function _searchBackupStream(
 											baseUrl: encBaseUrl,
 											viewerHeadersOmitted: omitViewerHeaders,
 											cycleStartedAt: omitViewerHeaders ? cycleStartedAt : 0,
-											tokenPlatform,
+											tokenVariant,
 										};
 										info.BackupEncodingsM3U8Cache[pt] = activeCacheEntry;
 										isSessionNeutralCandidate = omitViewerHeaders;
@@ -11029,8 +11044,8 @@ async function _searchBackupStream(
 					if (!isFreshM3u8) {
 						_whitelistBackupVariants(info, enc, encBaseUrl, pt);
 					}
-					const sourceLabel = activeCacheEntry?.tokenPlatform
-						? `${pt}/${activeCacheEntry.tokenPlatform}`
+					const sourceLabel = activeCacheEntry?.tokenVariant
+						? `${pt}/${activeCacheEntry.tokenVariant}`
 						: pt;
 					try {
 						if (
@@ -11466,7 +11481,7 @@ async function _searchBackupStream(
 									const canRetryWithoutViewerHeaders = Boolean(
 										isFreshM3u8 &&
 											!omitViewerHeaders &&
-											!tokenPlatform &&
+											!tokenVariant &&
 											pt !== "autoplay" &&
 											!isExactEnhancedPass &&
 											info?.MediaType !== "vod" &&
@@ -11484,15 +11499,15 @@ async function _searchBackupStream(
 												) || 0,
 											) !== cycleStartedAt,
 									);
-									nextTokenPlatform =
+									nextTokenVariant =
 										!omitViewerHeaders &&
 										isFreshM3u8 &&
 										!isExactEnhancedPass &&
 										promotionPolicy.reason === "ad-marked"
-											? _getNextBackupTokenPlatform(
+											? _getNextBackupTokenVariant(
 													info,
 													pt,
-													tokenPlatform,
+													tokenVariant,
 													cycleStartedAt,
 												)
 											: null;
@@ -11559,28 +11574,28 @@ async function _searchBackupStream(
 					}
 				}
 				if (
-					tokenPlatform &&
-					!nextTokenPlatform &&
+					tokenVariant &&
+					!nextTokenVariant &&
 					!rejectedActiveAdSession &&
 					!backupM3u8
 				)
-					nextTokenPlatform = _getNextBackupTokenPlatform(
+					nextTokenVariant = _getNextBackupTokenVariant(
 						info,
 						pt,
-						tokenPlatform,
+						tokenVariant,
 						cycleStartedAt,
 					);
 				if (
 					earlyRetry ||
 					rejectedActiveAdSession ||
-					(isFreshM3u8 && !retryWithoutViewerHeaders && !nextTokenPlatform)
+					(isFreshM3u8 && !retryWithoutViewerHeaders && !nextTokenVariant)
 				)
 					break;
 			}
-			if (attemptTokenPlatform && typeController?.signal.aborted)
-				_forgetRequestedBackupTokenPlatform(
+			if (attemptTokenVariant && typeController?.signal.aborted)
+				_forgetRequestedBackupTokenVariant(
 					info,
-					attemptTokenPlatform,
+					attemptTokenVariant,
 					cycleStartedAt,
 				);
 		}

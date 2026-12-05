@@ -28,7 +28,10 @@ const media = (type: string, height: number, sequence = 400, ad = false) =>
 const master = (type: string, codec: string) =>
 	[
 		"#EXTM3U",
-		...(type === "autoplay" ? [360] : [1440, 1080]).flatMap((height) => [
+		...(type === "autoplay" || type === "picture-by-picture"
+			? [360]
+			: [1440, 1080]
+		).flatMap((height) => [
 			`#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=${resolution(height)},FRAME-RATE=60,CODECS="${codec}",VIDEO="${height}p60"`,
 			`https://cdn.example/${type}/${height}.m3u8`,
 		]),
@@ -208,6 +211,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		ps4UsherStatus: 200,
 		androidClean: false,
 		androidTokenDelayMs: 0,
+		pictureByPictureClean: false,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -251,7 +255,9 @@ function setupEmergencyBridge(roll = "preroll") {
 			return new Response(
 				master(
 					type,
-					type === "autoplay" ? control.autoplayCodec : "avc1.640033",
+					type === "autoplay" || type === "picture-by-picture"
+						? control.autoplayCodec
+						: "avc1.640033",
 				),
 			);
 		}
@@ -264,14 +270,17 @@ function setupEmergencyBridge(roll = "preroll") {
 				400 + Math.floor((Date.now() - 1_000_000) / 2000),
 				type === "autoplay"
 					? !control.autoplayClean
-					: type === "site-ps4"
-						? !control.ps4Clean
-						: type === "site-android"
-							? !control.androidClean
-							: !control.normalClean ||
-								Boolean(
-									control.normalPlayerType && control.normalPlayerType !== type,
-								),
+					: type === "picture-by-picture"
+						? !control.pictureByPictureClean
+						: type === "site-ps4"
+							? !control.ps4Clean
+							: type === "site-android"
+								? !control.androidClean
+								: !control.normalClean ||
+									Boolean(
+										control.normalPlayerType &&
+											control.normalPlayerType !== type,
+									),
 			),
 		);
 	});
@@ -368,7 +377,7 @@ describe.each(["preroll", "midroll"])(
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).toEqual(["site", "site-ps4"]);
 			expect(f.info.LastCleanBackupPlayerType).toBe("site");
-			expect(f.info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe("ps4");
+			expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe("ps4");
 			expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
 			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
 			await vi.advanceTimersByTimeAsync(2000);
@@ -405,9 +414,7 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens).toEqual(signedInTokens);
 			expect(f.maxInFlight()).toBe(1);
 			expect(f.info.LastCleanBackupPlayerType).toBe("site");
-			expect(f.info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe(
-				"android",
-			);
+			expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe("android");
 			expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
 			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
 			f.control.androidClean = false;
@@ -533,10 +540,85 @@ describe.each(["preroll", "midroll"])(
 				expect(
 					logs.filter((message) => message.includes("Android site session")),
 				).toEqual([
-					"[Trace] Not asking for an Android site session: Twitch gives signed-out Android sessions the same ads",
+					"[Trace] Not asking for an Android site session: Twitch gives signed-out viewers the same ads there",
 				]);
 			},
 		);
+
+		it("serves a clean picture-by-picture session in the 360p slot when every other source has ads", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(16000);
+			const output = await response;
+			expect(output).toContain("/picture-by-picture/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual([
+				...signedInTokens,
+				...normalTokens.filter((type) => !type.startsWith("site")),
+				"autoplay",
+				"picture-by-picture",
+			]);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+			expect(f.info.BackupEncodingsM3U8Cache.autoplay.tokenVariant).toBe(
+				"picture-by-picture",
+			);
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+			expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
+		});
+
+		it("asks for the picture-by-picture session once per break when it has ads too", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.autoplayClean = false;
+			for (let index = 0; index < 4; index++) {
+				if (index > 0) {
+					await vi.advanceTimersByTimeAsync(61000);
+					f.state.BackupSearchForceRefreshAt = Date.now();
+				}
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(16000);
+				const output = await next;
+				expect(output).not.toContain("stitched-ad");
+				expect(output).toContain("__ttvab_empty_hold_segment.ts");
+			}
+			expect(
+				f.tokens.filter((type) => type === "autoplay").length,
+			).toBeGreaterThan(1);
+			expect(
+				f.tokens.filter((type) => type === "picture-by-picture"),
+			).toHaveLength(1);
+		});
+
+		it("does not ask for a picture-by-picture session for a signed-out viewer", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+			expect(logs).toContain(
+				"[Trace] Not asking for a picture-by-picture session: Twitch gives signed-out viewers the same ads there",
+			);
+		});
+
+		it("does not ask for a picture-by-picture session for an unidentified break", async () => {
+			const f = setupEmergencyBridge("");
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.pictureByPictureClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(7500);
+			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).not.toContain("picture-by-picture");
+			expect(f.tokens).not.toContain("autoplay");
+		});
 
 		it("does not ask for an Android site session for an unidentified break", async () => {
 			const f = setupEmergencyBridge("");
@@ -1022,6 +1104,73 @@ function setupProbation() {
 }
 
 describe("HD backup probation through playlist polling", () => {
+	it("bridges with a clean picture-by-picture session and still promotes a clean HD source", async () => {
+		const f = setupProbation();
+		f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+		Object.assign(f.info, {
+			ActiveBackupPlayerType: null,
+			LastCleanBackupPlayerType: null,
+			LastCleanBackupM3U8: null,
+			LastCleanBackupAt: 0,
+			IsUsingBackupStream: false,
+			_LqHoldStartAt: 0,
+		});
+		f.info.BackupEncodingsM3U8Cache.autoplay = null;
+		let siteClean = false;
+		f.fetch.mockImplementation(async (input, options) => {
+			const url = String(input);
+			if (url.includes("gql.twitch.tv")) {
+				const { playerType } = JSON.parse(String(options?.body)).variables;
+				f.tokens.push(playerType);
+				return Response.json({
+					data: {
+						streamPlaybackAccessToken: { signature: "test", value: playerType },
+					},
+				});
+			}
+			if (url.includes("usher.ttvnw.net"))
+				return new Response(
+					master(
+						new URL(url).searchParams.get("token") || "site",
+						"avc1.640033",
+					),
+				);
+			if (url.includes("/picture-by-picture/"))
+				return new Response(media("picture-by-picture", 360));
+			if (url.includes("/autoplay/"))
+				return new Response(media("autoplay", 360, 400, true));
+			return new Response(media("site", 1080, 400, !siteClean));
+		});
+		const first = await f.poll();
+		await f.info._BackupSearchPromise;
+		let output = first;
+		for (
+			let look = 0;
+			look < 4 && !output.includes("/picture-by-picture/");
+			look++
+		) {
+			f.advance(1500);
+			output = await f.poll();
+			await f.info._BackupSearchPromise;
+		}
+		expect(output).toContain("/picture-by-picture/360/");
+		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+		expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+		expect(
+			f.tokens.filter((type) => type === "picture-by-picture"),
+		).toHaveLength(1);
+		siteClean = true;
+		for (let look = 0; look < 30 && !output.includes("/site/1080/"); look++) {
+			f.advance(1500);
+			output = await f.poll();
+			await f.info._BackupSearchPromise;
+		}
+		expect(output).toContain("/site/1080/");
+		expect(output).not.toContain("stitched-ad");
+		expect(f.info.ActiveBackupPlayerType).toBe("site");
+		expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+	});
+
 	it.each([
 		["signed in", "OAuth 0123456789abcdefghijklmnopqrst", true],
 		["signed out", null, false],
@@ -1080,7 +1229,7 @@ describe("HD backup probation through playlist polling", () => {
 				expect(output).toContain("/site-android/1080/");
 				expect(f.info.ActiveBackupPlayerType).toBe("site");
 				expect(f.info.ActiveBackupResolution).toBe("1920x1080");
-				expect(f.info.BackupEncodingsM3U8Cache.site.tokenPlatform).toBe(
+				expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe(
 					"android",
 				);
 			} else {
