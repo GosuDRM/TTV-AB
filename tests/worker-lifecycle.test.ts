@@ -13994,8 +13994,14 @@ describe("clean-playback reduced master recovery", () => {
 				.then((result) => result.text())
 				.catch((error) => `failed:${error?.name}`);
 			await vi.advanceTimersByTimeAsync(10000);
-			expect(await processed).not.toBe(adMarked);
-			expect(session.info.IsShowingAd).toBe(true);
+			expect(await processed).toBe("failed:AbortError");
+			expect(session.info.IsShowingAd).toBe(false);
+			expect(session.info.VisibleAdStartedAt).toBe(0);
+			expect(
+				postMessage.mock.calls
+					.map(([value]) => value?.message?.key)
+					.filter((key) => key === "AdDetected" || key === "AdBlocked"),
+			).toEqual([]);
 		} finally {
 			session.restore();
 		}
@@ -18847,6 +18853,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			offset: 0,
 			adFrom: Number.POSITIVE_INFINITY,
 			pictureByPictureAdMarked: false,
+			pictureByPictureAdFrom: null as number | null,
 		};
 		const master = (type: string) =>
 			`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=2560x1440,VIDEO="chunked",CODECS="${codec},mp4a.40.2"\n${type === "native" ? nativeUrl : `https://edge.example/${type}/index.m3u8`}`;
@@ -18860,17 +18867,19 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				`#EXT-X-MAP:URI="https://edge.example/${type}/init.mp4"`,
 			];
 			const isMarked = (sequence: number) =>
-				sequence >= control.adFrom &&
-				(type === "native" ||
-					(type === "pbp"
-						? control.pictureByPictureAdMarked
-						: options.backupAdMarked === true));
+				type === "pbp"
+					? control.pictureByPictureAdMarked &&
+						sequence >= (control.pictureByPictureAdFrom ?? control.adFrom)
+					: sequence >= control.adFrom &&
+						(type === "native" || options.backupAdMarked === true);
 			const isAd = (sequence: number) =>
 				type === "native" && !options.markersOnly && isMarked(sequence);
 			for (let sequence = newest - 3; sequence <= newest; sequence++) {
 				if (isMarked(sequence))
 					lines.push(
-						`#EXT-X-DATERANGE:ID="stitched-ad-${control.adFrom}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (control.adFrom - 500) * 2000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`,
+						type === "pbp"
+							? `#EXT-X-DATERANGE:ID="stitched-ad-pbp-${sequence}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (sequence - 500) * 2000).toISOString()}",DURATION=30.000,X-TV-TWITCH-AD-POD-LENGTH="3",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-RADS-TOKEN="pbp-token",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`
+							: `#EXT-X-DATERANGE:ID="stitched-ad-${control.adFrom}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (control.adFrom - 500) * 2000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`,
 					);
 				lines.push(
 					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + (sequence - 500) * 2000).toISOString()}`,
@@ -19109,6 +19118,60 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			f.harness.restore();
 			vi.clearAllTimers();
 		}
+	});
+
+	it("keeps the picture-by-picture player's ads out of the main break, its reports and Time Saved", async () => {
+		const run = async (adMarked: boolean) => {
+			const f = setupServedEndJoin("avc1.64002a", 0);
+			try {
+				f.state.DisableAdSpoofing = false;
+				await f.startBreak();
+				await f.fetchText(
+					`${f.masterUrl}?token=${encodeURIComponent(JSON.stringify({ player_type: "picture-by-picture" }))}`,
+				);
+				f.control.pictureByPictureAdMarked = adMarked;
+				f.control.pictureByPictureAdFrom = 0;
+				f.control.adFrom = Number.POSITIVE_INFINITY;
+				const pictureByPictureResults = new Set<string>();
+				for (
+					let index = 0;
+					index < 120 && !f.logs("[Break] ended ").length;
+					index++
+				) {
+					await f.poll();
+					if (index % 2 === 0) {
+						const result = await f.fetchText(f.pictureByPictureMediaUrl);
+						pictureByPictureResults.add(
+							result.startsWith("failed:") ? result : "served",
+						);
+					}
+					if (index % 2 === 1) f.control.offset += 2000;
+				}
+				return {
+					pictureByPictureResults,
+					ended: f.logs("[Break] ended "),
+					reports: f.logs("[Trace] Sent ad completion"),
+					notice: f.logs("[Trace] Picture-by-picture player's stream has ads"),
+					messages: JSON.stringify(f.messages()),
+				};
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		};
+		const clean = await run(false);
+		const adMarked = await run(true);
+		expect(clean.pictureByPictureResults).toEqual(new Set(["served"]));
+		expect(adMarked.pictureByPictureResults).toEqual(
+			new Set(["failed:AbortError"]),
+		);
+		expect(clean.ended).toHaveLength(1);
+		expect(adMarked.ended).toEqual(clean.ended);
+		expect(adMarked.reports).toEqual([]);
+		expect(adMarked.messages).not.toContain("stitched-ad-pbp-");
+		expect(adMarked.notice).toEqual([
+			"[Trace] Picture-by-picture player's stream has ads; its playlist request fails so the main stream's ad state stays unchanged (640x360 avc)",
+		]);
 	});
 
 	it.each(["hev1.1.6.L150.90.0.0.0.0.0", "av01.0.13M.08"])(
