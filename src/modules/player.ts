@@ -5219,7 +5219,13 @@ function _resetPostAdRecoveryTransaction() {
 			value: {
 				mediaKey: _PostAdRecoveryTransactionState.mediaKey,
 				cycleStartedAt: _PostAdRecoveryTransactionState.cycleStartedAt,
-				reloadAt: _PostAdRecoveryTransactionState.requiredNativeReloadAt,
+				reloadAt:
+					_PostAdRecoveryTransactionState.requiredNativeReloadAt ||
+					(_PostAdRecoveryTransactionState.acceptedReloadCount > 0
+						? _getPlayerReloadAtForMediaKey(
+								_PostAdRecoveryTransactionState.mediaKey,
+							)
+						: 0),
 			},
 		});
 	}
@@ -6900,11 +6906,13 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 		if (isTerminalPostAdTask) {
 			_recordPostAdRecoveryTransition("loading", "pending");
 		}
-		if (
+		const preserveNativeSession = Boolean(
 			isTerminalPostAdTask &&
-			options.refreshAccessToken === false &&
-			options.newMediaPlayerInstance !== false
-		) {
+				options.refreshAccessToken === false &&
+				(options.newMediaPlayerInstance !== false ||
+					isExactNativePostAdSoftReload),
+		);
+		if (preserveNativeSession) {
 			_broadcastWorkers({
 				key: "PreparePostAdNativeReload",
 				targetMediaKey: taskMediaKey,
@@ -6951,11 +6959,7 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 				handoffId,
 				cycleStartedAt: requestedCycleStartedAt,
 				reloadAt: now,
-				preserveNativeSession: Boolean(
-					isTerminalPostAdTask &&
-						options.refreshAccessToken === false &&
-						options.newMediaPlayerInstance !== false,
-				),
+				preserveNativeSession,
 			},
 		});
 

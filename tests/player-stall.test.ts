@@ -4969,14 +4969,71 @@ describe("_doPlayerTask (pip reload policy)", () => {
 			acceptedReloadCount: 1,
 			initialOperationCompleted: true,
 		});
-		expect(workerMessages.at(-1)).toMatchObject({
-			key: "TriggeredPlayerReload",
+		const reloadAt = (workerMessages.at(-1) as { value: { reloadAt: number } })
+			.value.reloadAt;
+		expect(workerMessages.slice(-2)).toEqual([
+			{
+				key: "PreparePostAdNativeReload",
+				targetMediaKey: "live:testchannel",
+				value: {
+					mediaKey: "live:testchannel",
+					cycleStartedAt: 100,
+					reloadAt,
+					reason: "post-ad",
+					preserveNativeSession: true,
+				},
+			},
+			expect.objectContaining({
+				key: "TriggeredPlayerReload",
+				value: expect.objectContaining({
+					reason: "post-ad",
+					mediaKey: "live:testchannel",
+					cycleStartedAt: 100,
+					reloadAt,
+					preserveNativeSession: true,
+				}),
+			}),
+		]);
+		T<() => void>("_resetPostAdRecoveryTransaction")();
+		expect(workerMessages.at(-1)).toEqual({
+			key: "ReleasePostAdNativeSession",
+			targetMediaKey: "live:testchannel",
 			value: {
-				reason: "post-ad",
 				mediaKey: "live:testchannel",
 				cycleStartedAt: 100,
+				reloadAt,
 			},
 		});
+	});
+
+	it("keeps the fresh-token soft reload from claiming the ad-free session", () => {
+		pipElement = null;
+		T<() => unknown>("_clearActivePictureInPicturePlaybackContext")();
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.CurrentAdMediaKey = null;
+		state.CurrentAdChannel = null;
+
+		expect(
+			task()(false, true, {
+				reason: "post-ad",
+				newMediaPlayerInstance: false,
+				channel: "testchannel",
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 100,
+			}),
+		).toBe(true);
+		expect(setSrcCalls).toEqual([
+			{ isNewMediaPlayerInstance: false, refreshAccessToken: true },
+		]);
+		expect(workerMessages).not.toContainEqual(
+			expect.objectContaining({ key: "PreparePostAdNativeReload" }),
+		);
+		expect(workerMessages).toContainEqual(
+			expect.objectContaining({
+				key: "TriggeredPlayerReload",
+				value: expect.objectContaining({ preserveNativeSession: false }),
+			}),
+		);
 	});
 
 	it("does not repeat an accepted exact-session soft reload after the debounce", () => {

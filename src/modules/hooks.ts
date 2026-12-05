@@ -2328,7 +2328,7 @@ function _hookWorkerFetch() {
 					commitMasterRequest(requestMediaKey, requestSequence);
 					info.LastActivityAt = Date.now();
 					_log(
-						`[Trace] Reusing verified native playlist session for post-ad decoder rebuild (${info._PendingPostAdNativeMaster?.verifiedPlaylistUrls?.length || 1} verified qualities)`,
+						`[Trace] Reusing verified native playlist session for post-ad player reload (${info._PendingPostAdNativeMaster?.verifiedPlaylistUrls?.length || 1} verified qualities)`,
 						"success",
 					);
 					reportPlaybackWorkerBootstrapObserved(

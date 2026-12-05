@@ -12,6 +12,7 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
+import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
 import { loadModule, snapshotGlobals, T } from "./helpers/runtime";
 
 const g = globalThis as Record<string, unknown>;
@@ -14745,6 +14746,133 @@ describe("worker mixed-codec master selection", () => {
 			}
 		},
 	);
+
+	it("keeps the ad-free playback session when the injected worker soft-reloads after a hold-only break", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const mediaKey = "live:testchannel";
+		const masterUrl =
+			"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?sig=owned";
+		const owned = "https://edge.example/720p.m3u8?token=owned";
+		const fresh = "https://edge.example/720p.m3u8?token=fresh";
+		const codec = "avc1.4d401f,mp4a.40.2";
+		const masterFor = (url: string) =>
+			`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720,FRAME-RATE=60,VIDEO="720p60",CODECS="${codec}"\n${url}`;
+		let breakStartedAt = 0;
+		let sequence = 500;
+		const ownedPlaylist = () =>
+			breakStartedAt > 0
+				? makeHeldAdPlaylist({
+						sequence,
+						adStartedAt: breakStartedAt,
+						ads: [{ position: 0, length: 1, segments: 5, roll: "MIDROLL" }],
+						liveSegments: Math.max(
+							0,
+							Math.floor((Date.now() - breakStartedAt - 10000) / 2000),
+						),
+					})
+				: `#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${++sequence}\n#EXTINF:2.000,live\nhttps://edge.example/live-${sequence}.ts`;
+		let masterRequests = 0;
+		const fetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.startsWith("https://usher.ttvnw.net/")) {
+				masterRequests++;
+				return new Response(masterFor(masterRequests === 1 ? owned : fresh));
+			}
+			if (url.startsWith(owned)) return new Response(ownedPlaylist());
+			if (url.startsWith(fresh))
+				return new Response(
+					makeHeldAdPlaylist({
+						adStartedAt: Date.now(),
+						ads: [{ position: 0, length: 1, segments: 5, roll: "PREROLL" }],
+						liveSegments: 0,
+					}),
+				);
+			if (url.includes("gql.twitch.tv"))
+				return Response.json({ data: { streamPlaybackAccessToken: null } });
+			throw new Error(`Unexpected fetch: ${url}`);
+		});
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, fetch);
+			runtime.scope.Date = Date;
+			runtime.deliverBootstrap();
+			const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+			const state = runtime.scope.__TTVAB_STATE__ as CycleState;
+			Object.assign(state, {
+				PageMediaKey: mediaKey,
+				PreferredQualityGroup: "720p60",
+				BackupPlayerTypes: [],
+			});
+			await workerFetch(masterUrl);
+			await workerFetch(owned);
+			const info = state.StreamInfos[mediaKey];
+			const send = (key: string, value: unknown) =>
+				runtime.deliver(
+					T<(message: Record<string, unknown>) => unknown>(
+						"_createWorkerBridgeMessage",
+					)({ key, value }),
+				);
+			const events = () =>
+				(runtime.scope.postMessage as ReturnType<typeof vi.fn>).mock.calls
+					.map(([message]) => message.message)
+					.filter(Boolean);
+
+			vi.setSystemTime(Date.now() + 2000);
+			breakStartedAt = Date.now();
+			let output = "";
+			for (
+				let index = 0;
+				index < 20 &&
+				!events().some((message) => message.key === "ReloadPlayer");
+				index++
+			) {
+				output = await (await workerFetch(owned)).text();
+				vi.setSystemTime(Date.now() + 2000);
+			}
+			const reloadEvent = events().find(
+				(message) => message.key === "ReloadPlayer",
+			);
+			expect(reloadEvent).toMatchObject({
+				reason: "post-ad",
+				refreshAccessToken: false,
+				newMediaPlayerInstance: false,
+			});
+			expect(output).toContain("/live-");
+			expect(output).not.toMatch(/\/ad-\d-/);
+			expect(info._PendingPostAdNativeMaster).toMatchObject({
+				playlistUrl: owned,
+				consumed: false,
+			});
+			const reload = {
+				mediaKey,
+				channelName: "testchannel",
+				cycleStartedAt: reloadEvent.cycleStartedAt,
+				reloadAt: Date.now(),
+				reason: "post-ad",
+				preserveNativeSession: true,
+			};
+			send("PreparePostAdNativeReload", reload);
+			send("TriggeredPlayerReload", reload);
+			const reloadedMaster = await (await workerFetch(masterUrl)).text();
+			expect(reloadedMaster).toContain(owned);
+			expect(reloadedMaster).not.toContain(fresh);
+			const resumed = await (await workerFetch(owned)).text();
+			expect(resumed).toContain("/live-");
+			expect(resumed).not.toMatch(/\/ad-\d-/);
+			expect(info._PendingPostAdNativeMaster).toMatchObject({
+				consumed: true,
+				reloadCount: 1,
+			});
+			expect(info.IsShowingAd).toBe(false);
+			expect(
+				events().filter((message) => message.key === "AdDetected"),
+			).toHaveLength(1);
+		} finally {
+			harness.restore();
+		}
+	});
 
 	it("recovers native quality after the injected worker acknowledges the AVC handoff", async () => {
 		vi.useFakeTimers();
