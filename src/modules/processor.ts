@@ -719,6 +719,71 @@ function _getIdentifiedLiveAdRollType(info: TTVABStreamInfo) {
 		: null;
 }
 
+const _RequestedBackupTokenPlatforms = new WeakMap<
+	object,
+	{ cycleStartedAt: number; platforms: Set<string> }
+>();
+
+function _hasSignedInViewerAuthorization() {
+	return /^OAuth\s+[a-z0-9]{20,}$/i.test(
+		String(__TTVAB_STATE__?.AuthorizationHeader || "").trim(),
+	);
+}
+
+function _getNextBackupTokenPlatform(
+	info: TTVABStreamInfo,
+	playerType: string,
+	previousPlatform: string | null,
+	cycleStartedAt: number,
+) {
+	const rollType = _getIdentifiedLiveAdRollType(info);
+	if (playerType !== "site" || !rollType || cycleStartedAt <= 0) return null;
+	const platforms = rollType === "preroll" ? ["ps4", "android"] : ["android"];
+	const requested = _RequestedBackupTokenPlatforms.get(info);
+	const usedUp =
+		requested?.cycleStartedAt === cycleStartedAt ? requested.platforms : null;
+	for (const platform of platforms.slice(
+		platforms.indexOf(previousPlatform) + 1,
+	)) {
+		if (usedUp?.has(platform)) continue;
+		if (platform === "android" && !_hasSignedInViewerAuthorization()) {
+			_logOncePerAdBreak(
+				info,
+				"android-site-signed-out",
+				"[Trace] Not asking for an Android site session: Twitch gives signed-out Android sessions the same ads",
+				"info",
+			);
+			continue;
+		}
+		return platform;
+	}
+	return null;
+}
+
+function _noteRequestedBackupTokenPlatform(
+	info: TTVABStreamInfo,
+	platform: string | null | undefined,
+	cycleStartedAt: number,
+) {
+	if (typeof platform !== "string" || !platform || cycleStartedAt <= 0) return;
+	let record = _RequestedBackupTokenPlatforms.get(info);
+	if (record?.cycleStartedAt !== cycleStartedAt) {
+		record = { cycleStartedAt, platforms: new Set() };
+		_RequestedBackupTokenPlatforms.set(info, record);
+	}
+	record.platforms.add(platform);
+}
+
+function _forgetRequestedBackupTokenPlatform(
+	info: TTVABStreamInfo,
+	platform: string,
+	cycleStartedAt: number,
+) {
+	const record = _RequestedBackupTokenPlatforms.get(info);
+	if (record?.cycleStartedAt === cycleStartedAt)
+		record.platforms.delete(platform);
+}
+
 function _isLiveAdAutoplayBackupAllowed(info: TTVABStreamInfo) {
 	return Boolean(_getIdentifiedLiveAdRollType(info));
 }
@@ -10728,21 +10793,22 @@ async function _searchBackupStream(
 						? typeController.signal
 						: requestSignal;
 			let typeTimedOut = false;
+			let attemptTokenPlatform: string | null = null;
 			const onTypeTimeout = () => {
 				typeController?.abort();
 				if (typeTimedOut || typeDeadlineAt !== typeBudgetAt) return;
 				typeTimedOut = true;
 				_log(
-					`[Trace] ${pt} did not answer within ${_BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS / 1000}s; checking the next source`,
+					`[Trace] ${attemptTokenPlatform ? `${pt}/${attemptTokenPlatform}` : pt} did not answer within ${_BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS / 1000}s; checking the next source`,
 					"warning",
 				);
 			};
 			let retryWithoutViewerHeaders = false;
-			let retryWithPs4Platform = false;
+			let nextTokenPlatform: string | null = null;
 
 			for (
 				let j = 0;
-				j < 2 || retryWithoutViewerHeaders || retryWithPs4Platform;
+				j < 2 || retryWithoutViewerHeaders || nextTokenPlatform;
 				j++
 			) {
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
@@ -10755,8 +10821,10 @@ async function _searchBackupStream(
 					break;
 				const omitViewerHeaders = retryWithoutViewerHeaders;
 				retryWithoutViewerHeaders = false;
-				const tokenPlatform = retryWithPs4Platform ? "ps4" : null;
-				retryWithPs4Platform = false;
+				const tokenPlatform = nextTokenPlatform;
+				nextTokenPlatform = null;
+				attemptTokenPlatform = tokenPlatform;
+				_noteRequestedBackupTokenPlatform(info, tokenPlatform, cycleStartedAt);
 				isPlatformRetry = Boolean(tokenPlatform);
 				if (omitViewerHeaders) {
 					if (
@@ -11416,15 +11484,18 @@ async function _searchBackupStream(
 												) || 0,
 											) !== cycleStartedAt,
 									);
-									retryWithPs4Platform = Boolean(
-										pt === "site" &&
-											!tokenPlatform &&
-											!omitViewerHeaders &&
-											isFreshM3u8 &&
-											!isExactEnhancedPass &&
-											promotionPolicy.reason === "ad-marked" &&
-											_getIdentifiedLiveAdRollType(info) === "preroll",
-									);
+									nextTokenPlatform =
+										!omitViewerHeaders &&
+										isFreshM3u8 &&
+										!isExactEnhancedPass &&
+										promotionPolicy.reason === "ad-marked"
+											? _getNextBackupTokenPlatform(
+													info,
+													pt,
+													tokenPlatform,
+													cycleStartedAt,
+												)
+											: null;
 									if (canRetryWithoutViewerHeaders) {
 										retryWithoutViewerHeaders = true;
 										_log(
@@ -11488,12 +11559,30 @@ async function _searchBackupStream(
 					}
 				}
 				if (
+					tokenPlatform &&
+					!nextTokenPlatform &&
+					!rejectedActiveAdSession &&
+					!backupM3u8
+				)
+					nextTokenPlatform = _getNextBackupTokenPlatform(
+						info,
+						pt,
+						tokenPlatform,
+						cycleStartedAt,
+					);
+				if (
 					earlyRetry ||
 					rejectedActiveAdSession ||
-					(isFreshM3u8 && !retryWithoutViewerHeaders && !retryWithPs4Platform)
+					(isFreshM3u8 && !retryWithoutViewerHeaders && !nextTokenPlatform)
 				)
 					break;
 			}
+			if (attemptTokenPlatform && typeController?.signal.aborted)
+				_forgetRequestedBackupTokenPlatform(
+					info,
+					attemptTokenPlatform,
+					cycleStartedAt,
+				);
 		}
 	}
 
