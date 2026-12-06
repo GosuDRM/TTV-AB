@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v33.0.0 - 2026-12-06
+
+- **Twitch's Own Picture-by-Picture Stream Before a Black Screen** - When Twitch puts ads on every replacement stream during an ad break, the stream Twitch already loaded for its small picture-by-picture player is tried first at 360p. It needs no new stream from Twitch, so it also works when you are not signed in. It follows the Low Quality Fallback setting and is only used while it has no ads. If Twitch closes that stream, it is not checked again until Twitch's player loads a new one.
+- **Picture-by-Picture Ads Kept Separate After a Redirect** - When Twitch sends the small picture-by-picture player's stream through a redirect, its ads no longer start or lengthen the ad break on the main stream.
+
 ### v32.0.0 - 2026-12-06
 
 - **Black Screen Checks in Debug Logs** - After an ad break with a black screen, log how often the replacement streams with ads were checked again, how many checks found them ad-free, and which stream then played.
@@ -94,14 +99,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **More Full-Quality Streams During Ad Breaks** - When Twitch puts ads on the usual full-quality replacement stream, try the streams Twitch uses for its channel page player and the creator dashboard next, so more ad breaks stay in full quality instead of dropping to the 360p fallback or a black screen. Thanks [@ersefx](https://github.com/ersefx) ([#119](https://github.com/GosuDRM/TTV-AB/pull/119)).
 - **Clearer Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback, Ad Break Timer and Turbo Mode are shorter and easier to understand, in all 12 languages.
 - **Allowed Channels Status Matches the Stream** - After you add or remove a channel, the popup keeps saying the tab needs a reload until it does, even after you close and reopen it, instead of showing the new setting as already active.
-
-### v31.0.0 - 2026-12-05
-
-- **Android App Stream During Ad Breaks When Signed In** - When Twitch puts ads on the usual replacement streams during an ad break and you are signed in to Twitch, try the full-quality stream Twitch sends its Android app and switch to it when it is ad-free, instead of staying on the 360p fallback or a black screen.
-- **Picture-by-Picture Stream Instead of a Black Screen When Signed In** - When you are signed in to Twitch and Twitch puts ads on every replacement stream, including the 360p fallback, try the stream Twitch plays in its small picture-by-picture player beside ads and show it at 360p instead of a black screen. It follows the Low Quality Fallback setting and switches to full quality as soon as a full-quality stream is ad-free. Thanks [@ersefx](https://github.com/ersefx) for finding it.
-- **Picture-by-Picture Stream in Debug Logs** - After each ad break, log whether the stream Twitch plays in its small picture-by-picture player beside ads stayed ad-free, and at what quality. This shows whether that stream could replace the black screen when Twitch puts ads on every ad-free replacement stream.
-- **Ad Break Timer While Scrolling** - The Ad Break Timer stays on the stream instead of covering Twitch's top bar when you scroll down a channel page, and follows the stream right away when you scroll or resize the window.
-- **Building on Windows** - `npm run build` works on Windows again instead of failing while it prepares the playback worker. Thanks [@ersefx](https://github.com/ersefx) ([#117](https://github.com/GosuDRM/TTV-AB/pull/117)).
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
