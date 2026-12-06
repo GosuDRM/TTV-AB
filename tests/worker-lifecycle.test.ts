@@ -19332,6 +19332,131 @@ describe("picture-by-picture master racing the main master", () => {
 	);
 });
 
+describe("picture-by-picture player's stream during a main-stream break", () => {
+	it.each([
+		[
+			"plays Twitch's ad-free picture-by-picture stream on the main player",
+			false,
+		],
+		[
+			"keeps Twitch's picture-by-picture stream off the main player while it has ads",
+			true,
+		],
+	])("%s", async (_name, pictureByPictureAds) => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({
+			preserveBlobSources: true,
+		});
+		const base = "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+		const mainUrl = `${base}?sig=main&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
+		const pictureByPictureUrl = `${base}?sig=pbp&token=${encodeURIComponent(JSON.stringify({ player_type: "picture-by-picture" }))}`;
+		const variants = (source: string, codec: string, heights: number[]) =>
+			`#EXTM3U\n${heights
+				.map(
+					(height) =>
+						`#EXT-X-STREAM-INF:RESOLUTION=${(height * 16) / 9}x${height},VIDEO="${height}p",CODECS="mp4a.40.2,${codec}"\nhttps://edge.example/${source}/${height}.m3u8`,
+				)
+				.join("\n")}`;
+		const mainMaster = variants("main", "avc1.64002a", [1080, 360]);
+		const pictureByPictureMaster = variants("pbp", "avc1.4d401f", [360, 160]);
+		let mainAds = false;
+		const media = (source: string, height: number, ads: boolean) => {
+			const sequence = 100 + Math.floor((Date.now() - 200000) / 2000);
+			const lines = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:2",
+				`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+			];
+			for (let i = 0; i < 4; i++) {
+				const at = new Date((sequence + i) * 2000).toISOString();
+				const ad = ads && i >= 2;
+				if (ad && i === 2)
+					lines.push(
+						`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${at}",DURATION=30,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH=1,X-TV-TWITCH-AD-POD-POSITION=0`,
+					);
+				lines.push(
+					`#EXT-X-PROGRAM-DATE-TIME:${at}`,
+					`#EXTINF:2.000,${ad ? "Amazon" : "live"}`,
+					`https://edge.example/${source}/${height}-${ad ? "ad" : "live"}-${sequence + i}.ts`,
+				);
+			}
+			return lines.join("\n");
+		};
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === mainUrl) return new Response(mainMaster);
+			if (url === pictureByPictureUrl)
+				return new Response(pictureByPictureMaster);
+			const match = url.match(/edge\.example\/(main|pbp)\/(\d+)\.m3u8$/);
+			if (match)
+				return new Response(
+					media(
+						match[1],
+						Number(match[2]),
+						match[1] === "pbp" ? pictureByPictureAds : mainAds,
+					),
+				);
+			return new Response("unavailable", { status: 503 });
+		});
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+			runtime.scope.Date = Date;
+			runtime.deliverBootstrap();
+			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+			state.PageMediaKey = "live:testchannel";
+			const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+			const settle = (request: Promise<Response>) =>
+				request.then(
+					(response) => response.text(),
+					(error) => `failed:${error?.name}`,
+				);
+			expect(await settle(workerFetch(mainUrl))).toBe(mainMaster);
+			const mainMedia = "https://edge.example/main/1080.m3u8";
+			expect(await settle(workerFetch(mainMedia))).toContain("1080-live-");
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(await settle(workerFetch(pictureByPictureUrl))).toBe(
+				pictureByPictureMaster,
+			);
+			await vi.advanceTimersByTimeAsync(2000);
+			mainAds = true;
+			const breakResponse = settle(workerFetch(mainMedia));
+			await vi.advanceTimersByTimeAsync(10000);
+			const served = [await breakResponse];
+			for (let poll = 0; poll < 3; poll++) {
+				const next = settle(workerFetch(mainMedia));
+				await vi.advanceTimersByTimeAsync(2000);
+				served.push(await next);
+			}
+			for (const text of served) {
+				expect(text).not.toMatch(/-ad-\d+\.ts|stitched-ad/);
+				expect(text).not.toContain("/main/");
+			}
+			const logs = (
+				runtime.scope.postMessage as ReturnType<typeof vi.fn>
+			).mock.calls
+				.map(([value]) => value?.message)
+				.filter((message) => message?.key === "LogEntry")
+				.map((message) => message.value.m);
+			if (pictureByPictureAds) {
+				expect(served.join("\n")).not.toContain("/pbp/");
+				expect(logs).toContain(
+					"[Trace] Rejected autoplay/pbyp-player (ad-marked)",
+				);
+			} else {
+				expect(served.at(-1)).toContain("/pbp/360-live-");
+				expect(logs).toContain(
+					"[Trace] Selected: autoplay/pbyp-player @ 640x360",
+				);
+			}
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+});
+
 describe("allowed channels in the injected worker", () => {
 	const usher = (channel: string, sig: string) =>
 		`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8?sig=${sig}&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;

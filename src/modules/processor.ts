@@ -753,6 +753,77 @@ const _SIGNED_IN_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
 	"picture-by-picture": "a picture-by-picture session",
 };
 
+const _PICTURE_BY_PICTURE_PLAYER_VARIANT = "pbyp-player";
+const _PICTURE_BY_PICTURE_PLAYER_MASTER_LEAD_MS = 60000;
+const _PICTURE_BY_PICTURE_PLAYER_MASTER_MAX_AGE_MS = 600000;
+const _PictureByPicturePlayerMasters = new Map<
+	string,
+	{
+		m3u8: string;
+		baseUrl: string;
+		pageGeneration: number;
+		observedAt: number;
+	}
+>();
+
+function _notePictureByPicturePlayerMaster(
+	m3u8: string,
+	baseUrl: string,
+	mediaKey: string,
+	pageGeneration: number,
+) {
+	if (
+		typeof m3u8 !== "string" ||
+		!m3u8.includes("#EXT-X-STREAM-INF") ||
+		typeof baseUrl !== "string" ||
+		!baseUrl ||
+		!mediaKey?.startsWith("live:")
+	)
+		return;
+	_PictureByPicturePlayerMasters.delete(mediaKey);
+	_PictureByPicturePlayerMasters.set(mediaKey, {
+		m3u8,
+		baseUrl,
+		pageGeneration,
+		observedAt: Date.now(),
+	});
+	while (_PictureByPicturePlayerMasters.size > 8)
+		_PictureByPicturePlayerMasters.delete(
+			_PictureByPicturePlayerMasters.keys().next().value,
+		);
+}
+
+function _forgetPictureByPicturePlayerMaster(
+	info: TTVABStreamInfo,
+	m3u8: string,
+) {
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	if (!mediaKey || _PictureByPicturePlayerMasters.get(mediaKey)?.m3u8 !== m3u8)
+		return false;
+	_PictureByPicturePlayerMasters.delete(mediaKey);
+	return true;
+}
+
+function _getPictureByPicturePlayerMaster(
+	info: TTVABStreamInfo,
+	cycleStartedAt: number,
+) {
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	const master = mediaKey ? _PictureByPicturePlayerMasters.get(mediaKey) : null;
+	const now = Date.now();
+	return master &&
+		info.MediaType === "live" &&
+		cycleStartedAt > 0 &&
+		mediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
+		master.pageGeneration ===
+			(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) &&
+		master.observedAt >=
+			cycleStartedAt - _PICTURE_BY_PICTURE_PLAYER_MASTER_LEAD_MS &&
+		now - master.observedAt < _PICTURE_BY_PICTURE_PLAYER_MASTER_MAX_AGE_MS
+		? master
+		: null;
+}
+
 function _hasSignedInViewerAuthorization() {
 	return /^OAuth\s+[a-z0-9]{20,}$/i.test(
 		String(__TTVAB_STATE__?.AuthorizationHeader || "").trim(),
@@ -10940,10 +11011,12 @@ async function _searchBackupStream(
 			};
 			let retryWithoutViewerHeaders = false;
 			let nextTokenVariant: string | null = null;
+			let attemptLimit = 2;
+			let pictureByPicturePlayerChecked = false;
 
 			for (
 				let j = 0;
-				j < 2 || retryWithoutViewerHeaders || nextTokenVariant;
+				j < attemptLimit || retryWithoutViewerHeaders || nextTokenVariant;
 				j++
 			) {
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
@@ -10991,6 +11064,39 @@ async function _searchBackupStream(
 						info.BackupEncodingsM3U8Cache[pt] = null;
 					}
 					encCache = null;
+				}
+				if (
+					encCache?.tokenVariant === _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
+					_getPictureByPicturePlayerMaster(info, cycleStartedAt)?.m3u8 !==
+						encCache.m3u8
+				) {
+					if (info.BackupEncodingsM3U8Cache[pt] === encCache)
+						info.BackupEncodingsM3U8Cache[pt] = null;
+					encCache = null;
+				}
+				if (encCache?.tokenVariant === _PICTURE_BY_PICTURE_PLAYER_VARIANT)
+					pictureByPicturePlayerChecked = true;
+				const pictureByPictureMaster =
+					pt === "autoplay" &&
+					!encCache &&
+					!earlyRetry &&
+					!omitViewerHeaders &&
+					!tokenVariant &&
+					!pictureByPicturePlayerChecked
+						? _getPictureByPicturePlayerMaster(info, cycleStartedAt)
+						: null;
+				if (pictureByPictureMaster) {
+					pictureByPicturePlayerChecked = true;
+					attemptLimit++;
+					if (checkedTypes.length < 16)
+						checkedTypes.push(`${pt}/${_PICTURE_BY_PICTURE_PLAYER_VARIANT}`);
+					encCache = info.BackupEncodingsM3U8Cache[pt] = {
+						m3u8: pictureByPictureMaster.m3u8,
+						baseUrl: pictureByPictureMaster.baseUrl,
+						viewerHeadersOmitted: false,
+						cycleStartedAt: 0,
+						tokenVariant: _PICTURE_BY_PICTURE_PLAYER_VARIANT,
+					};
 				}
 				let activeCacheEntry = encCache;
 				let isSessionNeutralCandidate = Boolean(
@@ -11659,6 +11765,20 @@ async function _searchBackupStream(
 									return { type: null, m3u8: null };
 								}
 								_log(`Stream failed for ${pt}: ${streamRes.status}`, "warning");
+								if (
+									activeCacheEntry?.tokenVariant ===
+										_PICTURE_BY_PICTURE_PLAYER_VARIANT &&
+									streamRes.status >= 400 &&
+									streamRes.status < 500 &&
+									_forgetPictureByPicturePlayerMaster(
+										info,
+										activeCacheEntry.m3u8,
+									)
+								)
+									_log(
+										`[Trace] Twitch's picture-by-picture stream answered ${streamRes.status}; not checking it again until that player loads a new one`,
+										"info",
+									);
 								markRetryCooldown(pt, "stream-error");
 								if (isExactEnhancedPass) {
 									failedExactCodecPlayerTypes.add(pt);

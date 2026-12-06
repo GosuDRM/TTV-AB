@@ -212,6 +212,8 @@ function setupEmergencyBridge(roll = "preroll") {
 		androidClean: false,
 		androidTokenDelayMs: 0,
 		pictureByPictureClean: false,
+		pictureByPicturePlayerClean: false,
+		pictureByPicturePlayerStatus: 200,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -263,6 +265,10 @@ function setupEmergencyBridge(roll = "preroll") {
 		}
 		const type = url.pathname.split("/")[1];
 		const height = Number(url.pathname.split("/")[2].replace(".m3u8", ""));
+		if (type === "pbyp-player" && control.pictureByPicturePlayerStatus !== 200)
+			return new Response(null, {
+				status: control.pictureByPicturePlayerStatus,
+			});
 		return new Response(
 			media(
 				type,
@@ -272,15 +278,17 @@ function setupEmergencyBridge(roll = "preroll") {
 					? !control.autoplayClean
 					: type === "picture-by-picture"
 						? !control.pictureByPictureClean
-						: type === "site-ps4"
-							? !control.ps4Clean
-							: type === "site-android"
-								? !control.androidClean
-								: !control.normalClean ||
-									Boolean(
-										control.normalPlayerType &&
-											control.normalPlayerType !== type,
-									),
+						: type === "pbyp-player"
+							? !control.pictureByPicturePlayerClean
+							: type === "site-ps4"
+								? !control.ps4Clean
+								: type === "site-android"
+									? !control.androidClean
+									: !control.normalClean ||
+										Boolean(
+											control.normalPlayerType &&
+												control.normalPlayerType !== type,
+										),
 			),
 		);
 	});
@@ -666,6 +674,272 @@ describe.each(["preroll", "midroll"])(
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).not.toContain("picture-by-picture");
 			expect(f.tokens).not.toContain("autoplay");
+		});
+
+		const notePictureByPicturePlayer = (
+			f: ReturnType<typeof setupEmergencyBridge>,
+			mediaKey = f.context._normalizeMediaKey(f.info.MediaKey),
+		) =>
+			f.context._notePictureByPicturePlayerMaster(
+				[
+					"#EXTM3U",
+					'#EXT-X-STREAM-INF:BANDWIDTH=630000,RESOLUTION=640x360,FRAME-RATE=30,CODECS="mp4a.40.2,avc1.4D401F",VIDEO="360p30"',
+					"https://cdn.example/pbyp-player/360.m3u8",
+					'#EXT-X-STREAM-INF:BANDWIDTH=160000,RESOLUTION=284x160,FRAME-RATE=30,CODECS="mp4a.40.2,avc1.4D401F",VIDEO="160p30"',
+					"https://cdn.example/pbyp-player/160.m3u8",
+				].join("\n"),
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=pbyp",
+				mediaKey,
+				f.state.PagePlaybackContextGeneration || 0,
+			);
+		const pictureByPicturePlayerRequests = (
+			f: ReturnType<typeof setupEmergencyBridge>,
+		) => f.requests.filter((url) => url.includes("/pbyp-player/"));
+
+		it("serves the picture-by-picture player's own clean stream in the 360p slot without a token", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.autoplayClean = false;
+			f.control.pictureByPicturePlayerClean = true;
+			notePictureByPicturePlayer(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			const output = await response;
+			expect(output).toContain("/pbyp-player/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual(normalTokens);
+			expect(pictureByPicturePlayerRequests(f)).toHaveLength(1);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"autoplay/pbyp-player 640x360",
+			);
+			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+			expect(f.info.BackupEncodingsM3U8Cache.autoplay.tokenVariant).toBe(
+				"pbyp-player",
+			);
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+		});
+
+		it("checks the picture-by-picture player's stream before asking for any 360p session", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			f.control.pictureByPicturePlayerClean = true;
+			notePictureByPicturePlayer(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(16000);
+			expect(await response).toContain("/pbyp-player/360/");
+			expect(f.tokens).not.toContain("picture-by-picture");
+			expect(f.tokens).not.toContain("autoplay");
+		});
+
+		it("rejects the picture-by-picture player's stream when it has ads and moves on to the picture-by-picture session", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.autoplayClean = false;
+			f.control.pictureByPictureClean = true;
+			notePictureByPicturePlayer(f);
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(16000);
+			const output = await response;
+			expect(output).toContain("/picture-by-picture/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("/pbyp-player/");
+			expect(pictureByPicturePlayerRequests(f)).toHaveLength(1);
+			expect(logs).toContain(
+				"[Trace] Rejected autoplay/pbyp-player (ad-marked)",
+			);
+			expect(f.tokens.filter((type) => type === "autoplay")).toHaveLength(1);
+		});
+
+		it("rechecks the picture-by-picture player's stream on later searches in the same break", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.autoplayClean = false;
+			notePictureByPicturePlayer(f);
+			const first = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			expect(await first).toContain("__ttvab_empty_hold_segment.ts");
+			expect(pictureByPicturePlayerRequests(f)).toHaveLength(1);
+			f.control.pictureByPicturePlayerClean = true;
+			await vi.advanceTimersByTimeAsync(20000);
+			f.state.BackupSearchForceRefreshAt = Date.now();
+			const next = f.poll();
+			await vi.advanceTimersByTimeAsync(16000);
+			await next;
+			const served = f.poll();
+			await vi.advanceTimersByTimeAsync(8000);
+			const output = await served;
+			expect(output).toContain("/pbyp-player/360/");
+			expect(output).not.toContain("stitched-ad");
+		});
+
+		it("leaves the picture-by-picture player's stream once it gets ads without leaking them", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.autoplayClean = false;
+			f.control.pictureByPicturePlayerClean = true;
+			notePictureByPicturePlayer(f);
+			const first = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			expect(await first).toContain("/pbyp-player/360/");
+			f.control.pictureByPicturePlayerClean = false;
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			const outputs: string[] = [];
+			for (let poll = 0; poll < 4; poll++) {
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(8000);
+				outputs.push(await next);
+			}
+			for (const output of outputs) {
+				expect(output).not.toContain("stitched-ad");
+			}
+			expect(outputs.at(-1)).toContain("__ttvab_empty_hold_segment.ts");
+			const searches = logs.filter((message) =>
+				message.startsWith("[Trace] Backup search order:"),
+			).length;
+			expect(
+				logs.filter(
+					(message) =>
+						message === "[Trace] Rejected autoplay/pbyp-player (ad-marked)",
+				).length,
+			).toBeLessThanOrEqual(searches);
+		});
+
+		it.each(["stale", "generation", "media"])(
+			"does not use a picture-by-picture player stream from a different context (%s)",
+			async (change) => {
+				const f = setupEmergencyBridge(roll);
+				f.control.autoplayClean = false;
+				f.control.pictureByPicturePlayerClean = true;
+				notePictureByPicturePlayer(
+					f,
+					change === "media" ? "live:otherchannel" : undefined,
+				);
+				if (change === "generation") f.state.PagePlaybackContextGeneration = 1;
+				if (change === "stale") await vi.advanceTimersByTimeAsync(61000);
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+				expect(pictureByPicturePlayerRequests(f)).toHaveLength(0);
+				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+			},
+		);
+
+		it("uses the newest picture-by-picture player stream instead of a cached older one", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.autoplayClean = false;
+			f.control.pictureByPicturePlayerClean = true;
+			f.info.BackupEncodingsM3U8Cache.autoplay = {
+				m3u8: [
+					"#EXTM3U",
+					'#EXT-X-STREAM-INF:BANDWIDTH=630000,RESOLUTION=640x360,FRAME-RATE=30,CODECS="mp4a.40.2,avc1.4D401F",VIDEO="360p30"',
+					"https://cdn.example/pbyp-old/360.m3u8",
+				].join("\n"),
+				baseUrl:
+					"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=old-pbyp",
+				viewerHeadersOmitted: false,
+				cycleStartedAt: 0,
+				tokenVariant: "pbyp-player",
+			};
+			notePictureByPicturePlayer(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			const output = await response;
+			expect(output).toContain("/pbyp-player/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.requests.filter((url) => url.includes("/pbyp-old/"))).toEqual(
+				[],
+			);
+			expect(f.tokens).toEqual(normalTokens);
+		});
+
+		it.each([
+			[404, 1],
+			[503, 2],
+		])(
+			"stops checking the picture-by-picture player's stream after a %s only when Twitch closed its session",
+			async (status, expectedRequests) => {
+				const f = setupEmergencyBridge(roll);
+				f.control.autoplayClean = false;
+				f.control.pictureByPicturePlayerStatus = status;
+				notePictureByPicturePlayer(f);
+				const logs: string[] = [];
+				f.context._log = (message: string) => logs.push(message);
+				const first = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				expect(await first).toContain("__ttvab_empty_hold_segment.ts");
+				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+				await vi.advanceTimersByTimeAsync(20000);
+				f.state.BackupSearchForceRefreshAt = Date.now();
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(16000);
+				await next;
+				expect(pictureByPicturePlayerRequests(f)).toHaveLength(
+					expectedRequests,
+				);
+				expect(
+					logs.filter((message) =>
+						message.startsWith(
+							"[Trace] Twitch's picture-by-picture stream answered",
+						),
+					),
+				).toEqual(
+					status === 404
+						? [
+								"[Trace] Twitch's picture-by-picture stream answered 404; not checking it again until that player loads a new one",
+							]
+						: [],
+				);
+			},
+		);
+
+		it("drops a cached picture-by-picture player session that Twitch's player no longer lists", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.pictureByPicturePlayerClean = true;
+			f.info.BackupEncodingsM3U8Cache.autoplay = {
+				m3u8: [
+					"#EXTM3U",
+					'#EXT-X-STREAM-INF:BANDWIDTH=630000,RESOLUTION=640x360,FRAME-RATE=30,CODECS="mp4a.40.2,avc1.4D401F",VIDEO="360p30"',
+					"https://cdn.example/pbyp-player/360.m3u8",
+				].join("\n"),
+				baseUrl:
+					"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=old-pbyp",
+				viewerHeadersOmitted: false,
+				cycleStartedAt: 0,
+				tokenVariant: "pbyp-player",
+			};
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			const output = await response;
+			expect(output).not.toContain("/pbyp-player/");
+			expect(output).not.toContain("stitched-ad");
+			expect(pictureByPicturePlayerRequests(f)).toHaveLength(0);
+			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+		});
+
+		it("does not use the picture-by-picture player's stream for an unidentified break", async () => {
+			const f = setupEmergencyBridge("");
+			f.control.pictureByPicturePlayerClean = true;
+			notePictureByPicturePlayer(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(7500);
+			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+			expect(pictureByPicturePlayerRequests(f)).toHaveLength(0);
+		});
+
+		it("serves the picture-by-picture player's stream first with Low Quality Fallback on", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.DisableAutoplayBackup = false;
+			f.control.autoplayClean = false;
+			f.control.pictureByPicturePlayerClean = true;
+			notePictureByPicturePlayer(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(4000);
+			expect(await response).toContain("/pbyp-player/360/");
+			expect(f.tokens).toEqual([]);
 		});
 
 		it("does not ask for an Android site session for an unidentified break", async () => {
@@ -1207,6 +1481,75 @@ describe("HD backup probation through playlist polling", () => {
 		expect(
 			f.tokens.filter((type) => type === "picture-by-picture"),
 		).toHaveLength(1);
+		siteClean = true;
+		for (let look = 0; look < 30 && !output.includes("/site/1080/"); look++) {
+			f.advance(1500);
+			output = await f.poll();
+			await f.info._BackupSearchPromise;
+		}
+		expect(output).toContain("/site/1080/");
+		expect(output).not.toContain("stitched-ad");
+		expect(f.info.ActiveBackupPlayerType).toBe("site");
+		expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+	});
+
+	it("bridges with the picture-by-picture player's stream and still promotes a clean HD source", async () => {
+		const f = setupProbation();
+		Object.assign(f.info, {
+			ActiveBackupPlayerType: null,
+			LastCleanBackupPlayerType: null,
+			LastCleanBackupM3U8: null,
+			LastCleanBackupAt: 0,
+			IsUsingBackupStream: false,
+			_LqHoldStartAt: 0,
+		});
+		f.info.BackupEncodingsM3U8Cache.autoplay = null;
+		f.context._notePictureByPicturePlayerMaster(
+			[
+				"#EXTM3U",
+				`#EXT-X-STREAM-INF:BANDWIDTH=630000,RESOLUTION=${resolution(360)},FRAME-RATE=30,CODECS="avc1.4D401F",VIDEO="360p30"`,
+				"https://cdn.example/pbyp-player/360.m3u8",
+			].join("\n"),
+			"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=pbyp",
+			f.context._normalizeMediaKey(f.info.MediaKey),
+			f.state.PagePlaybackContextGeneration || 0,
+		);
+		let siteClean = false;
+		f.fetch.mockImplementation(async (input, options) => {
+			const url = String(input);
+			if (url.includes("gql.twitch.tv")) {
+				const { playerType } = JSON.parse(String(options?.body)).variables;
+				f.tokens.push(playerType);
+				return Response.json({
+					data: {
+						streamPlaybackAccessToken: { signature: "test", value: playerType },
+					},
+				});
+			}
+			if (url.includes("usher.ttvnw.net"))
+				return new Response(
+					master(
+						new URL(url).searchParams.get("token") || "site",
+						"avc1.640033",
+					),
+				);
+			if (url.includes("/pbyp-player/"))
+				return new Response(media("pbyp-player", 360));
+			if (url.includes("/autoplay/"))
+				return new Response(media("autoplay", 360, 400, true));
+			return new Response(media("site", 1080, 400, !siteClean));
+		});
+		let output = await f.poll();
+		await f.info._BackupSearchPromise;
+		for (let look = 0; look < 4 && !output.includes("/pbyp-player/"); look++) {
+			f.advance(1500);
+			output = await f.poll();
+			await f.info._BackupSearchPromise;
+		}
+		expect(output).toContain("/pbyp-player/360/");
+		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+		expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+		expect(f.tokens).not.toContain("autoplay");
 		siteClean = true;
 		for (let look = 0; look < 30 && !output.includes("/site/1080/"); look++) {
 			f.advance(1500);
