@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [33.0.0] - 2026-12-06
+
+Added
+
+- **Twitch's Own Picture-by-Picture Stream Before a Black Screen** - When Twitch puts ads on every replacement stream during an ad break, the stream Twitch already loaded for its small picture-by-picture player is tried first at 360p. It needs no new stream from Twitch, so it also works when you are not signed in. It follows the Low Quality Fallback setting and is only used while it has no ads. If Twitch closes that stream, it is not checked again until Twitch's player loads a new one.
+
+Fixed
+
+- **Picture-by-Picture Ads Kept Separate After a Redirect** - When Twitch sends the small picture-by-picture player's stream through a redirect, its ads no longer start or lengthen the ad break on the main stream.
+
 ## [32.0.0] - 2026-12-06
 
 Added
