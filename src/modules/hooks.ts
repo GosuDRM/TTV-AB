@@ -2318,7 +2318,7 @@ function _hookWorkerFetch() {
 				) {
 					const qualityCount = rememberPictureByPicturePlaylists(
 						encodings,
-						url,
+						response.url || url,
 						_normalizeMediaKey(playbackContext.MediaKey),
 					);
 					_notePictureByPicturePlayerMaster(

@@ -19457,6 +19457,82 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 	});
 });
 
+describe("redirected picture-by-picture master", () => {
+	it("keeps the picture-by-picture player's ads off the main stream when its master was redirected", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({
+			preserveBlobSources: true,
+		});
+		const base = "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+		const mainUrl = `${base}?sig=main&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
+		const pictureByPictureUrl = `${base}?sig=pbp&token=${encodeURIComponent(JSON.stringify({ player_type: "picture-by-picture" }))}`;
+		const redirectedMasterUrl =
+			"https://usher-edge.example/api/channel/hls/pbp/master.m3u8";
+		const mainMaster =
+			'#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p",CODECS="mp4a.40.2,avc1.64002a"\nhttps://edge.example/main/1080.m3u8';
+		const pictureByPictureMaster =
+			'#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,VIDEO="360p",CODECS="mp4a.40.2,avc1.4d401f"\n360.m3u8';
+		const adPlaylist =
+			'#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n#EXTINF:2,Amazon\nhttps://edge.example/pbp/360-ad.ts';
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === mainUrl) return new Response(mainMaster);
+			if (url === pictureByPictureUrl) {
+				const response = new Response(pictureByPictureMaster);
+				Object.defineProperty(response, "url", { value: redirectedMasterUrl });
+				return response;
+			}
+			if (url === "https://usher-edge.example/api/channel/hls/pbp/360.m3u8")
+				return new Response(adPlaylist);
+			if (url === "https://edge.example/main/1080.m3u8")
+				return new Response(
+					"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:2,live\nhttps://edge.example/main/1080-live.ts",
+				);
+			return new Response("unavailable", { status: 503 });
+		});
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+			runtime.scope.Date = Date;
+			runtime.deliverBootstrap();
+			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+			state.PageMediaKey = "live:testchannel";
+			const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+			const settle = (request: Promise<Response>) =>
+				request.then(
+					(response) => response.text(),
+					(error) => `failed:${error?.name}`,
+				);
+			expect(await settle(workerFetch(mainUrl))).toBe(mainMaster);
+			expect(
+				await settle(workerFetch("https://edge.example/main/1080.m3u8")),
+			).toContain("1080-live.ts");
+			expect(await settle(workerFetch(pictureByPictureUrl))).toBe(
+				pictureByPictureMaster,
+			);
+			const pictureByPictureMedia = settle(
+				workerFetch("https://usher-edge.example/api/channel/hls/pbp/360.m3u8"),
+			);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(await pictureByPictureMedia).toBe("failed:AbortError");
+			expect(state.CurrentAdMediaKey || null).toBeNull();
+			const logs = (
+				runtime.scope.postMessage as ReturnType<typeof vi.fn>
+			).mock.calls
+				.map(([value]) => value?.message)
+				.filter((message) => message?.key === "LogEntry")
+				.map((message) => message.value.m);
+			expect(logs).toContain(
+				"[Trace] Picture-by-picture player's stream has ads; its playlist request fails so the main stream's ad state stays unchanged (640x360 avc)",
+			);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+});
+
 describe("allowed channels in the injected worker", () => {
 	const usher = (channel: string, sig: string) =>
 		`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8?sig=${sig}&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
