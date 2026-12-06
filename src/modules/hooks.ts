@@ -2321,6 +2321,12 @@ function _hookWorkerFetch() {
 						url,
 						_normalizeMediaKey(playbackContext.MediaKey),
 					);
+					_notePictureByPicturePlayerMaster(
+						encodings,
+						response.url || url,
+						_normalizeMediaKey(playbackContext.MediaKey),
+						playbackRequestOwner.pageContextGeneration,
+					);
 					_log(
 						`[Trace] Picture-by-picture player keeps its own stream (${qualityCount} ${qualityCount === 1 ? "quality" : "qualities"}); main player catalog unchanged`,
 						"info",
