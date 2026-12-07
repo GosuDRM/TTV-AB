@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v33.0.1 - 2026-12-07
+
+- **Delayed Picture-by-Picture Streams** - Keep the newer stream Twitch loaded for its small player when an older request finishes later, so a delayed response cannot replace an available ad-free fallback.
+- **Picture-by-Picture Streams After Redirects** - Use the new stream address when Twitch moves its small player's stream, and keep it available if an older address stops working.
+
 ### v33.0.0 - 2026-12-06
 
 - **Twitch's Own Picture-by-Picture Stream Before a Black Screen** - When Twitch puts ads on every replacement stream during an ad break, the stream Twitch already loaded for its small picture-by-picture player is tried first at 360p. It needs no new stream from Twitch, so it also works when you are not signed in. It follows the Low Quality Fallback setting and is only used while it has no ads. If Twitch closes that stream, it is not checked again until Twitch's player loads a new one.
@@ -93,12 +98,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Lost Ad Reports Sent Again** - With Ad Spoofing on, a report that never reached Twitch or hit a Twitch server error is sent once more. Reports Twitch rejects are not repeated.
 - **Stalled Ad Downloads No Longer Block the Next** - With Ad Spoofing on, an ad download that stalls for 10 seconds is dropped so the next one can start.
 - **Clearer Ad Report Logs** - Debug logs for ad reports now say whether the black screen, a replacement stream or Twitch's stream was playing.
-
-### v31.0.1 - 2026-12-05
-
-- **More Full-Quality Streams During Ad Breaks** - When Twitch puts ads on the usual full-quality replacement stream, try the streams Twitch uses for its channel page player and the creator dashboard next, so more ad breaks stay in full quality instead of dropping to the 360p fallback or a black screen. Thanks [@ersefx](https://github.com/ersefx) ([#119](https://github.com/GosuDRM/TTV-AB/pull/119)).
-- **Clearer Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback, Ad Break Timer and Turbo Mode are shorter and easier to understand, in all 12 languages.
-- **Allowed Channels Status Matches the Stream** - After you add or remove a channel, the popup keeps saying the tab needs a reload until it does, even after you close and reopen it, instead of showing the new setting as already active.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
