@@ -2,6 +2,13 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [33.0.1] - 2026-12-07
+
+Fixed
+
+- **Delayed Picture-by-Picture Streams** - Keep the newer stream Twitch loaded for its small player when an older request finishes later, so a delayed response cannot replace an available ad-free fallback.
+- **Picture-by-Picture Streams After Redirects** - Use the new stream address when Twitch moves its small player's stream, and keep it available if an older address stops working.
+
 ## [33.0.0] - 2026-12-06
 
 Added
