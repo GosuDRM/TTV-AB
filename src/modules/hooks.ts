@@ -1244,6 +1244,7 @@ function _hookWorkerFetch() {
 		string,
 		{ mediaKey: string; quality: string; adsLogged?: boolean }
 	>();
+	const pictureByPictureMasterSequences = new Map<string, number>();
 	const adsAllowedPlaylistMediaKeys = new Map<string, string>();
 	const adsAllowedSegmentUrls = new Map<string, string>();
 	let adsAllowedRefusalLoggedFor: string | null = null;
@@ -2321,12 +2322,26 @@ function _hookWorkerFetch() {
 						response.url || url,
 						_normalizeMediaKey(playbackContext.MediaKey),
 					);
-					_notePictureByPicturePlayerMaster(
-						encodings,
-						response.url || url,
-						_normalizeMediaKey(playbackContext.MediaKey),
-						playbackRequestOwner.pageContextGeneration,
-					);
+					if (
+						requestSequence >
+						(pictureByPictureMasterSequences.get(requestMediaKey) || 0)
+					) {
+						pictureByPictureMasterSequences.delete(requestMediaKey);
+						pictureByPictureMasterSequences.set(
+							requestMediaKey,
+							requestSequence,
+						);
+						while (pictureByPictureMasterSequences.size > 8)
+							pictureByPictureMasterSequences.delete(
+								pictureByPictureMasterSequences.keys().next().value,
+							);
+						_notePictureByPicturePlayerMaster(
+							encodings,
+							response.url || url,
+							_normalizeMediaKey(playbackContext.MediaKey),
+							playbackRequestOwner.pageContextGeneration,
+						);
+					}
 					_log(
 						`[Trace] Picture-by-picture player keeps its own stream (${qualityCount} ${qualityCount === 1 ? "quality" : "qualities"}); main player catalog unchanged`,
 						"info",

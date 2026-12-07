@@ -19342,7 +19342,22 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 			"keeps Twitch's picture-by-picture stream off the main player while it has ads",
 			true,
 		],
-	])("%s", async (_name, pictureByPictureAds) => {
+		[
+			"keeps the newer picture-by-picture session when masters finish in order",
+			false,
+			"ordered",
+		],
+		[
+			"keeps the newer picture-by-picture session when an older master finishes last",
+			false,
+			"reversed",
+		],
+		[
+			"does not revive an older picture-by-picture session after the newer one closes",
+			false,
+			"closed",
+		],
+	])("%s", async (_name, pictureByPictureAds, masterOrder = "") => {
 		vi.useFakeTimers();
 		vi.setSystemTime(200000);
 		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
@@ -19362,6 +19377,12 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 		const mainMaster = variants("main", "avc1.64002a", [1080, 360]);
 		const pictureByPictureMaster = variants("pbp", "avc1.4d401f", [360, 160]);
 		let mainAds = false;
+		const olderUrl = `${pictureByPictureUrl}&session=older`;
+		const olderMaster = variants("pbp-old", "avc1.4d401f", [360, 160]);
+		let finishOlder: (response: Response) => void;
+		const olderResponse = new Promise<Response>((resolve) => {
+			finishOlder = resolve;
+		});
 		const media = (source: string, height: number, ads: boolean) => {
 			const sequence = 100 + Math.floor((Date.now() - 200000) / 2000);
 			const lines = [
@@ -19386,16 +19407,25 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 		};
 		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
 			const url = String(input);
+			if (url === olderUrl) return olderResponse;
 			if (url === mainUrl) return new Response(mainMaster);
 			if (url === pictureByPictureUrl)
 				return new Response(pictureByPictureMaster);
-			const match = url.match(/edge\.example\/(main|pbp)\/(\d+)\.m3u8$/);
+			const match = url.match(
+				/edge\.example\/(main|pbp|pbp-old)\/(\d+)\.m3u8$/,
+			);
+			if (match?.[1] === "pbp" && masterOrder === "closed")
+				return new Response(null, { status: 404 });
 			if (match)
 				return new Response(
 					media(
 						match[1],
 						Number(match[2]),
-						match[1] === "pbp" ? pictureByPictureAds : mainAds,
+						match[1] === "pbp"
+							? pictureByPictureAds
+							: match[1] === "pbp-old"
+								? true
+								: mainAds,
 					),
 				);
 			return new Response("unavailable", { status: 503 });
@@ -19403,6 +19433,11 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 			runtime.scope.Date = Date;
+			runtime.scope.navigator = {
+				userAgent: "Mozilla/5.0",
+				language: "en-US",
+				languages: ["en-US"],
+			};
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			state.PageMediaKey = "live:testchannel";
@@ -19416,14 +19451,29 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 			const mainMedia = "https://edge.example/main/1080.m3u8";
 			expect(await settle(workerFetch(mainMedia))).toContain("1080-live-");
 			await vi.advanceTimersByTimeAsync(2000);
+
+			const earlierRequest = masterOrder ? settle(workerFetch(olderUrl)) : null;
+			if (masterOrder === "ordered") {
+				finishOlder(new Response(olderMaster));
+				expect(await earlierRequest).toBe(olderMaster);
+			}
 			expect(await settle(workerFetch(pictureByPictureUrl))).toBe(
 				pictureByPictureMaster,
 			);
+			if (masterOrder === "reversed") {
+				finishOlder(new Response(olderMaster));
+				expect(await earlierRequest).toBe(olderMaster);
+			}
+
 			await vi.advanceTimersByTimeAsync(2000);
 			mainAds = true;
 			const breakResponse = settle(workerFetch(mainMedia));
 			await vi.advanceTimersByTimeAsync(10000);
 			const served = [await breakResponse];
+			if (masterOrder === "closed") {
+				finishOlder(new Response(olderMaster));
+				expect(await earlierRequest).toBe(olderMaster);
+			}
 			for (let poll = 0; poll < 3; poll++) {
 				const next = settle(workerFetch(mainMedia));
 				await vi.advanceTimersByTimeAsync(2000);
@@ -19439,7 +19489,18 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 				.map(([value]) => value?.message)
 				.filter((message) => message?.key === "LogEntry")
 				.map((message) => message.value.m);
-			if (pictureByPictureAds) {
+			if (masterOrder)
+				expect(
+					rawFetch.mock.calls.some(([url]) =>
+						String(url).includes("/pbp-old/"),
+					),
+				).toBe(false);
+			if (masterOrder === "closed") {
+				expect(served.at(-1)).toContain("__ttvab_empty_hold_segment.ts");
+				expect(logs).toContain(
+					"[Trace] Twitch's picture-by-picture stream answered 404; not checking it again until that player loads a new one",
+				);
+			} else if (pictureByPictureAds) {
 				expect(served.join("\n")).not.toContain("/pbp/");
 				expect(logs).toContain(
 					"[Trace] Rejected autoplay/pbyp-player (ad-marked)",
