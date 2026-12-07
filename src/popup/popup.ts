@@ -1742,6 +1742,7 @@ const _SUPPORTERS = [
 	"Tom",
 	"shinomoroll",
 	"Clockwork Rex",
+	"DrusS",
 	"NathanTheNath",
 	"Courtney",
 	"NeppyS",
