@@ -796,9 +796,11 @@ function _notePictureByPicturePlayerMaster(
 function _forgetPictureByPicturePlayerMaster(
 	info: TTVABStreamInfo,
 	m3u8: string,
+	baseUrl: string,
 ) {
 	const mediaKey = _normalizeMediaKey(info?.MediaKey);
-	if (!mediaKey || _PictureByPicturePlayerMasters.get(mediaKey)?.m3u8 !== m3u8)
+	const master = mediaKey ? _PictureByPicturePlayerMasters.get(mediaKey) : null;
+	if (!master || master.m3u8 !== m3u8 || master.baseUrl !== baseUrl)
 		return false;
 	_PictureByPicturePlayerMasters.delete(mediaKey);
 	return true;
@@ -11065,14 +11067,17 @@ async function _searchBackupStream(
 					}
 					encCache = null;
 				}
-				if (
-					encCache?.tokenVariant === _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
-					_getPictureByPicturePlayerMaster(info, cycleStartedAt)?.m3u8 !==
-						encCache.m3u8
-				) {
-					if (info.BackupEncodingsM3U8Cache[pt] === encCache)
-						info.BackupEncodingsM3U8Cache[pt] = null;
-					encCache = null;
+				if (encCache?.tokenVariant === _PICTURE_BY_PICTURE_PLAYER_VARIANT) {
+					const master = _getPictureByPicturePlayerMaster(info, cycleStartedAt);
+					if (
+						!master ||
+						master.m3u8 !== encCache.m3u8 ||
+						master.baseUrl !== encCache.baseUrl
+					) {
+						if (info.BackupEncodingsM3U8Cache[pt] === encCache)
+							info.BackupEncodingsM3U8Cache[pt] = null;
+						encCache = null;
+					}
 				}
 				if (encCache?.tokenVariant === _PICTURE_BY_PICTURE_PLAYER_VARIANT)
 					pictureByPicturePlayerChecked = true;
@@ -11773,6 +11778,7 @@ async function _searchBackupStream(
 									_forgetPictureByPicturePlayerMaster(
 										info,
 										activeCacheEntry.m3u8,
+										activeCacheEntry.baseUrl,
 									)
 								)
 									_log(

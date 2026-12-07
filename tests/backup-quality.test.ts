@@ -696,6 +696,79 @@ describe.each(["preroll", "midroll"])(
 			f: ReturnType<typeof setupEmergencyBridge>,
 		) => f.requests.filter((url) => url.includes("/pbyp-player/"));
 
+		it.each(["before-search", "during-fetch"])(
+			"keeps a newer picture-by-picture session with identical master text (%s)",
+			async (replacementTiming) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.DisableAutoplayBackup = false;
+				f.control.autoplayClean = false;
+				f.control.pictureByPicturePlayerClean = true;
+				const relativeMaster = [
+					"#EXTM3U",
+					'#EXT-X-STREAM-INF:BANDWIDTH=630000,RESOLUTION=640x360,FRAME-RATE=30,CODECS="mp4a.40.2,avc1.4D401F",VIDEO="360p30"',
+					"360.m3u8",
+				].join("\n");
+				const oldBase = "https://old.example/pbyp-player/master.m3u8";
+				const newBase = "https://new.example/pbyp-player/master.m3u8";
+				const noteMaster = (baseUrl: string) =>
+					f.context._notePictureByPicturePlayerMaster(
+						relativeMaster,
+						baseUrl,
+						f.info.MediaKey,
+						f.state.PagePlaybackContextGeneration || 0,
+					);
+				f.info.BackupEncodingsM3U8Cache.autoplay = {
+					m3u8: relativeMaster,
+					baseUrl: oldBase,
+					viewerHeadersOmitted: false,
+					cycleStartedAt: 0,
+					tokenVariant: "pbyp-player",
+				};
+				noteMaster(replacementTiming === "before-search" ? newBase : oldBase);
+				const fetch = f.fetch.getMockImplementation();
+				const checked: string[] = [];
+				f.fetch.mockImplementation(async (input, options) => {
+					if (String(input).includes(".example/pbyp-player/"))
+						checked.push(String(input));
+					if (String(input).startsWith("https://old.example/")) {
+						await new Promise((resolve) => setTimeout(resolve, 500));
+						noteMaster(newBase);
+						return new Response(null, { status: 404 });
+					}
+					return fetch(input, options);
+				});
+				const first = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				let output = await first;
+				if (replacementTiming === "during-fetch") {
+					expect(output).toContain("__ttvab_empty_hold_segment.ts");
+					expect(
+						f.context._getPictureByPicturePlayerMaster(
+							f.info,
+							f.info.VisibleAdStartedAt,
+						)?.baseUrl,
+					).toBe(newBase);
+					await vi.advanceTimersByTimeAsync(20000);
+					for (
+						let poll = 0;
+						poll < 3 && !output.includes("/pbyp-player/360/");
+						poll++
+					) {
+						const next = f.poll();
+						await vi.advanceTimersByTimeAsync(8000);
+						output = await next;
+					}
+				} else {
+					expect(checked).not.toContain(
+						"https://old.example/pbyp-player/360.m3u8",
+					);
+				}
+				expect(checked).toContain("https://new.example/pbyp-player/360.m3u8");
+				expect(output).toContain("/pbyp-player/360/");
+				expect(output).not.toContain("stitched-ad");
+			},
+		);
+
 		it("serves the picture-by-picture player's own clean stream in the 360p slot without a token", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.control.autoplayClean = false;
