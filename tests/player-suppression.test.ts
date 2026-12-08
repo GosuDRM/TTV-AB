@@ -2339,6 +2339,78 @@ describe("_syncPrimaryMediaPlaybackIntent (unfocused pause recovery)", () => {
 		}
 	});
 
+	it("logs when the live video timeline restarts on the same element, at most 20 times per page", () => {
+		const timelineState = g._PrimaryTimelineState as Record<string, unknown>;
+		Object.assign(timelineState, {
+			videoRef: null,
+			mediaKey: null,
+			source: "",
+			currentTime: -1,
+			logCount: 0,
+		});
+		const logs: string[] = [];
+		const originalLog = g._log;
+		const originalHidden = g._isNativeDocumentHidden;
+		g._log = (message: string) => logs.push(message);
+		g._isNativeDocumentHidden = () => false;
+		let currentTime = 12731.2;
+		let source = "blob:https://www.twitch.tv/first";
+		Object.defineProperty(video, "currentTime", {
+			get: () => currentTime,
+			configurable: true,
+		});
+		Object.defineProperty(video, "currentSrc", {
+			get: () => source,
+			configurable: true,
+		});
+		const observe = (mediaKey = "live:testchannel") =>
+			T<(mediaKey: string) => boolean>("_observePrimaryTimelineRestart")(
+				mediaKey,
+			);
+		try {
+			expect(observe()).toBe(false);
+			currentTime = 12726.5;
+			expect(observe()).toBe(false);
+			currentTime = 0.8;
+			expect(observe()).toBe(true);
+			expect(logs).toEqual([
+				"[Playback] The video restarted at 0.8 s after playing to 12726.5 s, on the same video source; ready 0, page visible and unfocused, outside an ad break",
+			]);
+			currentTime = 40;
+			observe();
+			source = "blob:https://www.twitch.tv/second";
+			currentTime = 1.5;
+			(g.__TTVAB_STATE__ as Record<string, unknown>).CurrentAdMediaKey =
+				"live:testchannel";
+			expect(observe()).toBe(true);
+			expect(logs[1]).toBe(
+				"[Playback] The video restarted at 1.5 s after playing to 40.0 s, on a new video source; ready 0, page visible and unfocused, during an ad break",
+			);
+			currentTime = 60;
+			observe("live:otherchannel");
+			currentTime = 2;
+			expect(observe()).toBe(false);
+			currentTime = 60;
+			observe();
+			(g.__TTVAB_STATE__ as Record<string, unknown>).PageMediaType = "vod";
+			currentTime = 3;
+			expect(observe()).toBe(false);
+			(g.__TTVAB_STATE__ as Record<string, unknown>).PageMediaType = "live";
+			for (let index = 0; index < 30; index++) {
+				currentTime = 100;
+				observe();
+				currentTime = 1;
+				observe();
+			}
+			expect(logs).toHaveLength(20);
+		} finally {
+			g._log = originalLog;
+			g._isNativeDocumentHidden = originalHidden;
+			delete (video as unknown as Record<string, unknown>).currentTime;
+			delete (video as unknown as Record<string, unknown>).currentSrc;
+		}
+	});
+
 	it("logs a refused play once per reason and ignores interrupted plays", async () => {
 		const logs: string[] = [];
 		const originalLog = g._log;
