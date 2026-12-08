@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v34.0.1 - 2026-12-09
+
+- **Video Restarts in Debug Logs** - Record when the video jumps back to an earlier point, such as when Twitch's player restarts the stream, with how far it had played, whether the video source changed, and whether an ad break was running. This helps trace audio desync or a black screen that happens without an ad break.
+- **More Ad Server Requests in Debug Logs** - Record requests to other Twitch and Amazon ad server addresses, at most once every 10 minutes per address and without private details, and note the kind of answer each ad server gave. This shows when Twitch starts fetching ads from a new address.
+
 ### v34.0.0 - 2026-12-08
 
 - **iOS and PS5 Streams During Ad Breaks** - When Twitch puts ads on the usual replacement streams, also try the streams Twitch sends its iOS and PlayStation 5 apps, in prerolls and midrolls, for another chance at an ad-free stream before the 360p fallback or a black screen. Checking them adds under a second on most connections before the other replacement streams are tried.
@@ -87,11 +92,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 - **Delayed Picture-by-Picture Streams** - Keep the newer stream Twitch loaded for its small player when an older request finishes later, so a delayed response cannot replace an available ad-free fallback.
 - **Picture-by-Picture Streams After Redirects** - Use the new stream address when Twitch moves its small player's stream, and keep it available if an older address stops working.
-
-### v33.0.0 - 2026-12-06
-
-- **Twitch's Own Picture-by-Picture Stream Before a Black Screen** - When Twitch puts ads on every replacement stream during an ad break, the stream Twitch already loaded for its small picture-by-picture player is tried first at 360p. It needs no new stream from Twitch, so it also works when you are not signed in. It follows the Low Quality Fallback setting and is only used while it has no ads. If Twitch closes that stream, it is not checked again until Twitch's player loads a new one.
-- **Picture-by-Picture Ads Kept Separate After a Redirect** - When Twitch sends the small picture-by-picture player's stream through a redirect, its ads no longer start or lengthen the ad break on the main stream.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

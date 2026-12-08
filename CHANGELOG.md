@@ -2,6 +2,13 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [34.0.1] - 2026-12-09
+
+Added
+
+- **Video Restarts in Debug Logs** - Record when the video jumps back to an earlier point, such as when Twitch's player restarts the stream, with how far it had played, whether the video source changed, and whether an ad break was running. This helps trace audio desync or a black screen that happens without an ad break.
+- **More Ad Server Requests in Debug Logs** - Record requests to other Twitch and Amazon ad server addresses, at most once every 10 minutes per address and without private details, and note the kind of answer each ad server gave. This shows when Twitch starts fetching ads from a new address.
+
 ## [34.0.0] - 2026-12-08
 
 Added
