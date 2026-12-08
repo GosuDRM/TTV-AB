@@ -3072,11 +3072,13 @@ function _alignLivePlaylist(
 	};
 	const candidateEdge = edgeOffset(identity);
 	const previousEdge = previous ? edgeOffset(previous.identity) : Number.NaN;
+	const leadingEdge = Math.max(previousEdge, candidateEdge);
+	const trailingEdge = Math.min(previousEdge, candidateEdge);
 	const clockShift =
 		previous &&
 		previous.identity !== identity &&
-		((previousEdge > 1000 && candidateEdge <= 0) ||
-			(candidateEdge > 1000 && previousEdge <= 0))
+		leadingEdge > 1000 &&
+		(trailingEdge <= 0 || leadingEdge - trailingEdge > 4000)
 			? previousEdge - candidateEdge
 			: 0;
 	const previousEndTime = previous ? previous.lastEndTime - clockShift : 0;
