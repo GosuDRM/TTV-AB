@@ -2073,12 +2073,12 @@ describe("_findBackupStream fresh-session probation", () => {
 	});
 
 	it.each([
-		["preroll", 0, ["site", "site-ps4"]],
-		["midroll", 0, ["site"]],
+		["preroll", 0, ["site", "site-ps4", "site-ios", "site-ps5"]],
+		["midroll", 0, ["site", "site-ios", "site-ps5"]],
 		[null, 0, ["site"]],
 		["preroll", 1, ["site"]],
 	] as const)(
-		"retries an ad-marked site token on platform ps4 only for an identified preroll (%s, page generation shift %i)",
+		"retries an ad-marked site token on other platforms only for an identified break, ps4 only for a preroll (%s, page generation shift %i)",
 		async (rollType, generationShift, expectedTokens) => {
 			const state = getState();
 			const previousPageMediaKey = state.PageMediaKey;
