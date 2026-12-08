@@ -2906,6 +2906,56 @@ function _recordPrimaryMediaError(media, mediaKey) {
 	return true;
 }
 
+const _VIDEO_TIMELINE_RESTART_MIN_DROP_SECONDS = 5;
+const _PrimaryTimelineState = {
+	videoRef: null as WeakRef<HTMLMediaElement> | null,
+	mediaKey: null as string | null,
+	source: "",
+	currentTime: -1,
+	logCount: 0,
+};
+
+function _observePrimaryTimelineRestart(mediaKey) {
+	const state = _PrimaryTimelineState;
+	const safeMediaKey = _normalizeMediaKey(mediaKey);
+	const media =
+		safeMediaKey && __TTVAB_STATE__?.PageMediaType === "live"
+			? _getPrimaryMediaElement()
+			: null;
+	if (!(media instanceof HTMLVideoElement) || !media.isConnected) {
+		state.videoRef = null;
+		state.currentTime = -1;
+		return false;
+	}
+	const currentTime = Number(media.currentTime) || 0;
+	const source = String(media.currentSrc || media.src || "");
+	const previousTime = state.currentTime;
+	const isSameTimeline =
+		state.videoRef?.deref() === media && state.mediaKey === safeMediaKey;
+	const sourceChanged = source !== state.source;
+	if (!isSameTimeline) {
+		state.videoRef = new WeakRef(media);
+		state.mediaKey = safeMediaKey;
+	}
+	state.source = source;
+	state.currentTime = currentTime;
+	if (
+		!isSameTimeline ||
+		previousTime - currentTime < _VIDEO_TIMELINE_RESTART_MIN_DROP_SECONDS ||
+		state.logCount >= 20
+	) {
+		return false;
+	}
+	state.logCount++;
+	const inAdBreak =
+		_normalizeMediaKey(__TTVAB_STATE__?.CurrentAdMediaKey) === safeMediaKey;
+	_log(
+		`[Playback] The video restarted at ${currentTime.toFixed(1)} s after playing to ${previousTime.toFixed(1)} s, ${sourceChanged ? "on a new video source" : "on the same video source"}; ready ${media.readyState}, page ${_isNativeDocumentHidden() ? "hidden" : "visible"} and ${_isPlaybackPageUnfocused() ? "unfocused" : "focused"}, ${inAdBreak ? "during an ad break" : "outside an ad break"}`,
+		"warning",
+	);
+	return true;
+}
+
 function _clearObservedPlaybackIntentMedia() {
 	if (_PlaybackIntentState.observedMedia) {
 		if (_PlaybackIntentState.pauseListener) {
@@ -8354,6 +8404,9 @@ function _monitorPlayerBuffering() {
 			: Math.max(__TTVAB_STATE__.PlayerBufferingDelay * 5, 3000);
 		try {
 			_trackChannelWatchTime(isHidden);
+		} catch {}
+		try {
+			_observePrimaryTimelineRestart(currentMediaKey);
 		} catch {}
 		if (!hasActiveAdContext) {
 			_sampleAdRebufferingAfterBreak(isHidden, isOffline);

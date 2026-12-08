@@ -8667,7 +8667,7 @@ describe("client-side ad requests on live pages", () => {
 	const adLogs = () =>
 		logs.filter((message) => message.startsWith("[CSAI] Twitch requested"));
 	const answered =
-		"TTV AB let it through and Twitch's ad server answered with HTTP 200";
+		"TTV AB let it through and Twitch's ad server answered with HTTP 200 (text/plain)";
 	const failed =
 		"TTV AB let it through and it failed before a response (blocked by the browser, another extension, or the network)";
 
@@ -8767,6 +8767,70 @@ describe("client-side ad requests on live pages", () => {
 		expect(adLogs()).toEqual([
 			`[CSAI] Twitch requested a client-side ad (unknown break) from edge.ads.twitch.tv/ads for live:testchannel; ${answered}`,
 		]);
+	});
+
+	it("logs other Twitch and Amazon ad server addresses at most every 10 minutes, without IDs or parameters", async () => {
+		const contactLogs = () =>
+			logs.filter((message) =>
+				message.startsWith("[CSAI] Twitch contacted an ad server"),
+			);
+		nativeFetch.mockImplementation(
+			async () =>
+				new Response("{}", {
+					headers: { "Content-Type": "application/json; charset=utf-8" },
+				}),
+		);
+		const bid =
+			"https://aax-us-east.amazon-adsystem.com/e/dtb/bid?src=3&u=private-viewer";
+		await window.fetch(bid);
+		await window.fetch(bid);
+		await window.fetch(
+			"https://s.amazon-adsystem.com/iu3/d/1234567890abcdef/x.gif?token=secret",
+		);
+		await window.fetch(
+			"https://edge.ads.twitch.tv/v1/a/b/c/session-0f9e8d7c6b5a4f3e2d1c?x=1",
+		);
+		await window.fetch("https://edge.ads.twitch.tv/ads/extra");
+		for (const url of [
+			"https://amazon-adsystem.com.example/x",
+			"https://evilamazon-adsystem.com/x",
+			"https://notads.twitch.tv/x",
+			"http://aax.amazon-adsystem.com/x",
+		])
+			await window.fetch(url);
+		const xhr = new window.XMLHttpRequest();
+		Object.defineProperty(xhr, "status", { get: () => 200 });
+		xhr.getResponseHeader = (name: string) =>
+			name === "content-type" ? "text/xml" : null;
+		xhr.open("GET", "https://ads.twitch.tv/vast/live?ad=1");
+		xhr.dispatchEvent(new Event("loadend"));
+		vi.advanceTimersByTime(599999);
+		await window.fetch(bid);
+		vi.advanceTimersByTime(1);
+		await window.fetch(bid);
+		const json =
+			"TTV AB let it through and Twitch's ad server answered with HTTP 200 (application/json)";
+		expect(contactLogs()).toEqual([
+			`[CSAI] Twitch contacted an ad server at aax-us-east.amazon-adsystem.com/e/dtb/bid for live:testchannel; ${json}`,
+			`[CSAI] Twitch contacted an ad server at s.amazon-adsystem.com/iu3/d/*/x.gif for live:testchannel; ${json}`,
+			`[CSAI] Twitch contacted an ad server at edge.ads.twitch.tv/v1/a/b/c/* for live:testchannel; ${json}`,
+			`[CSAI] Twitch contacted an ad server at edge.ads.twitch.tv/ads/extra for live:testchannel; ${json}`,
+			"[CSAI] Twitch contacted an ad server at ads.twitch.tv/vast/live for live:testchannel; TTV AB let it through and Twitch's ad server answered with HTTP 200 (text/xml)",
+			`[CSAI] Twitch contacted an ad server at aax-us-east.amazon-adsystem.com/e/dtb/bid for live:testchannel; ${json}`,
+		]);
+		expect(logs.join("\n")).not.toMatch(
+			/private-viewer|secret|1234567890abcdef|0f9e8d7c|src=|ad=1/,
+		);
+		expect(
+			T<(url: string, mediaKey: string) => string | null>(
+				"_getClientSideAdRequestLogLabel",
+			)("https://aax.amazon-adsystem.com/e/dtb/bid", "live:testchannel"),
+		).toBeNull();
+		(g.__TTVAB_STATE__ as Record<string, unknown>).IsAdStrippingEnabled = false;
+		vi.advanceTimersByTime(600000);
+		await window.fetch(bid);
+		expect(contactLogs()).toHaveLength(6);
+		expect(nativeFetch).toHaveBeenCalledTimes(12);
 	});
 
 	it("keeps at most 16 recent request kinds", async () => {
@@ -11353,16 +11417,22 @@ describe("injected worker VOD ad requests", () => {
 				"https://edge.ads.twitch.tv/ads?bp=midroll&sid=live-secret";
 			expect(await (await fetch(liveAdUrl)).text()).toBe("native");
 			expect(await (await fetch(liveAdUrl)).text()).toBe("native");
+			expect(
+				await (
+					await fetch("https://aax.amazon-adsystem.com/e/dtb/bid?src=1")
+				).text(),
+			).toBe("native");
 			const logs = (
 				runtime.scope.postMessage as ReturnType<typeof vi.fn>
 			).mock.calls
 				.map(([value]) => value?.message)
 				.filter((message) => message?.key === "LogEntry")
 				.map((message) => String(message.value.m))
-				.filter((message) => message.startsWith("[CSAI] Twitch requested"));
+				.filter((message) => message.startsWith("[CSAI] Twitch"));
 			expect(logs).toEqual([
-				"[CSAI] Twitch requested a client-side ad (midroll) from edge.ads.twitch.tv/ads for live:testchannel; TTV AB let it through and Twitch's ad server answered with HTTP 200",
+				"[CSAI] Twitch requested a client-side ad (midroll) from edge.ads.twitch.tv/ads for live:testchannel; TTV AB let it through and Twitch's ad server answered with HTTP 200 (text/plain)",
 			]);
+			expect(rawFetch).toHaveBeenCalledTimes(3);
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();

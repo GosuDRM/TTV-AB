@@ -959,3 +959,39 @@ describe("ad break rebuffering summary", () => {
 		]);
 	});
 });
+
+describe("video timeline restart diagnostics", () => {
+	it("logs a live timeline restart from the buffer monitor", async () => {
+		Object.assign(g._PrimaryTimelineState as object, {
+			videoRef: null,
+			mediaKey: null,
+			source: "",
+			currentTime: -1,
+			logCount: 0,
+		});
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		const restarts = () =>
+			vi
+				.mocked(g._log)
+				.mock.calls.filter(([message]) =>
+					String(message).startsWith("[Playback] The video restarted"),
+				);
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(restarts()).toEqual([]);
+		Object.defineProperty(playback.video, "currentTime", {
+			get: () => 0.5,
+			configurable: true,
+		});
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(restarts()).toEqual([
+			[
+				expect.stringMatching(
+					/^\[Playback\] The video restarted at 0\.5 s after playing to 2\d\.\d s, on the same video source; ready 4, page visible and focused, outside an ad break$/,
+				),
+				"warning",
+			],
+		]);
+	});
+});

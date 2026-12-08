@@ -8314,6 +8314,7 @@ function _hookWorker() {
 
 const _blockedVodAdCountExpirations = new Map();
 const _LoggedClientSideAdRequests = new Map<string, number>();
+const _AD_SERVER_REQUEST_LOG_INTERVAL_MS = 600000;
 
 function _isClientSideAdRequestUrl(parsedUrl: URL) {
 	return (
@@ -8325,24 +8326,59 @@ function _isClientSideAdRequestUrl(parsedUrl: URL) {
 	);
 }
 
-function _getClientSideAdRequestLogLabel(urlStr, mediaKey) {
+function _isAdServerUrl(parsedUrl: URL) {
+	const host = parsedUrl.hostname;
+	return (
+		parsedUrl.protocol === "https:" &&
+		(host === "ads.twitch.tv" ||
+			host.endsWith(".ads.twitch.tv") ||
+			host.endsWith(".amazon-adsystem.com"))
+	);
+}
+
+function _getAdServerRequestPath(parsedUrl: URL) {
+	const segments = parsedUrl.pathname.split("/").filter(Boolean);
+	const shown = segments
+		.slice(0, 4)
+		.map((segment) =>
+			/^[a-z0-9_.-]{1,24}$/i.test(segment) &&
+			!/\d{6,}|[0-9a-f]{12,}/i.test(segment)
+				? segment
+				: "*",
+		);
+	if (segments.length > shown.length) shown.push("*");
+	return `/${shown.join("/")}`;
+}
+
+function _getClientSideAdRequestLogLabel(
+	urlStr,
+	mediaKey,
+	includeOtherAdServers = false,
+) {
 	try {
 		if (__TTVAB_STATE__?.IsAdStrippingEnabled !== true) return null;
 		const text = String(urlStr || "");
-		if (!/edge\.ads\.twitch\.tv|vaes\.amazon-adsystem\.com/i.test(text))
-			return null;
+		if (!/ads\.twitch\.tv|amazon-adsystem\.com/i.test(text)) return null;
 		const parsedUrl = new URL(text);
-		if (!_isClientSideAdRequestUrl(parsedUrl)) return null;
+		const isClientSideAdRequest = _isClientSideAdRequestUrl(parsedUrl);
+		if (
+			!isClientSideAdRequest &&
+			!(includeOtherAdServers && _isAdServerUrl(parsedUrl))
+		) {
+			return null;
+		}
 		const readParameter = (name, pattern) => {
 			const value = parsedUrl.searchParams.get(name) || "";
 			return pattern.test(value) ? value : null;
 		};
-		const details = [
-			readParameter("bp", /^[a-z_-]{1,24}$/i) || "unknown break",
-			readParameter("afmt", /^[a-z0-9_]{1,40}$/i),
-		]
-			.filter(Boolean)
-			.join(", ");
+		const details = isClientSideAdRequest
+			? [
+					readParameter("bp", /^[a-z_-]{1,24}$/i) || "unknown break",
+					readParameter("afmt", /^[a-z0-9_]{1,40}$/i),
+				]
+					.filter(Boolean)
+					.join(", ")
+			: "";
 		const safeMediaKey = _normalizeMediaKey(mediaKey);
 		const isHomePage =
 			typeof window !== "undefined" &&
@@ -8353,10 +8389,15 @@ function _getClientSideAdRequestLogLabel(urlStr, mediaKey) {
 			: isHomePage
 				? "on the home page"
 				: "outside a stream";
-		const target = `${parsedUrl.host}${parsedUrl.pathname}`;
+		const target = `${parsedUrl.host}${isClientSideAdRequest ? parsedUrl.pathname : _getAdServerRequestPath(parsedUrl)}`;
 		const key = `${target}|${details}|${where}`;
 		const now = Date.now();
-		if (now - (_LoggedClientSideAdRequests.get(key) || 0) < 5000) return null;
+		if (
+			now - (_LoggedClientSideAdRequests.get(key) || 0) <
+			(isClientSideAdRequest ? 5000 : _AD_SERVER_REQUEST_LOG_INTERVAL_MS)
+		) {
+			return null;
+		}
 		_LoggedClientSideAdRequests.delete(key);
 		_LoggedClientSideAdRequests.set(key, now);
 		if (_LoggedClientSideAdRequests.size > 16) {
@@ -8364,7 +8405,9 @@ function _getClientSideAdRequestLogLabel(urlStr, mediaKey) {
 				_LoggedClientSideAdRequests.keys().next().value,
 			);
 		}
-		return `[CSAI] Twitch requested a client-side ad (${details}) from ${target} ${where}`;
+		return isClientSideAdRequest
+			? `[CSAI] Twitch requested a client-side ad (${details}) from ${target} ${where}`
+			: `[CSAI] Twitch contacted an ad server at ${target} ${where}`;
 	} catch {
 		return null;
 	}
@@ -8380,14 +8423,27 @@ function _getClientSideAdFailureOutcome(cancelled) {
 		: "it failed before a response (blocked by the browser, another extension, or the network)";
 }
 
+function _getAdServerAnswerOutcome(status, contentType) {
+	const type = String(contentType || "")
+		.split(";")[0]
+		.trim()
+		.toLowerCase();
+	return `Twitch's ad server answered with HTTP ${Math.trunc(Number(status) || 0)}${/^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,60}$/.test(type) ? ` (${type})` : ""}`;
+}
+
 function _observeClientSideAdFetch(responsePromise, label) {
 	if (!label) return responsePromise;
 	responsePromise.then(
-		(response) =>
+		(response) => {
+			let contentType = "";
+			try {
+				contentType = response?.headers?.get?.("content-type") || "";
+			} catch {}
 			_logClientSideAdRequestOutcome(
 				label,
-				`Twitch's ad server answered with HTTP ${Math.trunc(Number(response?.status) || 0)}`,
-			),
+				_getAdServerAnswerOutcome(response?.status, contentType),
+			);
+		},
 		(error) =>
 			_logClientSideAdRequestOutcome(
 				label,
@@ -8411,10 +8467,14 @@ function _observeClientSideAdXhr(xhr, label) {
 		"loadend",
 		() => {
 			const status = Math.trunc(Number(xhr.status) || 0);
+			let contentType = "";
+			try {
+				contentType = xhr.getResponseHeader?.("content-type") || "";
+			} catch {}
 			_logClientSideAdRequestOutcome(
 				label,
 				status > 0
-					? `Twitch's ad server answered with HTTP ${status}`
+					? _getAdServerAnswerOutcome(status, contentType)
 					: _getClientSideAdFailureOutcome(cancelled),
 			);
 		},
@@ -8552,7 +8612,11 @@ function _hookMainFetch() {
 			}
 			_observeClientSideAdXhr(
 				this,
-				_getClientSideAdRequestLogLabel(url, __TTVAB_STATE__.PageMediaKey),
+				_getClientSideAdRequestLogLabel(
+					url,
+					__TTVAB_STATE__.PageMediaKey,
+					true,
+				),
 			);
 			return realXhrOpen.call(this, method, url, ...rest);
 		};
@@ -8696,6 +8760,7 @@ function _hookMainFetch() {
 			const clientSideAdRequestLabel = _getClientSideAdRequestLogLabel(
 				urlStr,
 				__TTVAB_STATE__.PageMediaKey,
+				true,
 			);
 			if (clientSideAdRequestLabel) {
 				return _observeClientSideAdFetch(
