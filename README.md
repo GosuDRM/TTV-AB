@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v34.0.0 - 2026-12-08
+
+- **iOS and PS5 Streams During Ad Breaks** - When Twitch puts ads on the usual replacement streams, also try the streams Twitch sends its iOS and PlayStation 5 apps, in prerolls and midrolls, for another chance at an ad-free stream before the 360p fallback or a black screen. Checking them adds under a second on most connections before the other replacement streams are tried.
+- **Smoother Switching When Twitch's Stream Runs Ahead** - When Twitch's own stream is dated well ahead of the replacement streams, switching between them now accounts for the difference. The video no longer freezes for several seconds when an ad break starts, and the rebuilt player after a break no longer stops and restarts with a new ad.
+
 ### v33.0.1 - 2026-12-07
 
 - **Delayed Picture-by-Picture Streams** - Keep the newer stream Twitch loaded for its small player when an older request finishes later, so a delayed response cannot replace an available ad-free fallback.
@@ -87,17 +92,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 - **Twitch's Own Picture-by-Picture Stream Before a Black Screen** - When Twitch puts ads on every replacement stream during an ad break, the stream Twitch already loaded for its small picture-by-picture player is tried first at 360p. It needs no new stream from Twitch, so it also works when you are not signed in. It follows the Low Quality Fallback setting and is only used while it has no ads. If Twitch closes that stream, it is not checked again until Twitch's player loads a new one.
 - **Picture-by-Picture Ads Kept Separate After a Redirect** - When Twitch sends the small picture-by-picture player's stream through a redirect, its ads no longer start or lengthen the ad break on the main stream.
-
-### v32.0.0 - 2026-12-06
-
-- **Black Screen Checks in Debug Logs** - After an ad break with a black screen, log how often the replacement streams with ads were checked again, how many checks found them ad-free, and which stream then played.
-- **Back to Video Sooner When Every Stream Has Ads** - When Twitch puts ads on every replacement stream during an ad break, the streams it already sent are checked again while the screen is black, and playback switches back to one as soon as its ad is over, instead of only waiting for new streams. This works with Low Quality Fallback on or off and asks Twitch for no extra streams.
-- **Tests Closer to Real Twitch Playlists** - The tests for skipping a finished ad that Twitch still lists now use the header lines Twitch really sends and check that Twitch's own stream tags are kept, and a test helper no longer offers an option that never worked.
-- **Picture-by-Picture Ads Kept Separate** - When Twitch's small picture-by-picture player shows ads, they no longer start or lengthen the ad break on the main stream, count as blocked ads, add to Time Saved, or get ad reports. The small player waits while its stream has ads, and the main stream returns to Twitch's stream on time.
-- **Ad Spoofing Off From the Start** - With Ad Spoofing turned off, nothing is sent to Twitch while a page is still loading your settings.
-- **Lost Ad Reports Sent Again** - With Ad Spoofing on, a report that never reached Twitch or hit a Twitch server error is sent once more. Reports Twitch rejects are not repeated.
-- **Stalled Ad Downloads No Longer Block the Next** - With Ad Spoofing on, an ad download that stalls for 10 seconds is dropped so the next one can start.
-- **Clearer Ad Report Logs** - Debug logs for ad reports now say whether the black screen, a replacement stream or Twitch's stream was playing.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
