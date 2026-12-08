@@ -210,7 +210,10 @@ function setupEmergencyBridge(roll = "preroll") {
 		ps4Clean: false,
 		ps4UsherStatus: 200,
 		androidClean: false,
-		androidTokenDelayMs: 0,
+		slowTokenPlatform: "",
+		slowTokenDelayMs: 0,
+		iosClean: false,
+		ps5Clean: false,
 		pictureByPictureClean: false,
 		pictureByPicturePlayerClean: false,
 		pictureByPicturePlayerStatus: 200,
@@ -230,10 +233,10 @@ function setupEmergencyBridge(roll = "preroll") {
 		await new Promise((resolve) =>
 			setTimeout(
 				resolve,
-				variables?.platform === "android" &&
+				variables?.platform === control.slowTokenPlatform &&
 					variables.playerType !== "autoplay" &&
-					control.androidTokenDelayMs > 0
-					? control.androidTokenDelayMs
+					control.slowTokenDelayMs > 0
+					? control.slowTokenDelayMs
 					: control.delayMs,
 			),
 		);
@@ -241,7 +244,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		if (variables) {
 			const { playerType, platform } = variables;
 			const type =
-				platform === "ps4" ||
+				["ps4", "ios", "ps5"].includes(platform) ||
 				(platform === "android" && playerType !== "autoplay")
 					? `${playerType}-${platform}`
 					: playerType;
@@ -284,11 +287,15 @@ function setupEmergencyBridge(roll = "preroll") {
 								? !control.ps4Clean
 								: type === "site-android"
 									? !control.androidClean
-									: !control.normalClean ||
-										Boolean(
-											control.normalPlayerType &&
-												control.normalPlayerType !== type,
-										),
+									: type === "site-ios"
+										? !control.iosClean
+										: type === "site-ps5"
+											? !control.ps5Clean
+											: !control.normalClean ||
+												Boolean(
+													control.normalPlayerType &&
+														control.normalPlayerType !== type,
+												),
 			),
 		);
 	});
@@ -318,16 +325,17 @@ function setupEmergencyBridge(roll = "preroll") {
 describe.each(["preroll", "midroll"])(
 	"%s emergency bridge with fallback disabled",
 	(roll) => {
-		const normalTokens =
+		const siteTokens =
 			roll === "preroll"
-				? ["site", "site-ps4", "embed", "popout", "mobile_web"]
-				: ["site", "embed", "popout", "mobile_web"];
-		const ps4Ms = roll === "preroll" ? 1500 : 0;
+				? ["site", "site-ps4", "site-ios", "site-ps5"]
+				: ["site", "site-ios", "site-ps5"];
+		const normalTokens = [...siteTokens, "embed", "popout", "mobile_web"];
+		const siteVariantMs = (siteTokens.length - 1) * 1500;
 
 		it("tries normal sources sequentially, then serves clean 360p instead of a black hold", async () => {
 			const f = setupEmergencyBridge(roll);
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(9000);
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			const output = await response;
 			expect(output).toContain("/autoplay/360/");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
@@ -341,10 +349,7 @@ describe.each(["preroll", "midroll"])(
 			);
 		});
 
-		const fullQualityTokens =
-			roll === "preroll"
-				? ["site", "site-ps4", "channel_home_live", "dashboard"]
-				: ["site", "channel_home_live", "dashboard"];
+		const fullQualityTokens = [...siteTokens, "channel_home_live", "dashboard"];
 
 		it("tries the channel page and dashboard streams right after site", async () => {
 			const f = setupEmergencyBridge(roll);
@@ -404,7 +409,7 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.control.ps4Clean = true;
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(9000);
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			const output = await response;
 			expect(output).not.toContain("stitched-ad");
 			expect(f.maxInFlight()).toBe(1);
@@ -436,10 +441,40 @@ describe.each(["preroll", "midroll"])(
 			expect(renewedOutput).not.toContain("stitched-ad");
 		});
 
-		const signedInTokens =
+		it.each(["ios", "ps5"])(
+			"serves a clean %s site session in full quality during a preroll or a midroll",
+			async (platform) => {
+				const f = setupEmergencyBridge(roll);
+				if (platform === "ios") f.control.iosClean = true;
+				else f.control.ps5Clean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
+				const output = await response;
+				expect(output).toContain(`/site-${platform}/1080/`);
+				expect(output).not.toContain("stitched-ad");
+				expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+				expect(f.tokens).toEqual(
+					siteTokens.slice(0, siteTokens.indexOf(`site-${platform}`) + 1),
+				);
+				expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe(
+					platform,
+				);
+				expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+					`site/${platform} 1920x1080`,
+				);
+				expect(f.maxInFlight()).toBe(1);
+			},
+		);
+
+		const throughAndroidTokens =
 			roll === "preroll"
 				? ["site", "site-ps4", "site-android"]
 				: ["site", "site-android"];
+		const signedInSiteTokens = [
+			...throughAndroidTokens,
+			"site-ios",
+			"site-ps5",
+		];
 
 		it("serves a clean Android site session in full quality for a signed-in viewer", async () => {
 			const f = setupEmergencyBridge(roll);
@@ -451,7 +486,7 @@ describe.each(["preroll", "midroll"])(
 			expect(output).toContain("/site-android/1080/");
 			expect(output).not.toContain("stitched-ad");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
-			expect(f.tokens).toEqual(signedInTokens);
+			expect(f.tokens).toEqual(throughAndroidTokens);
 			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
 				"site/android 1920x1080",
 			);
@@ -478,13 +513,13 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(11000);
+			await vi.advanceTimersByTimeAsync(9500 + siteVariantMs);
 			const output = await response;
 			expect(output).toContain("/autoplay/360/");
 			expect(output).not.toContain("stitched-ad");
 			expect(output).not.toContain("/site-android/");
 			expect(f.tokens).toEqual([
-				...signedInTokens,
+				...signedInSiteTokens,
 				...normalTokens.filter((type) => !type.startsWith("site")),
 				"autoplay",
 			]);
@@ -521,51 +556,55 @@ describe.each(["preroll", "midroll"])(
 				const output = await response;
 				expect(output).toContain("/site-android/1080/");
 				expect(output).not.toContain("stitched-ad");
-				expect(f.tokens).toEqual(signedInTokens);
+				expect(f.tokens).toEqual(throughAndroidTokens);
 				expect(f.maxInFlight()).toBe(1);
 			},
 		);
 
-		it("asks for the Android site session again in a later search when it did not answer in time", async () => {
-			const f = setupEmergencyBridge(roll);
-			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
-			f.control.androidTokenDelayMs = 20000;
-			f.control.autoplayClean = false;
-			const logs: string[] = [];
-			f.context._log = (message: string) => logs.push(message);
-			const androidSiteAsks = () =>
-				f.fetch.mock.calls.filter(([input, options]) => {
-					if (!String(input).includes("gql.twitch.tv")) return false;
-					const { playerType, platform } = JSON.parse(
-						String(options?.body),
-					).variables;
-					return playerType === "site" && platform === "android";
-				}).length;
-			const first = f.poll();
-			await vi.advanceTimersByTimeAsync(20000);
-			expect(await first).not.toContain("stitched-ad");
-			expect(androidSiteAsks()).toBe(1);
-			expect(logs).toContain(
-				"[Trace] site/android did not answer within 8s; checking the next source",
-			);
-			f.control.androidTokenDelayMs = 0;
-			f.control.androidClean = true;
-			let output = "";
-			for (
-				let index = 0;
-				index < 6 && !output.includes("/site-android/");
-				index++
-			) {
-				await vi.advanceTimersByTimeAsync(16000);
-				f.state.BackupSearchForceRefreshAt = Date.now();
-				const next = f.poll();
-				await vi.advanceTimersByTimeAsync(12000);
-				output = await next;
-				expect(output).not.toContain("stitched-ad");
-			}
-			expect(output).toContain("/site-android/1080/");
-			expect(androidSiteAsks()).toBe(2);
-		});
+		it.each(["android", "ios", "ps5"])(
+			"asks for the %s site session again in a later search when it did not answer in time",
+			async (platform) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.slowTokenPlatform = platform;
+				f.control.slowTokenDelayMs = 20000;
+				f.control.autoplayClean = false;
+				const logs: string[] = [];
+				f.context._log = (message: string) => logs.push(message);
+				const siteAsks = () =>
+					f.fetch.mock.calls.filter(([input, options]) => {
+						if (!String(input).includes("gql.twitch.tv")) return false;
+						const variables = JSON.parse(String(options?.body)).variables;
+						return (
+							variables.playerType === "site" && variables.platform === platform
+						);
+					}).length;
+				const first = f.poll();
+				await vi.advanceTimersByTimeAsync(20000);
+				expect(await first).not.toContain("stitched-ad");
+				expect(siteAsks()).toBe(1);
+				expect(logs).toContain(
+					`[Trace] site/${platform} did not answer within 8s; checking the next source`,
+				);
+				f.control.slowTokenDelayMs = 0;
+				Object.assign(f.control, { [`${platform}Clean`]: true });
+				let output = "";
+				for (
+					let index = 0;
+					index < 6 && !output.includes(`/site-${platform}/`);
+					index++
+				) {
+					await vi.advanceTimersByTimeAsync(16000);
+					f.state.BackupSearchForceRefreshAt = Date.now();
+					const next = f.poll();
+					await vi.advanceTimersByTimeAsync(12000);
+					output = await next;
+					expect(output).not.toContain("stitched-ad");
+				}
+				expect(output).toContain(`/site-${platform}/1080/`);
+				expect(siteAsks()).toBe(2);
+			},
+		);
 
 		it.each([
 			null,
@@ -582,7 +621,7 @@ describe.each(["preroll", "midroll"])(
 				const logs: string[] = [];
 				f.context._log = (message: string) => logs.push(message);
 				const response = f.poll();
-				await vi.advanceTimersByTimeAsync(9000);
+				await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 				expect(await response).toContain("/autoplay/360/");
 				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 				expect(
@@ -613,7 +652,7 @@ describe.each(["preroll", "midroll"])(
 				),
 			).toContain("autoplay/picture-by-picture 640x360");
 			expect(f.tokens).toEqual([
-				...signedInTokens,
+				...signedInSiteTokens,
 				...normalTokens.filter((type) => !type.startsWith("site")),
 				"autoplay",
 				"picture-by-picture",
@@ -738,7 +777,7 @@ describe.each(["preroll", "midroll"])(
 					return fetch(input, options);
 				});
 				const first = f.poll();
-				await vi.advanceTimersByTimeAsync(12000);
+				await vi.advanceTimersByTimeAsync(9000 + siteVariantMs);
 				let output = await first;
 				if (replacementTiming === "during-fetch") {
 					expect(output).toContain("__ttvab_empty_hold_segment.ts");
@@ -833,7 +872,7 @@ describe.each(["preroll", "midroll"])(
 			f.control.autoplayClean = false;
 			notePictureByPicturePlayer(f);
 			const first = f.poll();
-			await vi.advanceTimersByTimeAsync(12000);
+			await vi.advanceTimersByTimeAsync(9000 + siteVariantMs);
 			expect(await first).toContain("__ttvab_empty_hold_segment.ts");
 			expect(pictureByPicturePlayerRequests(f)).toHaveLength(1);
 			f.control.pictureByPicturePlayerClean = true;
@@ -942,7 +981,7 @@ describe.each(["preroll", "midroll"])(
 				const logs: string[] = [];
 				f.context._log = (message: string) => logs.push(message);
 				const first = f.poll();
-				await vi.advanceTimersByTimeAsync(12000);
+				await vi.advanceTimersByTimeAsync(9000 + siteVariantMs);
 				expect(await first).toContain("__ttvab_empty_hold_segment.ts");
 				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 				await vi.advanceTimersByTimeAsync(20000);
@@ -1036,7 +1075,7 @@ describe.each(["preroll", "midroll"])(
 					f.state.BackupSearchForceRefreshAt = Date.now();
 				}
 				const next = f.poll();
-				await vi.advanceTimersByTimeAsync(12000);
+				await vi.advanceTimersByTimeAsync(16000);
 				expect(await next).not.toContain("stitched-ad");
 			}
 			expect(f.tokens.filter((type) => type === "site").length).toBeGreaterThan(
@@ -1045,9 +1084,8 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens.filter((type) => type === "site-ps4")).toHaveLength(
 				roll === "preroll" ? 1 : 0,
 			);
-			expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(
-				1,
-			);
+			for (const variant of ["site-android", "site-ios", "site-ps5"])
+				expect(f.tokens.filter((type) => type === variant)).toHaveLength(1);
 		});
 
 		it.each([
@@ -1059,15 +1097,15 @@ describe.each(["preroll", "midroll"])(
 				const f = setupEmergencyBridge(roll);
 				f.control.ps4UsherStatus = usherStatus;
 				const response = f.poll();
-				await vi.advanceTimersByTimeAsync(9000);
+				await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 				const output = await response;
 				expect(output).toContain("/autoplay/360/");
 				expect(output).not.toContain("stitched-ad");
 				expect(output).not.toContain("/site-ps4/");
 				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
-				expect(
-					f.info.FailedBackupPlayerTypes.get("site") - Date.now(),
-				).toBeGreaterThan(5000);
+				expect(f.info.FailedBackupPlayerTypes.get("site")).toBe(
+					1_000_000 + 1500 + 15000,
+				);
 				expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
 			},
 		);
@@ -1089,7 +1127,7 @@ describe.each(["preroll", "midroll"])(
 				f.control.normalClean = true;
 				f.control.normalPlayerType = "mobile_web";
 				expect(await f.poll()).toContain("__ttvab_empty_hold_segment.ts");
-				await vi.advanceTimersByTimeAsync(6500 + ps4Ms);
+				await vi.advanceTimersByTimeAsync(6500 + siteVariantMs);
 				const normal = f.poll();
 				await vi.advanceTimersByTimeAsync(500);
 				expect(await normal).toContain("/mobile_web/1080/");
@@ -1147,7 +1185,7 @@ describe.each(["preroll", "midroll"])(
 		it("rejects renewed ads on the emergency bridge instead of replaying an expired clean snapshot", async () => {
 			const f = setupEmergencyBridge(roll);
 			const initial = f.poll();
-			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			expect(await initial).toContain("/autoplay/360/");
 			f.control.autoplayClean = false;
 			await vi.advanceTimersByTimeAsync(2000);
@@ -1320,7 +1358,7 @@ describe.each(["preroll", "midroll"])(
 		it("refreshes the 360p bridge through two clean HD checks and promotes without reloading", async () => {
 			const f = setupEmergencyBridge(roll);
 			const initial = f.poll();
-			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			expect(await initial).toContain("/autoplay/360/");
 			await vi.advanceTimersByTimeAsync(2000);
 			const refresh = f.poll();
@@ -1360,7 +1398,7 @@ describe.each(["preroll", "midroll"])(
 				if (condition === "ad-marked") f.control.autoplayClean = false;
 				else f.control.autoplayCodec = "hev1.1.6.L153.B0";
 				const response = f.poll();
-				await vi.advanceTimersByTimeAsync(10000);
+				await vi.advanceTimersByTimeAsync(9000 + siteVariantMs);
 				expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 				expect(f.info.LastCleanBackupM3U8).toBeNull();
 			},
@@ -1371,7 +1409,7 @@ describe.each(["preroll", "midroll"])(
 			async (change) => {
 				const f = setupEmergencyBridge(roll);
 				const response = f.poll().catch((error: Error) => error);
-				await vi.advanceTimersByTimeAsync(7000 + ps4Ms);
+				await vi.advanceTimersByTimeAsync(7000 + siteVariantMs);
 				expect(f.requests.at(-1)).toContain("/autoplay/360.m3u8");
 				if (change === "page") f.state.PageMediaKey = "live:other";
 				if (change === "generation") f.state.PagePlaybackContextGeneration++;
@@ -1391,7 +1429,7 @@ describe.each(["preroll", "midroll"])(
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(1000);
 			f.state.DisableAutoplayBackup = true;
-			await vi.advanceTimersByTimeAsync(8000);
+			await vi.advanceTimersByTimeAsync(8000 + siteVariantMs);
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.info.LastCleanBackupM3U8).toBeNull();
 		});
@@ -1402,7 +1440,7 @@ describe.each(["preroll", "midroll"])(
 			f.control.autoplayClean = false;
 			f.control.ps4Clean = true;
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(9000);
+			await vi.advanceTimersByTimeAsync(9000 + siteVariantMs);
 			const output = await response;
 			expect(output).not.toContain("stitched-ad");
 			if (roll === "preroll") {
@@ -1420,7 +1458,7 @@ describe.each(["preroll", "midroll"])(
 			f.info.LastPlayerReload = Date.now();
 			f.state.PlayerReloadMinimalRequestsPlayerIndex = 4;
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			expect(await response).toContain("/autoplay/360/");
 			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 		});
@@ -1428,7 +1466,7 @@ describe.each(["preroll", "midroll"])(
 		it("retains midroll identity over conflicting preroll metadata within the same owned cycle", async () => {
 			const f = setupEmergencyBridge(roll);
 			const initial = f.poll();
-			await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			await initial;
 			f.control.roll = "MIDROLL";
 			await f.poll();
@@ -1656,8 +1694,8 @@ describe("HD backup probation through playlist polling", () => {
 						String(options?.body),
 					).variables;
 					const type =
-						platform === "android" && playerType !== "autoplay"
-							? `${playerType}-android`
+						platform !== "web" && playerType !== "autoplay"
+							? `${playerType}-${platform}`
 							: playerType;
 					f.tokens.push(type);
 					return Response.json({
@@ -1681,7 +1719,9 @@ describe("HD backup probation through playlist polling", () => {
 			f.advance(7000);
 			expect(await f.poll()).toContain("/autoplay/360/");
 			await f.info._BackupSearchPromise;
-			expect(f.tokens).toEqual(promotes ? ["site", "site-android"] : ["site"]);
+			expect(f.tokens).toEqual(
+				promotes ? ["site", "site-android"] : ["site", "site-ios", "site-ps5"],
+			);
 			let output = "";
 			for (let look = 0; look < 12; look++) {
 				f.advance(1500);

@@ -11812,7 +11812,11 @@ describe("injected worker ad playlist validation", () => {
 						const { playerType: type, platform } = JSON.parse(
 							String(options?.body),
 						).variables;
-						tokens.push(platform === "ps4" ? `${type}-ps4` : type);
+						tokens.push(
+							["ps4", "ios", "ps5"].includes(platform)
+								? `${type}-${platform}`
+								: type,
+						);
 						return Response.json({
 							data: {
 								streamPlaybackAccessToken: { signature: "test", value: type },
@@ -11865,9 +11869,15 @@ describe("injected worker ad playlist validation", () => {
 				await workerFetch(masterUrl);
 				const poll = () =>
 					workerFetch(variantUrl).then((response) => response.text());
-				const ps4Ms = roll === "preroll" && disabled ? 1500 : 0;
+				const siteVariants = disabled
+					? [
+							...(roll === "preroll" ? ["site-ps4"] : []),
+							"site-ios",
+							"site-ps5",
+						]
+					: [];
 				const initial = poll();
-				await vi.advanceTimersByTimeAsync(7500 + ps4Ms);
+				await vi.advanceTimersByTimeAsync(7500 + siteVariants.length * 1500);
 				const output = await initial;
 				const info = (
 					state.StreamInfos as Record<string, Record<string, unknown>>
@@ -11878,7 +11888,7 @@ describe("injected worker ad playlist validation", () => {
 					disabled
 						? [
 								"site",
-								...(roll === "preroll" ? ["site-ps4"] : []),
+								...siteVariants,
 								"embed",
 								"popout",
 								"mobile_web",

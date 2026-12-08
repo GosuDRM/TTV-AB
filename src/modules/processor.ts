@@ -837,7 +837,9 @@ function _getBackupTokenVariants(info: TTVABStreamInfo, playerType: string) {
 	if (playerType === "autoplay") return ["picture-by-picture"];
 	const rollType = _getIdentifiedLiveAdRollType(info);
 	if (playerType !== "site" || !rollType) return [];
-	return rollType === "preroll" ? ["ps4", "android"] : ["android"];
+	return rollType === "preroll"
+		? ["ps4", "android", "ios", "ps5"]
+		: ["android", "ios", "ps5"];
 }
 
 function _getNextBackupTokenVariant(
