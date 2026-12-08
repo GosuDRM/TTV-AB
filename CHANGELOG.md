@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [34.0.0] - 2026-12-08
+
+Added
+
+- **iOS and PS5 Streams During Ad Breaks** - When Twitch puts ads on the usual replacement streams, also try the streams Twitch sends its iOS and PlayStation 5 apps, in prerolls and midrolls, for another chance at an ad-free stream before the 360p fallback or a black screen. Checking them adds under a second on most connections before the other replacement streams are tried.
+
+Fixed
+
+- **Smoother Switching When Twitch's Stream Runs Ahead** - When Twitch's own stream is dated well ahead of the replacement streams, switching between them now accounts for the difference. The video no longer freezes for several seconds when an ad break starts, and the rebuilt player after a break no longer stops and restarts with a new ad.
+
 ## [33.0.1] - 2026-12-07
 
 Fixed
