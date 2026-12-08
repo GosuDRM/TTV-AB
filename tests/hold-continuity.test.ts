@@ -2296,6 +2296,103 @@ describe("empty hold playlist continuity", () => {
 			expect(output).not.toContain("backup-102.ts");
 		});
 
+		it("joins a backup when the served native clock runs well ahead of it and both run ahead of the viewer's clock", () => {
+			const { context, info, base, datedEndingAt, backup, look, advance } =
+				clockSetup();
+			context._alignLivePlaylist(
+				info,
+				datedEndingAt(399, base + 9000, "native"),
+			);
+			advance(2000);
+			context._alignLivePlaylist(
+				info,
+				datedEndingAt(400, base + 11000, "native"),
+			);
+			look(datedEndingAt(100, base + 2000, "backup"), backup);
+			expect(() =>
+				context._alignLivePlaylist(
+					info,
+					datedEndingAt(100, base + 2000, "backup"),
+					backup,
+				),
+			).toThrow("Live handoff playlist is behind the served broadcast time");
+
+			advance(2000);
+			const diagnostic: Record<string, unknown> = {};
+			const output = context._alignLivePlaylist(
+				info,
+				datedEndingAt(101, base + 4000, "backup"),
+				backup,
+				true,
+				"",
+				diagnostic,
+			);
+
+			expect(diagnostic.clockShiftMs).toBe(9000);
+			expect(output).toContain("backup-103.ts");
+			expect(output).not.toContain("backup-102.ts");
+			expect(info._LivePlaylistTimeline.minimumTime).toBe(base + 2000);
+		});
+
+		it("does not replay a served backup when the returning native clock runs well ahead of it and both run ahead of the viewer's clock", () => {
+			const { context, info, base, datedEndingAt, backup, look, advance } =
+				clockSetup();
+			context._alignLivePlaylist(
+				info,
+				datedEndingAt(99, base, "backup"),
+				backup,
+			);
+			look(datedEndingAt(399, base + 9000, "native"));
+			advance(2000);
+			context._alignLivePlaylist(
+				info,
+				datedEndingAt(100, base + 2000, "backup"),
+				backup,
+			);
+			const diagnostic: Record<string, unknown> = {};
+
+			expect(() =>
+				context._alignLivePlaylist(
+					info,
+					datedEndingAt(400, base + 11000, "native"),
+					null,
+					false,
+					"",
+					diagnostic,
+				),
+			).toThrow("Live handoff playlist is behind the served broadcast time");
+			expect(diagnostic.clockShiftMs).toBe(-9000);
+		});
+
+		it("keeps exact timestamps when sessions ahead of the viewer differ by at most 4 s", () => {
+			const { context, info, base, datedEndingAt, backup, look, advance } =
+				clockSetup();
+			context._alignLivePlaylist(
+				info,
+				datedEndingAt(399, base + 4000, "native"),
+			);
+			advance(2000);
+			context._alignLivePlaylist(
+				info,
+				datedEndingAt(400, base + 6000, "native"),
+			);
+			look(datedEndingAt(100, base + 2000, "backup"), backup);
+			advance(2000);
+			const diagnostic: Record<string, unknown> = {};
+
+			expect(() =>
+				context._alignLivePlaylist(
+					info,
+					datedEndingAt(101, base + 4000, "backup"),
+					backup,
+					false,
+					"",
+					diagnostic,
+				),
+			).toThrow("Live handoff playlist is behind the served broadcast time");
+			expect(diagnostic.clockShiftMs).toBe(0);
+		});
+
 		it("waits for a source's newest segment to advance before trusting its edge", () => {
 			const { context, info, base, datedEndingAt, backup, advance } =
 				clockSetup();
