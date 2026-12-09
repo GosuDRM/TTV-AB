@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [36.0.0] - 2026-12-10
+
+Added
+
+- **Mobile Feed Stream During Ad Breaks** - When the mobile web replacement stream has ads, also try the stream Twitch's mobile app uses for its discovery feed, for one more chance at a full-quality stream without ads before the 360p fallback or a black screen.
+- **More Ad Break Details in Debug Logs** - After an ad break, record for each rejected replacement stream whether it shared your player's playback session, how old it was, whether it carried real ads or only ad markers, and what Twitch's token and server said about ads. Also record how Twitch's own picture-by-picture stream was requested, which ad details Twitch listed, and whether another quality of a held replacement stream was free of ads.
+
+Changed
+
+- **Separate Playback Session for Every Replacement Stream** - Every replacement stream requested during an ad break now gets its own playback session instead of sharing your player's, so Twitch is less likely to give it your player's ads.
+- **Signed-Out Streams for Signed-Out Viewers** - When you are not signed in, replacement streams during an ad break are now also requested as a separate viewer instead of looking like your own player, and a replacement stream is opened before likely midrolls. If Twitch refuses those requests, TTV AB asks the usual way.
+- **New Signed-Out Viewer for Each Ad Break** - Signed-out replacement streams now use a new viewer identity for each ad break, so ads given to one break's streams do not follow them into the next.
+- **Faster Return After the Ad Break Ends** - When every replacement stream has ads, TTV AB now searches again as soon as Twitch's announced ad break should be over, instead of waiting up to 8 more seconds.
+
 ## [35.0.2] - 2026-12-10
 
 Fixed
