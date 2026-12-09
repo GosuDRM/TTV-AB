@@ -930,7 +930,6 @@ async function _openPreBreakBackupSession(
 		info.IsShowingAd !== true &&
 		!(Number(info.VisibleAdStartedAt) > 0) &&
 		__TTVAB_STATE__?.IsAdStrippingEnabled === true &&
-		_hasSignedInViewerAuthorization() &&
 		_isPageMediaOwnerCurrent(mediaKey, pageGeneration);
 	if (
 		!mediaKey?.startsWith("live:") ||
@@ -1033,12 +1032,7 @@ function _shouldRequestSignedOutFirst(
 	playerType: string,
 	cycleStartedAt: number,
 ) {
-	if (
-		cycleStartedAt <= 0 ||
-		!_hasSignedInViewerAuthorization() ||
-		!_getIdentifiedLiveAdRollType(info)
-	)
-		return false;
+	if (cycleStartedAt <= 0 || !_getIdentifiedLiveAdRollType(info)) return false;
 	const failures = _SignedOutFirstFailures.get(info);
 	return (
 		failures?.cycleStartedAt !== cycleStartedAt ||
@@ -1058,10 +1052,13 @@ function _noteSignedOutFirstFailure(
 		_SignedOutFirstFailures.set(info, failures);
 	}
 	failures.types.add(playerType);
+	const fallback = _hasSignedInViewerAuthorization()
+		? "signed in"
+		: "as this browser";
 	_log(
 		failures.types.size >= _SIGNED_OUT_FIRST_FAILED_TYPE_LIMIT
-			? `[Trace] Twitch refused signed-out ${playerType} too; asking signed in for the rest of this break`
-			: `[Trace] Twitch refused signed-out ${playerType}; asking signed in instead`,
+			? `[Trace] Twitch refused signed-out ${playerType} too; asking ${fallback} for the rest of this break`
+			: `[Trace] Twitch refused signed-out ${playerType}; asking ${fallback} instead`,
 		"info",
 	);
 }
@@ -11522,6 +11519,7 @@ async function _searchBackupStream(
 					encCache?.tokenVariant !== _SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
 					encCache?.tokenVariant !== _PRE_BREAK_SESSION_VARIANT &&
 					encCache?.tokenVariant !== _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
+					!(info.IsUsingBackupStream && info.ActiveBackupPlayerType === pt) &&
 					_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt) &&
 					_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)
 				) {
@@ -11558,7 +11556,9 @@ async function _searchBackupStream(
 					if (tokenVariant && checkedTypes.length < 16)
 						checkedTypes.push(`${pt}/${tokenVariant}`);
 					if (signedInFallback && checkedTypes.length < 16)
-						checkedTypes.push(`${pt}/signed-in`);
+						checkedTypes.push(
+							`${pt}/${_hasSignedInViewerAuthorization() ? "signed-in" : "this-browser"}`,
+						);
 					try {
 						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
 							_getToken(

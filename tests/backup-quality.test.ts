@@ -272,7 +272,12 @@ function setupEmergencyBridge(roll = "preroll") {
 				(tokenVariant === "android" && playerType !== "autoplay")
 					? `${playerType}-${tokenVariant}`
 					: playerType;
-			tokens.push(type);
+			const viewerSignedIn = /^OAuth\s+[a-z0-9]{20,}$/i.test(
+				String(state.AuthorizationHeader || ""),
+			);
+			tokens.push(
+				tokenVariant === "signed-out" && !viewerSignedIn ? playerType : type,
+			);
 			return Response.json({
 				data: { streamPlaybackAccessToken: { signature: "test", value: type } },
 			});
@@ -404,13 +409,13 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens).toEqual(fullQualityTokens);
 			expect(f.maxInFlight()).toBe(1);
 			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
-				"dashboard 1920x1080",
+				"dashboard/signed-out 1920x1080",
 			);
 			expect(
 				f.info._PlaylistContinuityDiagnostics?.adBreak?.steps.map(
 					(step: { source: string }) => step.source,
 				),
-			).toContain("dashboard 1920x1080");
+			).toContain("dashboard/signed-out 1920x1080");
 			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
 		});
 
@@ -620,15 +625,82 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens).toEqual([]);
 		});
 
-		it("reuses a kept signed-in session for a signed-out viewer", async () => {
+		it("asks as a separate viewer instead of reusing a kept session for a signed-out viewer", async () => {
 			const f = setupEmergencyBridge(roll);
+			const pageDevice = "0123456789abcdef0123456789abcdef";
+			Object.assign(f.state, {
+				ClientSession: "page-session",
+				GQLDeviceID: pageDevice,
+			});
 			f.control.ps4Clean = true;
+			f.control.signedOutClean = true;
 			keepSiteSession(f, "site-ps4", "ps4");
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(3000);
 			const output = await response;
-			expect(output).toContain("/site-ps4/1080/");
-			expect(f.tokens).toEqual([]);
+			expect(output).toContain("/site/1080/");
+			expect(output).not.toContain("/site-ps4/");
+			expect(f.tokens).toEqual(["site"]);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"site/signed-out 1920x1080",
+			);
+			const [headers] = f.fetch.mock.calls
+				.filter(([input]) => String(input).includes("gql.twitch.tv"))
+				.map(([, options]) => options?.headers as Record<string, string>);
+			expect(headers).not.toHaveProperty("Client-Session-Id");
+			expect(headers["X-Device-Id"]).toMatch(/^[0-9a-f]{32}$/);
+			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
+		});
+
+		it("asks as this browser when Twitch refuses a signed-out viewer's separate request", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.ClientSession = "page-session";
+			f.control.signedOutUsherStatus = 403;
+			f.control.autoplayClean = false;
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(await response).not.toContain("stitched-ad");
+			expect(logs).toContain(
+				"[Trace] Twitch refused signed-out site; asking as this browser instead",
+			);
+			const siteHeaders = f.fetch.mock.calls
+				.filter(([input, options]) => {
+					if (!String(input).includes("gql.twitch.tv")) return false;
+					const { variables } = JSON.parse(String(options?.body));
+					return (
+						variables.playerType === "site" && variables.platform === "web"
+					);
+				})
+				.map(([, options]) => options?.headers as Record<string, string>);
+			expect(
+				siteHeaders.slice(0, 2).map((headers) => headers["Client-Session-Id"]),
+			).toEqual([undefined, "page-session"]);
+		});
+
+		it("opens a separate-viewer session before a break for a signed-out viewer", async () => {
+			const f = setupEmergencyBridge(roll);
+			const pageDevice = "0123456789abcdef0123456789abcdef";
+			Object.assign(f.state, {
+				PageMediaKey: f.info.MediaKey,
+				ClientSession: "page-session",
+				GQLDeviceID: pageDevice,
+			});
+			Object.assign(f.info, { IsShowingAd: false, VisibleAdStartedAt: 0 });
+			const opened = f.context._openPreBreakBackupSession(
+				f.info,
+				f.fetch,
+				f.state.PagePlaybackContextGeneration || 0,
+			);
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(await opened).toBe(true);
+			expect(f.tokens).toEqual(["site"]);
+			const [headers] = f.fetch.mock.calls
+				.filter(([input]) => String(input).includes("gql.twitch.tv"))
+				.map(([, options]) => options?.headers as Record<string, string>);
+			expect(headers).not.toHaveProperty("Client-Session-Id");
+			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
 		});
 
 		it("keeps serving a kept signed-in session this break already uses when the roll is identified later", async () => {
@@ -657,7 +729,6 @@ describe.each(["preroll", "midroll"])(
 			["during a break", { IsShowingAd: true }, {}],
 			["during the backup hold after a break", { VisibleAdStartedAt: 1 }, {}],
 			["with blocking off", {}, { IsAdStrippingEnabled: false }],
-			["for a signed-out viewer", {}, { AuthorizationHeader: null }],
 			["for another page's media", {}, { PageMediaKey: "live:otherchannel" }],
 		])(
 			"does not open a signed-out session before a break %s",
