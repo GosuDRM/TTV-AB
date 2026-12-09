@@ -1366,7 +1366,7 @@ describe("_getToken viewer header policy", () => {
 		});
 	});
 
-	it("asks as a separate signed-out viewer with one device ID for the worker's lifetime", async () => {
+	it("asks as a separate signed-out viewer with one device ID per ad break", async () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 		state.AuthorizationHeader = "OAuth viewer";
 		state.ClientIntegrityHeader = "integrity";
@@ -1429,13 +1429,51 @@ describe("_getToken viewer header policy", () => {
 				true,
 			);
 			await getToken()(context, "site", unexpectedFetch, false);
+			const breakContext = { ...context, VisibleAdStartedAt: 1_000 };
+			for (const cycle of [1_000, 1_000, 2_000]) {
+				breakContext.VisibleAdStartedAt = cycle;
+				await signedOutToken(
+					breakContext,
+					"site",
+					unexpectedFetch,
+					false,
+					0,
+					null,
+					null,
+					true,
+				);
+			}
+			await signedOutToken(
+				context,
+				"site",
+				unexpectedFetch,
+				false,
+				0,
+				null,
+				null,
+				true,
+			);
 		} finally {
 			g._log = previousLog;
 		}
 
-		const [first, second, viewer] = requests.map(
-			(request) => request.headers as Record<string, string>,
-		);
+		const [
+			first,
+			second,
+			viewer,
+			firstBreak,
+			sameBreak,
+			nextBreak,
+			afterBreak,
+		] = requests.map((request) => request.headers as Record<string, string>);
+		const deviceOf = (headers: Record<string, string>) =>
+			headers["X-Device-Id"];
+		expect(deviceOf(firstBreak)).toMatch(/^[0-9a-f]{32}$/);
+		expect(deviceOf(firstBreak)).not.toBe(deviceOf(first));
+		expect(deviceOf(sameBreak)).toBe(deviceOf(firstBreak));
+		expect(deviceOf(nextBreak)).toMatch(/^[0-9a-f]{32}$/);
+		expect(deviceOf(nextBreak)).not.toBe(deviceOf(firstBreak));
+		expect(deviceOf(afterBreak)).toBe(deviceOf(nextBreak));
 		expect(first).toEqual({
 			"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
 			"X-Device-Id": expect.stringMatching(/^[0-9a-f]{32}$/),
