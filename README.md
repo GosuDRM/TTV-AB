@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v35.0.2 - 2026-12-10
+
+- **Replacement Stream Ready Before Midrolls Now Used** - The signed-out replacement stream opened before a midroll is now tried first even when a replacement stream from an earlier ad break is still kept. Before, it was skipped after any earlier break, and the older stream could carry the midroll, delaying full quality by several seconds.
+- **Fresh Replacement Streams in Each Ad Break** - When you are signed in, a replacement stream kept from an earlier ad break is no longer reused if it was requested with your login. A new signed-out stream is requested instead, because the older stream can carry the new break's ads. Twitch's picture-by-picture stream is also tried before a 360p stream kept from an earlier break.
+
 ### v35.0.1 - 2026-12-10
 
 - **Signed-Out Streams First** - When you are signed in, every replacement stream during an ad break is now requested the way a signed-out viewer would, instead of only as a last try, because Twitch can put your account's ads on every stream requested with your login. When Twitch refuses those requests, such as on subscriber-only channels, TTV AB asks with your login instead.
@@ -90,11 +95,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Signed-Out Streams During Ad Breaks** - When you are signed in and Twitch puts the same ads on every usual replacement stream, also try a full-quality stream requested the way a signed-out viewer would, without your account, for another chance at an ad-free stream before the 360p fallback or a black screen. It is tried after the iOS and PS5 streams, so nothing changes until those have ads too.
 - **Sign-In State in Debug Logs** - Record whether you are signed in to Twitch, which shows whether the replacement streams during an ad break could be tied to your account.
 - **Allowed Channels in Debug Logs** - Debug logs now show how many channels allow ads and whether the open channel is one of them, instead of always reading 0.
-
-### v34.0.1 - 2026-12-09
-
-- **Video Restarts in Debug Logs** - Record when the video jumps back to an earlier point, such as when Twitch's player restarts the stream, with how far it had played, whether the video source changed, and whether an ad break was running. This helps trace audio desync or a black screen that happens without an ad break.
-- **More Ad Server Requests in Debug Logs** - Record requests to other Twitch and Amazon ad server addresses, at most once every 10 minutes per address and without private details, and note the kind of answer each ad server gave. This shows when Twitch starts fetching ads from a new address.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
