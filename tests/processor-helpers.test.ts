@@ -14370,6 +14370,125 @@ describe("client-side ad slot logging", () => {
 	});
 });
 
+describe("replacement ad pod summary", () => {
+	const cycleStartedAt = 1_000_000;
+	const ad = (
+		id: string,
+		startSeconds: number,
+		position: number,
+		length = 6,
+		roll = "MIDROLL",
+	) =>
+		`#EXT-X-DATERANGE:ID="stitched-ad-${id}",CLASS="twitch-stitched-ad",START-DATE="${new Date(cycleStartedAt + startSeconds * 1000).toISOString()}",DURATION=30.000,X-TV-TWITCH-AD-POD-LENGTH="${length}",X-TV-TWITCH-AD-POD-POSITION="${position}",X-TV-TWITCH-AD-ROLL-TYPE="${roll}"`;
+	const playlist = (...dateRanges: string[]) =>
+		[
+			"#EXTM3U",
+			"#EXT-X-TARGETDURATION:2",
+			"#EXT-X-MEDIA-SEQUENCE:10",
+			...dateRanges,
+			"#EXTINF:2.000,Amazon",
+			"https://edge.example/ad-segment-10.ts",
+		].join("\r\n");
+	let logs: string[];
+	let previousLog: unknown;
+	let nowSpy: { mockRestore: () => void };
+
+	beforeEach(() => {
+		logs = [];
+		previousLog = g._log;
+		g._log = (message: string) => logs.push(message);
+		nowSpy = vi.spyOn(Date, "now").mockReturnValue(cycleStartedAt + 3_000);
+	});
+
+	afterEach(() => {
+		g._log = previousLog;
+		nowSpy.mockRestore();
+	});
+
+	const summarize = (info: unknown) =>
+		T<(info: unknown, timeline: unknown, outcome: string) => void>(
+			"_logAdBreakSummary",
+		)(info, { cycleStartedAt, steps: [], dropped: 0 }, "ended");
+
+	it("lists each rejected replacement's pod against Twitch's own pod", () => {
+		const info = makeInfo({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			VisibleAdStartedAt: cycleStartedAt,
+		});
+		const native = T<(info: unknown, text: string) => void>(
+			"_noteAdSegmentEvidence",
+		);
+		const replacement = T<
+			(info: unknown, text: string, source: string) => void
+		>("_noteReplacementAdPod");
+		native(info, playlist(ad("main-1", -4, 0), ad("main-2", 26, 1)));
+		native(info, playlist(ad("main-2", 26, 1), ad("main-3", 56, 2)));
+		replacement(
+			info,
+			playlist(
+				ad("old", -600, 1, 2, "PREROLL"),
+				ad("site-1", 41, 0),
+				ad("site-2", 71, 1),
+			),
+			"site",
+		);
+		nowSpy.mockRestore();
+		nowSpy = vi.spyOn(Date, "now").mockReturnValue(cycleStartedAt + 12_500);
+		replacement(info, playlist(ad("embed-1", -9, 0, 3)), "embed/ios");
+		replacement(
+			info,
+			"#EXTM3U\n#EXTINF:2.000,Amazon\nhttps://edge.example/ad-segment-1.ts",
+			"popout",
+		);
+		replacement(
+			info,
+			playlist(
+				`#EXT-X-DATERANGE:ID="stitched-ad-bare",CLASS="twitch-stitched-ad",START-DATE="${new Date(cycleStartedAt + 6_000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`,
+			),
+			"mobile_web",
+		);
+		summarize(info);
+		expect(
+			logs.filter((line) => line.startsWith("[Break] replacement")),
+		).toEqual([
+			"[Break] replacement ad pods live:testchannel cycle 1000000 (ad/pod length, ad duration, pod start vs Twitch's stream): site @3.0s midroll 2/6 30.0s +45.0s; embed/ios @12.5s midroll 1/3 30.0s -5.0s; popout @12.5s no ad details; mobile_web @12.5s midroll ?/? ? +10.0s",
+		]);
+		summarize(info);
+		expect(
+			logs.filter((line) => line.startsWith("[Break] replacement")),
+		).toHaveLength(1);
+	});
+
+	it("keeps at most 12 entries per break and starts again with the next break", () => {
+		const info = makeInfo({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			VisibleAdStartedAt: cycleStartedAt,
+		});
+		const replacement = T<
+			(info: unknown, text: string, source: string) => void
+		>("_noteReplacementAdPod");
+		for (let index = 0; index < 15; index++)
+			replacement(info, playlist(ad(`a${index}`, 10, 0)), `type${index}`);
+		summarize(info);
+		const [line] = logs.filter((entry) =>
+			entry.startsWith("[Break] replacement"),
+		);
+		expect(line.match(/ @3\.0s /g)).toHaveLength(12);
+		expect(line).toContain("type11 @3.0s midroll 1/6 30.0s; 3 more not listed");
+		expect(line).not.toContain("type12");
+		info.VisibleAdStartedAt = 0;
+		replacement(info, playlist(ad("ignored", 10, 0)), "site");
+		info.VisibleAdStartedAt = cycleStartedAt + 60_000;
+		replacement(info, playlist(ad("next", 70, 0)), "site");
+		summarize(info);
+		expect(
+			logs.filter((entry) => entry.startsWith("[Break] replacement")),
+		).toHaveLength(1);
+	});
+});
+
 describe("backup cooldown reset", () => {
 	const reset = () =>
 		T<(info: unknown, now: number) => boolean>(
