@@ -856,6 +856,7 @@ const _PreBreakBackupSessions = new Map<
 	}
 >();
 const _PreBreakSessionRequestedAt = new Map<string, number>();
+const _PreBreakSessionTriedCycles = new WeakMap<object, number>();
 
 function _isPageMediaOwnerCurrent(mediaKey: string, pageGeneration: number) {
 	return (
@@ -11372,7 +11373,6 @@ async function _searchBackupStream(
 			let nextTokenVariant: string | null = null;
 			let attemptLimit = 2;
 			let pictureByPicturePlayerChecked = false;
-			let preBreakSessionChecked = false;
 
 			for (
 				let j = 0;
@@ -11454,21 +11454,20 @@ async function _searchBackupStream(
 						if (info.BackupEncodingsM3U8Cache[pt] === encCache)
 							info.BackupEncodingsM3U8Cache[pt] = null;
 						encCache = null;
-					} else preBreakSessionChecked = true;
+					}
 				}
 				const preBreakSession =
 					pt === "site" &&
-					!encCache &&
 					!earlyRetry &&
 					!omitViewerHeaders &&
 					!tokenVariant &&
 					!signedInFallback &&
 					!isExactEnhancedPass &&
-					!preBreakSessionChecked
+					_PreBreakSessionTriedCycles.get(info) !== cycleStartedAt
 						? _getPreBreakBackupSession(info, cycleStartedAt)
 						: null;
 				if (preBreakSession) {
-					preBreakSessionChecked = true;
+					_PreBreakSessionTriedCycles.set(info, cycleStartedAt);
 					isTokenVariantRetry = true;
 					attemptLimit++;
 					if (checkedTypes.length < 16)

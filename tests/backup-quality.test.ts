@@ -594,6 +594,55 @@ describe.each(["preroll", "midroll"])(
 			expect(f.info.LastCleanBackupPlayerType).toBe("site");
 		});
 
+		it("tries the session opened before the break ahead of a site session kept from an earlier break", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.preBreakClean = true;
+			f.info.BackupEncodingsM3U8Cache.site = {
+				m3u8: master("site-ps4", "avc1.640033"),
+				baseUrl:
+					"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=site-ps4",
+				viewerHeadersOmitted: false,
+				cycleStartedAt: 0,
+				tokenVariant: "ps4",
+			};
+			notePreBreakSession(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/pre-break/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.requests.filter((url) => url.includes("/site-ps4/"))).toEqual(
+				[],
+			);
+			expect(f.tokens).toEqual([]);
+			expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe(
+				"pre-break",
+			);
+		});
+
+		it("tries the session opened before the break once per break", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.autoplayClean = false;
+			notePreBreakSession(f);
+			const first = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(await first).toContain("__ttvab_empty_hold_segment.ts");
+			expect(preBreakRequests(f)).toHaveLength(1);
+			for (let index = 0; index < 3; index++) {
+				await vi.advanceTimersByTimeAsync(16000);
+				f.state.BackupSearchForceRefreshAt = Date.now();
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(12000);
+				expect(await next).not.toContain("stitched-ad");
+			}
+			expect(
+				f.tokens.filter((type) => type === "site-signed-out").length,
+			).toBeGreaterThan(1);
+			expect(preBreakRequests(f)).toHaveLength(1);
+		});
+
 		it("asks for a fresh signed-out session in the same search when the one opened before the break has ads", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
