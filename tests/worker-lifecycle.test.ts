@@ -19407,14 +19407,14 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				expect(f.logs("[Break] ad segments ")).toEqual([
 					expect.stringMatching(
 						new RegExp(
-							`^\\[Break\\] ad segments live:testchannel cycle ${cycleStartedAt}: Twitch's stream had them in ${nativeCounts} ad-marked playlists, rejected HD replacements in 0 of ${rejected}${suffix}$`,
+							`^\\[Break\\] ad segments live:testchannel cycle ${cycleStartedAt}: Twitch's stream had them in ${nativeCounts} ad-marked playlists, rejected HD replacements in 0 of ${rejected}${suffix}; Twitch's ad lists roll-type=midroll$`,
 						),
 					),
 				]);
 				expect(f.logs("[Break] replacement ad pods ")).toEqual([
 					expect.stringMatching(
 						new RegExp(
-							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site/signed-out @\\d+\\.\\ds midroll \\?/\\? \\? \\+0\\.0s(; .+)?$`,
+							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site/signed-out @\\d+\\.\\ds midroll \\?/\\? \\? \\+0\\.0s \\[\\d+\\.\\ds old, ad (segments|markers only)\\](; .+)?$`,
 						),
 					),
 				]);
@@ -19461,7 +19461,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			expect(f.logs("[Break] ended ")).toHaveLength(1);
 			await f.fetchText(f.pictureByPictureMediaUrl);
 			expect(f.logs("[Break] picture-by-picture ")).toEqual([
-				`[Break] picture-by-picture live:testchannel cycle ${cycleStartedAt}: Twitch's stream was ad-free in 2 of 3 playlists, first at ${((firstAdFreeAt - cycleStartedAt) / 1000).toFixed(1)}s (640x360 avc)`,
+				`[Break] picture-by-picture live:testchannel cycle ${cycleStartedAt}: Twitch's stream was ad-free in 2 of 3 playlists, first at ${((firstAdFreeAt - cycleStartedAt) / 1000).toFixed(1)}s (640x360 avc); its request: token no ad flags, platform ?, player picture-by-picture`,
 			]);
 		} finally {
 			f.harness.restore();

@@ -14452,12 +14452,135 @@ describe("replacement ad pod summary", () => {
 		expect(
 			logs.filter((line) => line.startsWith("[Break] replacement")),
 		).toEqual([
-			"[Break] replacement ad pods live:testchannel cycle 1000000 (ad/pod length, ad duration, pod start vs Twitch's stream): site @3.0s midroll 2/6 30.0s +45.0s; embed/ios @12.5s midroll 1/3 30.0s -5.0s; popout @12.5s no ad details; mobile_web @12.5s midroll ?/? ? +10.0s",
+			"[Break] replacement ad pods live:testchannel cycle 1000000 (ad/pod length, ad duration, pod start vs Twitch's stream): site @3.0s midroll 2/6 30.0s +45.0s [ad segments]; embed/ios @12.5s midroll 1/3 30.0s -5.0s [ad segments]; popout @12.5s no ad details [ad segments]; mobile_web @12.5s midroll ?/? ? +10.0s [ad segments]",
 		]);
 		summarize(info);
 		expect(
 			logs.filter((line) => line.startsWith("[Break] replacement")),
 		).toHaveLength(1);
+	});
+
+	it("describes how each rejected replacement was requested", () => {
+		const info = makeInfo({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			VisibleAdStartedAt: cycleStartedAt,
+			UsherBaseUrl:
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=page&p=7",
+		});
+		const replacement = T<
+			(info: unknown, text: string, source: string, cacheEntry: unknown) => void
+		>("_noteReplacementAdPod");
+		const token = (flags: Record<string, boolean>) =>
+			encodeURIComponent(
+				JSON.stringify({
+					server_ads: false,
+					show_ads: false,
+					hide_ads: false,
+					adblock: false,
+					user_ip: "203.0.113.7",
+					...flags,
+				}),
+			);
+		const master = [
+			"#EXTM3U",
+			'#EXT-X-TWITCH-INFO:NODE="video-edge-1.abc01",MANIFEST-NODE-TYPE="weaver_cluster",CLUSTER="abc01",SUPPRESS="true",USER-IP="203.0.113.7",USER-COUNTRY="PH",B="false",D="true"',
+			'#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="avc1.64002a"',
+			"https://edge.example/1080.m3u8",
+		].join("\n");
+		replacement(
+			info,
+			playlist(ad("site-1", 1, 0)).replace("Amazon", "live"),
+			"site/signed-out",
+			{
+				m3u8: master,
+				baseUrl: `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=fresh&token=${token({ server_ads: true, show_ads: true })}`,
+			},
+		);
+		replacement(info, playlist(ad("ps4-1", 1, 0)), "site/ps4", {
+			m3u8: "#EXTM3U",
+			baseUrl: `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=page&token=${token({})}`,
+		});
+		summarize(info);
+		const [line] = logs.filter((entry) =>
+			entry.startsWith("[Break] replacement"),
+		);
+		expect(line).toContain(
+			"site/signed-out @3.0s midroll 1/6 30.0s [own session, ad markers only, token server_ads+show_ads, server weaver_cluster abc01 suppress d]",
+		);
+		expect(line).toContain(
+			"site/ps4 @3.0s midroll 1/6 30.0s [page's session, ad segments, token no ad flags]",
+		);
+		expect(line).not.toContain("203.0.113.7");
+		expect(line).not.toContain("PH");
+	});
+
+	it("compares Twitch's picture-by-picture request with the page's", () => {
+		const info = makeInfo({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			UsherBaseUrl:
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?allow_source=true&platform=web&player_backend=mediaplayer&play_session_id=page&p=7&sig=a&token=b",
+		});
+		const describe = T<(info: unknown) => string>(
+			"_describePictureByPicturePlayerRequest",
+		);
+		expect(describe(info)).toBe("");
+		const token = encodeURIComponent(
+			JSON.stringify({
+				server_ads: true,
+				platform: "web",
+				player_type: "picture-by-picture",
+				user_ip: "203.0.113.7",
+			}),
+		);
+		T<
+			(
+				m3u8: string,
+				baseUrl: string,
+				mediaKey: string,
+				generation: number,
+			) => void
+		>("_notePictureByPicturePlayerMaster")(
+			'#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,CODECS="avc1.4D401E"\nhttps://edge.example/360.m3u8',
+			`https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?allow_source=true&platform=web&player_backend=embed&lr=true&play_session_id=other&p=1&sig=c&token=${token}`,
+			"live:testchannel",
+			0,
+		);
+		const described = describe(info);
+		expect(described).toBe(
+			"; its request: token server_ads, platform web, player picture-by-picture, usher settings unlike the page's: player_backend, +lr",
+		);
+		expect(described).not.toContain("203.0.113.7");
+	});
+
+	it("names the attributes of Twitch's own ad once per break", () => {
+		const info = makeInfo({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			VisibleAdStartedAt: cycleStartedAt,
+		});
+		const native = T<(info: unknown, text: string) => void>(
+			"_noteAdSegmentEvidence",
+		);
+		native(
+			info,
+			playlist(
+				ad("first", 1, 0).replace(
+					'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+					'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-FORMAT="Picture By Picture",X-TV-TWITCH-AD-URL="https://ads.example/x?id=1"',
+				),
+			),
+		);
+		native(info, playlist(ad("second", 31, 1)));
+		summarize(info);
+		const [line] = logs.filter((entry) =>
+			entry.startsWith("[Break] ad segments"),
+		);
+		expect(line).toMatch(
+			/; Twitch's ad lists format=picturebypicture, pod-length, pod-position, roll-type=midroll, url$/,
+		);
+		expect(line).not.toContain("ads.example");
 	});
 
 	it("keeps at most 12 entries per break and starts again with the next break", () => {
@@ -14476,7 +14599,9 @@ describe("replacement ad pod summary", () => {
 			entry.startsWith("[Break] replacement"),
 		);
 		expect(line.match(/ @3\.0s /g)).toHaveLength(12);
-		expect(line).toContain("type11 @3.0s midroll 1/6 30.0s; 3 more not listed");
+		expect(line).toContain(
+			"type11 @3.0s midroll 1/6 30.0s [ad segments]; 3 more not listed",
+		);
 		expect(line).not.toContain("type12");
 		info.VisibleAdStartedAt = 0;
 		replacement(info, playlist(ad("ignored", 10, 0)), "site");
