@@ -37,6 +37,13 @@ const master = (type: string, codec: string) =>
 		]),
 	].join("\n");
 
+function tokenVariantOf(options?: RequestInit) {
+	const headers = (options?.headers ?? {}) as Record<string, string>;
+	return Object.hasOwn(headers, "Client-Session-Id")
+		? JSON.parse(String(options?.body)).variables.platform
+		: "signed-out";
+}
+
 function deferred() {
 	let resolve: () => void = () => {};
 	const promise = new Promise<void>((done) => {
@@ -55,10 +62,12 @@ function setup(codec: string) {
 		EventTarget,
 		Event,
 		AbortController,
+		AbortSignal,
 		DOMException,
 		setTimeout,
 		clearTimeout,
 		performance,
+		crypto: globalThis.crypto,
 		Date,
 		navigator: { languages: ["en-US"], language: "en-US" },
 		postMessage: vi.fn(),
@@ -214,6 +223,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		slowTokenDelayMs: 0,
 		iosClean: false,
 		ps5Clean: false,
+		signedOutClean: false,
 		pictureByPictureClean: false,
 		pictureByPicturePlayerClean: false,
 		pictureByPicturePlayerStatus: 200,
@@ -230,23 +240,35 @@ function setupEmergencyBridge(roll = "preroll") {
 			url.hostname === "gql.twitch.tv"
 				? JSON.parse(String(options?.body)).variables
 				: null;
-		await new Promise((resolve) =>
-			setTimeout(
-				resolve,
-				variables?.platform === control.slowTokenPlatform &&
-					variables.playerType !== "autoplay" &&
-					control.slowTokenDelayMs > 0
-					? control.slowTokenDelayMs
-					: control.delayMs,
-			),
-		);
-		inFlight--;
+		const tokenVariant = variables ? tokenVariantOf(options) : null;
+		try {
+			await new Promise((resolve, reject) => {
+				const timer = setTimeout(
+					resolve,
+					tokenVariant === control.slowTokenPlatform &&
+						variables.playerType !== "autoplay" &&
+						control.slowTokenDelayMs > 0
+						? control.slowTokenDelayMs
+						: control.delayMs,
+				);
+				options?.signal?.addEventListener(
+					"abort",
+					() => {
+						clearTimeout(timer);
+						reject(new DOMException("The operation was aborted", "AbortError"));
+					},
+					{ once: true },
+				);
+			});
+		} finally {
+			inFlight--;
+		}
 		if (variables) {
-			const { playerType, platform } = variables;
+			const { playerType } = variables;
 			const type =
-				["ps4", "ios", "ps5"].includes(platform) ||
-				(platform === "android" && playerType !== "autoplay")
-					? `${playerType}-${platform}`
+				["ps4", "ios", "ps5", "signed-out"].includes(tokenVariant) ||
+				(tokenVariant === "android" && playerType !== "autoplay")
+					? `${playerType}-${tokenVariant}`
 					: playerType;
 			tokens.push(type);
 			return Response.json({
@@ -291,11 +313,13 @@ function setupEmergencyBridge(roll = "preroll") {
 										? !control.iosClean
 										: type === "site-ps5"
 											? !control.ps5Clean
-											: !control.normalClean ||
-												Boolean(
-													control.normalPlayerType &&
-														control.normalPlayerType !== type,
-												),
+											: type === "site-signed-out"
+												? !control.signedOutClean
+												: !control.normalClean ||
+													Boolean(
+														control.normalPlayerType &&
+															control.normalPlayerType !== type,
+													),
 			),
 		);
 	});
@@ -470,11 +494,106 @@ describe.each(["preroll", "midroll"])(
 			roll === "preroll"
 				? ["site", "site-ps4", "site-android"]
 				: ["site", "site-android"];
+		const signedOutAnswersWithinSiteBudget = roll !== "preroll";
 		const signedInSiteTokens = [
 			...throughAndroidTokens,
 			"site-ios",
 			"site-ps5",
+			...(signedOutAnswersWithinSiteBudget ? ["site-signed-out"] : []),
 		];
+
+		it("serves a clean signed-out site session in full quality for a signed-in viewer", async () => {
+			const f = setupEmergencyBridge(roll);
+			const pageDevice = "0123456789abcdef0123456789abcdef";
+			const pagePlaySession = "00000000000000000000000000000000";
+			Object.assign(f.state, {
+				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				ClientIntegrityHeader: "integrity",
+				ClientSession: "page-session",
+				GQLDeviceID: pageDevice,
+			});
+			f.info.UsherBaseUrl = `${f.info.UsherBaseUrl}?play_session_id=${pagePlaySession}&p=7`;
+			f.control.delayMs = 150;
+			f.control.signedOutClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(9000);
+			const output = await response;
+			expect(output).toContain("/site-signed-out/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual([
+				...throughAndroidTokens,
+				"site-ios",
+				"site-ps5",
+				"site-signed-out",
+			]);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"site/signed-out 1920x1080",
+			);
+			expect(f.info.LastCleanBackupPlayerType).toBe("site");
+			expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe(
+				"signed-out",
+			);
+			expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
+			const tokenHeaders = f.fetch.mock.calls
+				.filter(([input]) => String(input).includes("gql.twitch.tv"))
+				.map(([, options]) => options?.headers as Record<string, string>);
+			const signedOutHeaders = tokenHeaders.filter(
+				(headers) => !Object.hasOwn(headers, "Client-Session-Id"),
+			);
+			expect(signedOutHeaders).toHaveLength(1);
+			expect(signedOutHeaders[0]).not.toHaveProperty("Authorization");
+			expect(signedOutHeaders[0]).not.toHaveProperty("Client-Integrity");
+			expect(signedOutHeaders[0]["X-Device-Id"]).toMatch(/^[0-9a-f]{32}$/);
+			expect(signedOutHeaders[0]["X-Device-Id"]).not.toBe(pageDevice);
+			for (const headers of tokenHeaders.filter(
+				(entry) => entry !== signedOutHeaders[0],
+			))
+				expect(headers).toMatchObject({
+					Authorization: "OAuth 0123456789abcdefghijklmnopqrst",
+					"Client-Integrity": "integrity",
+					"Client-Session-Id": "page-session",
+					"X-Device-Id": pageDevice,
+				});
+			const usherRequests = f.requests
+				.filter((url) => url.includes("usher.ttvnw.net"))
+				.map((url) => new URL(url).searchParams);
+			expect(usherRequests).toHaveLength(f.tokens.length);
+			for (const params of usherRequests) {
+				expect(params.get("p")).toBe("7");
+				if (params.get("token") !== "site-signed-out") {
+					expect(params.get("play_session_id")).toBe(pagePlaySession);
+					continue;
+				}
+				expect(params.get("play_session_id")).toMatch(/^[0-9a-f]{32}$/);
+				expect(params.get("play_session_id")).not.toBe(pagePlaySession);
+			}
+		});
+
+		it("asks for the signed-out site session once per break when it has ads too", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.delayMs = 150;
+			f.control.autoplayClean = false;
+			for (let index = 0; index < 4; index++) {
+				if (index > 0) {
+					await vi.advanceTimersByTimeAsync(16000);
+					f.state.BackupSearchForceRefreshAt = Date.now();
+				}
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(8000);
+				const output = await next;
+				expect(output).not.toContain("stitched-ad");
+				expect(output).toContain("__ttvab_empty_hold_segment.ts");
+			}
+			expect(f.tokens.filter((type) => type === "site").length).toBeGreaterThan(
+				1,
+			);
+			expect(
+				f.tokens.filter((type) => type === "site-signed-out"),
+			).toHaveLength(1);
+		});
 
 		it("serves a clean Android site session in full quality for a signed-in viewer", async () => {
 			const f = setupEmergencyBridge(roll);
@@ -513,7 +632,7 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(9500 + siteVariantMs);
+			await vi.advanceTimersByTimeAsync(14000);
 			const output = await response;
 			expect(output).toContain("/autoplay/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -561,9 +680,14 @@ describe.each(["preroll", "midroll"])(
 			},
 		);
 
-		it.each(["android", "ios", "ps5"])(
+		it.each([
+			["android", "androidClean"],
+			["ios", "iosClean"],
+			["ps5", "ps5Clean"],
+			["signed-out", "signedOutClean"],
+		] as const)(
 			"asks for the %s site session again in a later search when it did not answer in time",
-			async (platform) => {
+			async (platform, cleanControl) => {
 				const f = setupEmergencyBridge(roll);
 				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 				f.control.slowTokenPlatform = platform;
@@ -576,18 +700,20 @@ describe.each(["preroll", "midroll"])(
 						if (!String(input).includes("gql.twitch.tv")) return false;
 						const variables = JSON.parse(String(options?.body)).variables;
 						return (
-							variables.playerType === "site" && variables.platform === platform
+							variables.playerType === "site" &&
+							tokenVariantOf(options) === platform
 						);
 					}).length;
 				const first = f.poll();
 				await vi.advanceTimersByTimeAsync(20000);
 				expect(await first).not.toContain("stitched-ad");
-				expect(siteAsks()).toBe(1);
+				const firstSearchAsks = siteAsks();
+				expect(firstSearchAsks).toBeGreaterThan(0);
 				expect(logs).toContain(
 					`[Trace] site/${platform} did not answer within 8s; checking the next source`,
 				);
 				f.control.slowTokenDelayMs = 0;
-				Object.assign(f.control, { [`${platform}Clean`]: true });
+				f.control[cleanControl] = true;
 				let output = "";
 				for (
 					let index = 0;
@@ -602,7 +728,7 @@ describe.each(["preroll", "midroll"])(
 					expect(output).not.toContain("stitched-ad");
 				}
 				expect(output).toContain(`/site-${platform}/1080/`);
-				expect(siteAsks()).toBe(2);
+				expect(siteAsks()).toBe(firstSearchAsks + 1);
 			},
 		);
 
@@ -712,6 +838,7 @@ describe.each(["preroll", "midroll"])(
 			await vi.advanceTimersByTimeAsync(7500);
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).not.toContain("picture-by-picture");
+			expect(f.tokens).not.toContain("site-signed-out");
 			expect(f.tokens).not.toContain("autoplay");
 		});
 

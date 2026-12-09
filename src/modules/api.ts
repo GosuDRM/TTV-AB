@@ -278,6 +278,20 @@ async function _fetchViaWorkerBridge(
 	});
 }
 
+const _SignedOutTokenDevice = { id: "" };
+
+function _createRandomHex(byteCount: number) {
+	const values = globalThis.crypto.getRandomValues(new Uint8Array(byteCount));
+	return Array.from(values, (value) =>
+		value.toString(16).padStart(2, "0"),
+	).join("");
+}
+
+function _getSignedOutTokenDeviceId() {
+	_SignedOutTokenDevice.id ||= _createRandomHex(16);
+	return _SignedOutTokenDevice.id;
+}
+
 async function _getToken(
 	playbackContext,
 	playerType,
@@ -286,6 +300,7 @@ async function _getToken(
 	requestDeadlineAt = 0,
 	requestSignal = null,
 	platform = null,
+	signedOut = false,
 ) {
 	if (requestSignal?.aborted) {
 		throw _createRequestAbortError(requestSignal);
@@ -349,9 +364,9 @@ async function _getToken(
 
 		try {
 			attemptsMade++;
-			if (omitViewerHeaders || attempt > 0)
+			if (omitViewerHeaders || signedOut || attempt > 0)
 				_log(
-					`[Trace] Requesting token for ${playerType} (${logTarget})${omitViewerHeaders ? " without viewer headers" : ""}${attempt > 0 ? ` retry ${attempt}` : ""}`,
+					`[Trace] Requesting token for ${playerType} (${logTarget})${omitViewerHeaders ? " without viewer headers" : signedOut ? " as a signed-out viewer" : ""}${attempt > 0 ? ` retry ${attempt}` : ""}`,
 					"info",
 				);
 			const acceptLanguage =
@@ -359,17 +374,22 @@ async function _getToken(
 
 			const headers: Record<string, string> = {
 				"Client-ID": _C.CLIENT_ID,
-				"X-Device-Id": __TTVAB_STATE__.GQLDeviceID || "oauth",
+				"X-Device-Id": signedOut
+					? _getSignedOutTokenDeviceId()
+					: __TTVAB_STATE__.GQLDeviceID || "oauth",
 				"Client-Version": __TTVAB_STATE__.ClientVersion || "k8s-v1",
-				"Client-Session-Id": __TTVAB_STATE__.ClientSession || "",
+				...(signedOut
+					? {}
+					: { "Client-Session-Id": __TTVAB_STATE__.ClientSession || "" }),
 				"Accept-Language": acceptLanguage,
 			};
+			const sendViewerHeaders = !omitViewerHeaders && !signedOut;
 
-			if (!omitViewerHeaders && __TTVAB_STATE__.ClientIntegrityHeader) {
+			if (sendViewerHeaders && __TTVAB_STATE__.ClientIntegrityHeader) {
 				headers["Client-Integrity"] = __TTVAB_STATE__.ClientIntegrityHeader;
 			}
 
-			if (!omitViewerHeaders && __TTVAB_STATE__.AuthorizationHeader) {
+			if (sendViewerHeaders && __TTVAB_STATE__.AuthorizationHeader) {
 				headers.Authorization = __TTVAB_STATE__.AuthorizationHeader;
 			}
 
