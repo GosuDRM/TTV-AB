@@ -2,6 +2,18 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [35.0.1] - 2026-12-10
+
+Added
+
+- **Signed-Out Streams First** - When you are signed in, every replacement stream during an ad break is now requested the way a signed-out viewer would, instead of only as a last try, because Twitch can put your account's ads on every stream requested with your login. When Twitch refuses those requests, such as on subscriber-only channels, TTV AB asks with your login instead.
+- **Replacement Stream Ready Before Midrolls** - When Twitch's player prepares its small picture-by-picture view, which usually happens a few seconds before a midroll, open one signed-out replacement stream ahead of the break and try it first when the break starts. A stream opened during a break gets its own ads, so this is a chance at one that does not.
+- **Replacement Stream Ads in Debug Logs** - After an ad break, record which ad each rejected replacement stream was showing, how long its ad break was, and when it started compared with Twitch's own stream. This shows whether replacement streams share the break or get ads of their own.
+
+Fixed
+
+- **Fewer Requests When Every Stream Has Ads** - When every replacement stream has ads, searches for a new one no longer run back to back, which sent hundreds of requests a minute to Twitch. An ad-free stream may be found up to a few seconds later.
+
 ## [35.0.0] - 2026-12-09
 
 Added
