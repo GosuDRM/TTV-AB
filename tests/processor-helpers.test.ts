@@ -14657,6 +14657,45 @@ describe("backup cooldown reset", () => {
 		]);
 	});
 
+	it("resets once more as soon as Twitch's declared ad break ends", () => {
+		const info = coolingInfo({
+			MediaType: "live",
+			VisibleAdStartedAt: 100_000,
+			LastCleanBackupAt: 101_000,
+		});
+		const cool = () =>
+			info.FailedBackupPlayerTypes.set("site", 300_000).set("embed", 300_000);
+		const native = T<(info: unknown, text: string) => void>(
+			"_noteAdSegmentEvidence",
+		);
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(105_000);
+		try {
+			native(
+				info,
+				[
+					"#EXTM3U",
+					`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${new Date(100_000).toISOString()}",DURATION=7.500,X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`,
+					"#EXTINF:2.000,Amazon",
+					"https://edge.example/ad-segment-10.ts",
+				].join("\n"),
+			);
+		} finally {
+			nowSpy.mockRestore();
+		}
+		expect(reset()(info, 111_000)).toBe(true);
+		cool();
+		expect(reset()(info, 114_000)).toBe(false);
+		expect(reset()(info, 115_000)).toBe(true);
+		cool();
+		expect(reset()(info, 116_000)).toBe(false);
+		expect(reset()(info, 123_000)).toBe(true);
+		expect(logs).toEqual([
+			"[Trace] Backup is 10.0s stale with all types cooling down — forcing cooldown reset",
+			"[Trace] Twitch's declared ad break has ended with all types cooling down — forcing cooldown reset",
+			"[Trace] Backup is 22.0s stale with all types cooling down — forcing cooldown reset",
+		]);
+	});
+
 	it("resets at most once every 8 seconds within a break", () => {
 		const info = coolingInfo({
 			VisibleAdStartedAt: 100_000,

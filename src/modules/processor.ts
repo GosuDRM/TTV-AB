@@ -460,10 +460,20 @@ function _forceClearBackupCooldownsIfStale(
 	);
 	if (!allCoolingDown) return false;
 	const lastReset = _ForcedBackupCooldownResets.get(info);
+	const pods = _ReplacementAdPodEvidence.get(info);
+	const declaredBreakEndsAt =
+		pods?.cycleStartedAt === cycleStartedAt ? pods.mainPodEndsAt : 0;
+	const declaredBreakEnded = Boolean(
+		declaredBreakEndsAt > 0 &&
+			now >= declaredBreakEndsAt &&
+			lastReset?.cycleStartedAt === cycleStartedAt &&
+			lastReset.at < declaredBreakEndsAt,
+	);
 	if (
 		lastReset?.cycleStartedAt === cycleStartedAt &&
 		now >= lastReset.at &&
-		now - lastReset.at < _BACKUP_MAX_STALENESS_MS
+		now - lastReset.at < _BACKUP_MAX_STALENESS_MS &&
+		!declaredBreakEnded
 	)
 		return false;
 	if (!apply) return true;
@@ -472,7 +482,7 @@ function _forceClearBackupCooldownsIfStale(
 	info.FailedBackupPlayerTypes.clear();
 	info.LoggedBackupAdsByType?.clear?.();
 	_log(
-		`[Trace] ${hasCleanBackupThisBreak ? `Backup is ${(backupAgeMs / 1000).toFixed(1)}s stale` : `No clean backup ${(backupAgeMs / 1000).toFixed(1)}s into the break`} with all types cooling down — forcing cooldown reset`,
+		`[Trace] ${declaredBreakEnded ? "Twitch's declared ad break has ended" : hasCleanBackupThisBreak ? `Backup is ${(backupAgeMs / 1000).toFixed(1)}s stale` : `No clean backup ${(backupAgeMs / 1000).toFixed(1)}s into the break`} with all types cooling down — forcing cooldown reset`,
 		"warning",
 	);
 	return true;
@@ -4112,6 +4122,7 @@ type TTVABListedAdPod = {
 	length: number;
 	duration: number;
 	podStartsAt: number;
+	podEndsAt: number;
 };
 
 const _ReplacementAdPodEvidence = new WeakMap<
@@ -4119,6 +4130,7 @@ const _ReplacementAdPodEvidence = new WeakMap<
 	{
 		cycleStartedAt: number;
 		mainPodStartsAt: number;
+		mainPodEndsAt: number;
 		entries: Array<{
 			source: string;
 			at: number;
@@ -4130,7 +4142,8 @@ const _ReplacementAdPodEvidence = new WeakMap<
 >();
 
 function _getListedAdPod(text: string): TTVABListedAdPod | null {
-	const ads: Array<TTVABListedAdPod & { startsAt: number }> = [];
+	const ads: Array<Omit<TTVABListedAdPod, "podEndsAt"> & { startsAt: number }> =
+		[];
 	for (const line of text.split(/\r?\n/)) {
 		if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
 		const attrs = _parseAttrs(line.slice(17));
@@ -4160,12 +4173,23 @@ function _getListedAdPod(text: string): TTVABListedAdPod | null {
 			)
 			.map((ad) => ad.startsAt),
 	);
+	const remainingAds =
+		Number.isInteger(newest.position) &&
+		Number.isInteger(newest.length) &&
+		newest.position >= 0 &&
+		newest.position < newest.length
+			? newest.length - newest.position
+			: 1;
 	return {
 		roll: newest.roll,
 		position: newest.position,
 		length: newest.length,
 		duration: newest.duration,
 		podStartsAt,
+		podEndsAt:
+			newest.duration > 0
+				? newest.startsAt + newest.duration * 1000 * remainingAds
+				: 0,
 	};
 }
 
@@ -4175,7 +4199,13 @@ function _getReplacementAdPodEvidence(
 ) {
 	let pods = _ReplacementAdPodEvidence.get(info);
 	if (pods?.cycleStartedAt !== cycleStartedAt) {
-		pods = { cycleStartedAt, mainPodStartsAt: 0, entries: [], omitted: 0 };
+		pods = {
+			cycleStartedAt,
+			mainPodStartsAt: 0,
+			mainPodEndsAt: 0,
+			entries: [],
+			omitted: 0,
+		};
 		_ReplacementAdPodEvidence.set(info, pods);
 	}
 	return pods;
@@ -4254,8 +4284,10 @@ function _noteAdSegmentEvidence(
 		evidence.markedNative++;
 		if (hasAdSegments) evidence.nativeWithAdSegments++;
 		evidence.adAttributes ||= _describeListedAdAttributes(text);
-		const podStartsAt = _getListedAdPod(text)?.podStartsAt || 0;
+		const listedPod = _getListedAdPod(text);
+		const podStartsAt = listedPod?.podStartsAt || 0;
 		const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);
+		if (listedPod?.podEndsAt > 0) pods.mainPodEndsAt = listedPod.podEndsAt;
 		if (
 			podStartsAt > 0 &&
 			(pods.mainPodStartsAt <= 0 || podStartsAt < pods.mainPodStartsAt)
