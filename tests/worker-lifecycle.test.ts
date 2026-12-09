@@ -11941,7 +11941,7 @@ describe("injected worker ad playlist validation", () => {
 				await vi.advanceTimersByTimeAsync(1000);
 				await workerFetch(pictureByPictureMasterUrl);
 				await vi.advanceTimersByTimeAsync(1000);
-				if (!authorization || allowed) {
+				if (allowed) {
 					expect(tokens).toEqual([]);
 					expect(logs()).not.toContain(
 						"[Trace] Opened a signed-out site session before a likely ad break",
@@ -19414,7 +19414,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				expect(f.logs("[Break] replacement ad pods ")).toEqual([
 					expect.stringMatching(
 						new RegExp(
-							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site @\\d+\\.\\ds midroll \\?/\\? \\? \\+0\\.0s(; .+)?$`,
+							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site/signed-out @\\d+\\.\\ds midroll \\?/\\? \\? \\+0\\.0s(; .+)?$`,
 						),
 					),
 				]);
