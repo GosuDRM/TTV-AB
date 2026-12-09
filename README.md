@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v36.0.0 - 2026-12-10
+
+- **Mobile Feed Stream During Ad Breaks** - When the mobile web replacement stream has ads, also try the stream Twitch's mobile app uses for its discovery feed, for one more chance at a full-quality stream without ads before the 360p fallback or a black screen.
+- **More Ad Break Details in Debug Logs** - After an ad break, record for each rejected replacement stream whether it shared your player's playback session, how old it was, whether it carried real ads or only ad markers, and what Twitch's token and server said about ads. Also record how Twitch's own picture-by-picture stream was requested, which ad details Twitch listed, and whether another quality of a held replacement stream was free of ads.
+- **Separate Playback Session for Every Replacement Stream** - Every replacement stream requested during an ad break now gets its own playback session instead of sharing your player's, so Twitch is less likely to give it your player's ads.
+- **Signed-Out Streams for Signed-Out Viewers** - When you are not signed in, replacement streams during an ad break are now also requested as a separate viewer instead of looking like your own player, and a replacement stream is opened before likely midrolls. If Twitch refuses those requests, TTV AB asks the usual way.
+- **New Signed-Out Viewer for Each Ad Break** - Signed-out replacement streams now use a new viewer identity for each ad break, so ads given to one break's streams do not follow them into the next.
+- **Faster Return After the Ad Break Ends** - When every replacement stream has ads, TTV AB now searches again as soon as Twitch's announced ad break should be over, instead of waiting up to 8 more seconds.
+
 ### v35.0.2 - 2026-12-10
 
 - **Replacement Stream Ready Before Midrolls Now Used** - The signed-out replacement stream opened before a midroll is now tried first even when a replacement stream from an earlier ad break is still kept. Before, it was skipped after any earlier break, and the older stream could carry the midroll, delaying full quality by several seconds.
@@ -89,12 +98,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Replacement Stream Ready Before Midrolls** - When Twitch's player prepares its small picture-by-picture view, which usually happens a few seconds before a midroll, open one signed-out replacement stream ahead of the break and try it first when the break starts. A stream opened during a break gets its own ads, so this is a chance at one that does not.
 - **Replacement Stream Ads in Debug Logs** - After an ad break, record which ad each rejected replacement stream was showing, how long its ad break was, and when it started compared with Twitch's own stream. This shows whether replacement streams share the break or get ads of their own.
 - **Fewer Requests When Every Stream Has Ads** - When every replacement stream has ads, searches for a new one no longer run back to back, which sent hundreds of requests a minute to Twitch. An ad-free stream may be found up to a few seconds later.
-
-### v35.0.0 - 2026-12-09
-
-- **Signed-Out Streams During Ad Breaks** - When you are signed in and Twitch puts the same ads on every usual replacement stream, also try a full-quality stream requested the way a signed-out viewer would, without your account, for another chance at an ad-free stream before the 360p fallback or a black screen. It is tried after the iOS and PS5 streams, so nothing changes until those have ads too.
-- **Sign-In State in Debug Logs** - Record whether you are signed in to Twitch, which shows whether the replacement streams during an ad break could be tied to your account.
-- **Allowed Channels in Debug Logs** - Debug logs now show how many channels allow ads and whether the open channel is one of them, instead of always reading 0.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
