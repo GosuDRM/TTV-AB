@@ -2,6 +2,13 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [35.0.2] - 2026-12-10
+
+Fixed
+
+- **Replacement Stream Ready Before Midrolls Now Used** - The signed-out replacement stream opened before a midroll is now tried first even when a replacement stream from an earlier ad break is still kept. Before, it was skipped after any earlier break, and the older stream could carry the midroll, delaying full quality by several seconds.
+- **Fresh Replacement Streams in Each Ad Break** - When you are signed in, a replacement stream kept from an earlier ad break is no longer reused if it was requested with your login. A new signed-out stream is requested instead, because the older stream can carry the new break's ads. Twitch's picture-by-picture stream is also tried before a 360p stream kept from an earlier break.
+
 ## [35.0.1] - 2026-12-10
 
 Added
