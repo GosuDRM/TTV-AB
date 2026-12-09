@@ -11836,7 +11836,7 @@ describe("injected worker ad playlist validation", () => {
 	);
 
 	it.each(["preroll", "midroll"])(
-		"serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
+		"asks signed out first and serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
 		async (roll) => {
 			vi.useFakeTimers();
 			vi.setSystemTime(1_000_000);
@@ -11932,18 +11932,12 @@ describe("injected worker ad playlist validation", () => {
 				expect(output).toContain("/site-signed-out/segment-");
 				expect(output).not.toContain("stitched-ad");
 				expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
-				expect(tokens).toEqual([
-					"site",
-					...(roll === "preroll" ? ["site-ps4"] : []),
-					"site-android",
-					"site-ios",
-					"site-ps5",
-					"site-signed-out",
+				expect(tokens).toEqual(["site-signed-out"]);
+				expect(playSessions).toEqual([
+					"00000000000000000000000000000000",
+					expect.stringMatching(/^[0-9a-f]{32}$/),
 				]);
-				expect(playSessions.at(-1)).toMatch(/^[0-9a-f]{32}$/);
-				expect(new Set(playSessions.slice(0, -1))).toEqual(
-					new Set(["00000000000000000000000000000000"]),
-				);
+				expect(playSessions[1]).not.toBe("00000000000000000000000000000000");
 				const info = (
 					state.StreamInfos as Record<string, Record<string, unknown>>
 				)["live:testchannel"];

@@ -364,7 +364,7 @@ async function _getToken(
 
 		try {
 			attemptsMade++;
-			if (omitViewerHeaders || signedOut || attempt > 0)
+			if (omitViewerHeaders || attempt > 0)
 				_log(
 					`[Trace] Requesting token for ${playerType} (${logTarget})${omitViewerHeaders ? " without viewer headers" : signedOut ? " as a signed-out viewer" : ""}${attempt > 0 ? ` retry ${attempt}` : ""}`,
 					"info",
