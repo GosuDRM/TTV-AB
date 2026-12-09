@@ -756,6 +756,9 @@ function _collectPageLogContext() {
 				typeof _isNativeDocumentFocused === "function"
 					? _isNativeDocumentFocused()
 					: document.hasFocus?.() === true,
+			viewerSignedIn:
+				typeof _hasSignedInViewerAuthorization === "function" &&
+				_hasSignedInViewerAuthorization(),
 			enabled: state?.IsAdStrippingEnabled === true,
 			adsAllowedOnChannel:
 				typeof _isPageAdsAllowed === "function" && _isPageAdsAllowed(),

@@ -442,6 +442,20 @@ describe("pre-freeze diagnostic forwarding", () => {
 		).toMatchObject({ adsAllowedChannelCount: 0 });
 	});
 
+	it("keeps whether the viewer is signed in for Generate Log", () => {
+		const sanitize = g.sanitizeLogContext as (
+			value: unknown,
+		) => Record<string, unknown>;
+		const page = { pageUrl: "https://www.twitch.tv/example" };
+		expect(sanitize({ ...page, viewerSignedIn: true }).viewerSignedIn).toBe(
+			true,
+		);
+		expect(sanitize({ ...page, viewerSignedIn: "true" }).viewerSignedIn).toBe(
+			false,
+		);
+		expect(sanitize(page).viewerSignedIn).toBe(false);
+	});
+
 	it("tags every forwarded snapshot from this page load with the same load id", () => {
 		const forward = () =>
 			handlePageMessage({

@@ -695,6 +695,16 @@ describe("popup log formatting", () => {
 		);
 	});
 
+	it("shows whether the viewer is signed in to Twitch in the page state", () => {
+		const format = T<(value: unknown) => string[]>("_formatLogContextLines");
+		expect(format({ viewerSignedIn: true })[1]).toContain(
+			'"viewerSignedIn":true',
+		);
+		expect(format({ viewerSignedIn: "yes" })[1]).toContain(
+			'"viewerSignedIn":false',
+		);
+	});
+
 	it("keeps the newest evidence without formatting the discarded history", () => {
 		const readOldMessage = vi.fn(() => "old history ".repeat(100));
 		const entries = Array.from({ length: 1000 }, (_, index) => ({
