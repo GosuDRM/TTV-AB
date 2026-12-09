@@ -583,6 +583,21 @@ describe("_collectPageLogContext", () => {
 		});
 	});
 
+	it("reports whether the viewer is signed in to Twitch", () => {
+		const collect = T<() => Record<string, unknown>>("_collectPageLogContext");
+		const saved = g._hasSignedInViewerAuthorization;
+		try {
+			delete g._hasSignedInViewerAuthorization;
+			expect(collect().viewerSignedIn).toBe(false);
+			g._hasSignedInViewerAuthorization = () => true;
+			expect(collect().viewerSignedIn).toBe(true);
+			g._hasSignedInViewerAuthorization = () => false;
+			expect(collect().viewerSignedIn).toBe(false);
+		} finally {
+			g._hasSignedInViewerAuthorization = saved;
+		}
+	});
+
 	it("uses the live latency API when the internal state field is unavailable", () => {
 		const media = (g._getPlaybackMediaElementForContext as () => object)();
 		g._getPlaybackMediaElementForContext = () => media;

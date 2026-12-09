@@ -407,6 +407,7 @@ function _formatLogContextLines(value) {
             ? _sanitizeLogExportText(context.visibility, 24).replace(/\n/g, "")
             : "unknown",
         focused: context.focused === true,
+        viewerSignedIn: context.viewerSignedIn === true,
         enabled: context.enabled === true,
         adsAllowedOnChannel: context.adsAllowedOnChannel === true,
         adsAllowedChannelCount: Math.max(0, Math.min(500, Math.trunc(Number(context.adsAllowedChannelCount) || 0))),
