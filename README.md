@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v35.0.1 - 2026-12-10
+
+- **Signed-Out Streams First** - When you are signed in, every replacement stream during an ad break is now requested the way a signed-out viewer would, instead of only as a last try, because Twitch can put your account's ads on every stream requested with your login. When Twitch refuses those requests, such as on subscriber-only channels, TTV AB asks with your login instead.
+- **Replacement Stream Ready Before Midrolls** - When Twitch's player prepares its small picture-by-picture view, which usually happens a few seconds before a midroll, open one signed-out replacement stream ahead of the break and try it first when the break starts. A stream opened during a break gets its own ads, so this is a chance at one that does not.
+- **Replacement Stream Ads in Debug Logs** - After an ad break, record which ad each rejected replacement stream was showing, how long its ad break was, and when it started compared with Twitch's own stream. This shows whether replacement streams share the break or get ads of their own.
+- **Fewer Requests When Every Stream Has Ads** - When every replacement stream has ads, searches for a new one no longer run back to back, which sent hundreds of requests a minute to Twitch. An ad-free stream may be found up to a few seconds later.
+
 ### v35.0.0 - 2026-12-09
 
 - **Signed-Out Streams During Ad Breaks** - When you are signed in and Twitch puts the same ads on every usual replacement stream, also try a full-quality stream requested the way a signed-out viewer would, without your account, for another chance at an ad-free stream before the 360p fallback or a black screen. It is tried after the iOS and PS5 streams, so nothing changes until those have ads too.
@@ -88,11 +95,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 - **Video Restarts in Debug Logs** - Record when the video jumps back to an earlier point, such as when Twitch's player restarts the stream, with how far it had played, whether the video source changed, and whether an ad break was running. This helps trace audio desync or a black screen that happens without an ad break.
 - **More Ad Server Requests in Debug Logs** - Record requests to other Twitch and Amazon ad server addresses, at most once every 10 minutes per address and without private details, and note the kind of answer each ad server gave. This shows when Twitch starts fetching ads from a new address.
-
-### v34.0.0 - 2026-12-08
-
-- **iOS and PS5 Streams During Ad Breaks** - When Twitch puts ads on the usual replacement streams, also try the streams Twitch sends its iOS and PlayStation 5 apps, in prerolls and midrolls, for another chance at an ad-free stream before the 360p fallback or a black screen. Checking them adds under a second on most connections before the other replacement streams are tried.
-- **Smoother Switching When Twitch's Stream Runs Ahead** - When Twitch's own stream is dated well ahead of the replacement streams, switching between them now accounts for the difference. The video no longer freezes for several seconds when an ad break starts, and the rebuilt player after a break no longer stops and restarts with a new ad.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
