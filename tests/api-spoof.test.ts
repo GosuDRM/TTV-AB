@@ -1452,10 +1452,11 @@ describe("_getToken viewer header policy", () => {
 		expect(JSON.parse(String(requests[0].body))).toMatchObject({
 			variables: { playerType: "site", platform: "web" },
 		});
-		expect(log).toHaveBeenCalledWith(
-			"[Trace] Requesting token for site (testchannel) as a signed-out viewer",
-			"info",
-		);
+		expect(
+			log.mock.calls.some(([message]) =>
+				String(message).startsWith("[Trace] Requesting token"),
+			),
+		).toBe(false);
 	});
 });
 

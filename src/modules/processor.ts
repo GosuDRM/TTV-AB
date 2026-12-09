@@ -853,8 +853,53 @@ function _getBackupTokenVariants(info: TTVABStreamInfo, playerType: string) {
 	const rollType = _getIdentifiedLiveAdRollType(info);
 	if (playerType !== "site" || !rollType) return [];
 	return rollType === "preroll"
-		? ["ps4", "android", "ios", "ps5", _SIGNED_OUT_BACKUP_TOKEN_VARIANT]
-		: ["android", "ios", "ps5", _SIGNED_OUT_BACKUP_TOKEN_VARIANT];
+		? ["ps4", "android", "ios", "ps5"]
+		: ["android", "ios", "ps5"];
+}
+
+const _SIGNED_OUT_FIRST_FAILED_TYPE_LIMIT = 2;
+
+const _SignedOutFirstFailures = new WeakMap<
+	object,
+	{ cycleStartedAt: number; types: Set<string> }
+>();
+
+function _shouldRequestSignedOutFirst(
+	info: TTVABStreamInfo,
+	playerType: string,
+	cycleStartedAt: number,
+) {
+	if (
+		cycleStartedAt <= 0 ||
+		!_hasSignedInViewerAuthorization() ||
+		!_getIdentifiedLiveAdRollType(info)
+	)
+		return false;
+	const failures = _SignedOutFirstFailures.get(info);
+	return (
+		failures?.cycleStartedAt !== cycleStartedAt ||
+		(failures.types.size < _SIGNED_OUT_FIRST_FAILED_TYPE_LIMIT &&
+			!failures.types.has(playerType))
+	);
+}
+
+function _noteSignedOutFirstFailure(
+	info: TTVABStreamInfo,
+	playerType: string,
+	cycleStartedAt: number,
+) {
+	let failures = _SignedOutFirstFailures.get(info);
+	if (failures?.cycleStartedAt !== cycleStartedAt) {
+		failures = { cycleStartedAt, types: new Set() };
+		_SignedOutFirstFailures.set(info, failures);
+	}
+	failures.types.add(playerType);
+	_log(
+		failures.types.size >= _SIGNED_OUT_FIRST_FAILED_TYPE_LIMIT
+			? `[Trace] Twitch refused signed-out ${playerType} too; asking signed in for the rest of this break`
+			: `[Trace] Twitch refused signed-out ${playerType}; asking signed in instead`,
+		"info",
+	);
 }
 
 function _getNextBackupTokenVariant(
@@ -870,11 +915,6 @@ function _getNextBackupTokenVariant(
 		requested?.cycleStartedAt === cycleStartedAt ? requested.variants : null;
 	for (const variant of variants.slice(variants.indexOf(previousVariant) + 1)) {
 		if (usedUp?.has(variant)) continue;
-		if (
-			variant === _SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
-			!_hasSignedInViewerAuthorization()
-		)
-			continue;
 		const signedInSession = _SIGNED_IN_BACKUP_TOKEN_VARIANTS[variant];
 		if (signedInSession && !_hasSignedInViewerAuthorization()) {
 			_logOncePerAdBreak(
@@ -10816,7 +10856,13 @@ async function _searchBackupStream(
 					earlyRetry.mediaKey)) &&
 		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt);
 	let isTokenVariantRetry = false;
+	let isSignedOutFirstAttempt = false;
+	let signedOutFirstRefused = false;
 	const markRetryCooldown = (playerType, reason) => {
+		if (isSignedOutFirstAttempt && reason !== "ad-marked") {
+			signedOutFirstRefused = true;
+			return;
+		}
 		if (!earlyRetry && !isTokenVariantRetry)
 			_markBackupPlayerRetryCooldown(info, playerType, reason);
 	};
@@ -11167,13 +11213,18 @@ async function _searchBackupStream(
 				);
 			};
 			let retryWithoutViewerHeaders = false;
+			let retrySignedIn = false;
+			isSignedOutFirstAttempt = false;
 			let nextTokenVariant: string | null = null;
 			let attemptLimit = 2;
 			let pictureByPicturePlayerChecked = false;
 
 			for (
 				let j = 0;
-				j < attemptLimit || retryWithoutViewerHeaders || nextTokenVariant;
+				j < attemptLimit ||
+				retryWithoutViewerHeaders ||
+				retrySignedIn ||
+				nextTokenVariant;
 				j++
 			) {
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
@@ -11186,6 +11237,8 @@ async function _searchBackupStream(
 					break;
 				const omitViewerHeaders = retryWithoutViewerHeaders;
 				retryWithoutViewerHeaders = false;
+				const signedInFallback = retrySignedIn;
+				retrySignedIn = false;
 				const tokenVariant = nextTokenVariant;
 				nextTokenVariant = null;
 				attemptTokenVariant = tokenVariant;
@@ -11193,12 +11246,8 @@ async function _searchBackupStream(
 				isTokenVariantRetry = Boolean(tokenVariant);
 				const tokenPlayerType =
 					tokenVariant === "picture-by-picture" ? tokenVariant : pt;
-				const signedOutToken =
-					tokenVariant === _SIGNED_OUT_BACKUP_TOKEN_VARIANT;
 				const tokenPlatform =
-					tokenVariant && !signedOutToken && tokenPlayerType === pt
-						? tokenVariant
-						: null;
+					tokenVariant && tokenPlayerType === pt ? tokenVariant : null;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -11273,11 +11322,23 @@ async function _searchBackupStream(
 						? encCache.baseUrl
 						: info.UsherBaseUrl;
 
+				const signedOutToken =
+					!enc &&
+					!earlyRetry &&
+					!tokenVariant &&
+					!omitViewerHeaders &&
+					!signedInFallback &&
+					!isExactEnhancedPass &&
+					_shouldRequestSignedOutFirst(info, pt, cycleStartedAt);
+				isSignedOutFirstAttempt = signedOutToken;
+				signedOutFirstRefused = false;
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
 					if (tokenVariant && checkedTypes.length < 16)
 						checkedTypes.push(`${pt}/${tokenVariant}`);
+					if (signedInFallback && checkedTypes.length < 16)
+						checkedTypes.push(`${pt}/signed-in`);
 					try {
 						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
 							_getToken(
@@ -11389,7 +11450,9 @@ async function _searchBackupStream(
 											baseUrl: encBaseUrl,
 											viewerHeadersOmitted: omitViewerHeaders,
 											cycleStartedAt: omitViewerHeaders ? cycleStartedAt : 0,
-											tokenVariant,
+											tokenVariant: signedOutToken
+												? _SIGNED_OUT_BACKUP_TOKEN_VARIANT
+												: tokenVariant,
 										};
 										info.BackupEncodingsM3U8Cache[pt] = activeCacheEntry;
 										isSessionNeutralCandidate = omitViewerHeaders;
@@ -11890,6 +11953,7 @@ async function _searchBackupStream(
 									const canRetryWithoutViewerHeaders = Boolean(
 										isFreshM3u8 &&
 											!omitViewerHeaders &&
+											!signedOutToken &&
 											!tokenVariant &&
 											pt !== "autoplay" &&
 											!isExactEnhancedPass &&
@@ -11998,6 +12062,11 @@ async function _searchBackupStream(
 						info.BackupEncodingsM3U8Cache[pt] = null;
 					}
 				}
+				if (signedOutToken && signedOutFirstRefused && !backupM3u8) {
+					retrySignedIn = true;
+					_noteSignedOutFirstFailure(info, pt, cycleStartedAt);
+				}
+				isSignedOutFirstAttempt = false;
 				if (
 					tokenVariant &&
 					!nextTokenVariant &&
@@ -12013,7 +12082,10 @@ async function _searchBackupStream(
 				if (
 					earlyRetry ||
 					rejectedActiveAdSession ||
-					(isFreshM3u8 && !retryWithoutViewerHeaders && !nextTokenVariant)
+					(isFreshM3u8 &&
+						!retryWithoutViewerHeaders &&
+						!retrySignedIn &&
+						!nextTokenVariant)
 				)
 					break;
 			}
