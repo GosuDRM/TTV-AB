@@ -857,6 +857,15 @@ const _PreBreakBackupSessions = new Map<
 >();
 const _PreBreakSessionRequestedAt = new Map<string, number>();
 const _PreBreakSessionTriedCycles = new WeakMap<object, number>();
+const _BackupCacheEntryCycles = new WeakMap<object, number>();
+
+function _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt: number) {
+	return Boolean(
+		entry &&
+			typeof entry === "object" &&
+			_BackupCacheEntryCycles.get(entry) !== cycleStartedAt,
+	);
+}
 
 function _isPageMediaOwnerCurrent(mediaKey: string, pageGeneration: number) {
 	return (
@@ -11482,7 +11491,8 @@ async function _searchBackupStream(
 				}
 				const pictureByPictureMaster =
 					pt === "autoplay" &&
-					!encCache &&
+					(!encCache ||
+						_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt)) &&
 					!earlyRetry &&
 					!omitViewerHeaders &&
 					!tokenVariant &&
@@ -11502,6 +11512,25 @@ async function _searchBackupStream(
 						tokenVariant: _PICTURE_BY_PICTURE_PLAYER_VARIANT,
 					};
 				}
+				if (
+					!earlyRetry &&
+					!omitViewerHeaders &&
+					!tokenVariant &&
+					!signedInFallback &&
+					!isExactEnhancedPass &&
+					encCache?.viewerHeadersOmitted !== true &&
+					encCache?.tokenVariant !== _SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
+					encCache?.tokenVariant !== _PRE_BREAK_SESSION_VARIANT &&
+					encCache?.tokenVariant !== _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
+					_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt) &&
+					_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)
+				) {
+					if (info.BackupEncodingsM3U8Cache[pt] === encCache)
+						info.BackupEncodingsM3U8Cache[pt] = null;
+					encCache = null;
+				}
+				if (encCache && typeof encCache === "object")
+					_BackupCacheEntryCycles.set(encCache, cycleStartedAt);
 				let activeCacheEntry = encCache;
 				let isSessionNeutralCandidate = Boolean(
 					omitViewerHeaders || encCache?.viewerHeadersOmitted === true,
@@ -11646,6 +11675,10 @@ async function _searchBackupStream(
 												: tokenVariant,
 										};
 										info.BackupEncodingsM3U8Cache[pt] = activeCacheEntry;
+										_BackupCacheEntryCycles.set(
+											activeCacheEntry,
+											cycleStartedAt,
+										);
 										isSessionNeutralCandidate = omitViewerHeaders;
 									}
 
