@@ -223,6 +223,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		slowTokenDelayMs: 0,
 		iosClean: false,
 		ps5Clean: false,
+		mobileFeedClean: false,
 		signedOutClean: null as boolean | null,
 		signedOutUsherStatus: 200,
 		pictureByPictureClean: false,
@@ -248,7 +249,7 @@ function setupEmergencyBridge(roll = "preroll") {
 				const timer = setTimeout(
 					resolve,
 					tokenVariant === control.slowTokenPlatform &&
-						variables.playerType !== "autoplay" &&
+						variables.playerType === "site" &&
 						control.slowTokenDelayMs > 0
 						? control.slowTokenDelayMs
 						: control.delayMs,
@@ -332,11 +333,13 @@ function setupEmergencyBridge(roll = "preroll") {
 												? !control.iosClean
 												: type === "site-ps5"
 													? !control.ps5Clean
-													: !control.normalClean ||
-														Boolean(
-															control.normalPlayerType &&
-																control.normalPlayerType !== type,
-														),
+													: type === "mobile_feed-android"
+														? !control.mobileFeedClean
+														: !control.normalClean ||
+															Boolean(
+																control.normalPlayerType &&
+																	control.normalPlayerType !== type,
+															),
 			),
 		);
 	});
@@ -370,8 +373,14 @@ describe.each(["preroll", "midroll"])(
 			roll === "preroll"
 				? ["site", "site-ps4", "site-ios", "site-ps5"]
 				: ["site", "site-ios", "site-ps5"];
-		const normalTokens = [...siteTokens, "embed", "popout", "mobile_web"];
-		const siteVariantMs = (siteTokens.length - 1) * 1500;
+		const normalTokens = [
+			...siteTokens,
+			"embed",
+			"popout",
+			"mobile_web",
+			"mobile_feed-android",
+		];
+		const siteVariantMs = siteTokens.length * 1500;
 
 		it("tries normal sources sequentially, then serves clean 360p instead of a black hold", async () => {
 			const f = setupEmergencyBridge(roll);
@@ -482,6 +491,43 @@ describe.each(["preroll", "midroll"])(
 			expect(renewedOutput).not.toContain("stitched-ad");
 		});
 
+		it("serves a clean mobile feed session in full quality after the mobile web stream has ads", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.mobileFeedClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
+			const output = await response;
+			expect(output).toContain("/mobile_feed-android/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual(normalTokens);
+			expect(f.maxInFlight()).toBe(1);
+			expect(f.info.LastCleanBackupPlayerType).toBe("mobile_web");
+			expect(f.info.BackupEncodingsM3U8Cache.mobile_web.tokenVariant).toBe(
+				"mobile_feed",
+			);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"mobile_web/mobile_feed 1920x1080",
+			);
+			const [, options] = f.fetch.mock.calls.find(([, init]) => {
+				const body = init?.body ? String(init.body) : "";
+				return body.includes('"mobile_feed"');
+			}) as [string, RequestInit];
+			expect(JSON.parse(String(options.body)).variables).toMatchObject({
+				playerType: "mobile_feed",
+				platform: "android",
+			});
+		});
+
+		it("does not ask for a mobile feed session outside an identified break", async () => {
+			const f = setupEmergencyBridge("");
+			f.control.mobileFeedClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(12000);
+			expect(await response).not.toContain("/mobile_feed-android/");
+			expect(f.tokens).not.toContain("mobile_feed-android");
+		});
+
 		it.each(["ios", "ps5"])(
 			"serves a clean %s site session in full quality during a preroll or a midroll",
 			async (platform) => {
@@ -520,6 +566,7 @@ describe.each(["preroll", "midroll"])(
 			"embed-signed-out",
 			"popout-signed-out",
 			"mobile_web-signed-out",
+			"mobile_feed-android",
 		];
 
 		it("asks signed out first on every slot for a signed-in viewer and serves a clean signed-out site session", async () => {
@@ -992,7 +1039,7 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(14000);
+			await vi.advanceTimersByTimeAsync(15500);
 			const output = await response;
 			expect(output).toContain("/autoplay/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -1124,7 +1171,7 @@ describe.each(["preroll", "midroll"])(
 			f.control.autoplayClean = false;
 			f.control.pictureByPictureClean = true;
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(16000);
+			await vi.advanceTimersByTimeAsync(17500);
 			const output = await response;
 			expect(output).toContain("/picture-by-picture/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -1162,7 +1209,7 @@ describe.each(["preroll", "midroll"])(
 					f.state.BackupSearchForceRefreshAt = Date.now();
 				}
 				const next = f.poll();
-				await vi.advanceTimersByTimeAsync(16000);
+				await vi.advanceTimersByTimeAsync(17500);
 				const output = await next;
 				expect(output).not.toContain("stitched-ad");
 				expect(output).toContain("__ttvab_empty_hold_segment.ts");
@@ -1182,7 +1229,7 @@ describe.each(["preroll", "midroll"])(
 			const logs: string[] = [];
 			f.context._log = (message: string) => logs.push(message);
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(12000);
+			await vi.advanceTimersByTimeAsync(13500);
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 			expect(logs).toContain(
@@ -1323,7 +1370,7 @@ describe.each(["preroll", "midroll"])(
 			f.control.pictureByPicturePlayerClean = true;
 			notePictureByPicturePlayer(f);
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(12000);
+			await vi.advanceTimersByTimeAsync(13500);
 			const output = await response;
 			expect(output).toContain("/pbyp-player/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -1364,7 +1411,7 @@ describe.each(["preroll", "midroll"])(
 			const logs: string[] = [];
 			f.context._log = (message: string) => logs.push(message);
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(16000);
+			await vi.advanceTimersByTimeAsync(17500);
 			const output = await response;
 			expect(output).toContain("/picture-by-picture/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -1405,7 +1452,7 @@ describe.each(["preroll", "midroll"])(
 			f.control.pictureByPicturePlayerClean = true;
 			notePictureByPicturePlayer(f);
 			const first = f.poll();
-			await vi.advanceTimersByTimeAsync(12000);
+			await vi.advanceTimersByTimeAsync(13500);
 			expect(await first).toContain("/pbyp-player/360/");
 			f.control.pictureByPicturePlayerClean = false;
 			const logs: string[] = [];
@@ -1444,7 +1491,7 @@ describe.each(["preroll", "midroll"])(
 				if (change === "generation") f.state.PagePlaybackContextGeneration = 1;
 				if (change === "stale") await vi.advanceTimersByTimeAsync(61000);
 				const response = f.poll();
-				await vi.advanceTimersByTimeAsync(12000);
+				await vi.advanceTimersByTimeAsync(13500);
 				expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 				expect(pictureByPicturePlayerRequests(f)).toHaveLength(0);
 				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
@@ -1469,7 +1516,7 @@ describe.each(["preroll", "midroll"])(
 			};
 			notePictureByPicturePlayer(f);
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(12000);
+			await vi.advanceTimersByTimeAsync(13500);
 			const output = await response;
 			expect(output).toContain("/pbyp-player/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -1535,7 +1582,7 @@ describe.each(["preroll", "midroll"])(
 				tokenVariant: "pbyp-player",
 			};
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(12000);
+			await vi.advanceTimersByTimeAsync(13500);
 			const output = await response;
 			expect(output).not.toContain("/pbyp-player/");
 			expect(output).not.toContain("stitched-ad");

@@ -12209,7 +12209,7 @@ describe("injected worker ad playlist validation", () => {
 						]
 					: [];
 				const initial = poll();
-				await vi.advanceTimersByTimeAsync(7500 + siteVariants.length * 1500);
+				await vi.advanceTimersByTimeAsync(9000 + siteVariants.length * 1500);
 				const output = await initial;
 				const info = (
 					state.StreamInfos as Record<string, Record<string, unknown>>
@@ -12224,6 +12224,7 @@ describe("injected worker ad playlist validation", () => {
 								"embed",
 								"popout",
 								"mobile_web",
+								"mobile_feed",
 								"autoplay",
 							]
 						: ["autoplay"],
