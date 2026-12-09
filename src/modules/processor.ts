@@ -857,6 +857,7 @@ const _PreBreakBackupSessions = new Map<
 >();
 const _PreBreakSessionRequestedAt = new Map<string, number>();
 const _PreBreakSessionTriedCycles = new WeakMap<object, number>();
+const _BackupCacheEntryOpenedAt = new WeakMap<object, number>();
 const _BackupCacheEntryCycles = new WeakMap<object, number>();
 
 function _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt: number) {
@@ -3896,7 +3897,7 @@ function _logAdBreakSummary(
 	if (pictureByPicture?.cycleStartedAt === timeline.cycleStartedAt) {
 		_PictureByPictureEvidence.delete(info);
 		_log(
-			`[Break] picture-by-picture ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream was ad-free in ${pictureByPicture.adFree} of ${pictureByPicture.playlists} playlists${pictureByPicture.firstAdFreeAt > 0 ? `, first at ${((pictureByPicture.firstAdFreeAt - timeline.cycleStartedAt) / 1000).toFixed(1)}s` : ""} (${pictureByPicture.quality})`,
+			`[Break] picture-by-picture ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream was ad-free in ${pictureByPicture.adFree} of ${pictureByPicture.playlists} playlists${pictureByPicture.firstAdFreeAt > 0 ? `, first at ${((pictureByPicture.firstAdFreeAt - timeline.cycleStartedAt) / 1000).toFixed(1)}s` : ""} (${pictureByPicture.quality})${_describePictureByPicturePlayerRequest(info)}`,
 			"info",
 		);
 	}
@@ -3914,7 +3915,7 @@ function _logAdBreakSummary(
 	if (evidence?.cycleStartedAt === timeline.cycleStartedAt) {
 		_AdSegmentEvidence.delete(info);
 		_log(
-			`[Break] ad segments ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream had them in ${evidence.nativeWithAdSegments} of ${evidence.markedNative} ad-marked playlists, rejected HD replacements in ${evidence.backupsWithAdSegments} of ${evidence.rejectedBackups}${evidence.markersOnlyStart ? "; the break began with ad markers only" : ""}`,
+			`[Break] ad segments ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream had them in ${evidence.nativeWithAdSegments} of ${evidence.markedNative} ad-marked playlists, rejected HD replacements in ${evidence.backupsWithAdSegments} of ${evidence.rejectedBackups}${evidence.markersOnlyStart ? "; the break began with ad markers only" : ""}${evidence.adAttributes ? `; Twitch's ad lists ${evidence.adAttributes}` : ""}`,
 			"info",
 		);
 	}
@@ -3927,7 +3928,9 @@ function _logAdBreakSummary(
 	_ReplacementAdPodEvidence.delete(info);
 	const seconds = (milliseconds: number) =>
 		`${(milliseconds / 1000).toFixed(1)}s`;
-	const describe = (entry: (typeof pods.entries)[number]) => {
+	const describe = (entry: (typeof pods.entries)[number]) =>
+		`${describePod(entry)}${entry.details ? ` [${entry.details}]` : ""}`;
+	const describePod = (entry: (typeof pods.entries)[number]) => {
 		if (!entry.pod)
 			return `${entry.source} @${seconds(entry.at)} no ad details`;
 		const { roll, position, length, duration, podStartsAt } = entry.pod;
@@ -3944,6 +3947,164 @@ function _logAdBreakSummary(
 }
 
 const _REPLACEMENT_AD_POD_ENTRY_LIMIT = 12;
+
+function _sanitizeDiagnosticWord(value, maxLength = 24) {
+	return String(value ?? "")
+		.toLowerCase()
+		.replace(/[^a-z0-9_.-]/g, "")
+		.slice(0, maxLength);
+}
+
+function _getPlaybackTokenFromUrl(url) {
+	try {
+		const token = JSON.parse(
+			new URL(String(url)).searchParams.get("token") || "null",
+		);
+		return token && typeof token === "object" ? token : null;
+	} catch {
+		return null;
+	}
+}
+
+function _describePlaybackTokenAdFlags(url) {
+	const token = _getPlaybackTokenFromUrl(url);
+	if (!token) return "";
+	const flags = ["server_ads", "show_ads", "hide_ads", "adblock"].filter(
+		(name) => token[name] === true,
+	);
+	return `token ${flags.length > 0 ? flags.join("+") : "no ad flags"}`;
+}
+
+function _describeTwitchServer(master) {
+	const line =
+		typeof master === "string"
+			? master
+					.split(/\r?\n/)
+					.find((entry) => entry.startsWith("#EXT-X-TWITCH-INFO:"))
+			: null;
+	if (!line) return "";
+	const attrs = _parseAttrs(line.slice(19));
+	const parts = [
+		_sanitizeDiagnosticWord(attrs["MANIFEST-NODE-TYPE"]),
+		_sanitizeDiagnosticWord(attrs.CLUSTER),
+		...["SUPPRESS", "B", "D"]
+			.filter((name) => String(attrs[name]).toLowerCase() === "true")
+			.map((name) => name.toLowerCase()),
+	].filter(Boolean);
+	return parts.length > 0 ? `server ${parts.join(" ")}` : "";
+}
+
+function _describePlaybackSessionLink(info: Partial<TTVABStreamInfo>, url) {
+	try {
+		const own = new URL(String(url)).searchParams.get("play_session_id");
+		const page = new URL(String(info?.UsherBaseUrl)).searchParams.get(
+			"play_session_id",
+		);
+		if (!own || !page) return "";
+		return own === page ? "page's session" : "own session";
+	} catch {
+		return "";
+	}
+}
+
+function _playlistListsAdSegments(text: string) {
+	return (
+		text
+			.split(/\r?\n/)
+			.some((line) => line.startsWith("#EXTINF") && !line.includes(",live")) ||
+		_playlistHasKnownAdSegments(text, { includeCached: false })
+	);
+}
+
+function _getUsherSettings(url) {
+	const settings = new Map<string, string>();
+	try {
+		for (const [name, value] of new URL(String(url)).searchParams) {
+			const safeName = _sanitizeDiagnosticWord(name, 32);
+			if (
+				safeName &&
+				!["sig", "token", "p", "play_session_id"].includes(safeName)
+			)
+				settings.set(safeName, value);
+		}
+	} catch {}
+	return settings;
+}
+
+function _describePictureByPicturePlayerRequest(
+	info: Partial<TTVABStreamInfo>,
+) {
+	const master = _PictureByPicturePlayerMasters.get(
+		_normalizeMediaKey(info?.MediaKey),
+	);
+	if (!master) return "";
+	const token = _getPlaybackTokenFromUrl(master.baseUrl);
+	const parts = [
+		_describePlaybackTokenAdFlags(master.baseUrl),
+		token
+			? `platform ${_sanitizeDiagnosticWord(token.platform) || "?"}, player ${_sanitizeDiagnosticWord(token.player_type) || "?"}`
+			: "",
+	];
+	const own = _getUsherSettings(master.baseUrl);
+	const page = _getUsherSettings(info?.UsherBaseUrl);
+	if (own.size > 0 && page.size > 0) {
+		const differ = [...new Set([...own.keys(), ...page.keys()])]
+			.filter((name) => own.get(name) !== page.get(name))
+			.map((name) =>
+				!page.has(name) ? `+${name}` : !own.has(name) ? `-${name}` : name,
+			);
+		parts.push(
+			differ.length > 0
+				? `usher settings unlike the page's: ${differ.slice(0, 10).join(", ")}${differ.length > 10 ? ", ..." : ""}`
+				: "same usher settings as the page",
+		);
+	}
+	const described = parts.filter(Boolean).join(", ");
+	return described ? `; its request: ${described}` : "";
+}
+
+function _describeListedAdAttributes(text: string) {
+	for (const line of text.split(/\r?\n/)) {
+		if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
+		const attrs = _parseAttrs(line.slice(17));
+		if (!_isStitchedAdDateRange(attrs)) continue;
+		const names = Object.keys(attrs)
+			.filter((name) => name.startsWith("X-TV-TWITCH-AD-"))
+			.map((name) => name.slice(15))
+			.sort()
+			.slice(0, 16)
+			.map((name) =>
+				/FORMAT|ROLL-TYPE/.test(name)
+					? `${_sanitizeDiagnosticWord(name, 32)}=${_sanitizeDiagnosticWord(attrs[`X-TV-TWITCH-AD-${name}`])}`
+					: _sanitizeDiagnosticWord(name, 32),
+			);
+		return names.join(", ");
+	}
+	return "";
+}
+
+function _describeReplacementSession(
+	info: Partial<TTVABStreamInfo>,
+	text: string,
+	cacheEntry,
+) {
+	const baseUrl = typeof cacheEntry === "object" ? cacheEntry?.baseUrl : "";
+	const openedAt =
+		cacheEntry && typeof cacheEntry === "object"
+			? _BackupCacheEntryOpenedAt.get(cacheEntry) || 0
+			: 0;
+	return [
+		_describePlaybackSessionLink(info, baseUrl),
+		openedAt > 0
+			? `${(Math.max(0, Date.now() - openedAt) / 1000).toFixed(1)}s old`
+			: "",
+		_playlistListsAdSegments(text) ? "ad segments" : "ad markers only",
+		_describePlaybackTokenAdFlags(baseUrl),
+		_describeTwitchServer(cacheEntry?.m3u8),
+	]
+		.filter(Boolean)
+		.join(", ");
+}
 
 type TTVABListedAdPod = {
 	roll: string;
@@ -3962,6 +4123,7 @@ const _ReplacementAdPodEvidence = new WeakMap<
 			source: string;
 			at: number;
 			pod: TTVABListedAdPod | null;
+			details: string;
 		}>;
 		omitted: number;
 	}
@@ -4023,6 +4185,7 @@ function _noteReplacementAdPod(
 	info: Partial<TTVABStreamInfo>,
 	text,
 	source: string,
+	cacheEntry = null,
 ) {
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
 	if (
@@ -4040,6 +4203,7 @@ function _noteReplacementAdPod(
 		source: String(source || "unknown").slice(0, 48),
 		at: Math.max(0, Date.now() - cycleStartedAt),
 		pod: _getListedAdPod(text),
+		details: _describeReplacementSession(info, text, cacheEntry),
 	});
 }
 
@@ -4052,6 +4216,7 @@ const _AdSegmentEvidence = new WeakMap<
 		nativeWithAdSegments: number;
 		rejectedBackups: number;
 		backupsWithAdSegments: number;
+		adAttributes: string;
 	}
 >();
 
@@ -4076,21 +4241,19 @@ function _noteAdSegmentEvidence(
 			nativeWithAdSegments: 0,
 			rejectedBackups: 0,
 			backupsWithAdSegments: 0,
+			adAttributes: "",
 		};
 		_AdSegmentEvidence.set(info, evidence);
 	}
 	if (info.CsaiOnlyThisBreak) evidence.markersOnlyStart = true;
-	const hasAdSegments =
-		text
-			.split(/\r?\n/)
-			.some((line) => line.startsWith("#EXTINF") && !line.includes(",live")) ||
-		_playlistHasKnownAdSegments(text, { includeCached: false });
+	const hasAdSegments = _playlistListsAdSegments(text);
 	if (rejectedBackup) {
 		evidence.rejectedBackups++;
 		if (hasAdSegments) evidence.backupsWithAdSegments++;
 	} else {
 		evidence.markedNative++;
 		if (hasAdSegments) evidence.nativeWithAdSegments++;
+		evidence.adAttributes ||= _describeListedAdAttributes(text);
 		const podStartsAt = _getListedAdPod(text)?.podStartsAt || 0;
 		const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);
 		if (
@@ -11485,6 +11648,7 @@ async function _searchBackupStream(
 						cycleStartedAt: 0,
 						tokenVariant: _PRE_BREAK_SESSION_VARIANT,
 					};
+					_BackupCacheEntryOpenedAt.set(encCache, preBreakSession.observedAt);
 				}
 				const pictureByPictureMaster =
 					pt === "autoplay" &&
@@ -11508,6 +11672,10 @@ async function _searchBackupStream(
 						cycleStartedAt: 0,
 						tokenVariant: _PICTURE_BY_PICTURE_PLAYER_VARIANT,
 					};
+					_BackupCacheEntryOpenedAt.set(
+						encCache,
+						pictureByPictureMaster.observedAt,
+					);
 				}
 				if (
 					!earlyRetry &&
@@ -11675,6 +11843,7 @@ async function _searchBackupStream(
 												: tokenVariant,
 										};
 										info.BackupEncodingsM3U8Cache[pt] = activeCacheEntry;
+										_BackupCacheEntryOpenedAt.set(activeCacheEntry, Date.now());
 										_BackupCacheEntryCycles.set(
 											activeCacheEntry,
 											cycleStartedAt,
@@ -12172,7 +12341,12 @@ async function _searchBackupStream(
 										if (pt !== "autoplay")
 											_noteAdSegmentEvidence(info, m3u8, true);
 										if (!earlyRetry?.holdRecheck)
-											_noteReplacementAdPod(info, m3u8, sourceLabel);
+											_noteReplacementAdPod(
+												info,
+												m3u8,
+												sourceLabel,
+												activeCacheEntry,
+											);
 									}
 									const canRetryWithoutViewerHeaders = Boolean(
 										isFreshM3u8 &&
