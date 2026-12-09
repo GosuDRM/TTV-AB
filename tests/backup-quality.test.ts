@@ -577,6 +577,82 @@ describe.each(["preroll", "midroll"])(
 		const preBreakRequests = (f: ReturnType<typeof setupEmergencyBridge>) =>
 			f.requests.filter((url) => url.includes("/pre-break/"));
 
+		const keepSiteSession = (
+			f: ReturnType<typeof setupEmergencyBridge>,
+			type: string,
+			tokenVariant: string | null,
+		) => {
+			f.info.BackupEncodingsM3U8Cache.site = {
+				m3u8: master(type, "avc1.640033"),
+				baseUrl: `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=${type}`,
+				viewerHeadersOmitted: false,
+				cycleStartedAt: 0,
+				tokenVariant,
+			};
+		};
+
+		it("asks signed out instead of reusing a signed-in session kept from an earlier break", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.signedOutClean = true;
+			f.control.ps4Clean = true;
+			keepSiteSession(f, "site-ps4", "ps4");
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/site/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.tokens).toEqual(["site-signed-out"]);
+			expect(f.requests.filter((url) => url.includes("/site-ps4/"))).toEqual(
+				[],
+			);
+		});
+
+		it("reuses a signed-out session kept from an earlier break", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.normalClean = true;
+			keepSiteSession(f, "site", "signed-out");
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/site/1080/");
+			expect(f.tokens).toEqual([]);
+		});
+
+		it("reuses a kept signed-in session for a signed-out viewer", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.ps4Clean = true;
+			keepSiteSession(f, "site-ps4", "ps4");
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/site-ps4/1080/");
+			expect(f.tokens).toEqual([]);
+		});
+
+		it("keeps serving a kept signed-in session this break already uses when the roll is identified later", async () => {
+			const f = setupEmergencyBridge("");
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.ps4Clean = true;
+			f.control.signedOutClean = true;
+			keepSiteSession(f, "site-ps4", "ps4");
+			const first = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(await first).toContain("/site-ps4/1080/");
+			expect(f.tokens).toEqual([]);
+			f.control.roll = roll;
+			for (let index = 0; index < 3; index++) {
+				await vi.advanceTimersByTimeAsync(16000);
+				f.state.BackupSearchForceRefreshAt = Date.now();
+				const next = f.poll();
+				await vi.advanceTimersByTimeAsync(4000);
+				expect(await next).toContain("/site-ps4/1080/");
+			}
+			expect(f.context._getIdentifiedLiveAdRollType(f.info)).toBe(roll);
+			expect(f.tokens).toEqual([]);
+		});
+
 		it("serves the signed-out session opened before the break without asking for a new one", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
@@ -1010,6 +1086,28 @@ describe.each(["preroll", "midroll"])(
 		const pictureByPicturePlayerRequests = (
 			f: ReturnType<typeof setupEmergencyBridge>,
 		) => f.requests.filter((url) => url.includes("/pbyp-player/"));
+
+		it("checks Twitch's picture-by-picture stream before an autoplay session kept from an earlier break", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.control.pictureByPicturePlayerClean = true;
+			f.info.BackupEncodingsM3U8Cache.autoplay = {
+				m3u8: master("autoplay", "avc1.4D401E"),
+				baseUrl:
+					"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=autoplay",
+				viewerHeadersOmitted: false,
+				cycleStartedAt: 0,
+				tokenVariant: null,
+			};
+			notePictureByPicturePlayer(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			const output = await response;
+			expect(output).toContain("/pbyp-player/360/");
+			expect(output).not.toContain("/autoplay/360/");
+			expect(f.info.BackupEncodingsM3U8Cache.autoplay.tokenVariant).toBe(
+				"pbyp-player",
+			);
+		});
 
 		it.each(["before-search", "during-fetch"])(
 			"keeps a newer picture-by-picture session with identical master text (%s)",
