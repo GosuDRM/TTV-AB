@@ -78,6 +78,12 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v35.0.0 - 2026-12-09
+
+- **Signed-Out Streams During Ad Breaks** - When you are signed in and Twitch puts the same ads on every usual replacement stream, also try a full-quality stream requested the way a signed-out viewer would, without your account, for another chance at an ad-free stream before the 360p fallback or a black screen. It is tried after the iOS and PS5 streams, so nothing changes until those have ads too.
+- **Sign-In State in Debug Logs** - Record whether you are signed in to Twitch, which shows whether the replacement streams during an ad break could be tied to your account.
+- **Allowed Channels in Debug Logs** - Debug logs now show how many channels allow ads and whether the open channel is one of them, instead of always reading 0.
+
 ### v34.0.1 - 2026-12-09
 
 - **Video Restarts in Debug Logs** - Record when the video jumps back to an earlier point, such as when Twitch's player restarts the stream, with how far it had played, whether the video source changed, and whether an ad break was running. This helps trace audio desync or a black screen that happens without an ad break.
@@ -87,11 +93,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 - **iOS and PS5 Streams During Ad Breaks** - When Twitch puts ads on the usual replacement streams, also try the streams Twitch sends its iOS and PlayStation 5 apps, in prerolls and midrolls, for another chance at an ad-free stream before the 360p fallback or a black screen. Checking them adds under a second on most connections before the other replacement streams are tried.
 - **Smoother Switching When Twitch's Stream Runs Ahead** - When Twitch's own stream is dated well ahead of the replacement streams, switching between them now accounts for the difference. The video no longer freezes for several seconds when an ad break starts, and the rebuilt player after a break no longer stops and restarts with a new ad.
-
-### v33.0.1 - 2026-12-07
-
-- **Delayed Picture-by-Picture Streams** - Keep the newer stream Twitch loaded for its small player when an older request finishes later, so a delayed response cannot replace an available ad-free fallback.
-- **Picture-by-Picture Streams After Redirects** - Use the new stream address when Twitch moves its small player's stream, and keep it available if an older address stops working.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

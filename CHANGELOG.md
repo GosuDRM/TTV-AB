@@ -2,6 +2,17 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [35.0.0] - 2026-12-09
+
+Added
+
+- **Signed-Out Streams During Ad Breaks** - When you are signed in and Twitch puts the same ads on every usual replacement stream, also try a full-quality stream requested the way a signed-out viewer would, without your account, for another chance at an ad-free stream before the 360p fallback or a black screen. It is tried after the iOS and PS5 streams, so nothing changes until those have ads too.
+- **Sign-In State in Debug Logs** - Record whether you are signed in to Twitch, which shows whether the replacement streams during an ad break could be tied to your account.
+
+Fixed
+
+- **Allowed Channels in Debug Logs** - Debug logs now show how many channels allow ads and whether the open channel is one of them, instead of always reading 0.
+
 ## [34.0.1] - 2026-12-09
 
 Added
