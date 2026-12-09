@@ -778,6 +778,11 @@ const _SIGNED_IN_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
 
 const _SIGNED_OUT_BACKUP_TOKEN_VARIANT = "signed-out";
 
+const _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
+	"picture-by-picture": "web",
+	mobile_feed: "android",
+};
+
 const _PICTURE_BY_PICTURE_PLAYER_VARIANT = "pbyp-player";
 const _PICTURE_BY_PICTURE_PLAYER_MASTER_LEAD_MS = 60000;
 const _PICTURE_BY_PICTURE_PLAYER_MASTER_MAX_AGE_MS = 600000;
@@ -1025,7 +1030,9 @@ function _getBackupTokenVariants(info: TTVABStreamInfo, playerType: string) {
 	if (info?.MediaType !== "live") return [];
 	if (playerType === "autoplay") return ["picture-by-picture"];
 	const rollType = _getIdentifiedLiveAdRollType(info);
-	if (playerType !== "site" || !rollType) return [];
+	if (!rollType) return [];
+	if (playerType === "mobile_web") return ["mobile_feed"];
+	if (playerType !== "site") return [];
 	return rollType === "preroll"
 		? ["ps4", "android", "ios", "ps5"]
 		: ["android", "ios", "ps5"];
@@ -4513,7 +4520,7 @@ function _describeBackupSource(
 ) {
 	const playerType = String(metadata?.playerType || "").slice(0, 24);
 	const tokenVariant = String(metadata?.tokenVariant || "");
-	return playerType && /^[a-z0-9-]{1,24}$/.test(tokenVariant)
+	return playerType && /^[a-z0-9_-]{1,24}$/.test(tokenVariant)
 		? `${playerType}/${tokenVariant}`
 		: playerType;
 }
@@ -11600,10 +11607,10 @@ async function _searchBackupStream(
 				attemptTokenVariant = tokenVariant;
 				_noteRequestedBackupTokenVariant(info, tokenVariant, cycleStartedAt);
 				isTokenVariantRetry = Boolean(tokenVariant);
-				const tokenPlayerType =
-					tokenVariant === "picture-by-picture" ? tokenVariant : pt;
-				const tokenPlatform =
-					tokenVariant && tokenPlayerType === pt ? tokenVariant : null;
+				const variantPlatform =
+					_PLAYER_TYPE_BACKUP_TOKEN_VARIANTS[tokenVariant];
+				const tokenPlayerType = variantPlatform ? tokenVariant : pt;
+				const tokenPlatform = variantPlatform || tokenVariant || null;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
