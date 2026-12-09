@@ -11602,7 +11602,7 @@ async function _searchBackupStream(
 							if (sig && tokenValue) {
 								const usherUrl = _buildUsherPlaybackUrl(info, sig, tokenValue);
 								if (
-									signedOutToken &&
+									info.MediaType === "live" &&
 									usherUrl?.searchParams.has("play_session_id")
 								)
 									usherUrl.searchParams.set(

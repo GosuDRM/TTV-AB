@@ -810,6 +810,29 @@ describe.each(["preroll", "midroll"])(
 			},
 		);
 
+		it("gives every replacement request its own playback session ID", async () => {
+			const f = setupEmergencyBridge(roll);
+			const pagePlaySession = "00000000000000000000000000000000";
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.info.UsherBaseUrl = `${f.info.UsherBaseUrl}?play_session_id=${pagePlaySession}&p=7`;
+			f.control.signedOutUsherStatus = 403;
+			f.control.autoplayClean = false;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			await response;
+			const usher = f.requests
+				.filter((url) => url.includes("usher.ttvnw.net"))
+				.map((url) => new URL(url).searchParams);
+			expect(usher.length).toBeGreaterThan(3);
+			const sessions = usher.map((params) => params.get("play_session_id"));
+			for (const session of sessions) {
+				expect(session).toMatch(/^[0-9a-f]{32}$/);
+				expect(session).not.toBe(pagePlaySession);
+			}
+			expect(new Set(sessions).size).toBe(sessions.length);
+			expect(usher.every((params) => params.get("p") === "7")).toBe(true);
+		});
+
 		it("keeps asking signed in on every slot for a signed-in viewer outside an identified break", async () => {
 			const f = setupEmergencyBridge("");
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
