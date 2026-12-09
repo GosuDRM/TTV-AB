@@ -3924,7 +3924,7 @@ function _logAdBreakSummary(
 		const at = (time: number) =>
 			`${((time - timeline.cycleStartedAt) / 1000).toFixed(1)}s`;
 		_log(
-			`[Break] held sessions ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: rechecked ad-marked replacements ${rechecks.checks} times during the hold; ${rechecks.adFree > 0 ? `${rechecks.adFree} ad-free, first at ${at(rechecks.firstAdFreeAt)}` : "none ad-free"}${rechecks.selectedAt > 0 ? `; ${rechecks.selectedType} played from ${at(rechecks.selectedAt)}` : ""}`,
+			`[Break] held sessions ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: rechecked ad-marked replacements ${rechecks.checks} times during the hold; ${rechecks.adFree > 0 ? `${rechecks.adFree} ad-free, first at ${at(rechecks.firstAdFreeAt)}` : "none ad-free"}${rechecks.selectedAt > 0 ? `; ${rechecks.selectedType} played from ${at(rechecks.selectedAt)}` : ""}${rechecks.otherQualityResults.length > 0 ? `; another quality of the same session: ${rechecks.otherQualityResults.join(", ")}` : ""}`,
 			"info",
 		);
 	}
@@ -4312,8 +4312,40 @@ const _HoldSessionRecheckEvidence = new WeakMap<
 		firstAdFreeAt: number;
 		selectedAt: number;
 		selectedType: string;
+		otherQualityTypes: Set<string>;
+		otherQualityResults: string[];
 	}
 >();
+
+function _claimHeldSessionOtherQualityCheck(
+	info: Partial<TTVABStreamInfo>,
+	playerType: string,
+) {
+	const evidence = _HoldSessionRecheckEvidence.get(info);
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	if (
+		evidence?.cycleStartedAt !== cycleStartedAt ||
+		evidence.otherQualityTypes.has(playerType) ||
+		evidence.otherQualityTypes.size >= 8
+	)
+		return false;
+	evidence.otherQualityTypes.add(playerType);
+	return true;
+}
+
+function _noteHeldSessionOtherQuality(
+	info: Partial<TTVABStreamInfo>,
+	playerType: string,
+	checkedResolution: string,
+	result: string,
+) {
+	const evidence = _HoldSessionRecheckEvidence.get(info);
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	if (evidence?.cycleStartedAt !== cycleStartedAt) return;
+	evidence.otherQualityResults.push(
+		`${String(playerType).slice(0, 24)} ${String(checkedResolution || "unknown").slice(0, 16)} ${result}`,
+	);
+}
 
 function _noteHoldSessionRecheck(
 	info: Partial<TTVABStreamInfo>,
@@ -4332,6 +4364,8 @@ function _noteHoldSessionRecheck(
 			firstAdFreeAt: 0,
 			selectedAt: 0,
 			selectedType: "",
+			otherQualityTypes: new Set(),
+			otherQualityResults: [],
 		};
 		_HoldSessionRecheckEvidence.set(info, evidence);
 	}
@@ -6610,6 +6644,42 @@ function _getBackupVariantCodecFamily(m3u8, streamUrl, baseUrl = null) {
 		return _getVideoCodecFamily(_parseAttrs(line).CODECS);
 	}
 	return null;
+}
+
+function _getOtherBackupQualityUrl(m3u8, streamUrl, baseUrl = null) {
+	const selectedUrl = _getExactPlaylistUrlKey(streamUrl, baseUrl);
+	const family = _getBackupVariantCodecFamily(m3u8, streamUrl, baseUrl);
+	if (!selectedUrl || !family) return null;
+	let best = null;
+	let bestPixels = -1;
+	const lines = m3u8.split("\n");
+	for (let i = 0; i < lines.length - 1; i++) {
+		const line = lines[i];
+		const rawUrl = lines[i + 1]?.trim();
+		if (
+			!line?.startsWith("#EXT-X-STREAM-INF") ||
+			!rawUrl ||
+			rawUrl.startsWith("#")
+		)
+			continue;
+		const variantUrl = _getExactPlaylistUrlKey(rawUrl, baseUrl);
+		const attrs = _parseAttrs(line);
+		if (
+			variantUrl === selectedUrl ||
+			_getVideoCodecFamily(attrs.CODECS) !== family
+		)
+			continue;
+		const [width, height] = String(attrs.RESOLUTION || "")
+			.split("x")
+			.map(Number);
+		const pixels =
+			Number.isFinite(width) && Number.isFinite(height) ? width * height : 0;
+		if (pixels > bestPixels) {
+			best = variantUrl;
+			bestPixels = pixels;
+		}
+	}
+	return best;
 }
 
 function _getBackupVariantCodecIdentity(m3u8, streamUrl, baseUrl = null) {
@@ -12043,6 +12113,66 @@ async function _searchBackupStream(
 											pt,
 											promotionPolicy.allowSelectedPromotion,
 										);
+									const otherQualityUrl =
+										earlyRetry?.holdRecheck &&
+										candidateHasAds &&
+										_claimHeldSessionOtherQualityCheck(info, pt)
+											? _getOtherBackupQualityUrl(
+													compatibleMaster,
+													streamUrl,
+													encBaseUrl,
+												)
+											: null;
+									if (otherQualityUrl) {
+										const otherResolution = _getBackupVariantResolution(
+											compatibleMaster,
+											otherQualityUrl,
+											encBaseUrl,
+										);
+										let otherResult = "did not answer";
+										try {
+											const otherProbe = await _awaitBackupProbeBeforeDeadline(
+												_fetchWithTimeout(realFetch, otherQualityUrl, {
+													signal: typeSignal,
+												}).then(async (response) =>
+													response.status === 200
+														? await response.text()
+														: `status ${response.status}`,
+												),
+												typeDeadlineAt,
+												() => {},
+											);
+											if (!searchIsCurrent()) {
+												return stopSearch();
+											}
+											const otherText = otherProbe.completed
+												? otherProbe.value
+												: null;
+											otherResult =
+												typeof otherText !== "string"
+													? otherResult
+													: otherText.startsWith("status ")
+														? otherText
+														: !_playlistHasMediaSegments(otherText)
+															? "unplayable"
+															: _hasPlaylistAdMarkers(otherText) ||
+																	_playlistHasKnownAdSegments(otherText, {
+																		includeCached: false,
+																	})
+																? "ad-marked"
+																: "ad-free";
+										} catch {
+											if (!searchIsCurrent()) {
+												return stopSearch();
+											}
+										}
+										_noteHeldSessionOtherQuality(
+											info,
+											sourceLabel,
+											otherResolution,
+											otherResult,
+										);
+									}
 									if (earlyRetry && promotionPolicy.allowSelectedPromotion) {
 										const mediaSequence =
 											_parsePlaylistFirstMediaSequence(m3u8);

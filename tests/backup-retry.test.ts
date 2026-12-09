@@ -99,6 +99,7 @@ function setup(
 		advance: true,
 		payload: null as string | null,
 		includeLowVariant: false,
+		cleanPath: "",
 	};
 	const mediaRequests: { type: string; at: number }[] = [];
 	const mediaCounts: Record<string, number> = {};
@@ -203,7 +204,10 @@ function setup(
 			return new Response(
 				controls.payload ??
 					media(
-						!(controls.clean && type === controls.cleanType),
+						!(controls.clean && type === controls.cleanType) &&
+							!(
+								controls.cleanPath && url.pathname.includes(controls.cleanPath)
+							),
 						controls.advance ? sequence++ : sequence,
 					),
 				{ status: controls.status },
@@ -1186,6 +1190,58 @@ describe("rechecking ad-marked sessions while the hold plays", () => {
 		expect(summary).toEqual([
 			`[Break] held sessions live:testchannel cycle ${cycleStartedAt}: rechecked ad-marked replacements ${evidence.checks} times during the hold; ${evidence.adFree} ad-free, first at ${((evidence.firstAdFreeAt - cycleStartedAt) / 1000).toFixed(1)}s; popout played from ${((evidence.selectedAt - cycleStartedAt) / 1000).toFixed(1)}s`,
 		]);
+	});
+
+	it("checks one other quality of each held session once per break without serving it", async () => {
+		const fixture = holdSetup();
+		fixture.controls.includeLowVariant = true;
+		await fixture.loseServedBackup();
+		const tokens = [...fixture.tokens];
+		const cycleStartedAt = fixture.info.VisibleAdStartedAt;
+		fixture.controls.cleanPath = "/low/";
+		const lowRequests = () =>
+			fixture.fetch.mock.calls
+				.map(([input]) => String(input))
+				.filter((url) => url.includes("/low/"));
+		for (let step = 0; step < 4; step++) {
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(await fixture.poll()).toContain("__ttvab_empty_hold_segment.ts");
+		}
+		expect(fixture.tokens).toEqual(tokens);
+		const checkedTypes = lowRequests().map(
+			(url) => new URL(url).pathname.split("/")[1],
+		);
+		expect(checkedTypes.length).toBeGreaterThan(0);
+		expect(new Set(checkedTypes).size).toBe(checkedTypes.length);
+		expect(fixture.concurrency()).toBe(1);
+		const claim = (type: string) =>
+			fixture.context._claimHeldSessionOtherQualityCheck(fixture.info, type);
+		expect(claim(checkedTypes[0])).toBe(false);
+		const unchecked = [
+			"one",
+			"two",
+			"three",
+			"four",
+			"five",
+			"six",
+			"seven",
+			"eight",
+		];
+		const claimed = unchecked.filter((type) => claim(type));
+		expect(claimed).toHaveLength(8 - checkedTypes.length);
+		expect(claim("another")).toBe(false);
+		fixture.context._logAdBreakSummary(
+			fixture.info,
+			{ cycleStartedAt, steps: [], dropped: 0, nativeReturn: null },
+			"ended",
+		);
+		const [summary] = fixture.logs.filter((line) =>
+			line.startsWith("[Break] held sessions "),
+		);
+		expect(summary).toContain(
+			`; another quality of the same session: ${checkedTypes.map((type) => `${type} 640x360 ad-free`).join(", ")}`,
+		);
+		expect(summary).toContain("none ad-free");
 	});
 
 	it("answers hold polls at once during a recheck and hands over to a search that has a source to try", async () => {
