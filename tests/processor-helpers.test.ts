@@ -14413,6 +14413,37 @@ describe("backup cooldown reset", () => {
 		]);
 	});
 
+	it("resets at most once every 8 seconds within a break", () => {
+		const info = coolingInfo({
+			VisibleAdStartedAt: 100_000,
+			LastCleanBackupAt: 101_000,
+		});
+		const cool = () =>
+			info.FailedBackupPlayerTypes.set("site", 300_000).set("embed", 300_000);
+		const wouldReset = T<
+			(info: unknown, now: number, apply: boolean) => boolean
+		>("_forceClearBackupCooldownsIfStale");
+		expect(reset()(info, 111_000)).toBe(true);
+		cool();
+		expect(wouldReset(info, 114_000, false)).toBe(false);
+		expect(reset()(info, 114_000)).toBe(false);
+		expect(reset()(info, 118_900)).toBe(false);
+		expect(info.FailedBackupPlayerTypes.size).toBe(2);
+		expect(wouldReset(info, 119_000, false)).toBe(true);
+		expect(info.FailedBackupPlayerTypes.size).toBe(2);
+		expect(reset()(info, 119_000)).toBe(true);
+		expect(info.FailedBackupPlayerTypes.size).toBe(0);
+		cool();
+		info.VisibleAdStartedAt = 200_000;
+		info.LastCleanBackupAt = 0;
+		expect(reset()(info, 209_000)).toBe(true);
+		expect(logs).toEqual([
+			"[Trace] Backup is 10.0s stale with all types cooling down — forcing cooldown reset",
+			"[Trace] Backup is 18.0s stale with all types cooling down — forcing cooldown reset",
+			"[Trace] No clean backup 9.0s into the break with all types cooling down — forcing cooldown reset",
+		]);
+	});
+
 	it("ignores a backup from an earlier break and needs every type cooling down", () => {
 		const earlier = coolingInfo({
 			VisibleAdStartedAt: 100_000,

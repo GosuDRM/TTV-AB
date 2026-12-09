@@ -433,6 +433,11 @@ function _isBackupPlayerRetryCoolingDown(info: TTVABStreamInfo, playerType) {
 	return true;
 }
 
+const _ForcedBackupCooldownResets = new WeakMap<
+	object,
+	{ cycleStartedAt: number; at: number }
+>();
+
 function _forceClearBackupCooldownsIfStale(
 	info: TTVABStreamInfo,
 	now = Date.now(),
@@ -454,8 +459,16 @@ function _forceClearBackupCooldownsIfStale(
 		(retryAt) => Number(retryAt) > now,
 	);
 	if (!allCoolingDown) return false;
+	const lastReset = _ForcedBackupCooldownResets.get(info);
+	if (
+		lastReset?.cycleStartedAt === cycleStartedAt &&
+		now >= lastReset.at &&
+		now - lastReset.at < _BACKUP_MAX_STALENESS_MS
+	)
+		return false;
 	if (!apply) return true;
 
+	_ForcedBackupCooldownResets.set(info, { cycleStartedAt, at: now });
 	info.FailedBackupPlayerTypes.clear();
 	info.LoggedBackupAdsByType?.clear?.();
 	_log(
