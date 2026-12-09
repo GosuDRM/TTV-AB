@@ -228,6 +228,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		pictureByPictureClean: false,
 		pictureByPicturePlayerClean: false,
 		pictureByPicturePlayerStatus: 200,
+		preBreakClean: false,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -316,19 +317,21 @@ function setupEmergencyBridge(roll = "preroll") {
 							? !control.pictureByPictureClean
 							: type === "pbyp-player"
 								? !control.pictureByPicturePlayerClean
-								: type === "site-ps4"
-									? !control.ps4Clean
-									: type === "site-android"
-										? !control.androidClean
-										: type === "site-ios"
-											? !control.iosClean
-											: type === "site-ps5"
-												? !control.ps5Clean
-												: !control.normalClean ||
-													Boolean(
-														control.normalPlayerType &&
-															control.normalPlayerType !== type,
-													),
+								: type === "pre-break"
+									? !control.preBreakClean
+									: type === "site-ps4"
+										? !control.ps4Clean
+										: type === "site-android"
+											? !control.androidClean
+											: type === "site-ios"
+												? !control.iosClean
+												: type === "site-ps5"
+													? !control.ps5Clean
+													: !control.normalClean ||
+														Boolean(
+															control.normalPlayerType &&
+																control.normalPlayerType !== type,
+														),
 			),
 		);
 	});
@@ -556,6 +559,90 @@ describe.each(["preroll", "midroll"])(
 			expect(usher.get("play_session_id")).toMatch(/^[0-9a-f]{32}$/);
 			expect(usher.get("play_session_id")).not.toBe(pagePlaySession);
 		});
+
+		const notePreBreakSession = (
+			f: ReturnType<typeof setupEmergencyBridge>,
+			observedAgoMs = 5000,
+		) => {
+			const now = Date.now();
+			vi.setSystemTime(now - observedAgoMs);
+			f.context._notePreBreakBackupSession(
+				master("pre-break", "avc1.640033"),
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=pre-break",
+				f.info.MediaKey,
+				f.state.PagePlaybackContextGeneration || 0,
+			);
+			vi.setSystemTime(now);
+		};
+		const preBreakRequests = (f: ReturnType<typeof setupEmergencyBridge>) =>
+			f.requests.filter((url) => url.includes("/pre-break/"));
+
+		it("serves the signed-out session opened before the break without asking for a new one", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.preBreakClean = true;
+			notePreBreakSession(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/pre-break/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.tokens).toEqual([]);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"site/pre-break 1920x1080",
+			);
+			expect(f.info.LastCleanBackupPlayerType).toBe("site");
+		});
+
+		it("asks for a fresh signed-out session in the same search when the one opened before the break has ads", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.signedOutClean = true;
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			notePreBreakSession(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(4000);
+			const output = await response;
+			expect(preBreakRequests(f)).toHaveLength(1);
+			expect(output).toContain("/site/1080/");
+			expect(output).not.toContain("/pre-break/");
+			expect(f.tokens).toEqual(["site-signed-out"]);
+			expect(logs).toContain("[Trace] Rejected site/pre-break (ad-marked)");
+			expect(f.maxInFlight()).toBe(1);
+		});
+
+		it("counts only the fresh site session toward the site cooldown when both have ads", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.autoplayClean = false;
+			notePreBreakSession(f);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
+			expect(preBreakRequests(f)).toHaveLength(1);
+			expect(f.tokens[0]).toBe("site-signed-out");
+			expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+		});
+
+		it.each([
+			["opened more than a minute before the break", 61000, 0],
+			["opened for an earlier page", 5000, 1],
+		])(
+			"ignores a signed-out session %s",
+			async (_case, observedAgoMs, generationShift) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.preBreakClean = true;
+				notePreBreakSession(f, observedAgoMs);
+				f.state.PagePlaybackContextGeneration =
+					(f.state.PagePlaybackContextGeneration || 0) + generationShift;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(20000);
+				expect(await response).not.toContain("/pre-break/");
+				expect(preBreakRequests(f)).toEqual([]);
+			},
+		);
 
 		it("keeps asking signed in on every slot for a signed-in viewer outside an identified break", async () => {
 			const f = setupEmergencyBridge("");

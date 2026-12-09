@@ -841,6 +841,160 @@ function _getPictureByPicturePlayerMaster(
 		: null;
 }
 
+const _PRE_BREAK_SESSION_VARIANT = "pre-break";
+const _PRE_BREAK_SESSION_LEAD_MS = 60000;
+const _PRE_BREAK_SESSION_MAX_AGE_MS = 600000;
+const _PRE_BREAK_SESSION_MIN_INTERVAL_MS = 60000;
+const _PRE_BREAK_SESSION_DEADLINE_MS = 5000;
+const _PreBreakBackupSessions = new Map<
+	string,
+	{
+		m3u8: string;
+		baseUrl: string;
+		pageGeneration: number;
+		observedAt: number;
+	}
+>();
+const _PreBreakSessionRequestedAt = new Map<string, number>();
+
+function _isPageMediaOwnerCurrent(mediaKey: string, pageGeneration: number) {
+	return (
+		mediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
+		pageGeneration ===
+			(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0)
+	);
+}
+
+function _notePreBreakBackupSession(
+	m3u8: string,
+	baseUrl: string,
+	mediaKey: string,
+	pageGeneration: number,
+) {
+	if (
+		typeof m3u8 !== "string" ||
+		!m3u8.includes("#EXT-X-STREAM-INF") ||
+		typeof baseUrl !== "string" ||
+		!baseUrl ||
+		!mediaKey?.startsWith("live:")
+	)
+		return false;
+	_PreBreakBackupSessions.delete(mediaKey);
+	_PreBreakBackupSessions.set(mediaKey, {
+		m3u8,
+		baseUrl,
+		pageGeneration,
+		observedAt: Date.now(),
+	});
+	while (_PreBreakBackupSessions.size > 8)
+		_PreBreakBackupSessions.delete(_PreBreakBackupSessions.keys().next().value);
+	return true;
+}
+
+function _getPreBreakBackupSession(
+	info: TTVABStreamInfo,
+	cycleStartedAt: number,
+) {
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	const session = mediaKey ? _PreBreakBackupSessions.get(mediaKey) : null;
+	return session &&
+		info.MediaType === "live" &&
+		cycleStartedAt > 0 &&
+		_isPageMediaOwnerCurrent(mediaKey, session.pageGeneration) &&
+		session.observedAt <= cycleStartedAt &&
+		session.observedAt >= cycleStartedAt - _PRE_BREAK_SESSION_LEAD_MS &&
+		Date.now() - session.observedAt < _PRE_BREAK_SESSION_MAX_AGE_MS
+		? session
+		: null;
+}
+
+async function _openPreBreakBackupSession(
+	info: TTVABStreamInfo,
+	realFetch,
+	pageGeneration: number,
+) {
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	const now = Date.now();
+	const isEligible = () =>
+		info?.MediaType === "live" &&
+		info.IsShowingAd !== true &&
+		!(Number(info.VisibleAdStartedAt) > 0) &&
+		__TTVAB_STATE__?.IsAdStrippingEnabled === true &&
+		_hasSignedInViewerAuthorization() &&
+		_isPageMediaOwnerCurrent(mediaKey, pageGeneration);
+	if (
+		!mediaKey?.startsWith("live:") ||
+		!isEligible() ||
+		now - (_PreBreakSessionRequestedAt.get(mediaKey) || 0) <
+			_PRE_BREAK_SESSION_MIN_INTERVAL_MS
+	)
+		return false;
+	_PreBreakSessionRequestedAt.delete(mediaKey);
+	_PreBreakSessionRequestedAt.set(mediaKey, now);
+	while (_PreBreakSessionRequestedAt.size > 8)
+		_PreBreakSessionRequestedAt.delete(
+			_PreBreakSessionRequestedAt.keys().next().value,
+		);
+	const deadlineAt = now + _PRE_BREAK_SESSION_DEADLINE_MS;
+	let failure = "";
+	try {
+		const tokenRes = await _getToken(
+			info,
+			"site",
+			realFetch,
+			false,
+			deadlineAt,
+			null,
+			null,
+			true,
+		);
+		const token =
+			tokenRes.status === 200
+				? _extractPlaybackAccessToken(await tokenRes.json())
+				: null;
+		const usherUrl =
+			token?.signature && token?.value
+				? _buildUsherPlaybackUrl(info, token.signature, token.value)
+				: null;
+		if (!usherUrl) {
+			failure = `token ${tokenRes.status}`;
+		} else {
+			if (usherUrl.searchParams.has("play_session_id"))
+				usherUrl.searchParams.set("play_session_id", _createRandomHex(16));
+			const masterRes = await _fetchWithTimeout(
+				realFetch,
+				usherUrl.href,
+				{},
+				Math.max(1, deadlineAt - Date.now()),
+			);
+			const m3u8 = masterRes.status === 200 ? await masterRes.text() : "";
+			if (!m3u8.includes("#EXT-X-STREAM-INF")) {
+				failure = `playlist ${masterRes.status}`;
+			} else if (isEligible()) {
+				_notePreBreakBackupSession(
+					m3u8,
+					masterRes.url || usherUrl.href,
+					mediaKey,
+					pageGeneration,
+				);
+				_log(
+					"[Trace] Opened a signed-out site session before a likely ad break",
+					"info",
+				);
+				return true;
+			}
+		}
+	} catch (e) {
+		failure = e?.name === "AbortError" ? "timed out" : "request failed";
+	}
+	if (failure)
+		_log(
+			`[Trace] Could not open a signed-out site session before a likely ad break (${failure})`,
+			"info",
+		);
+	return false;
+}
+
 function _hasSignedInViewerAuthorization() {
 	return /^OAuth\s+[a-z0-9]{20,}$/i.test(
 		String(__TTVAB_STATE__?.AuthorizationHeader || "").trim(),
@@ -11218,6 +11372,7 @@ async function _searchBackupStream(
 			let nextTokenVariant: string | null = null;
 			let attemptLimit = 2;
 			let pictureByPicturePlayerChecked = false;
+			let preBreakSessionChecked = false;
 
 			for (
 				let j = 0;
@@ -11289,6 +11444,43 @@ async function _searchBackupStream(
 				}
 				if (encCache?.tokenVariant === _PICTURE_BY_PICTURE_PLAYER_VARIANT)
 					pictureByPicturePlayerChecked = true;
+				if (encCache?.tokenVariant === _PRE_BREAK_SESSION_VARIANT) {
+					const session = _getPreBreakBackupSession(info, cycleStartedAt);
+					if (
+						!session ||
+						session.m3u8 !== encCache.m3u8 ||
+						session.baseUrl !== encCache.baseUrl
+					) {
+						if (info.BackupEncodingsM3U8Cache[pt] === encCache)
+							info.BackupEncodingsM3U8Cache[pt] = null;
+						encCache = null;
+					} else preBreakSessionChecked = true;
+				}
+				const preBreakSession =
+					pt === "site" &&
+					!encCache &&
+					!earlyRetry &&
+					!omitViewerHeaders &&
+					!tokenVariant &&
+					!signedInFallback &&
+					!isExactEnhancedPass &&
+					!preBreakSessionChecked
+						? _getPreBreakBackupSession(info, cycleStartedAt)
+						: null;
+				if (preBreakSession) {
+					preBreakSessionChecked = true;
+					isTokenVariantRetry = true;
+					attemptLimit++;
+					if (checkedTypes.length < 16)
+						checkedTypes.push(`${pt}/${_PRE_BREAK_SESSION_VARIANT}`);
+					encCache = info.BackupEncodingsM3U8Cache[pt] = {
+						m3u8: preBreakSession.m3u8,
+						baseUrl: preBreakSession.baseUrl,
+						viewerHeadersOmitted: false,
+						cycleStartedAt: 0,
+						tokenVariant: _PRE_BREAK_SESSION_VARIANT,
+					};
+				}
 				const pictureByPictureMaster =
 					pt === "autoplay" &&
 					!encCache &&
