@@ -19270,6 +19270,13 @@ describe("ad break backup joining at the served end in the injected worker", () 
 						),
 					),
 				]);
+				expect(f.logs("[Break] replacement ad pods ")).toEqual([
+					expect.stringMatching(
+						new RegExp(
+							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site @\\d+\\.\\ds midroll \\?/\\? \\? \\+0\\.0s(; .+)?$`,
+						),
+					),
+				]);
 			} finally {
 				f.harness.restore();
 				vi.clearAllTimers();

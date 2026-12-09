@@ -3710,12 +3710,136 @@ function _logAdBreakSummary(
 		);
 	}
 	const evidence = _AdSegmentEvidence.get(info);
-	if (evidence?.cycleStartedAt !== timeline.cycleStartedAt) return;
-	_AdSegmentEvidence.delete(info);
+	if (evidence?.cycleStartedAt === timeline.cycleStartedAt) {
+		_AdSegmentEvidence.delete(info);
+		_log(
+			`[Break] ad segments ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream had them in ${evidence.nativeWithAdSegments} of ${evidence.markedNative} ad-marked playlists, rejected HD replacements in ${evidence.backupsWithAdSegments} of ${evidence.rejectedBackups}${evidence.markersOnlyStart ? "; the break began with ad markers only" : ""}`,
+			"info",
+		);
+	}
+	const pods = _ReplacementAdPodEvidence.get(info);
+	if (
+		pods?.cycleStartedAt !== timeline.cycleStartedAt ||
+		pods.entries.length === 0
+	)
+		return;
+	_ReplacementAdPodEvidence.delete(info);
+	const seconds = (milliseconds: number) =>
+		`${(milliseconds / 1000).toFixed(1)}s`;
+	const describe = (entry: (typeof pods.entries)[number]) => {
+		if (!entry.pod)
+			return `${entry.source} @${seconds(entry.at)} no ad details`;
+		const { roll, position, length, duration, podStartsAt } = entry.pod;
+		const offset =
+			pods.mainPodStartsAt > 0
+				? ` ${podStartsAt >= pods.mainPodStartsAt ? "+" : "-"}${seconds(Math.abs(podStartsAt - pods.mainPodStartsAt))}`
+				: "";
+		return `${entry.source} @${seconds(entry.at)} ${roll || "unknown"} ${Number.isInteger(position) ? position + 1 : "?"}/${Number.isInteger(length) ? length : "?"} ${duration > 0 ? seconds(duration * 1000) : "?"}${offset}`;
+	};
 	_log(
-		`[Break] ad segments ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream had them in ${evidence.nativeWithAdSegments} of ${evidence.markedNative} ad-marked playlists, rejected HD replacements in ${evidence.backupsWithAdSegments} of ${evidence.rejectedBackups}${evidence.markersOnlyStart ? "; the break began with ad markers only" : ""}`,
+		`[Break] replacement ad pods ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt} (ad/pod length, ad duration, pod start vs Twitch's stream): ${pods.entries.map(describe).join("; ")}${pods.omitted > 0 ? `; ${pods.omitted} more not listed` : ""}`,
 		"info",
 	);
+}
+
+const _REPLACEMENT_AD_POD_ENTRY_LIMIT = 12;
+
+type TTVABListedAdPod = {
+	roll: string;
+	position: number;
+	length: number;
+	duration: number;
+	podStartsAt: number;
+};
+
+const _ReplacementAdPodEvidence = new WeakMap<
+	object,
+	{
+		cycleStartedAt: number;
+		mainPodStartsAt: number;
+		entries: Array<{
+			source: string;
+			at: number;
+			pod: TTVABListedAdPod | null;
+		}>;
+		omitted: number;
+	}
+>();
+
+function _getListedAdPod(text: string): TTVABListedAdPod | null {
+	const ads: Array<TTVABListedAdPod & { startsAt: number }> = [];
+	for (const line of text.split(/\r?\n/)) {
+		if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
+		const attrs = _parseAttrs(line.slice(17));
+		if (!_isStitchedAdDateRange(attrs)) continue;
+		const startsAt = Date.parse(attrs["START-DATE"] || "");
+		if (!Number.isFinite(startsAt)) continue;
+		ads.push({
+			startsAt,
+			roll: String(attrs["X-TV-TWITCH-AD-ROLL-TYPE"] || "")
+				.toLowerCase()
+				.replace(/[^a-z-]/g, "")
+				.slice(0, 16),
+			position: Number(attrs["X-TV-TWITCH-AD-POD-POSITION"]),
+			length: Number(attrs["X-TV-TWITCH-AD-POD-LENGTH"]),
+			duration: Number(attrs.DURATION),
+			podStartsAt: startsAt,
+		});
+	}
+	if (ads.length === 0) return null;
+	const newest = ads.reduce((latest, ad) =>
+		ad.startsAt >= latest.startsAt ? ad : latest,
+	);
+	const podStartsAt = Math.min(
+		...ads
+			.filter(
+				(ad) => ad.roll === newest.roll && Object.is(ad.length, newest.length),
+			)
+			.map((ad) => ad.startsAt),
+	);
+	return {
+		roll: newest.roll,
+		position: newest.position,
+		length: newest.length,
+		duration: newest.duration,
+		podStartsAt,
+	};
+}
+
+function _getReplacementAdPodEvidence(
+	info: Partial<TTVABStreamInfo>,
+	cycleStartedAt: number,
+) {
+	let pods = _ReplacementAdPodEvidence.get(info);
+	if (pods?.cycleStartedAt !== cycleStartedAt) {
+		pods = { cycleStartedAt, mainPodStartsAt: 0, entries: [], omitted: 0 };
+		_ReplacementAdPodEvidence.set(info, pods);
+	}
+	return pods;
+}
+
+function _noteReplacementAdPod(
+	info: Partial<TTVABStreamInfo>,
+	text,
+	source: string,
+) {
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	if (
+		info?.MediaType !== "live" ||
+		cycleStartedAt <= 0 ||
+		typeof text !== "string"
+	)
+		return;
+	const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);
+	if (pods.entries.length >= _REPLACEMENT_AD_POD_ENTRY_LIMIT) {
+		pods.omitted++;
+		return;
+	}
+	pods.entries.push({
+		source: String(source || "unknown").slice(0, 48),
+		at: Math.max(0, Date.now() - cycleStartedAt),
+		pod: _getListedAdPod(text),
+	});
 }
 
 const _AdSegmentEvidence = new WeakMap<
@@ -3766,6 +3890,13 @@ function _noteAdSegmentEvidence(
 	} else {
 		evidence.markedNative++;
 		if (hasAdSegments) evidence.nativeWithAdSegments++;
+		const podStartsAt = _getListedAdPod(text)?.podStartsAt || 0;
+		const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);
+		if (
+			podStartsAt > 0 &&
+			(pods.mainPodStartsAt <= 0 || podStartsAt < pods.mainPodStartsAt)
+		)
+			pods.mainPodStartsAt = podStartsAt;
 	}
 }
 
@@ -11753,6 +11884,8 @@ async function _searchBackupStream(
 										info.LoggedBackupAdsByType.add(pt);
 										if (pt !== "autoplay")
 											_noteAdSegmentEvidence(info, m3u8, true);
+										if (!earlyRetry?.holdRecheck)
+											_noteReplacementAdPod(info, m3u8, sourceLabel);
 									}
 									const canRetryWithoutViewerHeaders = Boolean(
 										isFreshM3u8 &&
