@@ -11835,6 +11835,144 @@ describe("injected worker ad playlist validation", () => {
 		},
 	);
 
+	it.each([
+		["signed in", "OAuth 0123456789abcdefghijklmnopqrst"],
+		["signed out", null],
+	])(
+		"opens a signed-out site session when Twitch loads its picture-by-picture stream for a %s viewer, and plays it at the break",
+		async (_viewer, authorization) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=00000000000000000000000000000000";
+			const pictureByPictureMasterUrl = `${masterUrl}&token=${encodeURIComponent(JSON.stringify({ player_type: "picture-by-picture" }))}`;
+			const variantUrl = "https://video-weaver.example.ttvnw.net/native.m3u8";
+			const tokens: string[] = [];
+			const playSessions: string[] = [];
+			const master = (type: string) =>
+				[
+					"#EXTM3U",
+					`#EXT-X-STREAM-INF:RESOLUTION=${type === "pbp" ? "640x360" : "1920x1080"},CODECS="mp4a.40.2,avc1.64002a"`,
+					type === "native"
+						? variantUrl
+						: `https://edge.example/${type}/index.m3u8`,
+				].join("\n");
+			const rawFetch = vi.fn(
+				async (input: RequestInfo | URL, options?: RequestInit) => {
+					const url = new URL(String(input));
+					const native =
+						String(input) === masterUrl ||
+						String(input) === pictureByPictureMasterUrl ||
+						String(input) === variantUrl;
+					if (url.pathname.endsWith(".ts")) return new Response("");
+					if (!native) await new Promise((resolve) => setTimeout(resolve, 150));
+					if (url.hostname === "gql.twitch.tv") {
+						const { playerType } = JSON.parse(String(options?.body)).variables;
+						const headers = options?.headers as Record<string, string>;
+						const type = Object.hasOwn(headers, "Client-Session-Id")
+							? playerType
+							: `${playerType}-signed-out`;
+						tokens.push(type);
+						return Response.json({
+							data: {
+								streamPlaybackAccessToken: { signature: "test", value: type },
+							},
+						});
+					}
+					if (url.hostname === "usher.ttvnw.net") {
+						const token = url.searchParams.get("token") || "native";
+						if (token.startsWith("{")) return new Response(master("pbp"));
+						playSessions.push(url.searchParams.get("play_session_id") || "");
+						return new Response(master(token));
+					}
+					const type = native ? "native" : url.pathname.split("/")[1];
+					const ad = native || type !== "site-signed-out";
+					const sequence = 400 + Math.floor((Date.now() - 1_000_000) / 2000);
+					return new Response(
+						[
+							"#EXTM3U",
+							"#EXT-X-TARGETDURATION:2",
+							`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+							...(native
+								? [
+										'#EXT-X-DATERANGE:X-TV-TWITCH-AD-ROLL-TYPE="midroll",CLASS="twitch-stitched-ad",ID="stitched-ad-test"',
+									]
+								: []),
+							`#EXTINF:2.000,${ad ? "stitched-ad" : "live"}`,
+							`https://edge.example/${ad ? "stitched-ad" : type}/segment-${sequence}.ts`,
+						].join("\r\n"),
+					);
+				},
+			);
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+				runtime.scope.Date = Date;
+				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+				runtime.deliverBootstrap();
+				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+				Object.assign(state, {
+					PageMediaKey: "live:testchannel",
+					PreferredQualityGroup: "1080p60",
+					BackupPlayerTypes: ["site", "embed"],
+					DisableAutoplayBackup: true,
+					DisableAdSpoofing: true,
+					AuthorizationHeader: authorization,
+					GQLDeviceID: "0123456789abcdef0123456789abcdef",
+					ClientSession: "page-session",
+				});
+				const logs = () =>
+					(runtime.scope.postMessage as ReturnType<typeof vi.fn>).mock.calls
+						.map(([value]) => value.message)
+						.filter((message) => message?.key === "LogEntry")
+						.map((message) => String(message.value.m));
+				const workerFetch = runtime.scope.fetch as typeof fetch;
+				await workerFetch(masterUrl);
+				await workerFetch(pictureByPictureMasterUrl);
+				await vi.advanceTimersByTimeAsync(1000);
+				await workerFetch(pictureByPictureMasterUrl);
+				await vi.advanceTimersByTimeAsync(1000);
+				if (!authorization) {
+					expect(tokens).toEqual([]);
+					return;
+				}
+				expect(tokens).toEqual(["site-signed-out"]);
+				expect(playSessions).toEqual([
+					"00000000000000000000000000000000",
+					expect.stringMatching(/^[0-9a-f]{32}$/),
+				]);
+				expect(playSessions[1]).not.toBe("00000000000000000000000000000000");
+				expect(logs()).toContain(
+					"[Trace] Opened a signed-out site session before a likely ad break",
+				);
+				vi.setSystemTime(Date.now() + 5000);
+				const pending = workerFetch(variantUrl).then((response) =>
+					response.text(),
+				);
+				await vi.advanceTimersByTimeAsync(6000);
+				const output = await pending;
+				expect(output).toContain("/site-signed-out/segment-");
+				expect(output).not.toContain("stitched-ad");
+				expect(tokens).toEqual(["site-signed-out"]);
+				expect(
+					logs().filter((message) =>
+						/^\[Trace\] Backup search [0-9.]+s: /.test(message),
+					),
+				).toEqual([
+					expect.stringMatching(
+						/checked site, site\/pre-break; using site\/pre-break$/,
+					),
+				]);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it.each(["preroll", "midroll"])(
 		"asks signed out first and serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
 		async (roll) => {
