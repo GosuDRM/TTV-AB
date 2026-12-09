@@ -1365,6 +1365,98 @@ describe("_getToken viewer header policy", () => {
 			},
 		});
 	});
+
+	it("asks as a separate signed-out viewer with one device ID for the worker's lifetime", async () => {
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.AuthorizationHeader = "OAuth viewer";
+		state.ClientIntegrityHeader = "integrity";
+		state.ClientVersion = "version";
+		state.ClientSession = "session";
+		state.GQLDeviceID = "device";
+		const requests: Array<Record<string, unknown>> = [];
+		g._fetchViaWorkerBridge = async (
+			_url: string,
+			options: Record<string, unknown>,
+		) => {
+			requests.push(options);
+			return new Response("{}", { status: 200 });
+		};
+		const previousLog = g._log;
+		const log = vi.fn();
+		g._log = log;
+		const signedOutToken =
+			T<
+				(
+					playbackContext: Record<string, unknown>,
+					playerType: string,
+					realFetch: typeof fetch,
+					omitViewerHeaders: boolean,
+					requestDeadlineAt: number,
+					requestSignal: AbortSignal | null,
+					platform: string | null,
+					signedOut: boolean,
+				) => Promise<Response>
+			>("_getToken");
+		const context = {
+			MediaType: "live",
+			ChannelName: "testchannel",
+			MediaKey: "live:testchannel",
+		};
+		const unexpectedFetch = async () => {
+			throw new Error("unexpected direct token fetch");
+		};
+
+		try {
+			await signedOutToken(
+				context,
+				"site",
+				unexpectedFetch,
+				false,
+				0,
+				null,
+				null,
+				true,
+			);
+			state.GQLDeviceID = "changed-device";
+			await signedOutToken(
+				context,
+				"site",
+				unexpectedFetch,
+				false,
+				0,
+				null,
+				null,
+				true,
+			);
+			await getToken()(context, "site", unexpectedFetch, false);
+		} finally {
+			g._log = previousLog;
+		}
+
+		const [first, second, viewer] = requests.map(
+			(request) => request.headers as Record<string, string>,
+		);
+		expect(first).toEqual({
+			"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
+			"X-Device-Id": expect.stringMatching(/^[0-9a-f]{32}$/),
+			"Client-Version": "version",
+			"Accept-Language": expect.any(String),
+		});
+		expect(second["X-Device-Id"]).toBe(first["X-Device-Id"]);
+		expect(viewer).toMatchObject({
+			"X-Device-Id": "changed-device",
+			"Client-Session-Id": "session",
+			"Client-Integrity": "integrity",
+			Authorization: "OAuth viewer",
+		});
+		expect(JSON.parse(String(requests[0].body))).toMatchObject({
+			variables: { playerType: "site", platform: "web" },
+		});
+		expect(log).toHaveBeenCalledWith(
+			"[Trace] Requesting token for site (testchannel) as a signed-out viewer",
+			"info",
+		);
+	});
 });
 
 describe("_notifyAdComplete (recent spoof dedup across bounces)", () => {

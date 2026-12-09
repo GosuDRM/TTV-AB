@@ -420,6 +420,7 @@ function startHarnessWorkerRuntime(
 		AbortController,
 		AbortSignal,
 		DOMException,
+		crypto: globalThis.crypto,
 		setTimeout,
 		clearTimeout,
 		setInterval,
@@ -11827,6 +11828,126 @@ describe("injected worker ad playlist validation", () => {
 				).toEqual([
 					"[CSAI] Ad markers before any non-live segment (live 3, other 0, prefetch 0, known ad 0, classes none): waiting up to 2.0s for a live backup; no clean bridge (last clean playlist was another rendition)",
 				]);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it.each(["preroll", "midroll"])(
+		"serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
+		async (roll) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=00000000000000000000000000000000";
+			const variantUrl = "https://video-weaver.example.ttvnw.net/native.m3u8";
+			const tokens: string[] = [];
+			const playSessions: string[] = [];
+			const master = (type: string) =>
+				[
+					"#EXTM3U",
+					`#EXT-X-STREAM-INF:RESOLUTION=${type === "autoplay" ? "640x360" : "1920x1080"},CODECS="mp4a.40.2,avc1.64002a"`,
+					type === "native"
+						? variantUrl
+						: `https://edge.example/${type}/index.m3u8`,
+				].join("\n");
+			const rawFetch = vi.fn(
+				async (input: RequestInfo | URL, options?: RequestInit) => {
+					const url = new URL(String(input));
+					const native =
+						String(input) === masterUrl || String(input) === variantUrl;
+					if (url.pathname.endsWith(".ts")) return new Response("");
+					if (!native) await new Promise((resolve) => setTimeout(resolve, 150));
+					if (url.hostname === "gql.twitch.tv") {
+						const { playerType, platform } = JSON.parse(
+							String(options?.body),
+						).variables;
+						const headers = options?.headers as Record<string, string>;
+						const variant = Object.hasOwn(headers, "Client-Session-Id")
+							? platform
+							: "signed-out";
+						const type =
+							variant === "web" ? playerType : `${playerType}-${variant}`;
+						tokens.push(type);
+						return Response.json({
+							data: {
+								streamPlaybackAccessToken: { signature: "test", value: type },
+							},
+						});
+					}
+					if (url.hostname === "usher.ttvnw.net") {
+						playSessions.push(url.searchParams.get("play_session_id") || "");
+						return new Response(
+							master(url.searchParams.get("token") || "native"),
+						);
+					}
+					const type = native ? "native" : url.pathname.split("/")[1];
+					const ad = native || type !== "site-signed-out";
+					const sequence = 400 + Math.floor((Date.now() - 1_000_000) / 2000);
+					return new Response(
+						[
+							"#EXTM3U",
+							"#EXT-X-TARGETDURATION:2",
+							`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+							...(native
+								? [
+										`#EXT-X-DATERANGE:X-TV-TWITCH-AD-ROLL-TYPE="${roll}",CLASS="twitch-stitched-ad",ID="stitched-ad-test"`,
+									]
+								: []),
+							`#EXTINF:2.000,${ad ? "stitched-ad" : "live"}`,
+							`https://edge.example/${ad ? "stitched-ad" : type}/segment-${sequence}.ts`,
+						].join("\r\n"),
+					);
+				},
+			);
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+				runtime.scope.Date = Date;
+				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+				runtime.deliverBootstrap();
+				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+				Object.assign(state, {
+					PageMediaKey: "live:testchannel",
+					PreferredQualityGroup: "1080p60",
+					BackupPlayerTypes: ["site", "embed"],
+					DisableAutoplayBackup: true,
+					DisableAdSpoofing: true,
+					AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+					GQLDeviceID: "0123456789abcdef0123456789abcdef",
+					ClientSession: "page-session",
+				});
+				const workerFetch = runtime.scope.fetch as typeof fetch;
+				await workerFetch(masterUrl);
+				const pending = workerFetch(variantUrl).then((response) =>
+					response.text(),
+				);
+				await vi.advanceTimersByTimeAsync(6000);
+				const output = await pending;
+				expect(output).toContain("/site-signed-out/segment-");
+				expect(output).not.toContain("stitched-ad");
+				expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+				expect(tokens).toEqual([
+					"site",
+					...(roll === "preroll" ? ["site-ps4"] : []),
+					"site-android",
+					"site-ios",
+					"site-ps5",
+					"site-signed-out",
+				]);
+				expect(playSessions.at(-1)).toMatch(/^[0-9a-f]{32}$/);
+				expect(new Set(playSessions.slice(0, -1))).toEqual(
+					new Set(["00000000000000000000000000000000"]),
+				);
+				const info = (
+					state.StreamInfos as Record<string, Record<string, unknown>>
+				)["live:testchannel"];
+				expect(info.LastCleanBackupPlayerType).toBe("site");
 			} finally {
 				harness.restore();
 				vi.clearAllTimers();

@@ -753,6 +753,8 @@ const _SIGNED_IN_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
 	"picture-by-picture": "a picture-by-picture session",
 };
 
+const _SIGNED_OUT_BACKUP_TOKEN_VARIANT = "signed-out";
+
 const _PICTURE_BY_PICTURE_PLAYER_VARIANT = "pbyp-player";
 const _PICTURE_BY_PICTURE_PLAYER_MASTER_LEAD_MS = 60000;
 const _PICTURE_BY_PICTURE_PLAYER_MASTER_MAX_AGE_MS = 600000;
@@ -838,8 +840,8 @@ function _getBackupTokenVariants(info: TTVABStreamInfo, playerType: string) {
 	const rollType = _getIdentifiedLiveAdRollType(info);
 	if (playerType !== "site" || !rollType) return [];
 	return rollType === "preroll"
-		? ["ps4", "android", "ios", "ps5"]
-		: ["android", "ios", "ps5"];
+		? ["ps4", "android", "ios", "ps5", _SIGNED_OUT_BACKUP_TOKEN_VARIANT]
+		: ["android", "ios", "ps5", _SIGNED_OUT_BACKUP_TOKEN_VARIANT];
 }
 
 function _getNextBackupTokenVariant(
@@ -855,6 +857,11 @@ function _getNextBackupTokenVariant(
 		requested?.cycleStartedAt === cycleStartedAt ? requested.variants : null;
 	for (const variant of variants.slice(variants.indexOf(previousVariant) + 1)) {
 		if (usedUp?.has(variant)) continue;
+		if (
+			variant === _SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
+			!_hasSignedInViewerAuthorization()
+		)
+			continue;
 		const signedInSession = _SIGNED_IN_BACKUP_TOKEN_VARIANTS[variant];
 		if (signedInSession && !_hasSignedInViewerAuthorization()) {
 			_logOncePerAdBreak(
@@ -11042,8 +11049,12 @@ async function _searchBackupStream(
 				isTokenVariantRetry = Boolean(tokenVariant);
 				const tokenPlayerType =
 					tokenVariant === "picture-by-picture" ? tokenVariant : pt;
+				const signedOutToken =
+					tokenVariant === _SIGNED_OUT_BACKUP_TOKEN_VARIANT;
 				const tokenPlatform =
-					tokenVariant && tokenPlayerType === pt ? tokenVariant : null;
+					tokenVariant && !signedOutToken && tokenPlayerType === pt
+						? tokenVariant
+						: null;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -11133,6 +11144,7 @@ async function _searchBackupStream(
 								typeDeadlineAt,
 								typeSignal,
 								tokenPlatform,
+								signedOutToken,
 							),
 							typeDeadlineAt,
 							onTypeTimeout,
@@ -11164,6 +11176,14 @@ async function _searchBackupStream(
 
 							if (sig && tokenValue) {
 								const usherUrl = _buildUsherPlaybackUrl(info, sig, tokenValue);
+								if (
+									signedOutToken &&
+									usherUrl?.searchParams.has("play_session_id")
+								)
+									usherUrl.searchParams.set(
+										"play_session_id",
+										_createRandomHex(16),
+									);
 								if (!usherUrl) {
 									_log(`Missing usher context for ${pt}`, "warning");
 									markRetryCooldown(pt, "token-error");
