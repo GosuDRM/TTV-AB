@@ -413,6 +413,35 @@ describe("pre-freeze diagnostic forwarding", () => {
 		).toBeNull();
 	});
 
+	it("keeps the allowed-channel state for Generate Log", () => {
+		const sanitize = g.sanitizeLogContext as (
+			value: unknown,
+		) => Record<string, unknown>;
+		expect(
+			sanitize({
+				pageUrl: "https://www.twitch.tv/example",
+				adsAllowedOnChannel: true,
+				adsAllowedChannelCount: 3.7,
+			}),
+		).toMatchObject({ adsAllowedOnChannel: true, adsAllowedChannelCount: 3 });
+		expect(
+			sanitize({
+				pageUrl: "https://www.twitch.tv/example",
+				adsAllowedOnChannel: "yes",
+				adsAllowedChannelCount: 9999,
+			}),
+		).toMatchObject({
+			adsAllowedOnChannel: false,
+			adsAllowedChannelCount: 500,
+		});
+		expect(
+			sanitize({
+				pageUrl: "https://www.twitch.tv/example",
+				adsAllowedChannelCount: "3",
+			}),
+		).toMatchObject({ adsAllowedChannelCount: 0 });
+	});
+
 	it("tags every forwarded snapshot from this page load with the same load id", () => {
 		const forward = () =>
 			handlePageMessage({

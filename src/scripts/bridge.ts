@@ -2025,6 +2025,10 @@ function sanitizeLogContext(value) {
 		visibility,
 		focused: context.focused === true,
 		enabled: context.enabled === true,
+		adsAllowedOnChannel: context.adsAllowedOnChannel === true,
+		adsAllowedChannelCount: Math.trunc(
+			sanitizeLogContextNumber(context.adsAllowedChannelCount, 0, 500, 0),
+		),
 		adSpoofingEnabled: context.adSpoofingEnabled === true,
 		autoplayBackupEnabled: context.autoplayBackupEnabled === true,
 		currentAdMediaKey: normalizeMediaKey(context.currentAdMediaKey),
