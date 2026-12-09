@@ -653,6 +653,47 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens).toEqual([]);
 		});
 
+		it.each([
+			["during a break", { IsShowingAd: true }, {}],
+			["during the backup hold after a break", { VisibleAdStartedAt: 1 }, {}],
+			["with blocking off", {}, { IsAdStrippingEnabled: false }],
+			["for a signed-out viewer", {}, { AuthorizationHeader: null }],
+			["for another page's media", {}, { PageMediaKey: "live:otherchannel" }],
+		])(
+			"does not open a signed-out session before a break %s",
+			async (_case, infoState, pageState) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.state.PageMediaKey = f.info.MediaKey;
+				const open = (shift: Record<string, unknown>) => {
+					Object.assign(
+						f.info,
+						{ IsShowingAd: false, VisibleAdStartedAt: 0 },
+						shift,
+					);
+					return f.context._openPreBreakBackupSession(
+						f.info,
+						f.fetch,
+						f.state.PagePlaybackContextGeneration || 0,
+					);
+				};
+				Object.assign(f.state, pageState);
+				const refused = open(infoState);
+				await vi.advanceTimersByTimeAsync(3000);
+				expect(await refused).toBe(false);
+				expect(f.tokens).toEqual([]);
+				Object.assign(f.state, {
+					IsAdStrippingEnabled: true,
+					AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+					PageMediaKey: f.info.MediaKey,
+				});
+				const opened = open({});
+				await vi.advanceTimersByTimeAsync(3000);
+				expect(await opened).toBe(true);
+				expect(f.tokens).toEqual(["site-signed-out"]);
+			},
+		);
+
 		it("serves the signed-out session opened before the break without asking for a new one", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
@@ -2906,6 +2947,60 @@ describe("mixed-codec preroll playback", () => {
 			);
 			await vi.advanceTimersByTimeAsync(100);
 			expect(await familyRefresh).toContain("/site/1440/");
+		},
+	);
+
+	it.each([
+		["hev1.1.6.L153.B0", true],
+		["av01.0.13M.08", true],
+		["hev1.1.6.L153.B0", false],
+	])(
+		"asks for the exact %s session signed in during a signed-in viewer's break (enhanced decoder: %s)",
+		async (enhancedCodec, enhancedDecoder) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			const { context, info, state, fetch } = mixedFixture(enhancedCodec);
+			Object.assign(state, {
+				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				ClientSession: "page-session",
+				PageMediaKey: info.MediaKey,
+				CurrentAdMediaKey: info.MediaKey,
+			});
+			info.IsShowingAd = true;
+			info.SustainedNativeResolution = info.ResolutionList[1];
+			if (enhancedDecoder) {
+				info.EnhancedDecoderCodec = enhancedCodec;
+				info.EnhancedDecoderCodecFamily =
+					context._getVideoCodecFamily(enhancedCodec);
+			}
+			info.VisibleAdStartedAt = Date.now();
+			info.AdRollContext = {
+				rollType: "midroll",
+				cycleStartedAt: info.VisibleAdStartedAt,
+				mediaKey: context._normalizeMediaKey(info.MediaKey),
+				pageGeneration: state.PagePlaybackContextGeneration || 0,
+			};
+			expect(context._getIdentifiedLiveAdRollType(info)).toBe("midroll");
+			const acquire = context._findBackupStream(
+				info,
+				fetch,
+				0,
+				info.ResolutionList[1],
+			);
+			await vi.advanceTimersByTimeAsync(1000);
+			await acquire;
+			const [headers] = fetch.mock.calls
+				.filter(([input]) => String(input).includes("gql.twitch.tv"))
+				.map(([, options]) => options?.headers as Record<string, string>);
+			if (enhancedDecoder) {
+				expect(headers.Authorization).toBe(
+					"OAuth 0123456789abcdefghijklmnopqrst",
+				);
+				expect(headers["Client-Session-Id"]).toBe("page-session");
+			} else {
+				expect(headers).not.toHaveProperty("Authorization");
+				expect(headers).not.toHaveProperty("Client-Session-Id");
+			}
 		},
 	);
 

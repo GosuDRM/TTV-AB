@@ -11836,11 +11836,16 @@ describe("injected worker ad playlist validation", () => {
 	);
 
 	it.each([
-		["signed in", "OAuth 0123456789abcdefghijklmnopqrst"],
-		["signed out", null],
+		["signed in", "OAuth 0123456789abcdefghijklmnopqrst", false],
+		["signed out", null, false],
+		[
+			"signed in on an allowed channel",
+			"OAuth 0123456789abcdefghijklmnopqrst",
+			true,
+		],
 	])(
 		"opens a signed-out site session when Twitch loads its picture-by-picture stream for a %s viewer, and plays it at the break",
-		async (_viewer, authorization) => {
+		async (_viewer, authorization, allowed) => {
 			vi.useFakeTimers();
 			vi.setSystemTime(1_000_000);
 			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
@@ -11923,6 +11928,7 @@ describe("injected worker ad playlist validation", () => {
 					AuthorizationHeader: authorization,
 					GQLDeviceID: "0123456789abcdef0123456789abcdef",
 					ClientSession: "page-session",
+					AdsAllowedChannels: allowed ? ["testchannel"] : [],
 				});
 				const logs = () =>
 					(runtime.scope.postMessage as ReturnType<typeof vi.fn>).mock.calls
@@ -11935,8 +11941,11 @@ describe("injected worker ad playlist validation", () => {
 				await vi.advanceTimersByTimeAsync(1000);
 				await workerFetch(pictureByPictureMasterUrl);
 				await vi.advanceTimersByTimeAsync(1000);
-				if (!authorization) {
+				if (!authorization || allowed) {
 					expect(tokens).toEqual([]);
+					expect(logs()).not.toContain(
+						"[Trace] Opened a signed-out site session before a likely ad break",
+					);
 					return;
 				}
 				expect(tokens).toEqual(["site-signed-out"]);
