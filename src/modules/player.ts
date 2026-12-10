@@ -4915,7 +4915,12 @@ function _seekPastBufferedGap(video, currentTime, maxGapSeconds = Infinity) {
 	return 0;
 }
 
-function _trySeekPastFrozenBufferGap(video, currentTime, readyState) {
+function _trySeekPastFrozenBufferGap(
+	video,
+	currentTime,
+	readyState,
+	allowSustainedSkip = true,
+) {
 	const now = Date.now();
 	const lastPosition = _PlayerBufferState.gapJumpLastPosition;
 	const advanced = lastPosition >= 0 && currentTime > lastPosition + 0.2;
@@ -4941,7 +4946,8 @@ function _trySeekPastFrozenBufferGap(video, currentTime, readyState) {
 	} else if (!_PlayerBufferState.gapJumpHoleSinceAt) {
 		_PlayerBufferState.gapJumpHoleSinceAt = now;
 	}
-	const sustained = _PlayerBufferState.gapJumpStuckTicks >= 3;
+	const sustained =
+		allowSustainedSkip && _PlayerBufferState.gapJumpStuckTicks >= 3;
 	const holeDue = Boolean(
 		_PlayerBufferState.gapJumpHoleSinceAt > 0 &&
 			now - _PlayerBufferState.gapJumpHoleSinceAt >= _IN_AD_HOLE_SKIP_MS,
@@ -5973,6 +5979,18 @@ function _handlePendingPostAdRecovery(
 		return false;
 	}
 
+	if (
+		!liveVideo.ended &&
+		_trySeekPastFrozenBufferGap(
+			liveVideo,
+			liveCurrentTime,
+			Number(liveVideo.readyState) || 0,
+			false,
+		)
+	) {
+		_PostAdRecoveryTransactionState.stallTicks = 0;
+		return true;
+	}
 	if (
 		isDeadFrame &&
 		_requestPostAdRecoveryReload(
@@ -8870,6 +8888,23 @@ function _monitorPlayerBuffering() {
 
 					_PlayerBufferState.bufferedPosition = bufferedPosition;
 					_PlayerBufferState.bufferDuration = bufferDuration;
+				} else if (
+					(playerContentType === "live" || playerContentType === "rerun") &&
+					_isPlayerPaused(player, playerCore) &&
+					!_hasUserPauseIntent(__TTVAB_STATE__.PageChannel, currentMediaKey) &&
+					!_shouldSuppressAutomaticPlaybackResume(
+						__TTVAB_STATE__.PageChannel,
+						currentMediaKey,
+					)
+				) {
+					const pausedVideo = player.getHTMLVideoElement?.() || null;
+					if (pausedVideo instanceof HTMLMediaElement && !pausedVideo.ended)
+						_trySeekPastFrozenBufferGap(
+							pausedVideo,
+							Number(pausedVideo.currentTime) || 0,
+							Number(pausedVideo.readyState) || 0,
+							false,
+						);
 				}
 			} catch (err) {
 				_log(`Buffer monitor error: ${err.message}`, "error");
