@@ -14154,7 +14154,7 @@ describe("_getAdStartBackupWaitDeadline (bounded backup wait before the first ho
 		expect(deadline()(eligibleInfo(overrides), media(6))).toBe(0);
 	});
 
-	it("does not wait for media with an initialization map or with blocking off", () => {
+	it("waits for media with an initialization map even when no silent hold fits it, but not with blocking off", () => {
 		expect(
 			deadline()(
 				eligibleInfo(),
@@ -14163,7 +14163,7 @@ describe("_getAdStartBackupWaitDeadline (bounded backup wait before the first ho
 					'#EXT-X-MAP:URI="init.mp4"\n#EXT-X-MEDIA-SEQUENCE',
 				),
 			),
-		).toBe(0);
+		).toBe(106000);
 		(g.__TTVAB_STATE__ as Record<string, unknown>).IsAdStrippingEnabled = false;
 		expect(deadline()(eligibleInfo(), media(6))).toBe(0);
 	});
