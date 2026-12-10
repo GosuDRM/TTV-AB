@@ -11835,6 +11835,142 @@ describe("injected worker ad playlist validation", () => {
 		},
 	);
 
+	it.each([true, false])(
+		"waits for a live backup at a break start on mapped media no silent hold fits (backup available=%s)",
+		async (backupAvailable) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+			const hevcUrl = "https://edge.example/hevc.m3u8?token=owned";
+			const nativeUrl = "https://edge.example/native.m3u8?token=owned";
+			const backupUrl = "https://edge.example/site.m3u8?token=backup";
+			const codec = "mp4a.40.2,avc1.64002a";
+			const master = [
+				"#EXTM3U",
+				'#EXT-X-STREAM-INF:RESOLUTION=2560x1440,CODECS="mp4a.40.2,hev1.1.6.L150.90.0.0.0.0.0"',
+				hevcUrl,
+				`#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${codec}"`,
+				nativeUrl,
+			].join("\n");
+			const backupMaster = `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${codec}"\n${backupUrl}`;
+			let ads = false;
+			const nativeFetch = vi.fn(
+				async (input: RequestInfo | URL, options?: RequestInit) => {
+					const url = String(input);
+					if (url === masterUrl) return new Response(master);
+					if (url !== nativeUrl)
+						await new Promise((resolve) => setTimeout(resolve, 500));
+					if (url.includes("gql.twitch.tv")) {
+						const type = JSON.parse(String(options?.body)).variables.playerType;
+						return Response.json({
+							data: {
+								streamPlaybackAccessToken: { signature: "test", value: type },
+							},
+						});
+					}
+					if (url.includes("usher.ttvnw.net"))
+						return backupAvailable
+							? new Response(backupMaster)
+							: new Response(null, { status: 404 });
+					const backup = url === backupUrl;
+					const offset = Math.floor((Date.now() - 1_000_000) / 2000);
+					const sequence = (backup ? 100 : 400) + offset;
+					const prefix = backup ? "backup" : "native";
+					return new Response(
+						[
+							"#EXTM3U",
+							"#EXT-X-VERSION:6",
+							"#EXT-X-TARGETDURATION:2",
+							`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+							`#EXT-X-MAP:URI="https://edge.example/${prefix}-init.mp4"`,
+							`#EXT-X-PROGRAM-DATE-TIME:${new Date(Date.parse("2026-10-06T07:05:04Z") + offset * 2000 + (backup ? 4000 : 0)).toISOString()}`,
+							...(!backup && ads ? ["#EXT-X-CUE-OUT:30"] : []),
+							...Array.from({ length: 3 }, (_, index) => [
+								"#EXTINF:2.000,live",
+								`https://edge.example/${prefix}-${sequence + index}.mp4`,
+							]).flat(),
+						].join("\n"),
+					);
+				},
+			);
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
+				runtime.scope.Date = Date;
+				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+				runtime.deliverBootstrap();
+				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+				Object.assign(state, {
+					PageMediaKey: "live:testchannel",
+					PreferredQualityGroup: "1080p60",
+					BackupPlayerTypes: ["site"],
+					DisableAutoplayBackup: true,
+					DisableAdSpoofing: true,
+				});
+				const workerFetch = runtime.scope.fetch as typeof fetch;
+				await workerFetch(masterUrl);
+				expect(await (await workerFetch(nativeUrl)).text()).toContain(
+					"/native-400.mp4",
+				);
+				await vi.advanceTimersByTimeAsync(2500);
+				ads = true;
+				let outcome: { text?: string; failed?: boolean } | null = null;
+				workerFetch(nativeUrl)
+					.then((response) => response.text())
+					.then(
+						(text) => {
+							outcome = { text };
+						},
+						() => {
+							outcome = { failed: true };
+						},
+					);
+				await vi.advanceTimersByTimeAsync(200);
+				expect(outcome).toBeNull();
+				await vi.advanceTimersByTimeAsync(2800);
+				const logs = (
+					runtime.scope.postMessage as ReturnType<typeof vi.fn>
+				).mock.calls
+					.map(([value]) => value.message)
+					.filter((message) => message?.key === "LogEntry")
+					.map((message) => message.value.m);
+				if (backupAvailable) {
+					expect(outcome?.text).toContain("/backup-");
+					expect(outcome?.text).toContain("/backup-init.mp4");
+					expect(outcome?.text).not.toContain("/native-");
+					expect(outcome?.text).not.toContain("__ttvab_empty_hold_segment");
+					expect(
+						logs.filter((message) =>
+							message.startsWith("[Continuity] ad-start backup wait "),
+						),
+					).toEqual([
+						expect.stringMatching(
+							/^\[Continuity\] ad-start backup wait served the live backup after 1\.\ds for live:testchannel$/,
+						),
+					]);
+				} else {
+					expect(outcome).toEqual({ failed: true });
+					expect(
+						logs.filter((message) =>
+							message.startsWith("[Continuity] ad-start backup wait "),
+						),
+					).toEqual([
+						expect.stringMatching(
+							/^\[Continuity\] ad-start backup wait stopped; failing the request after 1\.\ds for live:testchannel$/,
+						),
+					]);
+				}
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it.each([
 		["signed in", "OAuth 0123456789abcdefghijklmnopqrst", false],
 		["signed out", null, false],

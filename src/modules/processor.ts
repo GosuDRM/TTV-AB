@@ -7009,7 +7009,6 @@ function _getAdStartBackupWaitDeadline(info: TTVABStreamInfo, text) {
 		info._LastServedPlaylistKind !== "native" ||
 		info._EmptyAdHoldWindow?.cycleStartedAt === cycleStartedAt ||
 		typeof text !== "string" ||
-		(/(?:^|\n)\s*#EXT-X-MAP:/.test(text) && !_hasAvcOnlyLiveCatalog(info)) ||
 		!(
 			info._BackupSearchPromise ||
 			Number(info._BackupSearchStartedAt) > 0 ||
