@@ -230,6 +230,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		pictureByPicturePlayerClean: false,
 		pictureByPicturePlayerStatus: 200,
 		preBreakClean: false,
+		keptClean: false,
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -327,21 +328,23 @@ function setupEmergencyBridge(roll = "preroll") {
 								? !control.pictureByPicturePlayerClean
 								: type === "pre-break"
 									? !control.preBreakClean
-									: type === "site-ps4"
-										? !control.ps4Clean
-										: type === "site-android"
-											? !control.androidClean
-											: type === "site-ios"
-												? !control.iosClean
-												: type === "site-ps5"
-													? !control.ps5Clean
-													: type === "mobile_feed"
-														? !control.mobileFeedClean
-														: !control.normalClean ||
-															Boolean(
-																control.normalPlayerType &&
-																	control.normalPlayerType !== type,
-															),
+									: type.startsWith("kept-")
+										? !control.keptClean
+										: type === "site-ps4"
+											? !control.ps4Clean
+											: type === "site-android"
+												? !control.androidClean
+												: type === "site-ios"
+													? !control.iosClean
+													: type === "site-ps5"
+														? !control.ps5Clean
+														: type === "mobile_feed"
+															? !control.mobileFeedClean
+															: !control.normalClean ||
+																Boolean(
+																	control.normalPlayerType &&
+																		control.normalPlayerType !== type,
+																),
 			),
 		);
 	});
@@ -662,6 +665,138 @@ describe.each(["preroll", "midroll"])(
 			expect(usher.get("p")).toBe("7");
 			expect(usher.get("play_session_id")).toMatch(/^[0-9a-f]{32}$/);
 			expect(usher.get("play_session_id")).not.toBe(pagePlaySession);
+		});
+
+		const keepSessions = (
+			f: ReturnType<typeof setupEmergencyBridge>,
+			sessions: { type: string; clean: boolean; readAgoMs?: number }[],
+			mediaKey = f.info.MediaKey,
+		) => {
+			f.state.KeptBackupSessions = {
+				mediaKey,
+				sessions: sessions.map(({ type, clean, readAgoMs = 30000 }) => ({
+					type,
+					m3u8: master(`kept-${type}`, "avc1.640033"),
+					baseUrl: `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=kept-${type}`,
+					openedAt: Date.now() - readAgoMs - 60000,
+					readAt: Date.now() - readAgoMs,
+					clean,
+				})),
+			};
+		};
+		const keptRequests = (f: ReturnType<typeof setupEmergencyBridge>) =>
+			f.requests.filter((url) => url.includes("/kept-"));
+
+		it("serves a clean session kept from before the page loaded without asking for a token", async () => {
+			const f = setupEmergencyBridge(roll);
+			keepSessions(f, [{ type: "site", clean: true }]);
+			f.control.keptClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/kept-site/1080/");
+			expect(output).not.toContain("stitched-ad");
+			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.tokens).toEqual([]);
+			expect(keptRequests(f)).toHaveLength(1);
+			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+				"site/kept 1920x1080",
+			);
+			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+		});
+
+		it("serves a clean kept full-quality session before the 360p bridge with Low Quality Fallback on", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.DisableAutoplayBackup = false;
+			keepSessions(f, [
+				{ type: "autoplay", clean: true },
+				{ type: "site", clean: true },
+			]);
+			f.control.keptClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(await response).toContain("/kept-site/1080/");
+			expect(f.tokens).toEqual([]);
+			expect(keptRequests(f)).toEqual([
+				expect.stringContaining("/kept-site/1080.m3u8"),
+			]);
+			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+		});
+
+		it("checks each kept session once, without a cooldown, before the normal search", async () => {
+			const f = setupEmergencyBridge(roll);
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			keepSessions(f, [
+				{ type: "embed", clean: false },
+				{ type: "site", clean: true },
+			]);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(8500 + siteVariantMs);
+			const output = await response;
+			expect(output).toContain("/autoplay/360/");
+			expect(output).not.toContain("/kept-");
+			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+			expect(keptRequests(f)).toEqual([
+				expect.stringContaining("/kept-site/1080.m3u8"),
+				expect.stringContaining("/kept-embed/1080.m3u8"),
+			]);
+			expect(logs).toContain("[Trace] Rejected site/kept (ad-marked)");
+			expect(logs).toContainEqual(
+				expect.stringMatching(
+					/^\[Trace\] Backup search order: site\/kept, embed\/kept, site, /,
+				),
+			);
+			f.poll();
+			await vi.advanceTimersByTimeAsync(16000);
+			expect(keptRequests(f)).toHaveLength(2);
+		});
+
+		it.each([
+			["idle too long", 601000, "live:testchannel"],
+			["for other media", 30000, "live:otherchannel"],
+		])(
+			"does not check a kept session %s",
+			async (_label, readAgoMs, mediaKey) => {
+				const f = setupEmergencyBridge(roll);
+				keepSessions(f, [{ type: "site", clean: true, readAgoMs }], mediaKey);
+				f.control.keptClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(8500 + siteVariantMs);
+				expect(await response).toContain("/autoplay/360/");
+				expect(keptRequests(f)).toEqual([]);
+			},
+		);
+
+		it("reports the sessions it reads so the page can keep them across a reload", async () => {
+			const f = setupEmergencyBridge(roll);
+			const reports = () =>
+				vi
+					.mocked(f.context._postWorkerBridgeMessage)
+					.mock.calls.map(([, message]) => message)
+					.filter(
+						(message: { key?: string }) =>
+							message?.key === "BackupSessionsObserved",
+					);
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(8500 + siteVariantMs);
+			expect(await response).toContain("/autoplay/360/");
+			const last = reports().at(-1);
+			expect(last).toMatchObject({
+				mediaKey: f.info.MediaKey,
+				pageMediaKey: f.info.MediaKey,
+			});
+			const byType = new Map(
+				last.sessions.map((session: { type: string }) => [
+					session.type,
+					session,
+				]),
+			);
+			expect(byType.get("autoplay")).toMatchObject({ clean: true });
+			expect(byType.get("site")).toMatchObject({ clean: false });
+			expect(String(byType.get("site").m3u8)).toContain("/site/1080.m3u8");
+			for (const session of last.sessions)
+				expect(f.context._isKeptBackupSession(session)).toBe(true);
 		});
 
 		const notePreBreakSession = (

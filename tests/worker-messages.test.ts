@@ -56,6 +56,18 @@ const eventPayloads = {
 		},
 	},
 	PlaybackWorkerBootstrapObserved: { adsAllowed: true },
+	BackupSessionsObserved: {
+		sessions: [
+			{
+				type: "site",
+				m3u8: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://example.invalid/site.m3u8",
+				baseUrl: "https://example.invalid/master.m3u8",
+				openedAt: 1000,
+				readAt: 1200,
+				clean: true,
+			},
+		],
+	},
 	MediaBootstrapRecoveryNeeded: {},
 	VodAdRequestBlocked: { sessionID: "vod-session" },
 	PreviewMasterRecoveryFailed: {
@@ -229,6 +241,9 @@ describe("worker event boundary", () => {
 		{ key: "PlaybackWorkerObserved", requestStartedAt: "1200" },
 		{ key: "PlaybackWorkerBootstrapObserved", vodID: {} },
 		{ key: "PlaybackWorkerBootstrapObserved", adsAllowed: "true" },
+		{ key: "BackupSessionsObserved" },
+		{ key: "BackupSessionsObserved", sessions: {} },
+		{ key: "BackupSessionsObserved", sessions: Array(9).fill({}) },
 		{ key: "MediaBootstrapRecoveryNeeded", cycleStartedAt: Infinity },
 		{ key: "VodAdRequestBlocked", sessionID: {} },
 		{ key: "PreviewMasterRecoveryFailed", reportedAt: "1200" },

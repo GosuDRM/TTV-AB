@@ -1159,6 +1159,51 @@ function _hookSpaNavigation() {
 	});
 }
 
+const _KEPT_SESSIONS_STORAGE_KEY = "ttvab-kept-backup-sessions";
+
+function _readStoredKeptBackupSessions() {
+	try {
+		const raw = window.sessionStorage.getItem(_KEPT_SESSIONS_STORAGE_KEY);
+		return raw ? _normalizeKeptBackupSessions(JSON.parse(raw)) : null;
+	} catch {
+		return null;
+	}
+}
+
+function _loadKeptBackupSessions() {
+	const kept = _readStoredKeptBackupSessions();
+	__TTVAB_STATE__.KeptBackupSessions = kept;
+	if (kept)
+		_log(
+			`[Trace] Kept ${kept.sessions.length} replacement stream session${kept.sessions.length === 1 ? "" : "s"} from before this page loaded for ${kept.mediaKey} (${kept.sessions.map((session) => `${session.type} ${session.clean ? "ad-free" : "with ads"} ${Math.round((Date.now() - session.readAt) / 1000)}s ago`).join(", ")})`,
+			"info",
+		);
+}
+
+function _storeKeptBackupSessions(mediaKey, sessions: unknown[]) {
+	const normalizedMediaKey = _normalizeMediaKey(mediaKey);
+	if (!normalizedMediaKey?.startsWith("live:") || !Array.isArray(sessions))
+		return false;
+	const stored = _readStoredKeptBackupSessions();
+	const merged = _normalizeKeptBackupSessions({
+		mediaKey: normalizedMediaKey,
+		sessions: [
+			...(stored?.mediaKey === normalizedMediaKey ? stored.sessions : []),
+			...sessions,
+		],
+	});
+	if (!merged) return false;
+	try {
+		window.sessionStorage.setItem(
+			_KEPT_SESSIONS_STORAGE_KEY,
+			JSON.stringify(merged),
+		);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function _init(startedAfterPageLoad = document.readyState !== "loading") {
 	if (!_bootstrap()) return;
 	if (
@@ -1171,6 +1216,7 @@ function _init(startedAfterPageLoad = document.readyState !== "loading") {
 	_bindBridgePortHandshake();
 	_declareState(window);
 	_syncPagePlaybackContext({ broadcast: false });
+	_loadKeptBackupSessions();
 	_hookVisibilityState();
 	_syncPagePlaybackVisibilityState();
 

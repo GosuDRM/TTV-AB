@@ -610,6 +610,11 @@ function _isWorkerEvent(
 			);
 		case "PlaybackWorkerBootstrapObserved":
 			return _hasWorkerMessageFields(message, { adsAllowed: "boolean" });
+		case "BackupSessionsObserved":
+			return (
+				Array.isArray(message.sessions) &&
+				message.sessions.length <= _KEPT_SESSION_LIMIT
+			);
 		case "MediaBootstrapRecoveryNeeded":
 		case "PauseResumePlayer":
 			return true;
@@ -1634,6 +1639,7 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		PagePlaybackRouteKey: null,
 		PagePlaybackContextGeneration: 0,
 		AllowPreviewEmergencyAutoplayBackup: false,
+		KeptBackupSessions: null,
 		PagePlaybackVisibleSinceAt: 0,
 		PreferredQualityGroup: null,
 		HasResolvedAdsCountState: false,
@@ -1723,6 +1729,80 @@ function _incrementAdsBlocked(channel, mediaKey = null) {
 			pageContextGeneration: pageEventContext.pageContextGeneration,
 		});
 	}
+}
+
+const _KEPT_SESSION_LIMIT = 8;
+const _KEPT_SESSION_MAX_IDLE_MS = 600000;
+const _KEPT_SESSION_MAX_MASTER_LENGTH = 32768;
+
+function _isKeptBackupSession(
+	value: unknown,
+	now = Date.now(),
+): value is TTVABKeptBackupSession {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const session = value as Record<string, unknown>;
+	const readAt = Number(session.readAt);
+	const openedAt = Number(session.openedAt);
+	return (
+		typeof session.type === "string" &&
+		(_C?.PLAYER_TYPES || []).includes(session.type) &&
+		typeof session.m3u8 === "string" &&
+		session.m3u8.length <= _KEPT_SESSION_MAX_MASTER_LENGTH &&
+		session.m3u8.includes("#EXT-X-STREAM-INF") &&
+		typeof session.baseUrl === "string" &&
+		session.baseUrl.length <= 4096 &&
+		session.baseUrl.startsWith("https://") &&
+		typeof session.openedAt === "number" &&
+		openedAt > 0 &&
+		openedAt <= readAt &&
+		typeof session.readAt === "number" &&
+		readAt <= now + 60000 &&
+		now - readAt <= _KEPT_SESSION_MAX_IDLE_MS &&
+		typeof session.clean === "boolean"
+	);
+}
+
+function _shouldReplaceKeptBackupSession(
+	existing: TTVABKeptBackupSession | null | undefined,
+	incoming: TTVABKeptBackupSession,
+	now = Date.now(),
+) {
+	if (!existing || now - existing.readAt > _KEPT_SESSION_MAX_IDLE_MS)
+		return true;
+	if (existing.m3u8 === incoming.m3u8 && existing.baseUrl === incoming.baseUrl)
+		return incoming.readAt >= existing.readAt;
+	return (
+		incoming.clean && (!existing.clean || incoming.readAt >= existing.readAt)
+	);
+}
+
+function _normalizeKeptBackupSessions(
+	value: unknown,
+	now = Date.now(),
+): TTVABKeptBackupSessions | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const record = value as Record<string, unknown>;
+	const mediaKey = _normalizeMediaKey(record.mediaKey);
+	if (!mediaKey?.startsWith("live:") || !Array.isArray(record.sessions))
+		return null;
+	const byType = new Map<string, TTVABKeptBackupSession>();
+	for (const session of record.sessions.slice(-4 * _KEPT_SESSION_LIMIT)) {
+		if (!_isKeptBackupSession(session, now)) continue;
+		if (
+			!_shouldReplaceKeptBackupSession(byType.get(session.type), session, now)
+		)
+			continue;
+		byType.set(session.type, {
+			type: session.type,
+			m3u8: session.m3u8,
+			baseUrl: session.baseUrl,
+			openedAt: session.openedAt,
+			readAt: session.readAt,
+			clean: session.clean,
+		});
+	}
+	const sessions = [...byType.values()].slice(0, _KEPT_SESSION_LIMIT);
+	return sessions.length > 0 ? { mediaKey, sessions } : null;
 }
 
 function _createPageScopedWorkerEvent(
