@@ -402,7 +402,7 @@ describe("ad break timer updates", () => {
 		expect(vi.getTimerCount()).toBe(1);
 	});
 
-	it("stops when the ads end while the clean stream is held and returns if they come back", () => {
+	it("keeps counting while the replacement stream is held after the ads, until Twitch's stream returns", () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 		const cycleStartedAt = now - 83000;
 		state.LastAdDetectedAt = cycleStartedAt;
@@ -414,20 +414,12 @@ describe("ad break timer updates", () => {
 			LastAdEndedCycleStartedAt: cycleStartedAt,
 			LastAdEndedAt: Date.now(),
 		});
+		vi.advanceTimersByTime(30100);
+		expect(overlay()?.textContent).toBe("Ad break · 1:53");
+
+		state.CurrentAdMediaKey = null;
 		vi.advanceTimersByTime(1100);
 		expect(overlay()).toBeNull();
-		vi.advanceTimersByTime(600000);
-		g._updateAdTimerOverlay();
-		expect(overlay()).toBeNull();
-
-		state.LastAdDetectedAt = Date.now();
-		g._updateAdTimerOverlay();
-		expect(overlay()).not.toBeNull();
-
-		state.LastAdEndedCycleStartedAt = cycleStartedAt - 1000;
-		state.LastAdDetectedAt = cycleStartedAt;
-		g._updateAdTimerOverlay();
-		expect(overlay()).not.toBeNull();
 	});
 
 	it("disappears within a second of the break ending", () => {
