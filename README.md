@@ -83,7 +83,7 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Segment Loading After Stream Switches in Debug Logs** - After each switch to or from Twitch's own stream, debug logs now record whether the player requested and loaded each nearby video segment, to find the cause of the short freeze that can follow an ad break.
 - **Extra Wait When Returning to Twitch's Stream Removed** - The 36.0.1 change that waited for Twitch's next segment when returning to its stream after an ad break is undone. It did not stop the short freeze it was meant to fix and delayed the return by up to a few seconds, including after the player was rebuilt.
 - **Replacement Stream Sooner at Midrolls on HEVC/AV1 Channels** - On channels that also offer HEVC or AV1, the first playlist request of a midroll now waits briefly for the replacement stream instead of failing at once, so the player gets it right away rather than about 2 seconds later on its retry.
-- **No Restart Line After TTV AB's Own Reload** - Debug logs no longer report a video restart when TTV AB itself rebuilt the player after an ad break.
+- **No False Restart Log After Player Reloads** - Debug logs no longer report a video restart when the extension rebuilds the player after an ad break.
 
 ### v36.0.1 - 2026-12-10
 
