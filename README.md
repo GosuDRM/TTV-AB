@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v36.0.2 - 2026-12-10
+
+- **Segment Loading After Stream Switches in Debug Logs** - After each switch to or from Twitch's own stream, debug logs now record whether the player requested and loaded each nearby video segment, to find the cause of the short freeze that can follow an ad break.
+- **Extra Wait When Returning to Twitch's Stream Removed** - The 36.0.1 change that waited for Twitch's next segment when returning to its stream after an ad break is undone. It did not stop the short freeze it was meant to fix and delayed the return by up to a few seconds, including after the player was rebuilt.
+- **Replacement Stream Sooner at Midrolls on HEVC/AV1 Channels** - On channels that also offer HEVC or AV1, the first playlist request of a midroll now waits briefly for the replacement stream instead of failing at once, so the player gets it right away rather than about 2 seconds later on its retry.
+- **No Restart Line After TTV AB's Own Reload** - Debug logs no longer report a video restart when TTV AB itself rebuilt the player after an ad break.
+
 ### v36.0.1 - 2026-12-10
 
 - **No More Freeze When Returning to Twitch's Stream** - After an ad break, the return to Twitch's own stream now waits for its next segment instead of reusing the replacement stream's last one, which could leave a 2-second hole in the video that froze playback for several seconds right after the break.
@@ -93,11 +100,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Signed-Out Streams for Signed-Out Viewers** - When you are not signed in, replacement streams during an ad break are now also requested as a separate viewer instead of looking like your own player, and a replacement stream is opened before likely midrolls. If Twitch refuses those requests, TTV AB asks the usual way.
 - **New Signed-Out Viewer for Each Ad Break** - Signed-out replacement streams now use a new viewer identity for each ad break, the stream opened before a likely midroll gets one of its own, and replacement streams kept from an earlier break are requested again instead of reused, so ads given to one break's streams do not follow them into the next.
 - **Faster Return After the Ad Break Ends** - When every replacement stream has ads, TTV AB now searches again as soon as the last ad of Twitch's announced ad break ends, even right after a replacement stream got ads, instead of waiting up to 8 more seconds.
-
-### v35.0.2 - 2026-12-10
-
-- **Replacement Stream Ready Before Midrolls Now Used** - The signed-out replacement stream opened before a midroll is now tried first even when a replacement stream from an earlier ad break is still kept. Before, it was skipped after any earlier break, and the older stream could carry the midroll, delaying full quality by several seconds.
-- **Fresh Replacement Streams in Each Ad Break** - When you are signed in, a replacement stream kept from an earlier ad break is no longer reused if it was requested with your login. A new signed-out stream is requested instead, because the older stream can carry the new break's ads. Twitch's picture-by-picture stream is also tried before a 360p stream kept from an earlier break.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
