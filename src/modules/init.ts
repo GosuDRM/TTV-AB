@@ -1193,6 +1193,7 @@ function _storeKeptBackupSessions(mediaKey, sessions: unknown[]) {
 		],
 	});
 	if (!merged) return false;
+	__TTVAB_STATE__.KeptBackupSessions = merged;
 	try {
 		window.sessionStorage.setItem(
 			_KEPT_SESSIONS_STORAGE_KEY,

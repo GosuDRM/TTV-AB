@@ -235,6 +235,9 @@ describe("replacement stream sessions kept across a page reload", () => {
 		store("live:other", [session("popout", true, now)]);
 		expect(stored()).toMatchObject({ mediaKey: "live:other" });
 		expect(stored().sessions).toHaveLength(1);
+		expect(
+			(g.__TTVAB_STATE__ as Record<string, unknown>).KeptBackupSessions,
+		).toEqual(stored());
 	});
 
 	it("rejects malformed, foreign or VOD sessions", () => {

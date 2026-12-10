@@ -95,6 +95,7 @@ beforeEach(() => {
 		PreferredQualityGroup: null,
 		DisableAutoplayBackup: false,
 		AllowPreviewEmergencyAutoplayBackup: false,
+		KeptBackupSessions: null,
 	};
 });
 

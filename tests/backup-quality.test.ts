@@ -687,70 +687,105 @@ describe.each(["preroll", "midroll"])(
 		const keptRequests = (f: ReturnType<typeof setupEmergencyBridge>) =>
 			f.requests.filter((url) => url.includes("/kept-"));
 
-		it("serves a clean session kept from before the page loaded without asking for a token", async () => {
-			const f = setupEmergencyBridge(roll);
-			keepSessions(f, [{ type: "site", clean: true }]);
-			f.control.keptClean = true;
-			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(3000);
-			const output = await response;
-			expect(output).toContain("/kept-site/1080/");
-			expect(output).not.toContain("stitched-ad");
-			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
-			expect(f.tokens).toEqual([]);
-			expect(keptRequests(f)).toHaveLength(1);
-			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
-				"site/kept 1920x1080",
-			);
-			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
-		});
+		if (roll === "preroll")
+			it("serves a clean session kept from before the page loaded without asking for a token", async () => {
+				const f = setupEmergencyBridge(roll);
+				keepSessions(f, [{ type: "site", clean: true }]);
+				f.control.keptClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(3000);
+				const output = await response;
+				expect(output).toContain("/kept-site/1080/");
+				expect(output).not.toContain("stitched-ad");
+				expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+				expect(f.tokens).toEqual([]);
+				expect(keptRequests(f)).toHaveLength(1);
+				expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+					"site/kept 1920x1080",
+				);
+				expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+			});
 
-		it("serves a clean kept full-quality session before the 360p bridge with Low Quality Fallback on", async () => {
-			const f = setupEmergencyBridge(roll);
-			f.state.DisableAutoplayBackup = false;
-			keepSessions(f, [
-				{ type: "autoplay", clean: true },
-				{ type: "site", clean: true },
-			]);
-			f.control.keptClean = true;
-			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(3000);
-			expect(await response).toContain("/kept-site/1080/");
-			expect(f.tokens).toEqual([]);
-			expect(keptRequests(f)).toEqual([
-				expect.stringContaining("/kept-site/1080.m3u8"),
-			]);
-			expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
-		});
+		if (roll === "preroll")
+			it("serves a clean kept full-quality session before the 360p bridge with Low Quality Fallback on", async () => {
+				const f = setupEmergencyBridge(roll);
+				f.state.DisableAutoplayBackup = false;
+				keepSessions(f, [
+					{ type: "autoplay", clean: true },
+					{ type: "site", clean: true },
+				]);
+				f.control.keptClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(3000);
+				expect(await response).toContain("/kept-site/1080/");
+				expect(f.tokens).toEqual([]);
+				expect(keptRequests(f)).toEqual([
+					expect.stringContaining("/kept-site/1080.m3u8"),
+				]);
+				expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+			});
 
-		it("checks each kept session once, without a cooldown, before the normal search", async () => {
-			const f = setupEmergencyBridge(roll);
-			const logs: string[] = [];
-			f.context._log = (message: string) => logs.push(message);
-			keepSessions(f, [
-				{ type: "embed", clean: false },
-				{ type: "site", clean: true },
-			]);
-			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(8500 + siteVariantMs);
-			const output = await response;
-			expect(output).toContain("/autoplay/360/");
-			expect(output).not.toContain("/kept-");
-			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
-			expect(keptRequests(f)).toEqual([
-				expect.stringContaining("/kept-site/1080.m3u8"),
-				expect.stringContaining("/kept-embed/1080.m3u8"),
-			]);
-			expect(logs).toContain("[Trace] Rejected site/kept (ad-marked)");
-			expect(logs).toContainEqual(
-				expect.stringMatching(
-					/^\[Trace\] Backup search order: site\/kept, embed\/kept, site, /,
-				),
-			);
-			f.poll();
-			await vi.advanceTimersByTimeAsync(16000);
-			expect(keptRequests(f)).toHaveLength(2);
-		});
+		if (roll === "preroll")
+			it("checks each kept session once, without a cooldown, before the normal search", async () => {
+				const f = setupEmergencyBridge(roll);
+				const logs: string[] = [];
+				f.context._log = (message: string) => logs.push(message);
+				keepSessions(f, [
+					{ type: "embed", clean: false },
+					{ type: "site", clean: true },
+				]);
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(8500 + siteVariantMs);
+				const output = await response;
+				expect(output).toContain("/autoplay/360/");
+				expect(output).not.toContain("/kept-");
+				expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
+				expect(keptRequests(f)).toEqual([
+					expect.stringContaining("/kept-site/1080.m3u8"),
+					expect.stringContaining("/kept-embed/1080.m3u8"),
+				]);
+				expect(logs).toContain("[Trace] Rejected site/kept (ad-marked)");
+				expect(logs).toContainEqual(
+					expect.stringMatching(
+						/^\[Trace\] Backup search order: site\/kept, embed\/kept, site, /,
+					),
+				);
+				f.poll();
+				await vi.advanceTimersByTimeAsync(16000);
+				expect(keptRequests(f)).toHaveLength(2);
+			});
+
+		if (roll === "preroll")
+			it("keeps the 360p kept session for last with Low Quality Fallback off", async () => {
+				const f = setupEmergencyBridge(roll);
+				keepSessions(f, [{ type: "autoplay", clean: true }]);
+				f.control.keptClean = true;
+				f.control.normalClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(3000);
+				const output = await response;
+				expect(output).toContain("/site/1080/");
+				expect(output).not.toContain("/kept-autoplay/");
+				expect(f.tokens).toEqual(["site"]);
+				expect(keptRequests(f)).toEqual([]);
+				expect(f.info.HevcReloadPendingAfterHold).not.toBe(true);
+			});
+
+		if (roll === "midroll")
+			it("does not check kept sessions at a midroll", async () => {
+				const f = setupEmergencyBridge(roll);
+				f.state.DisableAutoplayBackup = false;
+				keepSessions(f, [
+					{ type: "site", clean: true },
+					{ type: "autoplay", clean: true },
+				]);
+				f.control.keptClean = true;
+				f.control.normalClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(9000);
+				expect(await response).not.toContain("/kept-");
+				expect(keptRequests(f)).toEqual([]);
+			});
 
 		it.each([
 			["idle too long", 601000, "live:testchannel"],
@@ -829,6 +864,22 @@ describe.each(["preroll", "midroll"])(
 				tokenVariant,
 			};
 		};
+
+		it("asks signed out instead of reusing a session from before the reload that an earlier break used", async () => {
+			const f = setupEmergencyBridge(roll);
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			f.control.signedOutClean = true;
+			f.control.keptClean = true;
+			keepSiteSession(f, "kept-site", "kept");
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(3000);
+			const output = await response;
+			expect(output).toContain("/site/1080/");
+			expect(f.tokens).toEqual(["site-signed-out"]);
+			expect(f.requests.filter((url) => url.includes("/kept-site/"))).toEqual(
+				[],
+			);
+		});
 
 		it("asks signed out instead of reusing a signed-in session kept from an earlier break", async () => {
 			const f = setupEmergencyBridge(roll);

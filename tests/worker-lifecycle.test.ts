@@ -26,6 +26,7 @@ beforeAll(() => {
 	loadModule("../dist/src/modules/processor.js", true);
 	loadModule("../dist/src/modules/hooks.js", true);
 	loadModule("../dist/src/modules/worker.js", true);
+	loadModule("../dist/src/modules/init.js", true);
 });
 
 beforeEach(() => {
@@ -5637,6 +5638,72 @@ describe("worker recovery lifecycle", () => {
 			]);
 		} finally {
 			g._sendBridgeMessage = previousSend;
+			harness.restore();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("keeps the replacement sessions the current stream's worker reports", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(Date.parse("2026-12-11T05:00:00Z"));
+		window.sessionStorage.clear();
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.PagePlaybackContextGeneration = 7;
+		state.PageMediaKey = "live:testchannel";
+		state.IsAdStrippingEnabled = true;
+		state.KeptBackupSessions = null;
+		const harness = installWorkerMessageHarness();
+		const player = { core: { worker: harness.worker } };
+		vi.stubGlobal("_getPlayerAndState", () => ({
+			player,
+			state: {
+				props: { content: { type: "live", channelLogin: "testchannel" } },
+			},
+		}));
+		vi.stubGlobal("_getPlayerCore", (value: typeof player) => value?.core);
+		const session = {
+			type: "site",
+			m3u8: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://cdn.example/site/1080.m3u8",
+			baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+			openedAt: Date.now() - 2000,
+			readAt: Date.now() - 1000,
+			clean: true,
+		};
+		const report = (fields: Record<string, unknown>) =>
+			harness.worker.emitMessage({
+				key: "BackupSessionsObserved",
+				channel: "testchannel",
+				mediaKey: "live:testchannel",
+				pageMediaKey: "live:testchannel",
+				pageContextGeneration: 7,
+				sessions: [session],
+				...fields,
+			});
+		const stored = () =>
+			window.sessionStorage.getItem("ttvab-kept-backup-sessions");
+		try {
+			report({ pageContextGeneration: 6 });
+			report({
+				channel: "featuredchannel",
+				mediaKey: "live:featuredchannel",
+			});
+			state.IsAdStrippingEnabled = false;
+			report({});
+			state.IsAdStrippingEnabled = true;
+			expect(stored()).toBe(null);
+			expect(state.KeptBackupSessions).toBe(null);
+			report({});
+			expect(JSON.parse(String(stored()))).toEqual({
+				mediaKey: "live:testchannel",
+				sessions: [session],
+			});
+			expect(state.KeptBackupSessions).toEqual({
+				mediaKey: "live:testchannel",
+				sessions: [session],
+			});
+		} finally {
+			window.sessionStorage.clear();
+			state.KeptBackupSessions = null;
 			harness.restore();
 			vi.unstubAllGlobals();
 		}
@@ -15941,6 +16008,10 @@ describe("worker mixed-codec master selection", () => {
 			const pageState = g.__TTVAB_STATE__ as Record<string, unknown>;
 			pageState.PagePlaybackContextGeneration = 7;
 			pageState.IsAdStrippingEnabled = enabled;
+			pageState.KeptBackupSessions = {
+				mediaKey: "live:featuredchannel",
+				sessions: [],
+			};
 			vi.spyOn(window.location, "href", "get").mockReturnValue(
 				new URL(pagePath, "https://www.twitch.tv").href,
 			);
@@ -15980,8 +16051,12 @@ describe("worker mixed-codec master selection", () => {
 				expect(workerState.AllowPreviewEmergencyAutoplayBackup).toBe(
 					pageState.AllowPreviewEmergencyAutoplayBackup,
 				);
+				expect(workerState.KeptBackupSessions).toEqual(
+					pageState.KeptBackupSessions,
+				);
 				expect(nativeFetch).toHaveBeenCalledOnce();
 			} finally {
+				pageState.KeptBackupSessions = null;
 				harness.restore();
 			}
 		},
