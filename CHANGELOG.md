@@ -2,6 +2,15 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [36.0.1] - 2026-12-10
+
+Fixed
+
+- **No More Freeze When Returning to Twitch's Stream** - After an ad break, the return to Twitch's own stream now waits for its next segment instead of reusing the replacement stream's last one, which could leave a 2-second hole in the video that froze playback for several seconds right after the break.
+- **Skip Short Gaps While the Player Waits** - When the player stops at a short gap in its buffer after an ad break, or pauses there on its own, the video now skips the gap after about a second instead of waiting until the player moves on by itself.
+- **Freezes After Ad Breaks Shown in Debug Logs** - The ad break rebuffering summary now counts time the video spent frozen while the player had paused it on its own, which it reported as no rebuffering before.
+- **Fresh Replacement Stream Sooner When the Pre-Break Stream Gets Ads** - When the replacement stream opened before a midroll looks ad-free at first and then gets ads, a new signed-out stream is now requested right away instead of up to about 20 seconds later.
+
 ## [36.0.0] - 2026-12-10
 
 Added
