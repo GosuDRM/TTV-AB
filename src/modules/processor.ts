@@ -3008,7 +3008,7 @@ function _logServedEndAheadOfClock(
 		if (last?.key === key && Math.abs(leadMs - last.leadMs) < 1000) return;
 		_ServedEndAheadLogs.set(info, { key, at: now, leadMs });
 		_log(
-			`[Continuity] served end ${(leadMs / 1000).toFixed(1)}s ahead of the local clock after ${cause} from ${source} (advanced ${((nextEndTime - previousEndTime) / 1000).toFixed(1)}s; ${info.IsShowingAd || info.IsHoldingBackupAfterAd ? `${info._LastServedPlaylistKind || "unknown"} during ad` : "live"}) for ${_normalizeMediaKey(info.MediaKey) || "unknown media"}`,
+			`[Continuity] served end ${(leadMs / 1000).toFixed(1)}s ahead of the local clock after ${cause} from ${source} (${previousEndTime > 0 ? `advanced ${((nextEndTime - previousEndTime) / 1000).toFixed(1)}s; ` : "first served end; "}${info.IsShowingAd || info.IsHoldingBackupAfterAd ? `${info._LastServedPlaylistKind || "unknown"} during ad` : "live"}) for ${_normalizeMediaKey(info.MediaKey) || "unknown media"}`,
 			"warning",
 		);
 	} catch {}
@@ -3639,6 +3639,7 @@ function _describeTimelineJoinRefusal(
 }
 
 const _SEGMENT_SWITCH_WATCH_MS = 6000;
+const _SEGMENT_SWITCH_STALE_MS = 30000;
 const _SegmentSwitchState: {
 	recent: { url: string; at: number; result: string }[];
 	watch: {
@@ -3742,6 +3743,7 @@ function _watchSegmentSwitch(
 		typeof window !== "undefined" ||
 		(watch && watch.requestKey !== requestKey) ||
 		!previous ||
+		!(Date.now() - previous.servedAt <= _SEGMENT_SWITCH_STALE_MS) ||
 		previous.source === current.source ||
 		(previous.source !== "native" && current.source !== "native")
 	)
@@ -3871,6 +3873,7 @@ function _logPlaylistContinuity(
 			const servedSlots = {
 				source: servedSource,
 				slots: _getServedSegmentSlots(output),
+				servedAt: Date.now(),
 			};
 			_watchSegmentSwitch(info, requestKey, request.servedSlots, servedSlots);
 			request.servedSlots = servedSlots;
