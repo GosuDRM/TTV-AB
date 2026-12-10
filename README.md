@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v36.0.1 - 2026-12-10
+
+- **No More Freeze When Returning to Twitch's Stream** - After an ad break, the return to Twitch's own stream now waits for its next segment instead of reusing the replacement stream's last one, which could leave a 2-second hole in the video that froze playback for several seconds right after the break.
+- **Skip Short Gaps While the Player Waits** - When the player stops at a short gap in its buffer after an ad break, or pauses there on its own, the video now skips the gap after about a second instead of waiting until the player moves on by itself.
+- **Freezes After Ad Breaks Shown in Debug Logs** - The ad break rebuffering summary now counts time the video spent frozen while the player had paused it on its own, which it reported as no rebuffering before.
+- **Fresh Replacement Stream Sooner When the Pre-Break Stream Gets Ads** - When the replacement stream opened before a midroll looks ad-free at first and then gets ads, a new signed-out stream is now requested right away instead of up to about 20 seconds later.
+
 ### v36.0.0 - 2026-12-10
 
 - **Mobile Feed Stream During Ad Breaks** - When the mobile web replacement stream has ads, also try the stream Twitch's mobile app uses for its discovery feed, requested as a separate signed-out viewer, for one more chance at a full-quality stream without ads before the 360p fallback or a black screen.
@@ -91,13 +98,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 - **Replacement Stream Ready Before Midrolls Now Used** - The signed-out replacement stream opened before a midroll is now tried first even when a replacement stream from an earlier ad break is still kept. Before, it was skipped after any earlier break, and the older stream could carry the midroll, delaying full quality by several seconds.
 - **Fresh Replacement Streams in Each Ad Break** - When you are signed in, a replacement stream kept from an earlier ad break is no longer reused if it was requested with your login. A new signed-out stream is requested instead, because the older stream can carry the new break's ads. Twitch's picture-by-picture stream is also tried before a 360p stream kept from an earlier break.
-
-### v35.0.1 - 2026-12-10
-
-- **Signed-Out Streams First** - When you are signed in, every replacement stream during an ad break is now requested the way a signed-out viewer would, instead of only as a last try, because Twitch can put your account's ads on every stream requested with your login. When Twitch refuses those requests, such as on subscriber-only channels, TTV AB asks with your login instead.
-- **Replacement Stream Ready Before Midrolls** - When Twitch's player prepares its small picture-by-picture view, which usually happens a few seconds before a midroll, open one signed-out replacement stream ahead of the break and try it first when the break starts. A stream opened during a break gets its own ads, so this is a chance at one that does not.
-- **Replacement Stream Ads in Debug Logs** - After an ad break, record which ad each rejected replacement stream was showing, how long its ad break was, and when it started compared with Twitch's own stream. This shows whether replacement streams share the break or get ads of their own.
-- **Fewer Requests When Every Stream Has Ads** - When every replacement stream has ads, searches for a new one no longer run back to back, which sent hundreds of requests a minute to Twitch. An ad-free stream may be found up to a few seconds later.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
