@@ -1275,19 +1275,61 @@ describe("empty hold playlist continuity", () => {
 			expect(handoff).toMatchObject({ gapMs: 1235, overlapMs: 0 });
 		});
 
-		it("returns to native through its prefetch when it is level with the backup", async () => {
-			const { context, info, serve } = setup();
-			await serve(dated(100, "native"));
-			const backup = await serve(dated(101, "a") + prefetch("a", 104), "site");
-			context._resetStreamAdState(info, true);
-			const native = await serve(
-				dated(101, "native") + prefetch("native", 104),
-			);
-			expect(native).not.toContain("native-102.ts");
-			expect(numberOf(native, "native-103")).toBe(numberOf(backup, "a-103"));
-			expect(numberOf(native, "native-104")).toBe(numberOf(backup, "a-104"));
-			expect(numberOf(native, "native-105")).toBe(numberOf(backup, "a-105"));
-		});
+		it.each([
+			["level with", 0],
+			["crossing", 1235],
+		])(
+			"waits for Twitch's next segment instead of returning in the backup's last slot when native is %s the backup",
+			async (_position, shiftMs) => {
+				const { context, info, serve } = setup();
+				context._log = vi.fn();
+				await serve(dated(100, "native"));
+				const backup = await serve(
+					dated(101, "a") + prefetch("a", 104),
+					"site",
+				);
+				context._resetStreamAdState(info, true);
+				const timeline = info._LivePlaylistTimeline;
+				for (const refresh of [
+					dated(101, "native", 101, shiftMs) + prefetch("native", 104),
+					dated(101, "native", 101, shiftMs) + prefetch("native", 104),
+				])
+					expect(() =>
+						context._applyPlaylistContinuity(info, nativeUrl, refresh, null),
+					).toThrow(
+						"Live handoff playlist is behind the served broadcast time",
+					);
+				expect(info._LivePlaylistTimeline).toBe(timeline);
+				const native = await serve(
+					dated(102, "native", 102, shiftMs) + prefetch("native", 105),
+				);
+				expect(native).not.toContain("native-103.ts");
+				expect(segments(native)[0].url).toContain("native-104.ts");
+				expect(numberOf(native, "native-104")).toBe(
+					numberOf(backup, "a-103") + 1,
+				);
+				expect(numberOf(native, "native-105")).toBe(numberOf(backup, "a-105"));
+				expect(segments(native)[0].discontinuity).toBeGreaterThan(
+					segments(backup).at(-1).discontinuity,
+				);
+				const handoff = JSON.parse(
+					String(
+						vi
+							.mocked(context._log)
+							.mock.calls.findLast(([message]) =>
+								String(message).startsWith("[Continuity] handoff "),
+							)?.[0],
+					).slice("[Continuity] handoff ".length),
+				);
+				expect(handoff).toMatchObject({
+					source: "native",
+					cutoffSequence: numberOf(backup, "a-103"),
+					servedSequence: numberOf(backup, "a-103") + 1,
+					gapMs: shiftMs,
+					overlapMs: 0,
+				});
+			},
+		);
 	});
 
 	it("keeps enough silent media available through the observed early poll and backup delay", async () => {
