@@ -3773,12 +3773,14 @@ function _noteSegmentRequest(url: string) {
 
 function _getServedSegmentSlots(
 	text: string,
-): TTVABServedSegmentSlots["slots"] {
+): Omit<TTVABServedSegmentSlots["slots"][number], "servedAt">[] {
 	const lines = text.split(/\r?\n/);
 	let sequence = _parsePlaylistFirstMediaSequence(text);
 	if (!Number.isSafeInteger(sequence)) return [];
-	const segments: TTVABServedSegmentSlots["slots"] = [];
-	const prefetch: TTVABServedSegmentSlots["slots"] = [];
+	const segments: Omit<TTVABServedSegmentSlots["slots"][number], "servedAt">[] =
+		[];
+	const prefetch: Omit<TTVABServedSegmentSlots["slots"][number], "servedAt">[] =
+		[];
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index];
 		if (line.startsWith("#EXTINF:")) {
@@ -3815,7 +3817,7 @@ function _flushSegmentSwitchWatch(force = false) {
 	const describe = (slot) => {
 		const request = [..._SegmentSwitchState.recent]
 			.reverse()
-			.find((entry) => entry.url === slot.url);
+			.find((entry) => entry.url === slot.url && entry.at >= slot.servedAt);
 		const offset = request ? (request.at - watch.startedAt) / 1000 : Number.NaN;
 		return `${slot.sequence} ${slot.source}${slot.prefetch ? " prefetch" : ""} ${
 			request
@@ -3979,10 +3981,20 @@ function _logPlaylistContinuity(
 					: "backup";
 		_flushSegmentSwitchWatch();
 		if (output != null) {
+			const servedAt = Date.now();
+			const firstServedAt = new Map(
+				(request.servedSlots?.slots || []).map((slot) => [
+					slot.url,
+					slot.servedAt,
+				]),
+			);
 			const servedSlots = {
 				source: servedSource,
-				slots: _getServedSegmentSlots(output),
-				servedAt: Date.now(),
+				slots: _getServedSegmentSlots(output).map((slot) => ({
+					...slot,
+					servedAt: firstServedAt.get(slot.url) ?? servedAt,
+				})),
+				servedAt,
 			};
 			_watchSegmentSwitch(info, requestKey, request.servedSlots, servedSlots);
 			request.servedSlots = servedSlots;

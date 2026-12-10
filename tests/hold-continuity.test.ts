@@ -1362,6 +1362,37 @@ describe("empty hold playlist continuity", () => {
 			expect(switchLogs()).toHaveLength(2);
 		});
 
+		it("ignores segment requests made before the slot was served to the player", async () => {
+			const { context, serve } = setup();
+			useFakeClock(context);
+			context._log = vi.fn();
+			const request = (name: string) => {
+				context._noteSegmentRequest(`https://edge.example/${name}.ts`).result =
+					"loaded";
+			};
+			await serve(dated(100, "native"));
+			request("a-103");
+			vi.advanceTimersByTime(500);
+			await serve(dated(101, "a") + prefetch("a", 104), "site");
+			vi.advanceTimersByTime(2000);
+			await serve(dated(101, "a") + prefetch("a", 104), "site");
+			request("a-105");
+			vi.advanceTimersByTime(4000);
+			await serve(dated(102, "a") + prefetch("a", 105), "site");
+			expect(
+				vi
+					.mocked(context._log)
+					.mock.calls.filter(([message]) =>
+						String(message).startsWith(
+							"[Continuity] segments around the switch",
+						),
+					)
+					.map(([message]) => message),
+			).toEqual([
+				"[Continuity] segments around the switch from native to site for live:testchannel: 100 native not requested, 101 native not requested, 102 native not requested, 103 site not requested, 104 site prefetch not requested, 105 site prefetch loaded at +2.0s",
+			]);
+		});
+
 		it("does not log a switch for a player request that last served the other source long ago", async () => {
 			const { context, info, serve } = setup();
 			useFakeClock(context);
