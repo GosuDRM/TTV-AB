@@ -21,16 +21,24 @@ jobs:
       - run: npm run typecheck
 
   test-and-build:
+    name: test-and-build (${{ matrix.order }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [ordered, fixed-shuffle, random-shuffle]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build
-      - run: npm test
-      - run: npm run test:shuffle
+      - if: matrix.order == 'ordered'
+        run: npm test
+      - if: matrix.order == 'fixed-shuffle'
+        run: npm run test:shuffle
       - name: Test in a random order
+        if: matrix.order == 'random-shuffle'
         run: |
           seed=$((RANDOM * 32768 + RANDOM))
           echo "Shuffle seed: $seed (rerun with: npx vitest run --sequence.shuffle --sequence.seed=$seed)"
