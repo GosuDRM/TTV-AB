@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v37.0.0 - 2026-12-11
+
+- **Ad-Free Streams Kept Across Reloads** - When you reload a Twitch tab and the stream starts with an ad break, the replacement streams from before the reload are now checked first, before asking Twitch for new ones. A stream requested during an ad break usually gets ads of its own, while one that was ad-free before the reload usually stays ad-free, so a reload more often keeps full quality instead of showing a black screen or 360p. Kept streams stay in that tab only, for up to 10 minutes after they were last used, and with Low Quality Fallback off a kept 360p stream is still only tried last.
+- **Turbo Changes in Debug Logs** - Debug logs now record when Turbo is turned on or off while a Twitch tab is open, and note it when a page loads with Turbo on.
+- **Ad Break Timer Until the Stream Returns** - The Ad Break Timer now keeps counting until playback is back on Twitch's own stream. It no longer disappears after 90 seconds while a long ad break is still being blocked, or while the lower-quality replacement stream is still playing after the ads.
+- **No Late Stream Switch Reports in Debug Logs** - The segment report for a switch to or from Twitch's stream is no longer written for a quality the player had stopped using long before, which made it appear many minutes after the real switch.
+- **Accurate Segment Loads With Twitch's Picture-by-Picture Stream** - In the segment report, segments that Twitch's picture-by-picture player downloaded before your player was given them no longer count as loaded by your player.
+- **No Meaningless Time Jump in the Clock Warning** - When the first playlist served is already ahead of your device's clock, debug logs no longer report a jump of millions of seconds.
+
 ### v36.0.2 - 2026-12-10
 
 - **Segment Loading After Stream Switches in Debug Logs** - After each switch to or from Twitch's own stream, debug logs now record whether the player requested and loaded each nearby video segment, to find the cause of the short freeze that can follow an ad break.
@@ -91,15 +100,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Skip Short Gaps While the Player Waits** - When the player stops at a short gap in its buffer after an ad break, or pauses there on its own, the video now skips the gap after about a second instead of waiting until the player moves on by itself.
 - **Freezes After Ad Breaks Shown in Debug Logs** - The ad break rebuffering summary now counts time the video spent frozen while the player had paused it on its own, which it reported as no rebuffering before.
 - **Fresh Replacement Stream Sooner When the Pre-Break Stream Gets Ads** - When the replacement stream opened before a midroll looks ad-free at first and then gets ads, a new signed-out stream is now requested right away instead of up to about 20 seconds later.
-
-### v36.0.0 - 2026-12-10
-
-- **Mobile Feed Stream During Ad Breaks** - When the mobile web replacement stream has ads, also try the stream Twitch's mobile app uses for its discovery feed, requested as a separate signed-out viewer, for one more chance at a full-quality stream without ads before the 360p fallback or a black screen.
-- **More Ad Break Details in Debug Logs** - After an ad break, record for each rejected replacement stream how old it was, whether it carried real ads or only ad markers, what Twitch's token and server said about ads, and whether it came from the same Twitch server group as your player, without recording where that server is. Also record how Twitch's own picture-by-picture stream was requested, which ad details Twitch listed, and whether another quality of a held replacement stream was free of ads.
-- **Separate Playback Session for Every Replacement Stream** - Every replacement stream requested during an ad break now gets its own playback session instead of sharing your player's, and its request no longer carries your player's session, so Twitch is less likely to give it your player's ads.
-- **Signed-Out Streams for Signed-Out Viewers** - When you are not signed in, replacement streams during an ad break are now also requested as a separate viewer instead of looking like your own player, and a replacement stream is opened before likely midrolls. If Twitch refuses those requests, TTV AB asks the usual way.
-- **New Signed-Out Viewer for Each Ad Break** - Signed-out replacement streams now use a new viewer identity for each ad break, the stream opened before a likely midroll gets one of its own, and replacement streams kept from an earlier break are requested again instead of reused, so ads given to one break's streams do not follow them into the next.
-- **Faster Return After the Ad Break Ends** - When every replacement stream has ads, TTV AB now searches again as soon as the last ad of Twitch's announced ad break ends, even right after a replacement stream got ads, instead of waiting up to 8 more seconds.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
