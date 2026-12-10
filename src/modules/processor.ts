@@ -11787,8 +11787,6 @@ async function _searchBackupStream(
 					!tokenVariant &&
 					!signedInFallback &&
 					!isExactEnhancedPass &&
-					encCache?.viewerHeadersOmitted !== true &&
-					encCache?.tokenVariant !== _SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
 					encCache?.tokenVariant !== _PRE_BREAK_SESSION_VARIANT &&
 					encCache?.tokenVariant !== _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
 					!(info.IsUsingBackupStream && info.ActiveBackupPlayerType === pt) &&
