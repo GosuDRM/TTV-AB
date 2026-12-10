@@ -7576,9 +7576,12 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 	const now = Date.now();
 	if (
 		!(video instanceof HTMLMediaElement) ||
-		video.paused ||
 		video.ended ||
-		Number(video.readyState) < 1
+		Number(video.readyState) < 1 ||
+		(video.paused &&
+			(_AdRebufferState.videoRef?.deref() !== video ||
+				_hasUserPauseIntent(null, safeMediaKey) ||
+				_shouldSuppressAutomaticPlaybackResume(null, safeMediaKey)))
 	) {
 		_closeAdRebufferStall();
 		_AdRebufferState.videoRef = null;
