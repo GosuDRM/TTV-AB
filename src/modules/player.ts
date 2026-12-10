@@ -2907,6 +2907,7 @@ function _recordPrimaryMediaError(media, mediaKey) {
 }
 
 const _VIDEO_TIMELINE_RESTART_MIN_DROP_SECONDS = 5;
+const _VIDEO_TIMELINE_RESTART_OWN_RELOAD_MS = 10000;
 const _PrimaryTimelineState = {
 	videoRef: null as WeakRef<HTMLMediaElement> | null,
 	mediaKey: null as string | null,
@@ -2942,6 +2943,8 @@ function _observePrimaryTimelineRestart(mediaKey) {
 	if (
 		!isSameTimeline ||
 		previousTime - currentTime < _VIDEO_TIMELINE_RESTART_MIN_DROP_SECONDS ||
+		Date.now() - (Number(__TTVAB_STATE__?.LastPlayerReloadAt) || 0) <
+			_VIDEO_TIMELINE_RESTART_OWN_RELOAD_MS ||
 		state.logCount >= 20
 	) {
 		return false;
