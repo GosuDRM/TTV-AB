@@ -335,7 +335,7 @@ function setupEmergencyBridge(roll = "preroll") {
 												? !control.iosClean
 												: type === "site-ps5"
 													? !control.ps5Clean
-													: type === "mobile_feed-android"
+													: type === "mobile_feed"
 														? !control.mobileFeedClean
 														: !control.normalClean ||
 															Boolean(
@@ -380,7 +380,7 @@ describe.each(["preroll", "midroll"])(
 			"embed",
 			"popout",
 			"mobile_web",
-			"mobile_feed-android",
+			"mobile_feed",
 		];
 		const siteVariantMs = siteTokens.length * 1500;
 
@@ -499,7 +499,7 @@ describe.each(["preroll", "midroll"])(
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
 			const output = await response;
-			expect(output).toContain("/mobile_feed-android/1080/");
+			expect(output).toContain("/mobile_feed/1080/");
 			expect(output).not.toContain("stitched-ad");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).toEqual(normalTokens);
@@ -546,13 +546,38 @@ describe.each(["preroll", "midroll"])(
 			expect(headers).not.toHaveProperty("Client-Session-Id");
 		});
 
+		it("asks for the mobile feed session signed out for a signed-in viewer", async () => {
+			const f = setupEmergencyBridge(roll);
+			const pageDevice = "0123456789abcdef0123456789abcdef";
+			Object.assign(f.state, {
+				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				ClientIntegrityHeader: "integrity",
+				ClientSession: "page-session",
+				GQLDeviceID: pageDevice,
+			});
+			f.control.mobileFeedClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(await response).toContain("/mobile_feed/1080/");
+			expect(f.tokens).toContain("mobile_feed-signed-out");
+			const [, options] = f.fetch.mock.calls.find(([, init]) =>
+				String(init?.body || "").includes('"mobile_feed"'),
+			) as [string, RequestInit];
+			const headers = options.headers as Record<string, string>;
+			expect(headers).not.toHaveProperty("Authorization");
+			expect(headers).not.toHaveProperty("Client-Integrity");
+			expect(headers).not.toHaveProperty("Client-Session-Id");
+			expect(headers["X-Device-Id"]).toMatch(/^[0-9a-f]{32}$/);
+			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
+		});
+
 		it("does not ask for a mobile feed session outside an identified break", async () => {
 			const f = setupEmergencyBridge("");
 			f.control.mobileFeedClean = true;
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(12000);
-			expect(await response).not.toContain("/mobile_feed-android/");
-			expect(f.tokens).not.toContain("mobile_feed-android");
+			expect(await response).not.toContain("/mobile_feed/");
+			expect(f.tokens).not.toContain("mobile_feed");
 		});
 
 		it.each(["ios", "ps5"])(
@@ -593,7 +618,7 @@ describe.each(["preroll", "midroll"])(
 			"embed-signed-out",
 			"popout-signed-out",
 			"mobile_web-signed-out",
-			"mobile_feed-android",
+			"mobile_feed-signed-out",
 		];
 
 		it("asks signed out first on every slot for a signed-in viewer and serves a clean signed-out site session", async () => {

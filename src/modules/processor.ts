@@ -778,9 +778,12 @@ const _SIGNED_IN_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
 
 const _SIGNED_OUT_BACKUP_TOKEN_VARIANT = "signed-out";
 
-const _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
-	"picture-by-picture": "web",
-	mobile_feed: "android",
+const _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS: Record<
+	string,
+	{ platform: string; signedOut: boolean }
+> = {
+	"picture-by-picture": { platform: "web", signedOut: false },
+	mobile_feed: { platform: "android", signedOut: true },
 };
 
 const _PICTURE_BY_PICTURE_PLAYER_VARIANT = "pbyp-player";
@@ -11672,10 +11675,12 @@ async function _searchBackupStream(
 				attemptTokenVariant = tokenVariant;
 				_noteRequestedBackupTokenVariant(info, tokenVariant, cycleStartedAt);
 				isTokenVariantRetry = Boolean(tokenVariant);
-				const variantPlatform =
-					_PLAYER_TYPE_BACKUP_TOKEN_VARIANTS[tokenVariant];
-				const tokenPlayerType = variantPlatform ? tokenVariant : pt;
-				const tokenPlatform = variantPlatform || tokenVariant || null;
+				const playerTypeVariant = tokenVariant
+					? _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS[tokenVariant]
+					: null;
+				const tokenPlayerType = playerTypeVariant ? tokenVariant : pt;
+				const tokenPlatform =
+					playerTypeVariant?.platform || tokenVariant || null;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -11839,7 +11844,9 @@ async function _searchBackupStream(
 								typeDeadlineAt,
 								typeSignal,
 								tokenPlatform,
-								signedOutToken,
+								signedOutToken ||
+									(playerTypeVariant?.signedOut === true &&
+										_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)),
 								info.MediaType === "live",
 							),
 							typeDeadlineAt,
