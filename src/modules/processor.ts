@@ -11818,13 +11818,15 @@ async function _searchBackupStream(
 			!earlyRetry &&
 			!isExactEnhancedPass &&
 			foregroundQualityProbeAt <= 0 &&
-			cycleStartedAt > 0
+			cycleStartedAt > 0 &&
+			_getIdentifiedLiveAdRollType(info) === "preroll"
 				? _getKeptBackupSessions(
 						info,
 						passPlayerTypes.filter(
 							(playerType) =>
 								playerType !== "autoplay" ||
-								_isAutoplayBackupAvailableForSearch(autoplaySearchInfo),
+								(__TTVAB_STATE__.DisableAutoplayBackup !== true &&
+									_isAutoplayBackupAvailableForSearch(autoplaySearchInfo)),
 						),
 					)
 				: [];
@@ -12094,7 +12096,7 @@ async function _searchBackupStream(
 					!isExactEnhancedPass &&
 					encCache?.tokenVariant !== _PRE_BREAK_SESSION_VARIANT &&
 					encCache?.tokenVariant !== _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
-					encCache?.tokenVariant !== _KEPT_SESSION_VARIANT &&
+					!keptSession &&
 					!(info.IsUsingBackupStream && info.ActiveBackupPlayerType === pt) &&
 					_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt) &&
 					_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)
@@ -12103,9 +12105,13 @@ async function _searchBackupStream(
 						info.BackupEncodingsM3U8Cache[pt] = null;
 					encCache = null;
 				}
+				const keptInThisBreak =
+					encCache?.tokenVariant === _KEPT_SESSION_VARIANT &&
+					(keptSession ||
+						_BackupCacheEntryCycles.get(encCache) === cycleStartedAt);
 				if (encCache && typeof encCache === "object")
 					_BackupCacheEntryCycles.set(encCache, cycleStartedAt);
-				if (encCache?.tokenVariant === _KEPT_SESSION_VARIANT) {
+				if (keptInThisBreak) {
 					isTokenVariantRetry = true;
 					if (!keptSession) attemptLimit++;
 				}
