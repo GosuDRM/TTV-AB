@@ -3638,6 +3638,128 @@ function _describeTimelineJoinRefusal(
 	return `${lag > 0 ? `newest segment ends ${seconds(lag)}s before the served end` : `newest segment would repeat ${seconds(replay)}s of served video and cannot join through a low-latency segment`}${clockLead}`;
 }
 
+const _SEGMENT_SWITCH_WATCH_MS = 6000;
+const _SegmentSwitchState: {
+	recent: { url: string; at: number; result: string }[];
+	watch: {
+		mediaKey: string;
+		requestKey: string;
+		label: string;
+		toSource: string;
+		startedAt: number;
+		slots: (TTVABServedSegmentSlots["slots"][number] & { source: string })[];
+	} | null;
+	logCount: number;
+} = { recent: [], watch: null, logCount: 0 };
+
+function _noteSegmentRequest(url: string) {
+	if (typeof url !== "string" || /\.m3u8(?:$|[?#])/i.test(url)) return null;
+	const record = { url, at: Date.now(), result: "pending" };
+	_SegmentSwitchState.recent.push(record);
+	if (_SegmentSwitchState.recent.length > 24)
+		_SegmentSwitchState.recent.shift();
+	return record;
+}
+
+function _getServedSegmentSlots(
+	text: string,
+): TTVABServedSegmentSlots["slots"] {
+	const lines = text.split(/\r?\n/);
+	let sequence = _parsePlaylistFirstMediaSequence(text);
+	if (!Number.isSafeInteger(sequence)) return [];
+	const segments: TTVABServedSegmentSlots["slots"] = [];
+	const prefetch: TTVABServedSegmentSlots["slots"] = [];
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index];
+		if (line.startsWith("#EXTINF:")) {
+			const uriIndex = _getMediaSegmentUriIndex(lines, index);
+			if (uriIndex < 0) break;
+			segments.push({
+				sequence: sequence++,
+				url: lines[uriIndex].trim(),
+				prefetch: false,
+			});
+			if (segments.length > 3) segments.shift();
+			index = uriIndex;
+		} else if (line.startsWith("#EXT-X-TWITCH-PREFETCH:")) {
+			prefetch.push({
+				sequence: sequence++,
+				url: line.slice("#EXT-X-TWITCH-PREFETCH:".length).trim(),
+				prefetch: true,
+			});
+		}
+	}
+	return [...segments, ...prefetch.slice(0, 3)];
+}
+
+function _flushSegmentSwitchWatch(force = false) {
+	const watch = _SegmentSwitchState.watch;
+	if (
+		!watch ||
+		(!force && Date.now() - watch.startedAt < _SEGMENT_SWITCH_WATCH_MS)
+	)
+		return;
+	_SegmentSwitchState.watch = null;
+	if (_SegmentSwitchState.logCount >= 20) return;
+	_SegmentSwitchState.logCount++;
+	const describe = (slot) => {
+		const request = [..._SegmentSwitchState.recent]
+			.reverse()
+			.find((entry) => entry.url === slot.url);
+		const offset = request ? (request.at - watch.startedAt) / 1000 : Number.NaN;
+		return `${slot.sequence} ${slot.source}${slot.prefetch ? " prefetch" : ""} ${
+			request
+				? `${request.result} at ${offset >= 0 ? "+" : ""}${offset.toFixed(1)}s`
+				: "not requested"
+		}`;
+	};
+	_log(
+		`[Continuity] segments around the switch ${watch.label} for ${watch.mediaKey}: ${watch.slots.map(describe).join(", ")}`,
+		"info",
+	);
+}
+
+function _watchSegmentSwitch(
+	info: Partial<TTVABStreamInfo>,
+	requestKey: string,
+	previous: TTVABServedSegmentSlots | null | undefined,
+	current: TTVABServedSegmentSlots,
+) {
+	const watch = _SegmentSwitchState.watch;
+	if (
+		watch?.requestKey === requestKey &&
+		watch.toSource === current.source &&
+		previous?.source === current.source
+	) {
+		for (const slot of current.slots) {
+			if (watch.slots.length >= 16) break;
+			if (!watch.slots.some((entry) => entry.url === slot.url))
+				watch.slots.push({ ...slot, source: current.source });
+		}
+		return;
+	}
+	if (
+		typeof window !== "undefined" ||
+		(watch && watch.requestKey !== requestKey) ||
+		!previous ||
+		previous.source === current.source ||
+		(previous.source !== "native" && current.source !== "native")
+	)
+		return;
+	_flushSegmentSwitchWatch(true);
+	_SegmentSwitchState.watch = {
+		mediaKey: _normalizeMediaKey(info.MediaKey) || "unknown media",
+		requestKey,
+		label: `from ${previous.source} to ${current.source}`,
+		toSource: current.source,
+		startedAt: Date.now(),
+		slots: [
+			...previous.slots.map((slot) => ({ ...slot, source: previous.source })),
+			...current.slots.map((slot) => ({ ...slot, source: current.source })),
+		],
+	};
+}
+
 function _logPlaylistContinuity(
 	info: Partial<TTVABStreamInfo>,
 	url: string,
@@ -3744,7 +3866,14 @@ function _logPlaylistContinuity(
 				: _C?.PLAYER_TYPES?.includes(metadata.playerType)
 					? _describeBackupSource(metadata)
 					: "backup";
+		_flushSegmentSwitchWatch();
 		if (output != null) {
+			const servedSlots = {
+				source: servedSource,
+				slots: _getServedSegmentSlots(output),
+			};
+			_watchSegmentSwitch(info, requestKey, request.servedSlots, servedSlots);
+			request.servedSlots = servedSlots;
 			request.lastServedSourceId = source.id;
 			if (Number.isFinite(diagnostic.lastEndTime))
 				source.lastEndTime = Math.max(

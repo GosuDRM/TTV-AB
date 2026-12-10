@@ -1288,6 +1288,61 @@ describe("empty hold playlist continuity", () => {
 			expect(numberOf(native, "native-104")).toBe(numberOf(backup, "a-104"));
 			expect(numberOf(native, "native-105")).toBe(numberOf(backup, "a-105"));
 		});
+
+		it("logs which segments around a return to native the player requested and how they loaded", async () => {
+			const { context, info, serve } = setup();
+			useFakeClock(context);
+			context._log = vi.fn();
+			const switchLogs = () =>
+				vi
+					.mocked(context._log)
+					.mock.calls.filter(([message]) =>
+						String(message).startsWith(
+							"[Continuity] segments around the switch",
+						),
+					)
+					.map(([message]) => message);
+			const request = (name: string, result: string) => {
+				const record = context._noteSegmentRequest(
+					`https://edge.example/${name}.ts`,
+				);
+				record.result = result;
+			};
+			await serve(dated(100, "native"));
+			await serve(dated(101, "a") + prefetch("a", 104), "site");
+			request("a-103", "loaded");
+			request("a-104", "cancelled");
+			vi.advanceTimersByTime(500);
+			context._resetStreamAdState(info, true);
+			await serve(dated(101, "native") + prefetch("native", 104));
+			vi.advanceTimersByTime(300);
+			request("native-104", "HTTP 404");
+			expect(context._noteSegmentRequest("https://edge.example/x.m3u8")).toBe(
+				null,
+			);
+			const breakStart =
+				"[Continuity] segments around the switch from native to site for live:testchannel: 100 native not requested, 101 native not requested, 102 native not requested, 103 site loaded at +0.0s, 104 site prefetch cancelled at +0.0s, 105 site prefetch not requested";
+			expect(switchLogs()).toEqual([breakStart]);
+			vi.advanceTimersByTime(5000);
+			await serve(dated(102, "native") + prefetch("native", 105));
+			expect(switchLogs()).toEqual([breakStart]);
+			vi.advanceTimersByTime(1000);
+			await serve(dated(103, "native") + prefetch("native", 106));
+			expect(switchLogs()).toEqual([
+				breakStart,
+				`[Continuity] segments around the switch from site to native for live:testchannel: ${[
+					"103 site loaded at -0.5s",
+					"104 site prefetch cancelled at -0.5s",
+					"105 site prefetch not requested",
+					"103 native not requested",
+					"104 native prefetch HTTP 404 at +0.3s",
+					"105 native prefetch not requested",
+					"106 native prefetch not requested",
+				].join(", ")}`,
+			]);
+			await serve(dated(104, "native") + prefetch("native", 107));
+			expect(switchLogs()).toHaveLength(2);
+		});
 	});
 
 	it("keeps enough silent media available through the observed early poll and backup delay", async () => {
@@ -2921,8 +2976,12 @@ describe("empty hold playlist continuity", () => {
 		context._resetStreamAdState(info, true);
 		log.mockClear();
 		await serve(dated(500, 32));
-		expect(log).toHaveBeenCalledTimes(2);
-		expect(log.mock.calls[0]).toEqual([
+		const calls = log.mock.calls.filter(
+			([message]) =>
+				!String(message).startsWith("[Continuity] segments around the switch"),
+		);
+		expect(calls).toHaveLength(2);
+		expect(calls[0]).toEqual([
 			expect.stringMatching(
 				new RegExp(
 					`^\\[Break\\] ended live:testchannel cycle ${cycle}: native 1920x1080 @-?\\d+\\.\\ds -> site 1920x1080 @\\d+\\.\\ds -> native 1920x1080 @\\d+\\.\\ds; measured 0 ads \\(0\\.0s\\)$`,
@@ -2931,19 +2990,17 @@ describe("empty hold playlist continuity", () => {
 			"info",
 		]);
 		expect(info._PlaylistContinuityDiagnostics.adBreak).toBeNull();
-		expect(log.mock.calls[1][1]).toBe("info");
-		expect(JSON.parse(log.mock.calls[1][0].split("handoff ")[1])).toMatchObject(
-			{
-				cycleStartedAt: cycle,
-				cyclePhase: "ended",
-				source: "native",
-				sourceId: 1,
-				previousSourceId: 2,
-				gapMs: 0,
-				windowGapMs: null,
-				windowEndDeltaMs: null,
-			},
-		);
+		expect(calls[1][1]).toBe("info");
+		expect(JSON.parse(calls[1][0].split("handoff ")[1])).toMatchObject({
+			cycleStartedAt: cycle,
+			cyclePhase: "ended",
+			source: "native",
+			sourceId: 1,
+			previousSourceId: 2,
+			gapMs: 0,
+			windowGapMs: null,
+			windowEndDeltaMs: null,
+		});
 	});
 
 	it("tracks each player's request separately when two players poll the same backup", async () => {

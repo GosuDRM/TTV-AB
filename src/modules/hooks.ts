@@ -2108,11 +2108,13 @@ function _hookWorkerFetch() {
 					segmentInfo?.EnhancedDecoderCodec ||
 						segmentInfo?.EnhancedDecoderCodecFamily,
 				);
+				const blankedRequest = _noteSegmentRequest(url);
 				if (
 					segmentOwner?.codecFamily === "avc" &&
 					segmentDecoderFamily !== "hevc" &&
 					segmentDecoderFamily !== "av1"
 				) {
+					if (blankedRequest) blankedRequest.result = "blanked as an ad";
 					const response = await realFetch(_EMPTY_SEGMENT_URL);
 					if (response?.ok && segmentInfo?.MediaKey) {
 						reportPlaybackWorkerObserved(
@@ -2124,6 +2126,7 @@ function _hookWorkerFetch() {
 					}
 					return response;
 				}
+				if (blankedRequest) blankedRequest.result = "cancelled";
 				throw _createCodecHandoffAbortError(playbackRequestOwner.signal);
 			}
 
@@ -2857,7 +2860,20 @@ function _hookWorkerFetch() {
 				return response;
 			}
 
-			const response = await realFetch.apply(this, args);
+			const segmentRequest = _noteSegmentRequest(url);
+			let response: Response;
+			try {
+				response = await realFetch.apply(this, args);
+			} catch (error) {
+				if (segmentRequest)
+					segmentRequest.result =
+						error?.name === "AbortError" ? "cancelled" : "failed";
+				throw error;
+			}
+			if (segmentRequest)
+				segmentRequest.result = response?.ok
+					? "loaded"
+					: `HTTP ${response?.status}`;
 			if (response?.ok && segmentInfo?.MediaKey) {
 				reportPlaybackWorkerObserved(
 					segmentInfo,
