@@ -452,13 +452,6 @@ function _forceClearBackupCooldownsIfStale(
 	const staleSince = hasCleanBackupThisBreak ? lastCleanAt : cycleStartedAt;
 	if (staleSince <= 0) return false;
 	const backupAgeMs = now - staleSince;
-	if (backupAgeMs < _BACKUP_MAX_STALENESS_MS) return false;
-	if (info.FailedBackupPlayerTypes.size === 0) return false;
-
-	const allCoolingDown = [...info.FailedBackupPlayerTypes.values()].every(
-		(retryAt) => Number(retryAt) > now,
-	);
-	if (!allCoolingDown) return false;
 	const lastReset = _ForcedBackupCooldownResets.get(info);
 	const pods = _ReplacementAdPodEvidence.get(info);
 	const declaredBreakEndsAt =
@@ -466,9 +459,22 @@ function _forceClearBackupCooldownsIfStale(
 	const declaredBreakEnded = Boolean(
 		declaredBreakEndsAt > 0 &&
 			now >= declaredBreakEndsAt &&
-			lastReset?.cycleStartedAt === cycleStartedAt &&
-			lastReset.at < declaredBreakEndsAt,
+			!(
+				lastReset?.cycleStartedAt === cycleStartedAt &&
+				lastReset.at >= declaredBreakEndsAt
+			),
 	);
+	if (
+		backupAgeMs < _BACKUP_MAX_STALENESS_MS &&
+		!(declaredBreakEnded && info._LastServedPlaylistKind === "hold")
+	)
+		return false;
+	if (info.FailedBackupPlayerTypes.size === 0) return false;
+
+	const allCoolingDown = [...info.FailedBackupPlayerTypes.values()].every(
+		(retryAt) => Number(retryAt) > now,
+	);
+	if (!allCoolingDown) return false;
 	if (
 		lastReset?.cycleStartedAt === cycleStartedAt &&
 		now >= lastReset.at &&
@@ -4178,13 +4184,10 @@ function _getListedAdPod(text: string): TTVABListedAdPod | null {
 			)
 			.map((ad) => ad.startsAt),
 	);
-	const remainingAds =
-		Number.isInteger(newest.position) &&
-		Number.isInteger(newest.length) &&
-		newest.position >= 0 &&
-		newest.position < newest.length
-			? newest.length - newest.position
-			: 1;
+	const isLastAdOfPod =
+		!Number.isInteger(newest.position) ||
+		!Number.isInteger(newest.length) ||
+		newest.position === newest.length - 1;
 	return {
 		roll: newest.roll,
 		position: newest.position,
@@ -4192,8 +4195,8 @@ function _getListedAdPod(text: string): TTVABListedAdPod | null {
 		duration: newest.duration,
 		podStartsAt,
 		podEndsAt:
-			newest.duration > 0
-				? newest.startsAt + newest.duration * 1000 * remainingAds
+			isLastAdOfPod && newest.duration > 0
+				? newest.startsAt + newest.duration * 1000
 				: 0,
 	};
 }
@@ -4292,7 +4295,7 @@ function _noteAdSegmentEvidence(
 		const listedPod = _getListedAdPod(text);
 		const podStartsAt = listedPod?.podStartsAt || 0;
 		const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);
-		if (listedPod?.podEndsAt > 0) pods.mainPodEndsAt = listedPod.podEndsAt;
+		if (listedPod) pods.mainPodEndsAt = listedPod.podEndsAt;
 		if (
 			podStartsAt > 0 &&
 			(pods.mainPodStartsAt <= 0 || podStartsAt < pods.mainPodStartsAt)
