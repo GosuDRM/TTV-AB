@@ -14465,8 +14465,8 @@ describe("replacement ad pod summary", () => {
 			MediaType: "live",
 			MediaKey: "live:testchannel",
 			VisibleAdStartedAt: cycleStartedAt,
-			UsherBaseUrl:
-				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=page&p=7",
+			EncodingsM3U8:
+				'#EXTM3U\n#EXT-X-TWITCH-INFO:NODE="video-edge-2.abc01",CLUSTER="abc01",USER-COUNTRY="PH"',
 		});
 		const replacement = T<
 			(info: unknown, text: string, source: string, cacheEntry: unknown) => void
@@ -14498,7 +14498,7 @@ describe("replacement ad pod summary", () => {
 			},
 		);
 		replacement(info, playlist(ad("ps4-1", 1, 0)), "site/ps4", {
-			m3u8: "#EXTM3U",
+			m3u8: '#EXTM3U\n#EXT-X-TWITCH-INFO:CLUSTER="xyz02"',
 			baseUrl: `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?play_session_id=page&token=${token({})}`,
 		});
 		summarize(info);
@@ -14506,13 +14506,15 @@ describe("replacement ad pod summary", () => {
 			entry.startsWith("[Break] replacement"),
 		);
 		expect(line).toContain(
-			"site/signed-out @3.0s midroll 1/6 30.0s [own session, ad markers only, token server_ads+show_ads, server weaver_cluster abc01 suppress d]",
+			"site/signed-out @3.0s midroll 1/6 30.0s [ad markers only, token server_ads+show_ads, server weaver_cluster same cluster as Twitch's stream suppress d]",
 		);
 		expect(line).toContain(
-			"site/ps4 @3.0s midroll 1/6 30.0s [page's session, ad segments, token no ad flags]",
+			"site/ps4 @3.0s midroll 1/6 30.0s [ad segments, token no ad flags, server other cluster than Twitch's stream]",
 		);
 		expect(line).not.toContain("203.0.113.7");
 		expect(line).not.toContain("PH");
+		expect(line).not.toContain("abc01");
+		expect(line).not.toContain("xyz02");
 	});
 
 	it("compares Twitch's picture-by-picture request with the page's", () => {

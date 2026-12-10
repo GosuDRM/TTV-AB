@@ -3992,36 +3992,32 @@ function _describePlaybackTokenAdFlags(url) {
 	return `token ${flags.length > 0 ? flags.join("+") : "no ad flags"}`;
 }
 
-function _describeTwitchServer(master) {
+function _getTwitchServerInfo(master) {
 	const line =
 		typeof master === "string"
 			? master
 					.split(/\r?\n/)
 					.find((entry) => entry.startsWith("#EXT-X-TWITCH-INFO:"))
 			: null;
-	if (!line) return "";
-	const attrs = _parseAttrs(line.slice(19));
+	return line ? _parseAttrs(line.slice(19)) : null;
+}
+
+function _describeTwitchServer(master, nativeMaster) {
+	const attrs = _getTwitchServerInfo(master);
+	if (!attrs) return "";
+	const nativeCluster = _getTwitchServerInfo(nativeMaster)?.CLUSTER;
 	const parts = [
 		_sanitizeDiagnosticWord(attrs["MANIFEST-NODE-TYPE"]),
-		_sanitizeDiagnosticWord(attrs.CLUSTER),
+		attrs.CLUSTER && nativeCluster
+			? attrs.CLUSTER === nativeCluster
+				? "same cluster as Twitch's stream"
+				: "other cluster than Twitch's stream"
+			: "",
 		...["SUPPRESS", "B", "D"]
 			.filter((name) => String(attrs[name]).toLowerCase() === "true")
 			.map((name) => name.toLowerCase()),
 	].filter(Boolean);
 	return parts.length > 0 ? `server ${parts.join(" ")}` : "";
-}
-
-function _describePlaybackSessionLink(info: Partial<TTVABStreamInfo>, url) {
-	try {
-		const own = new URL(String(url)).searchParams.get("play_session_id");
-		const page = new URL(String(info?.UsherBaseUrl)).searchParams.get(
-			"play_session_id",
-		);
-		if (!own || !page) return "";
-		return own === page ? "page's session" : "own session";
-	} catch {
-		return "";
-	}
 }
 
 function _playlistListsAdSegments(text: string) {
@@ -4111,13 +4107,12 @@ function _describeReplacementSession(
 			? _BackupCacheEntryOpenedAt.get(cacheEntry) || 0
 			: 0;
 	return [
-		_describePlaybackSessionLink(info, baseUrl),
 		openedAt > 0
 			? `${(Math.max(0, Date.now() - openedAt) / 1000).toFixed(1)}s old`
 			: "",
 		_playlistListsAdSegments(text) ? "ad segments" : "ad markers only",
 		_describePlaybackTokenAdFlags(baseUrl),
-		_describeTwitchServer(cacheEntry?.m3u8),
+		_describeTwitchServer(cacheEntry?.m3u8, info?.EncodingsM3U8),
 	]
 		.filter(Boolean)
 		.join(", ");
