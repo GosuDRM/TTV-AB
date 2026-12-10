@@ -219,7 +219,12 @@ type TTVABAdBreakTimeline = {
 
 type TTVABServedSegmentSlots = {
 	source: string;
-	slots: { sequence: number; url: string; prefetch: boolean }[];
+	slots: {
+		sequence: number;
+		url: string;
+		prefetch: boolean;
+		servedAt: number;
+	}[];
 	servedAt: number;
 };
 
