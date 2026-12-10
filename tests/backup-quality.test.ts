@@ -660,17 +660,27 @@ describe.each(["preroll", "midroll"])(
 			);
 		});
 
-		it("reuses a signed-out session kept from an earlier break", async () => {
-			const f = setupEmergencyBridge(roll);
-			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
-			f.control.normalClean = true;
-			keepSiteSession(f, "site", "signed-out");
-			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(3000);
-			const output = await response;
-			expect(output).toContain("/site/1080/");
-			expect(f.tokens).toEqual([]);
-		});
+		it.each([
+			["signed-out", "signed-out", false],
+			["header-less", null, true],
+		] as const)(
+			"asks again instead of reusing a %s session kept from an earlier break",
+			async (_kind, tokenVariant, viewerHeadersOmitted) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.signedOutClean = true;
+				f.control.ps4Clean = true;
+				keepSiteSession(f, "site-ps4", tokenVariant);
+				f.info.BackupEncodingsM3U8Cache.site.viewerHeadersOmitted =
+					viewerHeadersOmitted;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(3000);
+				const output = await response;
+				expect(output).toContain("/site/1080/");
+				expect(output).not.toContain("/site-ps4/");
+				expect(f.tokens).toEqual(["site-signed-out"]);
+			},
+		);
 
 		it("asks as a separate viewer instead of reusing a kept session for a signed-out viewer", async () => {
 			const f = setupEmergencyBridge(roll);
