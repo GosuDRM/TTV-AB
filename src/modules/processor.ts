@@ -11840,6 +11840,7 @@ async function _searchBackupStream(
 								typeSignal,
 								tokenPlatform,
 								signedOutToken,
+								info.MediaType === "live",
 							),
 							typeDeadlineAt,
 							onTypeTimeout,

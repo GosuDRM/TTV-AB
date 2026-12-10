@@ -11878,9 +11878,10 @@ describe("injected worker ad playlist validation", () => {
 					if (url.hostname === "gql.twitch.tv") {
 						const { playerType } = JSON.parse(String(options?.body)).variables;
 						const headers = options?.headers as Record<string, string>;
-						const type = Object.hasOwn(headers, "Client-Session-Id")
-							? playerType
-							: `${playerType}-signed-out`;
+						const type =
+							headers["X-Device-Id"] === "0123456789abcdef0123456789abcdef"
+								? playerType
+								: `${playerType}-signed-out`;
 						tokens.push(type);
 						return Response.json({
 							data: {
@@ -12016,9 +12017,10 @@ describe("injected worker ad playlist validation", () => {
 							String(options?.body),
 						).variables;
 						const headers = options?.headers as Record<string, string>;
-						const variant = Object.hasOwn(headers, "Client-Session-Id")
-							? platform
-							: "signed-out";
+						const variant =
+							headers["X-Device-Id"] === "0123456789abcdef0123456789abcdef"
+								? platform
+								: "signed-out";
 						const type =
 							variant === "web" ? playerType : `${playerType}-${variant}`;
 						tokens.push(type);
