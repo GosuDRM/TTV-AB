@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [37.0.0] - 2026-12-11
+
+Added
+
+- **Ad-Free Streams Kept Across Reloads** - When you reload a Twitch tab and the stream starts with an ad break, the replacement streams from before the reload are now checked first, before asking Twitch for new ones. A stream requested during an ad break usually gets ads of its own, while one that was ad-free before the reload usually stays ad-free, so a reload more often keeps full quality instead of showing a black screen or 360p. Kept streams stay in that tab only, for up to 10 minutes after they were last used, and with Low Quality Fallback off a kept 360p stream is still only tried last.
+- **Turbo Changes in Debug Logs** - Debug logs now record when Turbo is turned on or off while a Twitch tab is open, and note it when a page loads with Turbo on.
+
+Fixed
+
+- **Ad Break Timer Until the Stream Returns** - The Ad Break Timer now keeps counting until playback is back on Twitch's own stream. It no longer disappears after 90 seconds while a long ad break is still being blocked, or while the lower-quality replacement stream is still playing after the ads.
+- **No Late Stream Switch Reports in Debug Logs** - The segment report for a switch to or from Twitch's stream is no longer written for a quality the player had stopped using long before, which made it appear many minutes after the real switch.
+- **Accurate Segment Loads With Twitch's Picture-by-Picture Stream** - In the segment report, segments that Twitch's picture-by-picture player downloaded before your player was given them no longer count as loaded by your player.
+- **No Meaningless Time Jump in the Clock Warning** - When the first playlist served is already ahead of your device's clock, debug logs no longer report a jump of millions of seconds.
+
 ## [36.0.2] - 2026-12-10
 
 Added
