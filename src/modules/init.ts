@@ -1054,10 +1054,24 @@ function _initToggleListener() {
 		);
 	});
 
+	let statsPausedReceived = false;
 	_onInternalMessage("ttvab-stats-paused", (detail) => {
 		const safeDetail = _getStructuredMessageData(detail);
 		if (typeof safeDetail?.paused !== "boolean") return;
+		const wasPaused = statsPausedReceived ? _isPageStatsPaused() : null;
+		statsPausedReceived = true;
 		_setPageStatsPaused(safeDetail.paused);
+		if (
+			wasPaused === safeDetail.paused ||
+			(wasPaused === null && !safeDetail.paused)
+		)
+			return;
+		_log(
+			wasPaused === null
+				? "[Settings] Turbo is on; statistics and achievements are paused"
+				: `[Settings] Turbo turned ${safeDetail.paused ? "on; statistics and achievements are paused" : "off; statistics and achievements resume"}`,
+			"info",
+		);
 	});
 
 	_onInternalMessage("ttvab-language", (detail) => {
