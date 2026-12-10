@@ -2165,6 +2165,74 @@ function setupProbation() {
 }
 
 describe("HD backup probation through playlist polling", () => {
+	it("asks for a fresh site session in the same search when the session opened before the break gets ads after a clean look", async () => {
+		const f = setupProbation();
+		const events: string[] = [];
+		f.context._log = (message: string) => events.push(String(message));
+		f.advance(-15000);
+		f.context._notePreBreakBackupSession(
+			master("pre-break", "avc1.640033"),
+			"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=pre-break",
+			f.info.MediaKey,
+			f.state.PagePlaybackContextGeneration || 0,
+		);
+		f.advance(15000);
+		let preBreakClean = true;
+		f.fetch.mockImplementation(async (input, options) => {
+			const url = String(input);
+			if (url.includes("gql.twitch.tv")) {
+				const { playerType } = JSON.parse(String(options?.body)).variables;
+				events.push(`token ${playerType}`);
+				return Response.json({
+					data: {
+						streamPlaybackAccessToken: { signature: "test", value: playerType },
+					},
+				});
+			}
+			if (url.includes("usher.ttvnw.net"))
+				return new Response(
+					master(
+						new URL(url).searchParams.get("token") || "site",
+						"avc1.640033",
+					),
+				);
+			if (url.includes("/pre-break/"))
+				return new Response(media("pre-break", 1080, 400, !preBreakClean));
+			if (url.includes("/autoplay/"))
+				return new Response(media("autoplay", 360));
+			return new Response(media("site", 1080, 400, true));
+		});
+		const heldForAnotherLook =
+			/^\[Trace\] (Fresh site session held|Holding site until)/;
+		const rejected = "[Trace] Rejected site/pre-break (ad-marked)";
+		for (
+			let look = 0;
+			look < 20 && !events.some((message) => heldForAnotherLook.test(message));
+			look++
+		) {
+			f.advance(1500);
+			await f.poll();
+			await f.info._BackupSearchPromise;
+		}
+		expect(events).toContainEqual(expect.stringMatching(heldForAnotherLook));
+		expect(events).not.toContain("token site");
+		preBreakClean = false;
+		for (let look = 0; look < 20 && !events.includes(rejected); look++) {
+			f.advance(1500);
+			await f.poll();
+			await f.info._BackupSearchPromise;
+		}
+		const rejectedAt = events.indexOf(rejected);
+		expect(rejectedAt).toBeGreaterThan(-1);
+		const searchEndsAt = events.findIndex(
+			(message, index) =>
+				index > rejectedAt && /^\[Trace\] Backup search \d/.test(message),
+		);
+		expect(searchEndsAt).toBeGreaterThan(rejectedAt);
+		expect(events.slice(rejectedAt + 1, searchEndsAt)).toContain("token site");
+		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+	});
+
 	it("bridges with a clean picture-by-picture session and still promotes a clean HD source", async () => {
 		const f = setupProbation();
 		f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";

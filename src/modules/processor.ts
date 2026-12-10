@@ -12502,7 +12502,12 @@ async function _searchBackupStream(
 									}
 									info._BackupProbationByType?.delete(pt);
 									if (promotionPolicy.reason === "ad-marked") {
-										if (wasCleanCandidate) rejectedActiveAdSession = true;
+										if (
+											wasCleanCandidate &&
+											activeCacheEntry?.tokenVariant !==
+												_PRE_BREAK_SESSION_VARIANT
+										)
+											rejectedActiveAdSession = true;
 										if (wasServedCandidate) {
 											info._BackupPinFlipCount =
 												(Number(info._BackupPinFlipCount) || 0) + 1;
