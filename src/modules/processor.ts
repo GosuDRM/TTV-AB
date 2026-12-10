@@ -3494,7 +3494,7 @@ function _alignLivePlaylist(
 	const joinsAtServedEnd = Boolean(
 		retainedIndex < 0 &&
 			Number.isSafeInteger(minimumSequence) &&
-			backupMetadata &&
+			(backupMetadata || previous?.backup) &&
 			entries.at(-1).end >= minimumTime - handoffToleranceMs &&
 			listsPrefetch,
 	);
