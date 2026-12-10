@@ -159,3 +159,33 @@ describe("allowed channels on the page", () => {
 		});
 	});
 });
+
+describe("Turbo changes in the page log", () => {
+	const sendTurbo = (paused: boolean) =>
+		handlers.get("ttvab-stats-paused")?.({ paused });
+	const settingsLogs = () =>
+		logs.filter((message) => message.startsWith("[Settings]"));
+
+	it("logs an initial Turbo state only when it is on", () => {
+		T<() => void>("_initToggleListener")();
+		sendTurbo(true);
+		expect(settingsLogs()).toEqual([
+			"[Settings] Turbo is on; statistics and achievements are paused",
+		]);
+	});
+
+	it("logs each change after the first state and skips repeats", () => {
+		T<() => void>("_initToggleListener")();
+		sendTurbo(false);
+		sendTurbo(false);
+		expect(settingsLogs()).toEqual([]);
+		sendTurbo(true);
+		sendTurbo(true);
+		sendTurbo(false);
+		expect(settingsLogs()).toEqual([
+			"[Settings] Turbo turned on; statistics and achievements are paused",
+			"[Settings] Turbo turned off; statistics and achievements resume",
+		]);
+		expect(T<() => boolean>("_isPageStatsPaused")()).toBe(false);
+	});
+});
