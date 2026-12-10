@@ -217,6 +217,11 @@ type TTVABAdBreakTimeline = {
 	rollType?: string | null;
 };
 
+type TTVABServedSegmentSlots = {
+	source: string;
+	slots: { sequence: number; url: string; prefetch: boolean }[];
+};
+
 type TTVABPlaylistContinuityDiagnostics = {
 	nextSourceId: number;
 	nextRequestId?: number;
@@ -230,7 +235,14 @@ type TTVABPlaylistContinuityDiagnostics = {
 			suppressed: number;
 		}
 	>;
-	requests?: Map<string, { id: number; lastServedSourceId: number }>;
+	requests?: Map<
+		string,
+		{
+			id: number;
+			lastServedSourceId: number;
+			servedSlots?: TTVABServedSegmentSlots | null;
+		}
+	>;
 	adBreak?: TTVABAdBreakTimeline | null;
 };
 

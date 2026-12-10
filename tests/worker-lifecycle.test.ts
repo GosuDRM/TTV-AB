@@ -11952,6 +11952,31 @@ describe("injected worker ad playlist validation", () => {
 							/^\[Continuity\] ad-start backup wait served the live backup after 1\.\ds for live:testchannel$/,
 						),
 					]);
+					const firstBackupSegment = outcome?.text?.match(
+						/https:\/\/edge\.example\/backup-(\d+)\.mp4/,
+					);
+					const segment = workerFetch(String(firstBackupSegment?.[0]));
+					await vi.advanceTimersByTimeAsync(600);
+					expect((await segment).status).toBe(200);
+					await vi.advanceTimersByTimeAsync(6000);
+					const poll = workerFetch(nativeUrl);
+					await vi.advanceTimersByTimeAsync(3000);
+					await (await poll).text();
+					const switchLogs = (
+						runtime.scope.postMessage as ReturnType<typeof vi.fn>
+					).mock.calls
+						.map(([value]) => value.message)
+						.filter((message) => message?.key === "LogEntry")
+						.map((message) => message.value.m)
+						.filter((message) =>
+							message.startsWith("[Continuity] segments around the switch"),
+						);
+					expect(switchLogs).toEqual([
+						expect.stringMatching(
+							/^\[Continuity\] segments around the switch from native to site for live:testchannel: 400 native not requested, .*\d+ site loaded at \+\d\.\ds, /,
+						),
+					]);
+					expect(switchLogs[0]).not.toContain("edge.example");
 				} else {
 					expect(outcome).toEqual({ failed: true });
 					expect(
