@@ -1027,6 +1027,40 @@ describe("video timeline restart diagnostics", () => {
 			],
 		]);
 	});
+
+	it("leaves out the restart of TTV AB's own player reload", async () => {
+		Object.assign(g._PrimaryTimelineState as object, {
+			videoRef: null,
+			mediaKey: null,
+			source: "",
+			currentTime: -1,
+			logCount: 0,
+		});
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		const restarts = () =>
+			vi
+				.mocked(g._log)
+				.mock.calls.filter(([message]) =>
+					String(message).startsWith("[Playback] The video restarted"),
+				);
+		let time = 0.5;
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(3000);
+		Object.defineProperty(playback.video, "currentTime", {
+			get: () => time,
+			configurable: true,
+		});
+		(g.__TTVAB_STATE__ as Record<string, unknown>).LastPlayerReloadAt =
+			Date.now();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(restarts()).toEqual([]);
+		time = 30;
+		await vi.advanceTimersByTimeAsync(11000);
+		time = 0.5;
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(restarts()).toHaveLength(1);
+	});
 });
 
 describe("buffer holes while the player reports paused", () => {
