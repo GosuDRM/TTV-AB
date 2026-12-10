@@ -782,7 +782,12 @@ describe("ad break rebuffering summary", () => {
 		await vi.advanceTimersByTimeAsync(3000);
 		playback.sample.paused = true;
 		setFrozen(true);
+		Object.assign(g._PlaybackIntentState as object, {
+			userPausedMediaKey: "live:testchannel",
+			userPausedAt: Date.now(),
+		});
 		await vi.advanceTimersByTimeAsync(2000);
+		run("_clearRecordedUserPauseIntent");
 		playback.sample.paused = false;
 		setFrozen(false);
 		await vi.advanceTimersByTimeAsync(2000);
@@ -792,6 +797,34 @@ describe("ad break rebuffering summary", () => {
 			[
 				"[Break] rebuffering live:testchannel cycle 1000000: none over 3.6s visible",
 				"info",
+			],
+		]);
+	});
+
+	it("counts a freeze while the player pauses the video itself, but not a video that starts paused", async () => {
+		const playback = makePlayback();
+		const setFrozen = controlClock(playback.video);
+		playback.sample.paused = true;
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		setAdContext(true);
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(2000);
+		playback.sample.paused = false;
+		await vi.advanceTimersByTimeAsync(2000);
+		playback.sample.paused = true;
+		setFrozen(true);
+		await vi.advanceTimersByTimeAsync(2000);
+		playback.sample.paused = false;
+		setFrozen(false);
+		await vi.advanceTimersByTimeAsync(2000);
+		setAdContext(false);
+		await vi.advanceTimersByTimeAsync(600);
+		expect(rebufferLogs()).toEqual([
+			[
+				expect.stringMatching(
+					/^\[Break\] rebuffering live:testchannel cycle 1000000: 1 stall, 1\.[89]s total over 5\.\ds visible \(at 4\.\ds for 1\.[89]s\)$/,
+				),
+				"warning",
 			],
 		]);
 	});
