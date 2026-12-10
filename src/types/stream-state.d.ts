@@ -220,6 +220,7 @@ type TTVABAdBreakTimeline = {
 type TTVABServedSegmentSlots = {
 	source: string;
 	slots: { sequence: number; url: string; prefetch: boolean }[];
+	servedAt: number;
 };
 
 type TTVABPlaylistContinuityDiagnostics = {

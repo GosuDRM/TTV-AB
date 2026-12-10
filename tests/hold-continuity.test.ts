@@ -447,6 +447,24 @@ describe("empty hold playlist continuity", () => {
 		context._applyPlaylistContinuity(info, nativeUrl, dated(404, now - 500));
 		expect(ahead()).toHaveLength(1);
 
+		const first = setup();
+		const firstLogs: string[] = [];
+		first.context._log = (message: string) => firstLogs.push(message);
+		first.context._applyPlaylistContinuity(
+			first.info,
+			nativeUrl,
+			dated(403, now - 1000),
+		);
+		expect(
+			firstLogs.filter((message) =>
+				message.includes("ahead of the local clock"),
+			),
+		).toEqual([
+			expect.stringMatching(
+				/after playlist from native 1920x1080 \(first served end; native during ad\)/,
+			),
+		]);
+
 		context._applyPlaylistContinuity(
 			info,
 			nativeUrl,
@@ -1342,6 +1360,31 @@ describe("empty hold playlist continuity", () => {
 			]);
 			await serve(dated(104, "native") + prefetch("native", 107));
 			expect(switchLogs()).toHaveLength(2);
+		});
+
+		it("does not log a switch for a player request that last served the other source long ago", async () => {
+			const { context, info, serve } = setup();
+			useFakeClock(context);
+			context._log = vi.fn();
+			const switchLogs = () =>
+				vi
+					.mocked(context._log)
+					.mock.calls.filter(([message]) =>
+						String(message).startsWith(
+							"[Continuity] segments around the switch",
+						),
+					);
+			await serve(dated(100, "native"));
+			await serve(dated(101, "a") + prefetch("a", 104), "site");
+			vi.advanceTimersByTime(7000);
+			await serve(dated(102, "a") + prefetch("a", 105), "site");
+			expect(switchLogs()).toHaveLength(1);
+			context._resetStreamAdState(info, true);
+			vi.advanceTimersByTime(31000);
+			await serve(dated(117, "native") + prefetch("native", 120));
+			vi.advanceTimersByTime(7000);
+			await serve(dated(118, "native") + prefetch("native", 121));
+			expect(switchLogs()).toHaveLength(1);
 		});
 	});
 
