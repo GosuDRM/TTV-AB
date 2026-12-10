@@ -995,3 +995,101 @@ describe("video timeline restart diagnostics", () => {
 		]);
 	});
 });
+
+describe("buffer holes while the player reports paused", () => {
+	function makeHoleVideo() {
+		const playback = makePlayback();
+		const seeks: number[] = [];
+		let time = 47.94;
+		Object.defineProperties(playback.video, {
+			currentTime: {
+				get: () => time,
+				set: (value: number) => {
+					time = value;
+					seeks.push(value);
+				},
+				configurable: true,
+			},
+			buffered: {
+				get: () => ({
+					length: 2,
+					start: (index: number) => [20, 50][index],
+					end: (index: number) => [48, 58][index],
+				}),
+				configurable: true,
+			},
+			readyState: { get: () => (time < 48 ? 2 : 4), configurable: true },
+		});
+		playback.sample.paused = true;
+		return { ...playback, seeks };
+	}
+
+	function gapLogs() {
+		return vi
+			.mocked(g._log)
+			.mock.calls.filter(([message]) =>
+				String(message).startsWith("Frozen playhead at"),
+			);
+	}
+
+	function startPostAdRecovery() {
+		vi.spyOn(g, "_isPostAdRecoveryCycleCurrent").mockReturnValue(true);
+		vi.spyOn(g, "_isPlaybackRecoveryContextCurrent").mockReturnValue(true);
+		Object.assign(g._PostAdRecoveryTransactionState as object, {
+			channel: "testchannel",
+			mediaKey: "live:testchannel",
+			cycleStartedAt: 1000000,
+			expiresAt: Date.now() + 60000,
+			lastCheckedAt: Date.now(),
+		});
+	}
+
+	it("seeks across a hole of one segment while post-ad recovery waits for the player", async () => {
+		const playback = makeHoleVideo();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		startPostAdRecovery();
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(playback.seeks).toEqual([expect.closeTo(50.05, 6)]);
+		expect(gapLogs()).toEqual([
+			[
+				"Frozen playhead at 47.940s with buffered gap; seeking 2.06s past it (buffered 20.00-48.00, 50.00-58.00)",
+				"warning",
+			],
+		]);
+	});
+
+	it("seeks across the hole outside post-ad recovery when the player paused itself", async () => {
+		const playback = makeHoleVideo();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(playback.seeks).toEqual([expect.closeTo(50.05, 6)]);
+	});
+
+	it.each([
+		["the viewer paused", "pause"],
+		["the hole is wider than 2.5 s", "wide"],
+	])("leaves the video alone when %s", async (_case, condition) => {
+		const playback = makeHoleVideo();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		if (condition === "pause")
+			Object.assign(g._PlaybackIntentState as object, {
+				userPausedMediaKey: "live:testchannel",
+				userPausedAt: Date.now(),
+			});
+		if (condition === "wide")
+			Object.defineProperty(playback.video, "buffered", {
+				get: () => ({
+					length: 2,
+					start: (index: number) => [20, 51][index],
+					end: (index: number) => [48, 58][index],
+				}),
+				configurable: true,
+			});
+		startPostAdRecovery();
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(12000);
+		expect(playback.seeks).toEqual([]);
+	});
+});
