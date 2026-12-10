@@ -892,6 +892,115 @@ function _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt: number) {
 	);
 }
 
+const _KEPT_SESSION_VARIANT = "kept";
+const _KEPT_SESSION_TRIALS = 3;
+const _KEPT_SESSION_REPORT_INTERVAL_MS = 30000;
+const _KeptSessionReports = new WeakMap<
+	object,
+	Map<string, TTVABKeptBackupSession & { reportedAt: number }>
+>();
+const _KeptSessionsTried = new Set<string>();
+
+function _noteKeptBackupSession(
+	info: TTVABStreamInfo,
+	type: string,
+	cacheEntry,
+	clean: boolean,
+) {
+	try {
+		const mediaKey = _normalizeMediaKey(info?.MediaKey);
+		const now = Date.now();
+		const incoming = {
+			type,
+			m3u8: cacheEntry?.m3u8,
+			baseUrl: cacheEntry?.baseUrl,
+			openedAt: Math.min(now, _BackupCacheEntryOpenedAt.get(cacheEntry) || now),
+			readAt: now,
+			clean,
+		};
+		if (
+			typeof window !== "undefined" ||
+			typeof self === "undefined" ||
+			typeof self.postMessage !== "function" ||
+			__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
+			info?.MediaType !== "live" ||
+			!mediaKey?.startsWith("live:") ||
+			mediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
+			!cacheEntry ||
+			typeof cacheEntry !== "object" ||
+			cacheEntry.viewerHeadersOmitted === true ||
+			!_isKeptBackupSession(incoming, now)
+		)
+			return false;
+		let sessions = _KeptSessionReports.get(info);
+		if (!sessions) {
+			sessions = new Map();
+			_KeptSessionReports.set(info, sessions);
+		}
+		const existing = sessions.get(type);
+		if (!_shouldReplaceKeptBackupSession(existing, incoming, now)) return false;
+		const sameSession = Boolean(
+			existing &&
+				existing.m3u8 === incoming.m3u8 &&
+				existing.baseUrl === incoming.baseUrl,
+		);
+		const reportDue =
+			!sameSession ||
+			existing.clean !== clean ||
+			now - existing.reportedAt >= _KEPT_SESSION_REPORT_INTERVAL_MS;
+		const openedAt = sameSession ? existing.openedAt : incoming.openedAt;
+		sessions.set(type, {
+			...incoming,
+			openedAt,
+			reportedAt: reportDue ? now : existing.reportedAt,
+		});
+		if (!reportDue) return false;
+		_postWorkerBridgeMessage(
+			self,
+			_createPageScopedWorkerEvent({
+				key: "BackupSessionsObserved",
+				channel: info.ChannelName,
+				mediaKey,
+				sessions: [...sessions.values()].map(
+					({ reportedAt: _reportedAt, ...session }) => session,
+				),
+			}),
+		);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function _getKeptBackupSessions(info: TTVABStreamInfo, playerTypes: string[]) {
+	const kept = __TTVAB_STATE__?.KeptBackupSessions;
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	if (
+		info?.MediaType !== "live" ||
+		!mediaKey ||
+		_normalizeMediaKey(kept?.mediaKey) !== mediaKey ||
+		!Array.isArray(kept.sessions)
+	)
+		return [];
+	const now = Date.now();
+	const rank = (session: TTVABKeptBackupSession) =>
+		(session.clean ? 0 : 2) + (session.type === "autoplay" ? 1 : 0);
+	return kept.sessions
+		.filter(
+			(session) =>
+				_isKeptBackupSession(session, now) &&
+				playerTypes.includes(session.type) &&
+				!info.BackupEncodingsM3U8Cache?.[session.type] &&
+				!_KeptSessionsTried.has(`${mediaKey}|${session.type}`),
+		)
+		.sort(
+			(a, b) =>
+				rank(a) - rank(b) ||
+				(a.clean ? b.readAt - a.readAt : a.openedAt - b.openedAt),
+		)
+		.slice(0, _KEPT_SESSION_TRIALS);
+}
+
 function _isPageMediaOwnerCurrent(mediaKey: string, pageGeneration: number) {
 	return (
 		mediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
@@ -6935,6 +7044,9 @@ function _commitBackupPlaylist(
 			"info",
 		);
 	}
+	const cacheEntry = info.BackupEncodingsM3U8Cache?.[metadata.playerType];
+	if (cacheEntry?.baseUrl && cacheEntry.baseUrl === metadata.sessionUrl)
+		_noteKeptBackupSession(info, metadata.playerType, cacheEntry, true);
 	return m3u8;
 }
 
@@ -11690,6 +11802,24 @@ async function _searchBackupStream(
 				);
 			}
 		}
+		const keptSessions =
+			!earlyRetry &&
+			!isExactEnhancedPass &&
+			foregroundQualityProbeAt <= 0 &&
+			cycleStartedAt > 0
+				? _getKeptBackupSessions(
+						info,
+						passPlayerTypes.filter(
+							(playerType) =>
+								playerType !== "autoplay" ||
+								_isAutoplayBackupAvailableForSearch(autoplaySearchInfo),
+						),
+					)
+				: [];
+		passPlayerTypes = [
+			...keptSessions.map((session) => session.type),
+			...passPlayerTypes,
+		];
 		const isDoingMinimalRequests =
 			startIdx > 0 &&
 			passPlayerTypes.every(
@@ -11702,7 +11832,9 @@ async function _searchBackupStream(
 			_log(
 				`[Trace] Backup search order: ${
 					passPlayerTypes
-						.map((playerType) => {
+						.map((playerType, index) => {
+							if (index < keptSessions.length)
+								return `${playerType}/${_KEPT_SESSION_VARIANT}`;
 							const retryAt =
 								Number(info.FailedBackupPlayerTypes?.get?.(playerType)) || 0;
 							return retryAt > orderedAt && !earlyRetry
@@ -11722,11 +11854,13 @@ async function _searchBackupStream(
 				break;
 			}
 			const pt = passPlayerTypes[pi];
+			const keptSession = pi < keptSessions.length ? keptSessions[pi] : null;
 			const configuredPlayerTypeIndex = Math.max(
 				0,
 				(__TTVAB_STATE__?.BackupPlayerTypes || []).indexOf(pt),
 			);
 			if (
+				!keptSession &&
 				!earlyRetry &&
 				_isBackupPlayerRetryCoolingDown(info, pt) &&
 				!_isBackupProbationCooldownExempt(info, info._BackupProbation, pt) &&
@@ -11749,7 +11883,8 @@ async function _searchBackupStream(
 				foregroundQualityProbeAttempted = true;
 				info._ForegroundQualityProbeAppliedAt = foregroundQualityProbeAt;
 			}
-			if (checkedTypes.length < 16) checkedTypes.push(pt);
+			if (checkedTypes.length < 16)
+				checkedTypes.push(keptSession ? `${pt}/${_KEPT_SESSION_VARIANT}` : pt);
 			const typeBudgetAt = Date.now() + _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS;
 			const typeDeadlineAt =
 				probeDeadlineAt > 0
@@ -11795,6 +11930,7 @@ async function _searchBackupStream(
 				if (!searchIsCurrent() || searchDeadlineExceeded()) {
 					return stopSearch();
 				}
+				if (keptSession && j > 0) break;
 				if (
 					pt === "autoplay" &&
 					!_isAutoplayBackupAvailableForSearch(autoplaySearchInfo)
@@ -11829,6 +11965,22 @@ async function _searchBackupStream(
 				let isFreshM3u8 = false;
 				let invalidateCache = false;
 				let rejectedActiveAdSession = false;
+				if (keptSession) {
+					info.BackupEncodingsM3U8Cache[pt] = {
+						m3u8: keptSession.m3u8,
+						baseUrl: keptSession.baseUrl,
+						viewerHeadersOmitted: false,
+						cycleStartedAt: 0,
+						tokenVariant: _KEPT_SESSION_VARIANT,
+					};
+					_BackupCacheEntryOpenedAt.set(
+						info.BackupEncodingsM3U8Cache[pt],
+						keptSession.openedAt,
+					);
+					_KeptSessionsTried.add(
+						`${_normalizeMediaKey(info.MediaKey)}|${keptSession.type}`,
+					);
+				}
 				let encCache = earlyRetry
 					? earlyRetry.candidate.cache
 					: info.BackupEncodingsM3U8Cache[pt];
@@ -11870,6 +12022,7 @@ async function _searchBackupStream(
 				}
 				const preBreakSession =
 					pt === "site" &&
+					!keptSession &&
 					!earlyRetry &&
 					!omitViewerHeaders &&
 					!tokenVariant &&
@@ -11895,6 +12048,7 @@ async function _searchBackupStream(
 				}
 				const pictureByPictureMaster =
 					pt === "autoplay" &&
+					!keptSession &&
 					(!encCache ||
 						_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt)) &&
 					!earlyRetry &&
@@ -11928,6 +12082,7 @@ async function _searchBackupStream(
 					!isExactEnhancedPass &&
 					encCache?.tokenVariant !== _PRE_BREAK_SESSION_VARIANT &&
 					encCache?.tokenVariant !== _PICTURE_BY_PICTURE_PLAYER_VARIANT &&
+					encCache?.tokenVariant !== _KEPT_SESSION_VARIANT &&
 					!(info.IsUsingBackupStream && info.ActiveBackupPlayerType === pt) &&
 					_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt) &&
 					_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)
@@ -11938,6 +12093,10 @@ async function _searchBackupStream(
 				}
 				if (encCache && typeof encCache === "object")
 					_BackupCacheEntryCycles.set(encCache, cycleStartedAt);
+				if (encCache?.tokenVariant === _KEPT_SESSION_VARIANT) {
+					isTokenVariantRetry = true;
+					if (!keptSession) attemptLimit++;
+				}
 				let activeCacheEntry = encCache;
 				let isSessionNeutralCandidate = Boolean(
 					omitViewerHeaders || encCache?.viewerHeadersOmitted === true,
@@ -12233,6 +12392,13 @@ async function _searchBackupStream(
 										_playlistHasKnownAdSegments(m3u8, {
 											includeCached: false,
 										});
+									if (candidateIsPlayable)
+										_noteKeptBackupSession(
+											info,
+											pt,
+											activeCacheEntry,
+											!candidateHasAds,
+										);
 									const simulatedAdsDepthSatisfied =
 										__TTVAB_STATE__.SimulatedAdsDepth === 0 ||
 										configuredPlayerTypeIndex >=
@@ -12636,7 +12802,8 @@ async function _searchBackupStream(
 										if (
 											wasCleanCandidate &&
 											activeCacheEntry?.tokenVariant !==
-												_PRE_BREAK_SESSION_VARIANT
+												_PRE_BREAK_SESSION_VARIANT &&
+											activeCacheEntry?.tokenVariant !== _KEPT_SESSION_VARIANT
 										)
 											rejectedActiveAdSession = true;
 										if (wasServedCandidate) {

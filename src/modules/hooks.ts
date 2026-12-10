@@ -6454,6 +6454,7 @@ function _hookWorker() {
 						),
 						AllowPreviewEmergencyAutoplayBackup:
 							__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true,
+						KeptBackupSessions: __TTVAB_STATE__.KeptBackupSessions || null,
 						PagePlaybackVisibleSinceAt:
 							__TTVAB_STATE__.PagePlaybackVisibleSinceAt,
 						PreferredQualityGroup: __TTVAB_STATE__.PreferredQualityGroup,
@@ -7393,6 +7394,17 @@ function _hookWorker() {
 									...progress,
 								},
 							});
+							break;
+						}
+						case "BackupSessionsObserved": {
+							if (
+								isStalePlaybackEvent(data) ||
+								__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
+								_normalizeMediaKey(data.mediaKey) !==
+									_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey)
+							)
+								break;
+							_storeKeptBackupSessions(data.mediaKey, data.sessions);
 							break;
 						}
 						case "LiveStreamStatus": {

@@ -182,6 +182,7 @@ type TTVABWorkerEventPayloads = {
 		} | null;
 	};
 	PlaybackWorkerBootstrapObserved: { adsAllowed?: boolean };
+	BackupSessionsObserved: { sessions: TTVABKeptBackupSession[] };
 	MediaBootstrapRecoveryNeeded: Record<never, never>;
 	VodAdRequestBlocked: { sessionID?: string | null };
 	PreviewMasterRecoveryFailed: {
@@ -259,5 +260,7 @@ type TTVABReceivedWorkerEvent = {
 				}
 			: Key extends "AdSecondsBlocked"
 				? { measurements?: unknown[] }
-				: TTVABWorkerEventPayloads[Key]);
+				: Key extends "BackupSessionsObserved"
+					? { sessions: unknown[] }
+					: TTVABWorkerEventPayloads[Key]);
 }[keyof TTVABWorkerEventPayloads];

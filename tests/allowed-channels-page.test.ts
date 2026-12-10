@@ -189,3 +189,94 @@ describe("Turbo changes in the page log", () => {
 		expect(T<() => boolean>("_isPageStatsPaused")()).toBe(false);
 	});
 });
+
+describe("replacement stream sessions kept across a page reload", () => {
+	const session = (
+		type: string,
+		clean: boolean,
+		readAt: number,
+		name = type,
+	) => ({
+		type,
+		m3u8: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080\nhttps://cdn.example/${name}/1080.m3u8`,
+		baseUrl: `https://usher.ttvnw.net/api/channel/hls/test.m3u8?token=${name}`,
+		openedAt: readAt - 1000,
+		readAt,
+		clean,
+	});
+	const stored = () =>
+		JSON.parse(
+			window.sessionStorage.getItem("ttvab-kept-backup-sessions") || "null",
+		);
+	const store = (mediaKey: string, sessions: unknown[]) =>
+		T<(mediaKey: string, sessions: unknown[]) => boolean>(
+			"_storeKeptBackupSessions",
+		)(mediaKey, sessions);
+
+	beforeEach(() => window.sessionStorage.clear());
+
+	it("keeps the last ad-free session per type, else the oldest one", () => {
+		const now = Date.now();
+		expect(store("live:test", [session("site", true, now - 5000, "a")])).toBe(
+			true,
+		);
+		store("live:test", [session("site", false, now - 1000, "b")]);
+		store("live:test", [session("embed", false, now - 3000, "c")]);
+		store("live:test", [session("embed", false, now - 1000, "d")]);
+		expect(
+			stored().sessions.map((entry: { m3u8: string }) =>
+				entry.m3u8.split("/").at(-2),
+			),
+		).toEqual(["a", "c"]);
+		store("live:test", [session("site", false, now, "a")]);
+		expect(stored().sessions[0]).toMatchObject({ clean: false, readAt: now });
+		store("live:test", [session("site", true, now, "e")]);
+		expect(stored().sessions[0].m3u8).toContain("/e/");
+		store("live:other", [session("popout", true, now)]);
+		expect(stored()).toMatchObject({ mediaKey: "live:other" });
+		expect(stored().sessions).toHaveLength(1);
+	});
+
+	it("rejects malformed, foreign or VOD sessions", () => {
+		const now = Date.now();
+		expect(store("vod:123", [session("site", true, now)])).toBe(false);
+		expect(
+			store("live:test", [
+				{ ...session("site", true, now), baseUrl: "http://usher.example/x" },
+				{ ...session("unknown", true, now) },
+				{ ...session("embed", true, now), m3u8: "#EXTM3U" },
+				{ ...session("popout", true, now), clean: "yes" },
+			]),
+		).toBe(false);
+		expect(stored()).toBe(null);
+	});
+
+	it("loads unexpired sessions into page state before workers start", () => {
+		const now = Date.now();
+		window.sessionStorage.setItem(
+			"ttvab-kept-backup-sessions",
+			JSON.stringify({
+				mediaKey: "live:test",
+				sessions: [
+					session("site", true, now - 20000),
+					session("embed", false, now - 601000),
+				],
+			}),
+		);
+		T<() => void>("_loadKeptBackupSessions")();
+		expect(g.__TTVAB_STATE__).toMatchObject({
+			KeptBackupSessions: {
+				mediaKey: "live:test",
+				sessions: [expect.objectContaining({ type: "site", clean: true })],
+			},
+		});
+		expect(logs).toContainEqual(
+			"[Trace] Kept 1 replacement stream session from before this page loaded for live:test (site ad-free 20s ago)",
+		);
+		window.sessionStorage.setItem("ttvab-kept-backup-sessions", "{");
+		T<() => void>("_loadKeptBackupSessions")();
+		expect(
+			(g.__TTVAB_STATE__ as Record<string, unknown>).KeptBackupSessions,
+		).toBe(null);
+	});
+});

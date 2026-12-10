@@ -57,6 +57,21 @@ type TTVABPlaybackState = {
 	PendingTriggeredPlayerReloadMediaKey: string | null;
 	PendingTriggeredPlayerReloadAt: number;
 	PendingTriggeredPlayerReloadCycleStartedAt: number;
+	KeptBackupSessions: TTVABKeptBackupSessions | null;
+};
+
+type TTVABKeptBackupSession = {
+	type: string;
+	m3u8: string;
+	baseUrl: string;
+	openedAt: number;
+	readAt: number;
+	clean: boolean;
+};
+
+type TTVABKeptBackupSessions = {
+	mediaKey: string;
+	sessions: TTVABKeptBackupSession[];
 };
 
 type TTVABSegmentCodecOwner = {
