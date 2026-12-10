@@ -6,6 +6,7 @@ on:
       - "v*.*.*"
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -50,60 +51,42 @@ jobs:
         id: version
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag must look like vX.Y.Z"
-            exit 1
-          fi
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Validate Chrome version
-        working-directory: chrome
+      - name: Validate versions
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           node <<'NODE'
           const fs = require("node:fs");
           const version = process.env.VERSION;
-          const packageJson = JSON.parse(fs.readFileSync("package.json", "utf8"));
-          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
-          const constants = fs.readFileSync("src/modules/constants.ts", "utf8");
-          const constantsVersion = constants.match(/VERSION:\s*"([^"]+)"/)?.[1];
-          const versions = {
-            package: packageJson.version,
-            manifest: manifest.version,
-            constants: constantsVersion,
-          };
-          for (const [name, value] of Object.entries(versions)) {
-            if (value !== version) {
-              throw new Error(`${name} version ${value} does not match tag ${version}`);
+          for (const browser of ["chrome", "firefox"]) {
+            const read = (file) => fs.readFileSync(`${browser}/${file}`, "utf8");
+            const versions = {
+              package: JSON.parse(read("package.json")).version,
+              manifest: JSON.parse(read("manifest.json")).version,
+              constants: read("src/modules/constants.ts").match(/VERSION:\s*"([^"]+)"/)?.[1],
+            };
+            for (const [name, value] of Object.entries(versions)) {
+              if (value !== version) {
+                throw new Error(`${browser} ${name} version ${value} does not match tag ${version}`);
+              }
             }
           }
           NODE
 
-      - name: Validate Firefox version
-        working-directory: firefox
+      - name: Require passing CI for both commits
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          FIREFOX_COMMIT: ${{ steps.firefox.outputs.commit }}
         run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          const version = process.env.VERSION;
-          const packageJson = JSON.parse(fs.readFileSync("package.json", "utf8"));
-          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
-          const constants = fs.readFileSync("src/modules/constants.ts", "utf8");
-          const constantsVersion = constants.match(/VERSION:\s*"([^"]+)"/)?.[1];
-          const versions = {
-            package: packageJson.version,
-            manifest: manifest.version,
-            constants: constantsVersion,
-          };
-          for (const [name, value] of Object.entries(versions)) {
-            if (value !== version) {
-              throw new Error(`${name} version ${value} does not match tag ${version}`);
-            }
-          }
-          NODE
+          for commit in "$(git -C chrome rev-parse HEAD)" "$FIREFOX_COMMIT"; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&status=success&per_page=1" --jq .total_count)
+            if [ "$passed" -lt 1 ]; then
+              echo "CI has not passed for $commit"
+              exit 1
+            fi
+          done
 
       - name: Write release notes
         working-directory: chrome
@@ -149,7 +132,7 @@ jobs:
 
           const refs = Array.from(
             new Set(Array.from(log.matchAll(/\bRefs?\s+#(\d+)\b/gi), (match) => `#${match[1]}`)),
-          );
+          ).filter((ref) => !section.includes(`[${ref}]`));
           const refsText = refs.length ? `\n\nRefs ${refs.join(", ")}.` : "";
           const installText = [
             "## Install",
@@ -177,7 +160,6 @@ jobs:
         run: |
           npm ci
           npm run build
-          npm test
           test -f "ttv-ab-${{ steps.version.outputs.version }}-chrome-store.zip"
           cp "ttv-ab-${{ steps.version.outputs.version }}-chrome-store.zip" "ttv-ab-${{ steps.version.outputs.version }}-chrome.zip"
           test -f "ttv-ab-${{ steps.version.outputs.version }}-chrome.zip"
@@ -187,16 +169,18 @@ jobs:
         run: |
           npm ci
           npm run build
-          npm test
           test -f "ttv-ab-${{ steps.version.outputs.version }}.xpi"
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: TTV AB ${{ github.ref_name }}
-          body_path: chrome/release-notes.md
-          fail_on_unmatched_files: true
-          files: |
-            chrome/ttv-ab-${{ steps.version.outputs.version }}-chrome.zip
-            firefox/ttv-ab-${{ steps.version.outputs.version }}.xpi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "TTV AB $TAG" \
+            --notes-file chrome/release-notes.md \
+            "chrome/ttv-ab-$VERSION-chrome.zip" \
+            "firefox/ttv-ab-$VERSION.xpi"
