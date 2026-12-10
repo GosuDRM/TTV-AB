@@ -37,9 +37,9 @@ const master = (type: string, codec: string) =>
 		]),
 	].join("\n");
 
-function tokenVariantOf(options?: RequestInit) {
+function tokenVariantOf(options: RequestInit | undefined, pageDevice: string) {
 	const headers = (options?.headers ?? {}) as Record<string, string>;
-	return Object.hasOwn(headers, "Client-Session-Id")
+	return headers["X-Device-Id"] === pageDevice
 		? JSON.parse(String(options?.body)).variables.platform
 		: "signed-out";
 }
@@ -243,7 +243,9 @@ function setupEmergencyBridge(roll = "preroll") {
 			url.hostname === "gql.twitch.tv"
 				? JSON.parse(String(options?.body)).variables
 				: null;
-		const tokenVariant = variables ? tokenVariantOf(options) : null;
+		const tokenVariant = variables
+			? tokenVariantOf(options, String(state.GQLDeviceID || "oauth"))
+			: null;
 		try {
 			await new Promise((resolve, reject) => {
 				const timer = setTimeout(
@@ -519,6 +521,31 @@ describe.each(["preroll", "midroll"])(
 			});
 		});
 
+		it("asks for other-platform site sessions with the viewer's login but without the page's session", async () => {
+			const f = setupEmergencyBridge(roll);
+			const pageDevice = "0123456789abcdef0123456789abcdef";
+			Object.assign(f.state, {
+				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				ClientIntegrityHeader: "integrity",
+				ClientSession: "page-session",
+				GQLDeviceID: pageDevice,
+			});
+			f.control.iosClean = true;
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(await response).toContain("/site-ios/1080/");
+			const [, options] = f.fetch.mock.calls.find(([, init]) =>
+				String(init?.body || "").includes('"ios"'),
+			) as [string, RequestInit];
+			const headers = options.headers as Record<string, string>;
+			expect(headers).toMatchObject({
+				Authorization: "OAuth 0123456789abcdefghijklmnopqrst",
+				"Client-Integrity": "integrity",
+				"X-Device-Id": pageDevice,
+			});
+			expect(headers).not.toHaveProperty("Client-Session-Id");
+		});
+
 		it("does not ask for a mobile feed session outside an identified break", async () => {
 			const f = setupEmergencyBridge("");
 			f.control.mobileFeedClean = true;
@@ -711,7 +738,11 @@ describe.each(["preroll", "midroll"])(
 
 		it("asks as this browser when Twitch refuses a signed-out viewer's separate request", async () => {
 			const f = setupEmergencyBridge(roll);
-			f.state.ClientSession = "page-session";
+			const pageDevice = "0123456789abcdef0123456789abcdef";
+			Object.assign(f.state, {
+				ClientSession: "page-session",
+				GQLDeviceID: pageDevice,
+			});
 			f.control.signedOutUsherStatus = 403;
 			f.control.autoplayClean = false;
 			const logs: string[] = [];
@@ -731,9 +762,10 @@ describe.each(["preroll", "midroll"])(
 					);
 				})
 				.map(([, options]) => options?.headers as Record<string, string>);
-			expect(
-				siteHeaders.slice(0, 2).map((headers) => headers["Client-Session-Id"]),
-			).toEqual([undefined, "page-session"]);
+			const [signedOutHeaders, browserHeaders] = siteHeaders;
+			expect(signedOutHeaders["X-Device-Id"]).not.toBe(pageDevice);
+			expect(browserHeaders["X-Device-Id"]).toBe(pageDevice);
+			expect(browserHeaders).not.toHaveProperty("Client-Session-Id");
 		});
 
 		it("opens a separate-viewer session before a break for a signed-out viewer", async () => {
@@ -1118,7 +1150,10 @@ describe.each(["preroll", "midroll"])(
 						const variables = JSON.parse(String(options?.body)).variables;
 						return (
 							variables.playerType === "site" &&
-							tokenVariantOf(options) === platform
+							tokenVariantOf(
+								options,
+								String(f.state.GQLDeviceID || "oauth"),
+							) === platform
 						);
 					}).length;
 				const first = f.poll();
@@ -3147,7 +3182,7 @@ describe("mixed-codec preroll playback", () => {
 				expect(headers.Authorization).toBe(
 					"OAuth 0123456789abcdefghijklmnopqrst",
 				);
-				expect(headers["Client-Session-Id"]).toBe("page-session");
+				expect(headers).not.toHaveProperty("Client-Session-Id");
 			} else {
 				expect(headers).not.toHaveProperty("Authorization");
 				expect(headers).not.toHaveProperty("Client-Session-Id");

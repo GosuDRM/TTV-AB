@@ -307,6 +307,7 @@ async function _getToken(
 	requestSignal = null,
 	platform = null,
 	signedOut = false,
+	omitPageSession = false,
 ) {
 	if (requestSignal?.aborted) {
 		throw _createRequestAbortError(requestSignal);
@@ -386,7 +387,7 @@ async function _getToken(
 						)
 					: __TTVAB_STATE__.GQLDeviceID || "oauth",
 				"Client-Version": __TTVAB_STATE__.ClientVersion || "k8s-v1",
-				...(signedOut
+				...(signedOut || omitPageSession
 					? {}
 					: { "Client-Session-Id": __TTVAB_STATE__.ClientSession || "" }),
 				"Accept-Language": acceptLanguage,
