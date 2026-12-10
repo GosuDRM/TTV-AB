@@ -290,8 +290,7 @@ function _createRandomHex(byteCount: number) {
 function _getSignedOutTokenDeviceId(cycleStartedAt = 0) {
 	if (
 		!_SignedOutTokenDevice.id ||
-		(cycleStartedAt > 0 &&
-			cycleStartedAt !== _SignedOutTokenDevice.cycleStartedAt)
+		cycleStartedAt !== _SignedOutTokenDevice.cycleStartedAt
 	) {
 		_SignedOutTokenDevice.id = _createRandomHex(16);
 		_SignedOutTokenDevice.cycleStartedAt = cycleStartedAt;

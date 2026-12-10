@@ -1366,7 +1366,7 @@ describe("_getToken viewer header policy", () => {
 		});
 	});
 
-	it("asks as a separate signed-out viewer with one device ID per ad break", async () => {
+	it("asks as a separate signed-out viewer with one device ID per ad break and a new one after it", async () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 		state.AuthorizationHeader = "OAuth viewer";
 		state.ClientIntegrityHeader = "integrity";
@@ -1473,7 +1473,8 @@ describe("_getToken viewer header policy", () => {
 		expect(deviceOf(sameBreak)).toBe(deviceOf(firstBreak));
 		expect(deviceOf(nextBreak)).toMatch(/^[0-9a-f]{32}$/);
 		expect(deviceOf(nextBreak)).not.toBe(deviceOf(firstBreak));
-		expect(deviceOf(afterBreak)).toBe(deviceOf(nextBreak));
+		expect(deviceOf(afterBreak)).toMatch(/^[0-9a-f]{32}$/);
+		expect(deviceOf(afterBreak)).not.toBe(deviceOf(nextBreak));
 		expect(first).toEqual({
 			"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
 			"X-Device-Id": expect.stringMatching(/^[0-9a-f]{32}$/),
