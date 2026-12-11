@@ -8,7 +8,13 @@ Fixed
 
 - **Back to Live Video Sooner During Midrolls** - When every replacement stream has ads, playback can now resume on a stream that has returned to live video even while Twitch still lists its finished ads. Two checks must confirm that the live video is advancing.
 - **Earlier Replacement Streams Rechecked** - If a new replacement stream gets ads of its own, the first stream from that source is still checked for up to a minute during the same midroll. This can shorten the black screen when the earlier stream's ads finish first.
-- **Continued Checks Between Searches** - With Low Quality Fallback on, checks for live video could stop eight seconds into a midroll while waiting for the next search. They now continue during that wait.
+- **Continued Checks Between Searches** - With Low Quality Fallback on, a slow search or an error from one source could leave the screen black after another source recovered. Playback now keeps checking those streams while it waits for the next search.
+- **Safer Return to Live Video** - Playback waits for clear ad timing and a consistent sequence of live segments. Repeated segments and changes to previously listed video no longer count as progress.
+- **Allowed Channels After a Reload** - Removing a channel from the list takes effect on the next stream load even if Twitch reuses the same playlist URL. Late responses from a previous channel can no longer let its ads through.
+- **Allowed Channels After a Redirect** - If Twitch redirects a playlist, allowed channels can keep playing instead of showing a black screen.
+- **Previews Recovery** - Previews can now use a verified replacement stream when Twitch includes extra parameters in a relative playlist URL.
+- **Saved Stream Privacy** - Streams kept for a reload no longer save playback access tokens, signatures or playback session IDs. Expired entries are removed from the tab.
+- **Turbo Mode Statistics** - Pending ad counts and Time Saved from before Turbo was enabled can no longer appear when you switch it off.
 
 ## [37.0.0] - 2026-12-11
 
