@@ -1414,9 +1414,11 @@ function _parseAllowedChannelInput(value) {
 const _SUPPORTERS = [
     "bina7y",
     "Grateful",
+    "Ash",
     "Tom",
     "shinomoroll",
     "Clockwork Rex",
+    "Stullenwilly",
     "DrusS",
     "NathanTheNath",
     "Courtney",
