@@ -2,6 +2,14 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [38.0.0] - 2026-12-12
+
+Fixed
+
+- **Back to Live Video Sooner During Midrolls** - When every replacement stream has ads, playback can now resume on a stream that has returned to live video even while Twitch still lists its finished ads. Two checks must confirm that the live video is advancing.
+- **Earlier Replacement Streams Rechecked** - If a new replacement stream gets ads of its own, the first stream from that source is still checked for up to a minute during the same midroll. This can shorten the black screen when the earlier stream's ads finish first.
+- **Continued Checks Between Searches** - With Low Quality Fallback on, checks for live video could stop eight seconds into a midroll while waiting for the next search. They now continue during that wait.
+
 ## [37.0.0] - 2026-12-11
 
 Added
