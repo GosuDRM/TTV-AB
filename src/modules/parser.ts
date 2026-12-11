@@ -1388,11 +1388,14 @@ function _releaseFinishedAdBlock(text) {
 				const position = Number(attrs["X-TV-TWITCH-AD-POD-POSITION"]);
 				if (
 					!Number.isFinite(startsAt) ||
+					!Number.isFinite(duration) ||
 					!(duration > 0) ||
-					!Number.isInteger(length) ||
+					!Number.isSafeInteger(length) ||
 					length < 1 ||
-					!Number.isInteger(position) ||
-					position < 0
+					!attrs["X-TV-TWITCH-AD-POD-POSITION"]?.trim() ||
+					!Number.isSafeInteger(position) ||
+					position < 0 ||
+					position > length
 				)
 					return null;
 				adEndsAt = Math.max(adEndsAt, startsAt + duration * 1000);
@@ -1403,6 +1406,11 @@ function _releaseFinishedAdBlock(text) {
 						length,
 						position,
 					});
+			} else if (
+				attrs.CLASS === "twitch-stitched-ad" ||
+				attrs.ID?.startsWith("stitched-ad-")
+			) {
+				return null;
 			} else if (attrs.CLASS === "twitch-stream-source") {
 				if (!Number.isFinite(startsAt)) return null;
 				if (attrs["X-TV-TWITCH-STREAM-SOURCE"] === "live")
@@ -1431,8 +1439,9 @@ function _releaseFinishedAdBlock(text) {
 			const duration = Number(
 				durationLine.slice(8, comma < 0 ? undefined : comma),
 			);
-			if (!(duration > 0)) return null;
+			if (!Number.isFinite(duration) || !(duration > 0)) return null;
 			segments.push({
+				uri: line,
 				tagStart,
 				durationIndex,
 				duration,
@@ -1473,10 +1482,31 @@ function _releaseFinishedAdBlock(text) {
 	if (
 		kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS ||
 		!dropped.some((segment) => !segment.live) ||
-		kept.slice(1).some((segment) => segment.discontinuity || segment.map) ||
 		(hasMap && !kept[0].map)
 	)
 		return null;
+	const liveWindow: TTVABReleasedLiveWindow = {
+		firstSequence: mediaSequence + keepFrom,
+		liveStartsAt,
+		segments: [],
+	};
+	const seen = new Set<string>();
+	let previousEnd = liveStartsAt;
+	for (const segment of kept) {
+		const start = segment.programDateTime;
+		const end = start + segment.duration * 1000;
+		if (
+			!Number.isFinite(end) ||
+			start < previousEnd - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS ||
+			end <= previousEnd ||
+			seen.has(segment.uri) ||
+			(segment !== kept[0] && (segment.discontinuity || segment.map))
+		)
+			return null;
+		seen.add(segment.uri);
+		liveWindow.segments.push({ uri: segment.uri, start, end });
+		previousEnd = end;
+	}
 	const droppedSeconds = dropped.reduce(
 		(total, segment) => total + segment.duration,
 		0,
@@ -1497,7 +1527,7 @@ function _releaseFinishedAdBlock(text) {
 				continue;
 			if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
 				output.push(
-					`#EXT-X-MEDIA-SEQUENCE:${mediaSequence + keepFrom}${lineEnd}`,
+					`#EXT-X-MEDIA-SEQUENCE:${liveWindow.firstSequence}${lineEnd}`,
 				);
 				continue;
 			}
@@ -1534,6 +1564,7 @@ function _releaseFinishedAdBlock(text) {
 		return null;
 	return {
 		text: released,
+		liveWindow,
 		releasedSegments: keepFrom,
 		liveSeconds: kept.reduce((total, segment) => total + segment.duration, 0),
 	};

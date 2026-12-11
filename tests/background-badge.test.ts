@@ -1884,6 +1884,47 @@ describe("statistics history, eviction, and reset", () => {
 		]);
 	});
 
+	it("drops a journaled ad flush from before the last Turbo cycle", async () => {
+		const oldPayload = {
+			flushId: "flush:test:old-ads",
+			createdAt: Date.now() - 90000,
+			adsDelta: 1,
+			channelDeltas: { test: 1 },
+			watchDeltas: { test: 25 },
+			adMeasurements: [
+				{
+					id: "stitched-ad-old",
+					durationMilliseconds: 30000,
+					mediaKey: "live:test",
+					channel: "test",
+				},
+			],
+		};
+		for (const newValue of [true, false]) {
+			storageData.ttvTurboMode = newValue;
+			for (const listener of storageChangeListeners)
+				listener({ ttvTurboMode: { newValue } }, "local");
+			await g.persistChain;
+		}
+		expect(storageData.ttvWatchStatsSinceAt).toBeGreaterThan(
+			oldPayload.createdAt,
+		);
+		const prior = structuredClone(storageData);
+		expect(await persist(oldPayload)).toMatchObject({
+			ok: true,
+			newUnlocks: [],
+		});
+		expect(storageData).toEqual(prior);
+		await persist({
+			...oldPayload,
+			flushId: "flush:test:new-ads",
+			createdAt: Date.now(),
+		});
+		expect(storageData.ttvAdsBlocked).toBe(1);
+		expect(stats().adMillisecondsSaved).toBe(30000);
+		expect(stats().channels.test.watchSeconds).toBe(25);
+	});
+
 	it("drops untimed watch time created before the Turbo boundary", async () => {
 		const boundary = Date.now();
 		storageData.ttvWatchStatsSinceAt = boundary;

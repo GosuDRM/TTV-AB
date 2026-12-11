@@ -770,20 +770,17 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 	const baseAds = normalizeCount(stored.ttvAdsBlocked);
 	const statsResetAt = normalizeCount(stored[STATS_RESET_AT_STORAGE_KEY]);
 	const createdAt = normalizeTimestamp(safeDetail?.createdAt);
-	if (createdAt > 0 && createdAt < statsResetAt) {
-		return { ok: true, counts: { ads: baseAds }, newUnlocks: [] };
-	}
 	const watchSinceAt = Math.max(
 		watchStatsSinceAt,
 		normalizeCount(stored[WATCH_STATS_SINCE_STORAGE_KEY]),
 		statsResetAt,
 	);
+	if (createdAt > 0 && createdAt < watchSinceAt) {
+		return { ok: true, counts: { ads: baseAds }, newUnlocks: [] };
+	}
 	for (const channel of Object.keys(watchDeltas)) {
 		const intervals = safeDetail?.watchIntervals?.[channel];
-		if (!Array.isArray(intervals)) {
-			if (createdAt > 0 && createdAt < watchSinceAt) watchDeltas[channel] = 0;
-			continue;
-		}
+		if (!Array.isArray(intervals)) continue;
 		let milliseconds = 0;
 		let previousEnd = watchSinceAt;
 		const sorted = intervals

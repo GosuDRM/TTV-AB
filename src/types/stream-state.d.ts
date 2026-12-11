@@ -17,6 +17,12 @@ type TTVABStreamVariant = {
 	Url: string;
 };
 
+type TTVABReleasedLiveWindow = {
+	firstSequence: number;
+	liveStartsAt: number;
+	segments: { uri: string; start: number; end: number }[];
+};
+
 type TTVABBackupMaster = {
 	m3u8: string;
 	baseUrl: string;
@@ -26,7 +32,7 @@ type TTVABBackupMaster = {
 	releasedAd?: {
 		cycleStartedAt: number;
 		playlistUrl: string;
-		firstSequence: number;
+		window: TTVABReleasedLiveWindow;
 	};
 };
 
@@ -83,7 +89,7 @@ type TTVABNoBackupRecoveryCandidate = {
 	lastProbeAt: number;
 	cleanStartedAt: number;
 	cleanMediaSequence: number | null;
-	releasedFirstSequence?: number | null;
+	releasedWindow?: TTVABReleasedLiveWindow | null;
 };
 
 type TTVABNativeMaster = {

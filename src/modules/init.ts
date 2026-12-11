@@ -1160,6 +1160,7 @@ function _hookSpaNavigation() {
 }
 
 const _KEPT_SESSIONS_STORAGE_KEY = "ttvab-kept-backup-sessions";
+let _keptSessionsExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function _readStoredKeptBackupSessions() {
 	try {
@@ -1170,9 +1171,35 @@ function _readStoredKeptBackupSessions() {
 	}
 }
 
+function _saveKeptBackupSessions(kept: TTVABKeptBackupSessions | null) {
+	if (_keptSessionsExpiryTimer !== null) clearTimeout(_keptSessionsExpiryTimer);
+	_keptSessionsExpiryTimer = null;
+	__TTVAB_STATE__.KeptBackupSessions = kept;
+	if (kept) {
+		const oldestReadAt = Math.min(
+			...kept.sessions.map((session) => session.readAt),
+		);
+		_keptSessionsExpiryTimer = setTimeout(
+			() => _saveKeptBackupSessions(_readStoredKeptBackupSessions()),
+			Math.max(0, oldestReadAt + _KEPT_SESSION_MAX_IDLE_MS - Date.now()),
+		);
+	}
+	try {
+		if (kept)
+			window.sessionStorage.setItem(
+				_KEPT_SESSIONS_STORAGE_KEY,
+				JSON.stringify(kept),
+			);
+		else window.sessionStorage.removeItem(_KEPT_SESSIONS_STORAGE_KEY);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function _loadKeptBackupSessions() {
 	const kept = _readStoredKeptBackupSessions();
-	__TTVAB_STATE__.KeptBackupSessions = kept;
+	_saveKeptBackupSessions(kept);
 	if (kept)
 		_log(
 			`[Trace] Kept ${kept.sessions.length} replacement stream session${kept.sessions.length === 1 ? "" : "s"} from before this page loaded for ${kept.mediaKey} (${kept.sessions.map((session) => `${session.type} ${session.clean ? "ad-free" : "with ads"} ${Math.round((Date.now() - session.readAt) / 1000)}s ago`).join(", ")})`,
@@ -1193,16 +1220,7 @@ function _storeKeptBackupSessions(mediaKey, sessions: unknown[]) {
 		],
 	});
 	if (!merged) return false;
-	__TTVAB_STATE__.KeptBackupSessions = merged;
-	try {
-		window.sessionStorage.setItem(
-			_KEPT_SESSIONS_STORAGE_KEY,
-			JSON.stringify(merged),
-		);
-		return true;
-	} catch {
-		return false;
-	}
+	return _saveKeptBackupSessions(merged);
 }
 
 function _init(startedAfterPageLoad = document.readyState !== "loading") {

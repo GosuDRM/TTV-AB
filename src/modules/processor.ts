@@ -501,11 +501,11 @@ function _hasBackupSearchWork(
 	waitingForRegularRetry = false,
 ) {
 	return (
-		_getOrderedBackupPlayerTypes(info, startIdx).some(
-			(type) => !(Number(info.FailedBackupPlayerTypes?.get?.(type)) > now),
-		) ||
 		(!waitingForRegularRetry &&
-			_forceClearBackupCooldownsIfStale(info, now, false)) ||
+			(_getOrderedBackupPlayerTypes(info, startIdx).some(
+				(type) => !(Number(info.FailedBackupPlayerTypes?.get?.(type)) > now),
+			) ||
+				_forceClearBackupCooldownsIfStale(info, now, false))) ||
 		_getPendingForegroundQualityProbeAt(info) > 0 ||
 		_isBackupQualityProbeDue(info) ||
 		_isBackupProbationCurrent(info)
@@ -1002,15 +1002,18 @@ function _noteKeptBackupSession(
 			reportedAt: reportDue ? now : existing.reportedAt,
 		});
 		if (!reportDue) return false;
+		const kept = _normalizeKeptBackupSessions(
+			{ mediaKey, sessions: [...sessions.values()] },
+			now,
+		);
+		if (!kept) return false;
 		_postWorkerBridgeMessage(
 			self,
 			_createPageScopedWorkerEvent({
 				key: "BackupSessionsObserved",
 				channel: info.ChannelName,
 				mediaKey,
-				sessions: [...sessions.values()].map(
-					({ reportedAt: _reportedAt, ...session }) => session,
-				),
+				sessions: kept.sessions,
 			}),
 		);
 		return true;
@@ -7040,7 +7043,7 @@ function _commitBackupPlaylist(
 	info: TTVABStreamInfo,
 	m3u8: string,
 	sequence: number,
-	metadata: TTVABBackupVariant,
+	metadata: TTVABBackupVariant & { releasedWindow?: TTVABReleasedLiveWindow },
 	activate = false,
 ): string | null {
 	const identity = JSON.stringify([
@@ -7104,8 +7107,14 @@ function _commitBackupPlaylist(
 		);
 	}
 	const cacheEntry = info.BackupEncodingsM3U8Cache?.[metadata.playerType];
-	if (cacheEntry?.baseUrl && cacheEntry.baseUrl === metadata.sessionUrl)
+	if (cacheEntry?.baseUrl && cacheEntry.baseUrl === metadata.sessionUrl) {
+		if (cacheEntry.releasedAd) {
+			if (metadata.releasedWindow)
+				cacheEntry.releasedAd.window = metadata.releasedWindow;
+			else delete cacheEntry.releasedAd;
+		}
 		_noteKeptBackupSession(info, metadata.playerType, cacheEntry, true);
+	}
 	return m3u8;
 }
 
@@ -10961,6 +10970,26 @@ async function _refreshHeldAutoplayBackupPlaylist(
 	}
 }
 
+function _continuesReleasedLiveWindow(
+	previous: TTVABReleasedLiveWindow | null,
+	current: TTVABReleasedLiveWindow | null,
+) {
+	if (!previous || !current) return previous === current;
+	return (
+		previous.firstSequence === current.firstSequence &&
+		previous.liveStartsAt === current.liveStartsAt &&
+		previous.segments.length <= current.segments.length &&
+		previous.segments.every((segment, index) => {
+			const next = current.segments[index];
+			return (
+				segment.uri === next.uri &&
+				segment.start === next.start &&
+				segment.end === next.end
+			);
+		})
+	);
+}
+
 function _releaseFinishedBackupAdBlock(
 	info: TTVABStreamInfo,
 	text: string,
@@ -10989,13 +11018,12 @@ function _releaseFinishedBackupAdBlock(
 		return null;
 	const released = _releaseFinishedAdBlock(text);
 	if (!released) return null;
-	const firstSequence = _parsePlaylistFirstMediaSequence(released.text);
 	if (
-		firstSequence === null ||
-		(!rechecking && firstSequence !== proof.firstSequence)
+		!rechecking &&
+		!_continuesReleasedLiveWindow(proof.window, released.liveWindow)
 	)
 		return null;
-	return { text: released.text, firstSequence };
+	return released;
 }
 
 async function _refreshActiveBackupMediaPlaylist(
@@ -11128,9 +11156,13 @@ async function _refreshActiveBackupMediaPlaylist(
 		) {
 			return null;
 		}
-		const m3u8 =
-			_releaseFinishedBackupAdBlock(info, raw, encCache, streamUrl)?.text ??
-			raw;
+		const released = _releaseFinishedBackupAdBlock(
+			info,
+			raw,
+			encCache,
+			streamUrl,
+		);
+		const m3u8 = released?.text ?? raw;
 		if (!m3u8 || !_playlistHasMediaSegments(m3u8)) return null;
 		const hasAds =
 			_hasPlaylistAdMarkers(m3u8) ||
@@ -11142,6 +11174,7 @@ async function _refreshActiveBackupMediaPlaylist(
 			m3u8,
 			selectionSequence,
 			{
+				releasedWindow: released?.liveWindow,
 				playlistUrl: streamUrl,
 				sessionUrl: encBaseUrl,
 				playerType: pt,
@@ -11311,14 +11344,12 @@ function _whitelistBackupVariants(
 		if (
 			line &&
 			!line.startsWith("#") &&
-			(line.endsWith(".m3u8") || line.includes("://"))
+			lines[i - 1]?.startsWith("#EXT-X-STREAM-INF:")
 		) {
 			try {
 				const variantUrl = new URL(line, baseUrl).href;
-				const variantIsEnhanced = Boolean(
-					i > 0 &&
-						lines[i - 1]?.startsWith("#EXT-X-STREAM-INF") &&
-						_isEnhancedCodecString(_parseAttrs(lines[i - 1]).CODECS),
+				const variantIsEnhanced = _isEnhancedCodecString(
+					_parseAttrs(lines[i - 1]).CODECS,
 				);
 				info.BackupVariantUrls?.add(variantUrl);
 				info.BackupVariantPlayerTypes?.set?.(
@@ -11679,8 +11710,7 @@ async function _searchBackupStream(
 	const previousCleanAt = earlyRetry?.candidate.cleanStartedAt || 0;
 	const previousCleanSequence =
 		earlyRetry?.candidate.cleanMediaSequence ?? null;
-	const previousFirstSequence =
-		earlyRetry?.candidate.releasedFirstSequence ?? null;
+	const previousWindow = earlyRetry?.candidate.releasedWindow ?? null;
 	if (earlyRetry) {
 		earlyRetry.candidate.cleanStartedAt = 0;
 		earlyRetry.candidate.cleanMediaSequence = null;
@@ -12590,17 +12620,21 @@ async function _searchBackupStream(
 										);
 									}
 									if (earlyRetry && promotionPolicy.allowSelectedPromotion) {
-										const mediaSequence = released
-											? _parsePlaylistNewestMediaSequence(m3u8)
+										const liveWindow = released?.liveWindow ?? null;
+										const mediaSequence = liveWindow
+											? liveWindow.firstSequence +
+												liveWindow.segments.length -
+												1
 											: _parsePlaylistFirstMediaSequence(m3u8);
 										if (mediaSequence === null) break;
-										earlyRetry.candidate.releasedFirstSequence =
-											released?.firstSequence ?? null;
+										earlyRetry.candidate.releasedWindow = liveWindow;
 										const cleanAge = Date.now() - previousCleanAt;
 										if (
 											streamUrl !== previousPlaylistUrl ||
-											previousFirstSequence !==
-												earlyRetry.candidate.releasedFirstSequence ||
+											!_continuesReleasedLiveWindow(
+												previousWindow,
+												liveWindow,
+											) ||
 											previousCleanAt <= 0 ||
 											previousCleanSequence === null ||
 											cleanAge > 5000 ||
@@ -12824,6 +12858,7 @@ async function _searchBackupStream(
 										backupM3u8 = m3u8;
 										if (
 											!_commitBackupPlaylist(info, m3u8, selectionSequence, {
+												releasedWindow: released?.liveWindow,
 												playlistUrl: streamUrl,
 												sessionUrl: encBaseUrl,
 												playerType: pt,
@@ -12881,6 +12916,7 @@ async function _searchBackupStream(
 										backupM3u8 = m3u8;
 										if (
 											!_commitBackupPlaylist(info, m3u8, selectionSequence, {
+												releasedWindow: released?.liveWindow,
 												playlistUrl: streamUrl,
 												sessionUrl: encBaseUrl,
 												playerType: pt,
@@ -13101,12 +13137,13 @@ async function _searchBackupStream(
 	if (backupM3u8) {
 		if (earlyRetry) {
 			const candidate = earlyRetry.candidate;
-			if (candidate.releasedFirstSequence != null)
+			if (candidate.releasedWindow)
 				candidate.cache.releasedAd = {
 					cycleStartedAt,
 					playlistUrl: candidate.playlistUrl,
-					firstSequence: candidate.releasedFirstSequence,
+					window: candidate.releasedWindow,
 				};
+			else delete candidate.cache.releasedAd;
 			info.BackupEncodingsM3U8Cache[backupType] = candidate.cache;
 		}
 		if (earlyRetry?.holdRecheck)
