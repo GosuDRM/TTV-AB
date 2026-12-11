@@ -78,6 +78,12 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v38.0.0 - 2026-12-12
+
+- **Back to Live Video Sooner During Midrolls** - When every replacement stream has ads, playback can now resume on a stream that has returned to live video even while Twitch still lists its finished ads. Two checks must confirm that the live video is advancing.
+- **Earlier Replacement Streams Rechecked** - If a new replacement stream gets ads of its own, the first stream from that source is still checked for up to a minute during the same midroll. This can shorten the black screen when the earlier stream's ads finish first.
+- **Continued Checks Between Searches** - With Low Quality Fallback on, checks for live video could stop eight seconds into a midroll while waiting for the next search. They now continue during that wait.
+
 ### v37.0.0 - 2026-12-11
 
 - **Ad-Free Streams Kept Across Reloads** - When you reload a Twitch tab and the stream starts with an ad break, the replacement streams from before the reload are now checked first, before asking Twitch for new ones. A stream requested during an ad break usually gets ads of its own, while one that was ad-free before the reload usually stays ad-free, so a reload more often keeps full quality instead of showing a black screen or 360p. Kept streams stay in that tab only, for up to 10 minutes after they were last used, and with Low Quality Fallback off a kept 360p stream is still only tried last.
@@ -93,13 +99,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Extra Wait When Returning to Twitch's Stream Removed** - The 36.0.1 change that waited for Twitch's next segment when returning to its stream after an ad break is undone. It did not stop the short freeze it was meant to fix and delayed the return by up to a few seconds, including after the player was rebuilt.
 - **Replacement Stream Sooner at Midrolls on HEVC/AV1 Channels** - On channels that also offer HEVC or AV1, the first playlist request of a midroll now waits briefly for the replacement stream instead of failing at once, so the player gets it right away rather than about 2 seconds later on its retry.
 - **No False Restart Log After Player Reloads** - Debug logs no longer report a video restart when the extension rebuilds the player after an ad break.
-
-### v36.0.1 - 2026-12-10
-
-- **No More Freeze When Returning to Twitch's Stream** - After an ad break, the return to Twitch's own stream now waits for its next segment instead of reusing the replacement stream's last one, which could leave a 2-second hole in the video that froze playback for several seconds right after the break.
-- **Skip Short Gaps While the Player Waits** - When the player stops at a short gap in its buffer after an ad break, or pauses there on its own, the video now skips the gap after about a second instead of waiting until the player moves on by itself.
-- **Freezes After Ad Breaks Shown in Debug Logs** - The ad break rebuffering summary now counts time the video spent frozen while the player had paused it on its own, which it reported as no rebuffering before.
-- **Fresh Replacement Stream Sooner When the Pre-Break Stream Gets Ads** - When the replacement stream opened before a midroll looks ad-free at first and then gets ads, a new signed-out stream is now requested right away instead of up to about 20 seconds later.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
