@@ -23,6 +23,11 @@ type TTVABBackupMaster = {
 	viewerHeadersOmitted: boolean;
 	cycleStartedAt: number;
 	tokenVariant?: string | null;
+	releasedAd?: {
+		cycleStartedAt: number;
+		playlistUrl: string;
+		firstSequence: number;
+	};
 };
 
 type TTVABBackupVariant = {
@@ -78,6 +83,7 @@ type TTVABNoBackupRecoveryCandidate = {
 	lastProbeAt: number;
 	cleanStartedAt: number;
 	cleanMediaSequence: number | null;
+	releasedFirstSequence?: number | null;
 };
 
 type TTVABNativeMaster = {

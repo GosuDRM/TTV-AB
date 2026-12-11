@@ -498,16 +498,51 @@ function _hasBackupSearchWork(
 	info: TTVABStreamInfo,
 	startIdx = 0,
 	now = Date.now(),
+	waitingForRegularRetry = false,
 ) {
 	return (
 		_getOrderedBackupPlayerTypes(info, startIdx).some(
 			(type) => !(Number(info.FailedBackupPlayerTypes?.get?.(type)) > now),
 		) ||
-		_forceClearBackupCooldownsIfStale(info, now, false) ||
+		(!waitingForRegularRetry &&
+			_forceClearBackupCooldownsIfStale(info, now, false)) ||
 		_getPendingForegroundQualityProbeAt(info) > 0 ||
 		_isBackupQualityProbeDue(info) ||
 		_isBackupProbationCurrent(info)
 	);
+}
+
+const _HELD_SESSION_MAX_AGE_MS = 60000;
+
+function _rememberRejectedBackup(
+	info: TTVABStreamInfo,
+	playerType: string,
+	candidate: TTVABNoBackupRecoveryCandidate,
+) {
+	const candidates = info._NoBackupRecoveryCandidates;
+	if (!candidates) return;
+	if (_getIdentifiedLiveAdRollType(info) === "midroll") {
+		const previous = candidates.get(playerType);
+		const firstKey = `${playerType}:first`;
+		const first = candidates.get(firstKey);
+		const current = (entry: TTVABNoBackupRecoveryCandidate) =>
+			entry &&
+			entry.cycleStartedAt === candidate.cycleStartedAt &&
+			entry.backupSearchEpoch === candidate.backupSearchEpoch &&
+			candidate.createdAt - entry.createdAt <= _HELD_SESSION_MAX_AGE_MS;
+		if (
+			first &&
+			(!current(first) || first.playlistUrl === candidate.playlistUrl)
+		)
+			candidates.delete(firstKey);
+		if (
+			!candidates.has(firstKey) &&
+			current(previous) &&
+			previous.playlistUrl !== candidate.playlistUrl
+		)
+			candidates.set(firstKey, previous);
+	}
+	candidates.set(playerType, candidate);
 }
 
 function _getEarlyNoBackupRetry(
@@ -529,6 +564,7 @@ function _getEarlyNoBackupRetry(
 			!(Number(info?.LastCleanBackupAt) >= cycleStartedAt),
 	);
 	const holdRecheck = !noBackupYet && info?._LastServedPlaylistKind === "hold";
+	const midroll = _getIdentifiedLiveAdRollType(info) === "midroll";
 	if (
 		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
 		!(noBackupYet || holdRecheck) ||
@@ -552,22 +588,33 @@ function _getEarlyNoBackupRetry(
 		_isRecentPostAdReentry(info) ||
 		_getPendingForegroundQualityProbeAt(info) > 0 ||
 		Number(__TTVAB_STATE__?.BackupSearchForceRefreshAt) > 0 ||
-		(holdRecheck && _hasBackupSearchWork(info, startIdx, now))
+		(holdRecheck &&
+			_hasBackupSearchWork(
+				info,
+				startIdx,
+				now,
+				midroll && !info.LastCleanBackupM3U8 && now < regularRetryAt,
+			))
 	) {
 		return null;
 	}
 	const candidates = _getOrderedBackupPlayerTypes(info, startIdx)
 		.filter((type) => type !== "autoplay")
-		.map((playerType) => ({
-			playerType,
-			candidate: info._NoBackupRecoveryCandidates?.get?.(playerType),
-		}))
+		.flatMap((playerType) =>
+			(midroll ? [playerType, `${playerType}:first`] : [playerType]).map(
+				(key) => ({
+					key,
+					playerType,
+					candidate: info._NoBackupRecoveryCandidates?.get?.(key),
+				}),
+			),
+		)
 		.filter(
 			({ candidate }) =>
 				candidate &&
 				candidate.cycleStartedAt === cycleStartedAt &&
 				candidate.backupSearchEpoch === backupSearchEpoch &&
-				now - candidate.createdAt <= 60000 &&
+				now - candidate.createdAt <= _HELD_SESSION_MAX_AGE_MS &&
 				now - candidate.lastProbeAt >= 900,
 		);
 	for (const { candidate } of candidates) {
@@ -10914,6 +10961,43 @@ async function _refreshHeldAutoplayBackupPlaylist(
 	}
 }
 
+function _releaseFinishedBackupAdBlock(
+	info: TTVABStreamInfo,
+	text: string,
+	cache: TTVABBackupMaster,
+	playlistUrl: string,
+	rechecking = false,
+) {
+	if (
+		!text?.includes('CLASS="twitch-stitched-ad"') ||
+		!cache ||
+		typeof cache !== "object" ||
+		_getIdentifiedLiveAdRollType(info) !== "midroll" ||
+		info.IsUsingModifiedM3U8 ||
+		info.EnhancedDecoderCodecFamily ||
+		info.EnhancedDecoderCodec
+	)
+		return null;
+	const proof = cache.releasedAd;
+	if (
+		rechecking
+			? info._LastServedPlaylistKind !== "hold"
+			: !proof ||
+				proof.cycleStartedAt !== info.VisibleAdStartedAt ||
+				proof.playlistUrl !== playlistUrl
+	)
+		return null;
+	const released = _releaseFinishedAdBlock(text);
+	if (!released) return null;
+	const firstSequence = _parsePlaylistFirstMediaSequence(released.text);
+	if (
+		firstSequence === null ||
+		(!rechecking && firstSequence !== proof.firstSequence)
+	)
+		return null;
+	return { text: released.text, firstSequence };
+}
+
 async function _refreshActiveBackupMediaPlaylist(
 	info: TTVABStreamInfo,
 	realFetch,
@@ -11034,7 +11118,7 @@ async function _refreshActiveBackupMediaPlaylist(
 			signal: info?._AdCycleRequestController?.signal || null,
 		});
 		if (streamRes.status !== 200) return null;
-		const m3u8 = _absolutizeMediaPlaylistUrls(
+		const raw = _absolutizeMediaPlaylistUrls(
 			await streamRes.text(),
 			streamRes.url || streamUrl,
 		);
@@ -11044,6 +11128,9 @@ async function _refreshActiveBackupMediaPlaylist(
 		) {
 			return null;
 		}
+		const m3u8 =
+			_releaseFinishedBackupAdBlock(info, raw, encCache, streamUrl)?.text ??
+			raw;
 		if (!m3u8 || !_playlistHasMediaSegments(m3u8)) return null;
 		const hasAds =
 			_hasPlaylistAdMarkers(m3u8) ||
@@ -11417,7 +11504,7 @@ async function _findBackupStream(
 						break;
 					}
 					if (
-						info._NoBackupRecoveryCandidates?.get?.(retry.playerType) !==
+						info._NoBackupRecoveryCandidates?.get?.(retry.key) !==
 						retry.candidate
 					) {
 						continue;
@@ -11536,7 +11623,7 @@ async function _searchBackupStream(
 					? info._LastServedPlaylistKind === "hold"
 					: __TTVAB_STATE__?.DisableAutoplayBackup === true) &&
 				earlyRetry.pageGeneration === pageGeneration &&
-				info._NoBackupRecoveryCandidates?.get?.(earlyRetry.playerType) ===
+				info._NoBackupRecoveryCandidates?.get?.(earlyRetry.key) ===
 					earlyRetry.candidate &&
 				!info.IsUsingModifiedM3U8 &&
 				!info.EnhancedDecoderCodecFamily &&
@@ -11592,6 +11679,8 @@ async function _searchBackupStream(
 	const previousCleanAt = earlyRetry?.candidate.cleanStartedAt || 0;
 	const previousCleanSequence =
 		earlyRetry?.candidate.cleanMediaSequence ?? null;
+	const previousFirstSequence =
+		earlyRetry?.candidate.releasedFirstSequence ?? null;
 	if (earlyRetry) {
 		earlyRetry.candidate.cleanStartedAt = 0;
 		earlyRetry.candidate.cleanMediaSequence = null;
@@ -12396,13 +12485,21 @@ async function _searchBackupStream(
 								) {
 									break;
 								}
-								const m3u8 = _absolutizeMediaPlaylistUrls(
+								const raw = _absolutizeMediaPlaylistUrls(
 									streamBodyProbe.value,
 									streamRes.url || streamUrl,
 								);
 								if (!searchIsCurrent()) {
 									return stopSearch();
 								}
+								const released = _releaseFinishedBackupAdBlock(
+									info,
+									raw,
+									activeCacheEntry,
+									streamUrl,
+									Boolean(earlyRetry),
+								);
+								const m3u8 = released?.text ?? raw;
 								if (m3u8) {
 									const candidateIsPlayable = _playlistHasMediaSegments(m3u8);
 									const candidateHasAds =
@@ -12493,12 +12590,17 @@ async function _searchBackupStream(
 										);
 									}
 									if (earlyRetry && promotionPolicy.allowSelectedPromotion) {
-										const mediaSequence =
-											_parsePlaylistFirstMediaSequence(m3u8);
+										const mediaSequence = released
+											? _parsePlaylistNewestMediaSequence(m3u8)
+											: _parsePlaylistFirstMediaSequence(m3u8);
 										if (mediaSequence === null) break;
+										earlyRetry.candidate.releasedFirstSequence =
+											released?.firstSequence ?? null;
 										const cleanAge = Date.now() - previousCleanAt;
 										if (
 											streamUrl !== previousPlaylistUrl ||
+											previousFirstSequence !==
+												earlyRetry.candidate.releasedFirstSequence ||
 											previousCleanAt <= 0 ||
 											previousCleanSequence === null ||
 											cleanAge > 5000 ||
@@ -12531,7 +12633,7 @@ async function _searchBackupStream(
 										!info.EnhancedDecoderCodec &&
 										selectedCodecFamily === "avc"
 									) {
-										info._NoBackupRecoveryCandidates?.set?.(pt, {
+										_rememberRejectedBackup(info, pt, {
 											cache: activeCacheEntry,
 											playlistUrl: streamUrl,
 											cycleStartedAt,
@@ -12892,7 +12994,7 @@ async function _searchBackupStream(
 								}
 							} else {
 								if (earlyRetry) {
-									info._NoBackupRecoveryCandidates.delete(pt);
+									info._NoBackupRecoveryCandidates.delete(earlyRetry.key);
 									return { type: null, m3u8: null };
 								}
 								_log(`Stream failed for ${pt}: ${streamRes.status}`, "warning");
@@ -12998,7 +13100,14 @@ async function _searchBackupStream(
 	}
 	if (backupM3u8) {
 		if (earlyRetry) {
-			info.BackupEncodingsM3U8Cache[backupType] = earlyRetry.candidate.cache;
+			const candidate = earlyRetry.candidate;
+			if (candidate.releasedFirstSequence != null)
+				candidate.cache.releasedAd = {
+					cycleStartedAt,
+					playlistUrl: candidate.playlistUrl,
+					firstSequence: candidate.releasedFirstSequence,
+				};
+			info.BackupEncodingsM3U8Cache[backupType] = candidate.cache;
 		}
 		if (earlyRetry?.holdRecheck)
 			_noteHoldSessionRecheck(info, backupType, true, true);

@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	HELD_SEGMENT_HOST,
+	makeHeldAdPlaylist,
+} from "./helpers/held-ad-playlist";
 
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
@@ -370,6 +374,184 @@ function setupEmergencyBridge(roll = "preroll") {
 		maxInFlight: () => maxInFlight,
 	};
 }
+
+describe("midroll recovery when every replacement starts with ads", () => {
+	const hold = "__ttvab_empty_hold_segment.ts";
+	function setupMidroll(disabled = false) {
+		const f = setupEmergencyBridge("midroll");
+		f.control.autoplayClean = false;
+		f.control.delayMs = 140;
+		f.state.BackupPlayerTypes = ["embed", "popout", "autoplay"];
+		f.state.DisableAutoplayBackup = disabled;
+		const fetch = f.fetch.getMockImplementation();
+		let sessions = 0;
+		const playlist = vi.fn((_session: number): string | null => null);
+		f.fetch.mockImplementation(async (address, init) => {
+			const url = new URL(address);
+			const reply = await fetch(address, init);
+			if (
+				url.hostname === "usher.ttvnw.net" &&
+				url.searchParams.get("token")?.startsWith("embed")
+			)
+				return new Response(
+					(await reply.text()).replaceAll(
+						"session=signed-out",
+						`session=${++sessions}`,
+					),
+				);
+			if (!url.pathname.startsWith("/embed/")) return reply;
+			const body = playlist(Number(url.searchParams.get("session")));
+			return body ? new Response(body) : reply;
+		});
+		const poll = async () => {
+			const response = f.poll();
+			await vi.advanceTimersByTimeAsync(2000);
+			const output = await response;
+			expect(output).not.toMatch(
+				/stitched-ad|\/ad-0-|DCM\||twitch-ad-quartile/,
+			);
+			expect(f.maxInFlight()).toBe(1);
+			return output;
+		};
+		return { ...f, playlist, poll };
+	}
+
+	const tail = (liveSegments: number, length = 1) =>
+		makeHeldAdPlaylist({
+			adStartedAt: 993000,
+			ads: [{ position: 0, length, segments: 3 }],
+			liveSegments,
+		});
+
+	it.each([false, true])(
+		"confirms the advancing end of a finished replacement ad and keeps refreshing it with fallback disabled=%s",
+		async (disabled) => {
+			const f = setupMidroll(disabled);
+			expect(await f.poll()).toContain(hold);
+			const tokens = [...f.tokens];
+			f.playlist.mockReturnValue(tail(2));
+			expect(await f.poll()).toContain(hold);
+			expect(f.info.LastCleanBackupM3U8).toBeNull();
+			f.playlist.mockReturnValue(tail(3));
+			expect(await f.poll()).toContain(hold);
+			expect(f.info.LastCleanBackupM3U8).toContain("/live-2.ts");
+			for (const count of [4, 5]) {
+				f.playlist.mockReturnValue(tail(count));
+				expect(await f.poll()).toContain(`/live-${count - 1}.ts`);
+			}
+			expect(f.tokens).toEqual(tokens);
+			expect(f.info.ActiveBackupPlayerType).toBe("embed");
+			expect(f.info.IsShowingAd).toBe(true);
+			f.playlist.mockReturnValue(tail(6, 2));
+			expect(await f.poll()).toContain(hold);
+		},
+	);
+
+	it.each([
+		"unfinished pod",
+		"frozen playlist",
+		"one live segment",
+		"missing live marker",
+		"cached ad URL",
+		"changed boundary",
+		"preroll",
+	])("keeps holding on a rejected replacement (%s)", async (kind) => {
+		const f = setupMidroll();
+		if (kind === "preroll") f.control.roll = "preroll";
+		if (kind === "cached ad URL")
+			f.state.AdSegmentCache.set(`${HELD_SEGMENT_HOST}/live-1.ts`, Date.now());
+		f.playlist.mockReturnValue(tail(2));
+		expect(await f.poll()).toContain(hold);
+		for (const count of [2, 3, 4]) {
+			let text = tail(count);
+			if (kind === "unfinished pod") text = tail(count, 2);
+			if (kind === "frozen playlist") text = tail(2);
+			if (kind === "one live segment") text = tail(1);
+			if (kind === "missing live marker")
+				text = text.replace('STREAM-SOURCE="live"', 'STREAM-SOURCE="ad"');
+			if (kind === "changed boundary")
+				text = text.replace("SEQUENCE:500", `SEQUENCE:${500 + count}`);
+			f.playlist.mockReturnValue(text);
+			expect(await f.poll()).toContain(hold);
+			expect(f.info.LastCleanBackupM3U8).toBeNull();
+		}
+	});
+
+	it("keeps checking during the wait for a regular search even after the cooldown reset becomes possible", async () => {
+		const f = setupMidroll();
+		for (let step = 0; step < 5; step++) expect(await f.poll()).toContain(hold);
+		const tokens = [...f.tokens];
+		f.playlist.mockReturnValue(tail(6));
+		expect(await f.poll()).toContain(hold);
+		f.playlist.mockReturnValue(tail(7));
+		expect(await f.poll()).toContain(hold);
+		f.playlist.mockReturnValue(tail(8));
+		expect(await f.poll()).toContain("/live-7.ts");
+		expect(f.tokens).toEqual(tokens);
+	});
+
+	it("limits later releases to the confirmed playlist, break and live boundary", async () => {
+		const f = setupMidroll();
+		expect(await f.poll()).toContain(hold);
+		for (const count of [2, 3]) {
+			f.playlist.mockReturnValue(tail(count));
+			expect(await f.poll()).toContain(hold);
+		}
+		const cache = f.info.BackupEncodingsM3U8Cache.embed;
+		const { playlistUrl, cycleStartedAt } = cache.releasedAd;
+		const release = (url = playlistUrl, text = tail(4)) =>
+			f.context._releaseFinishedBackupAdBlock(f.info, text, cache, url);
+		expect(release()?.text).toContain("/live-3.ts");
+		expect(release(playlistUrl.replace("session=1", "session=2"))).toBeNull();
+		expect(
+			release(playlistUrl, tail(4).replace("SEQUENCE:500", "SEQUENCE:600")),
+		).toBeNull();
+		f.state.PagePlaybackContextGeneration++;
+		expect(release()).toBeNull();
+		f.state.PagePlaybackContextGeneration--;
+		cache.releasedAd.cycleStartedAt = cycleStartedAt - 1;
+		expect(release()).toBeNull();
+	});
+
+	it("rechecks the first session when a fresh one gets its own ads", async () => {
+		const f = setupMidroll();
+		for (let step = 0; step < 10; step++)
+			expect(await f.poll()).toContain(hold);
+		expect(f.playlist).toHaveBeenCalledWith(2);
+		const tokens = [...f.tokens];
+		f.playlist.mockImplementation((session) =>
+			session === 1
+				? media("first", 1080, Math.floor(Date.now() / 2000))
+				: null,
+		);
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupM3U8).toBeNull();
+		expect(await f.poll()).toContain(hold);
+		expect(await f.poll()).toContain("/first/1080/");
+		expect(f.tokens).toEqual(tokens);
+		expect(f.info.BackupEncodingsM3U8Cache.embed.m3u8).toContain("session=1");
+	});
+
+	it("keeps only the first and latest sessions, expires the first and clears both at reset", async () => {
+		const f = setupMidroll();
+		for (let step = 0; step < 20; step++)
+			expect(await f.poll()).toContain(hold);
+		const sessions = () =>
+			[...f.info._NoBackupRecoveryCandidates.values()]
+				.map((entry) => new URL(entry.playlistUrl))
+				.filter((url) => url.pathname.startsWith("/embed/"))
+				.map((url) => url.searchParams.get("session"))
+				.sort();
+		expect(sessions()).toEqual(["1", "3"]);
+		await vi.advanceTimersByTimeAsync(28000);
+		f.playlist.mockClear();
+		for (let step = 0; step < 3; step++) expect(await f.poll()).toContain(hold);
+		expect(sessions()).toEqual(["3", "4"]);
+		expect(f.playlist).not.toHaveBeenCalledWith(1);
+		f.context._resetStreamAdState(f.info);
+		expect(sessions()).toEqual([]);
+	});
+});
 
 describe.each(["preroll", "midroll"])(
 	"%s emergency bridge with fallback disabled",
