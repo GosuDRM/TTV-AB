@@ -1,6 +1,6 @@
 # Privacy Policy for TTV AB
 
-**Last Updated:** December 2, 2026
+**Last Updated:** December 12, 2026
 
 This Privacy Policy explains how TTV AB ("the Extension") handles data while you use Twitch.
 
@@ -32,6 +32,7 @@ The Extension uses browser-local extension storage and bounded entries in Twitch
 
 - The Ad Blocking enable/disable toggle, plus the Ad Spoofing, Low Quality Fallback, and Turbo Mode settings.
 - The list of channels where you allow ads, kept only in extension storage on your device.
+- To resume a replacement stream after a reload, the Extension keeps up to eight entries for one channel in the Twitch tab's session storage. Each entry includes the stream type, available qualities and playlist URLs, when it was opened and last checked, and whether ads were present. The cache excludes the master URL's query string and skips variants that require a playback token, signature or playback session ID.
 - The selected language and popup theme.
 - The latest version found by the popup's update check and when it last ran.
 - Local UI data such as welcome/donation reminder dismissal timing and related presentation state.
@@ -62,7 +63,7 @@ The popup and in-page notices contain links to Twitch, GitHub, and Ko-fi. These 
 
 ## 6. Retention and Control
 
-Settings and statistics remain in browser-local storage until they are cleared or the Extension is uninstalled. Daily history, caches, and delivery-safety records are bounded or periodically pruned. Small reminder and pending statistics-delivery records stored under Twitch's site storage can be removed by clearing site data for twitch.tv.
+Settings and statistics remain in browser-local storage until they are cleared or the Extension is uninstalled. Daily history, caches, and delivery-safety records are bounded or periodically pruned. Replacement stream entries expire 10 minutes after their last check. The tab removes expired entries when the expiry timer runs or the page reloads. Clearing site data for twitch.tv removes these entries, small reminders and pending statistics-delivery records.
 
 **Reset** in the Statistics panel clears the counters, daily history, per-channel statistics, and achievements after you confirm, and keeps your settings. **Export** saves your statistics as a JSON file on your device; it is never uploaded.
 
