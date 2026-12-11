@@ -774,7 +774,13 @@ function _hookWorkerFetch() {
 	let masterRequestSequence = 0;
 	let adRequestPlaybackContext = null;
 	const committedMasterRequestByMediaKey = new Map();
-	const commitMasterRequest = (mediaKey, requestSequence) => {
+	const commitMasterRequest = (
+		mediaKey,
+		requestSequence,
+		allowedMaster = null,
+		masterUrl = null,
+	) => {
+		replaceAdsAllowedMaster(mediaKey, false, allowedMaster, masterUrl);
 		if (
 			!adRequestPlaybackContext ||
 			requestSequence > adRequestPlaybackContext.requestSequence
@@ -815,6 +821,11 @@ function _hookWorkerFetch() {
 		statusText: response.statusText,
 		headers: response.headers,
 	});
+	const playlistResponse = (body: string, response: Response) =>
+		Object.defineProperties(new Response(body, getResponseInit(response)), {
+			url: { value: response.url },
+			redirected: { value: response.redirected },
+		});
 	const getValidatedNativeMaster = async (
 		info: TTVABStreamInfo,
 		masterText,
@@ -1245,19 +1256,15 @@ function _hookWorkerFetch() {
 		{ mediaKey: string; quality: string; adsLogged?: boolean }
 	>();
 	const pictureByPictureMasterSequences = new Map<string, number>();
-	const adsAllowedPlaylistMediaKeys = new Map<string, string>();
-	const adsAllowedSegmentUrls = new Map<string, string>();
-	let adsAllowedRefusalLoggedFor: string | null = null;
-	const forgetOtherAdsAllowedMedia = (mediaKey) => {
-		for (const allowed of [
-			adsAllowedPlaylistMediaKeys,
-			adsAllowedSegmentUrls,
-		]) {
-			for (const [key, allowedMediaKey] of allowed) {
-				if (allowedMediaKey !== mediaKey) allowed.delete(key);
-			}
-		}
+	type AllowedMaster = {
+		mediaKey: string;
+		pictureByPicture: boolean;
+		pageMediaKey: string | null;
+		pageContextGeneration: number;
 	};
+	const adsAllowedPlaylists = new Map<string, AllowedMaster>();
+	const adsAllowedSegmentUrls = new Map<string, AllowedMaster>();
+	let adsAllowedRefusalLoggedFor: string | null = null;
 	const isAdsAllowedMaster = (info, playbackContext) => {
 		if (
 			__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
@@ -1288,7 +1295,36 @@ function _hookWorkerFetch() {
 		adsAllowedRefusalLoggedFor = null;
 		return true;
 	};
-	const rememberAdsAllowedPlaylists = (master, masterUrl, mediaKey) => {
+	const replaceAdsAllowedMaster = (
+		mediaKey,
+		pictureByPicture,
+		master,
+		masterUrl,
+	) => {
+		if (!pictureByPicture && !master) {
+			adsAllowedPlaylists.clear();
+			adsAllowedSegmentUrls.clear();
+			return;
+		}
+		for (const allowed of [adsAllowedPlaylists, adsAllowedSegmentUrls]) {
+			for (const [key, owner] of allowed) {
+				if (
+					owner.mediaKey !== mediaKey ||
+					owner.pictureByPicture === pictureByPicture
+				)
+					allowed.delete(key);
+			}
+		}
+		if (!master) return;
+		const owner = {
+			mediaKey,
+			pictureByPicture,
+			pageMediaKey: _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey),
+			pageContextGeneration: Math.max(
+				0,
+				Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+			),
+		};
 		for (const line of master.split(/\r?\n/)) {
 			const uri = line.trim();
 			if (!uri || uri.startsWith("#")) continue;
@@ -1297,15 +1333,17 @@ function _hookWorkerFetch() {
 				key = _getMediaPlaylistSessionKey(new URL(uri, masterUrl).href);
 			} catch {}
 			if (!key) continue;
-			adsAllowedPlaylistMediaKeys.delete(key);
-			adsAllowedPlaylistMediaKeys.set(key, mediaKey);
+			adsAllowedPlaylists.delete(key);
+			adsAllowedPlaylists.set(key, owner);
 		}
-		while (adsAllowedPlaylistMediaKeys.size > 64)
-			adsAllowedPlaylistMediaKeys.delete(
-				adsAllowedPlaylistMediaKeys.keys().next().value,
-			);
+		while (adsAllowedPlaylists.size > 64)
+			adsAllowedPlaylists.delete(adsAllowedPlaylists.keys().next().value);
 	};
-	const rememberAdsAllowedSegments = (playlist, playlistUrl, mediaKey) => {
+	const rememberAdsAllowedSegments = (
+		playlist,
+		playlistUrl,
+		owner: AllowedMaster,
+	) => {
 		for (const line of playlist.split(/\r?\n/)) {
 			const trimmed = line.trim();
 			const uri = trimmed.startsWith("#EXT-X-TWITCH-PREFETCH:")
@@ -1321,7 +1359,7 @@ function _hookWorkerFetch() {
 			if (!segmentUrl || !_isKnownAdSegmentUrl(segmentUrl)) continue;
 			for (const allowedUrl of new Set([uri, segmentUrl])) {
 				adsAllowedSegmentUrls.delete(allowedUrl);
-				adsAllowedSegmentUrls.set(allowedUrl, mediaKey);
+				adsAllowedSegmentUrls.set(allowedUrl, owner);
 			}
 		}
 		while (adsAllowedSegmentUrls.size > 256)
@@ -1778,6 +1816,7 @@ function _hookWorkerFetch() {
 		encodings,
 		usherUrl,
 		preserveNativeSession = false,
+		variantBaseUrl = usherUrl,
 	) {
 		if (info._PendingPostAdNativeMaster && !preserveNativeSession) {
 			_reportPostAdNativeSession(info, "released");
@@ -1832,7 +1871,7 @@ function _hookWorkerFetch() {
 				const resolution = attrs.RESOLUTION;
 				let variantUrl = lines[i + 1];
 				try {
-					variantUrl = new URL(variantUrl, usherUrl).href;
+					variantUrl = new URL(variantUrl, variantBaseUrl).href;
 				} catch {}
 				if (resolution) {
 					const resInfo = _getStreamVariantInfo(
@@ -1852,7 +1891,10 @@ function _hookWorkerFetch() {
 					for (const alias of _getPlaylistUrlAliases(variantUrl)) {
 						info.Urls[alias] = resInfo;
 					}
-					for (const alias of _getPlaylistUrlAliases(lines[i + 1], usherUrl)) {
+					for (const alias of _getPlaylistUrlAliases(
+						lines[i + 1],
+						variantBaseUrl,
+					)) {
 						info.Urls[alias] = resInfo;
 					}
 					info.ResolutionList.push(resInfo);
@@ -1860,7 +1902,10 @@ function _hookWorkerFetch() {
 				for (const alias of _getPlaylistUrlAliases(variantUrl)) {
 					__TTVAB_STATE__.StreamInfosByUrl[alias] = info;
 				}
-				for (const alias of _getPlaylistUrlAliases(lines[i + 1], usherUrl)) {
+				for (const alias of _getPlaylistUrlAliases(
+					lines[i + 1],
+					variantBaseUrl,
+				)) {
 					__TTVAB_STATE__.StreamInfosByUrl[alias] = info;
 				}
 			}
@@ -2099,7 +2144,7 @@ function _hookWorkerFetch() {
 			if (
 				shouldBlockAdSegments &&
 				typeof _isKnownAdSegmentUrl === "function" &&
-				!adsAllowedSegmentUrls.has(url) &&
+				!isPlaybackObservationCurrent(adsAllowedSegmentUrls.get(url)) &&
 				_isKnownAdSegmentUrl(url, {
 					includeCached: shouldBlockCachedAdSegments,
 				})
@@ -2305,10 +2350,8 @@ function _hookWorkerFetch() {
 				const serverTime = _getServerTime(encodings);
 				let info = __TTVAB_STATE__.StreamInfos[playbackContext.MediaKey];
 				const requestPlayerType = getMasterRequestPlayerType(url);
-				forgetOtherAdsAllowedMedia(requestMediaKey);
 				const adsAllowed = isAdsAllowedMaster(info, playbackContext);
 				if (adsAllowed) {
-					rememberAdsAllowedPlaylists(encodings, url, requestMediaKey);
 					_log(
 						`[Allowed] Ads allowed on ${playbackContext.ChannelName}; Twitch's stream plays unchanged (player ${requestPlayerType})`,
 						"info",
@@ -2333,6 +2376,12 @@ function _hookWorkerFetch() {
 						pictureByPictureMasterSequences.set(
 							requestMediaKey,
 							requestSequence,
+						);
+						replaceAdsAllowedMaster(
+							requestMediaKey,
+							true,
+							adsAllowed ? encodings : null,
+							response.url || url,
 						);
 						while (pictureByPictureMasterSequences.size > 8)
 							pictureByPictureMasterSequences.delete(
@@ -2359,7 +2408,7 @@ function _hookWorkerFetch() {
 						playbackContext,
 						playbackRequestOwner,
 					);
-					return new Response(encodings, getResponseInit(response));
+					return playlistResponse(encodings, response);
 				}
 				const pendingPostAdNativeMaster = await getPendingPostAdNativeMaster(
 					info,
@@ -2434,8 +2483,14 @@ function _hookWorkerFetch() {
 						encodings,
 						recoveredNativeMaster?.masterUrl || url,
 						recoveredNativeMaster?.preserveNativeSession === true,
+						recoveredNativeMaster?.masterUrl || response.url || url,
 					);
-					commitMasterRequest(requestMediaKey, requestSequence);
+					commitMasterRequest(
+						requestMediaKey,
+						requestSequence,
+						adsAllowed ? encodings : null,
+						response.url || url,
+					);
 					info.LastActivityAt = Date.now();
 
 					if (isNewInfo) {
@@ -2464,9 +2519,9 @@ function _hookWorkerFetch() {
 						playbackRequestOwner,
 						adsAllowed,
 					);
-					return new Response(
+					return playlistResponse(
 						_replaceServerTime(playlist, serverTime),
-						getResponseInit(response),
+						response,
 					);
 				} catch (err) {
 					_log(
@@ -2507,7 +2562,7 @@ function _hookWorkerFetch() {
 						playbackRequestOwner,
 						adsAllowed,
 					);
-					return new Response(encodings, getResponseInit(response));
+					return playlistResponse(encodings, response);
 				}
 			}
 
@@ -2584,12 +2639,12 @@ function _hookWorkerFetch() {
 						requestStartDecoderCodecFamily === "av1",
 				);
 				const mediaRequestSignal = playbackRequestOwner.signal;
-				const adsAllowedMediaKey = adsAllowedPlaylistMediaKeys.get(
-					_getMediaPlaylistSessionKey(url),
-				);
+				const playlistKey = _getMediaPlaylistSessionKey(url);
+				const allowedMaster = adsAllowedPlaylists.get(playlistKey);
 				if (
 					__TTVAB_STATE__.IsAdStrippingEnabled === true &&
-					adsAllowedMediaKey
+					allowedMaster &&
+					isPlaybackObservationCurrent(allowedMaster)
 				) {
 					const allowedResponse = await realFetch.apply(
 						this,
@@ -2597,10 +2652,15 @@ function _hookWorkerFetch() {
 					);
 					if (allowedResponse.status !== 200) return allowedResponse;
 					const allowedText = await allowedResponse.text();
+					if (
+						!isPlaybackObservationCurrent(playbackRequestOwner) ||
+						adsAllowedPlaylists.get(playlistKey) !== allowedMaster
+					)
+						throw _createRequestAbortError(mediaRequestSignal);
 					rememberAdsAllowedSegments(
 						allowedText,
 						allowedResponse.url || url,
-						adsAllowedMediaKey,
+						allowedMaster,
 					);
 					if (requestStartInfo) {
 						reportPlaybackWorkerObserved(
@@ -2610,7 +2670,7 @@ function _hookWorkerFetch() {
 							playbackRequestOwner,
 						);
 					}
-					return new Response(allowedText, getResponseInit(allowedResponse));
+					return playlistResponse(allowedText, allowedResponse);
 				}
 				const response = await realFetch.apply(
 					this,

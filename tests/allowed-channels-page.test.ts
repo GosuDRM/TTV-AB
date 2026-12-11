@@ -213,6 +213,12 @@ describe("replacement stream sessions kept across a page reload", () => {
 			"_storeKeptBackupSessions",
 		)(mediaKey, sessions);
 
+	afterEach(() => {
+		window.sessionStorage.clear();
+		T<() => void>("_loadKeptBackupSessions")();
+		vi.useRealTimers();
+	});
+
 	beforeEach(() => window.sessionStorage.clear());
 
 	it("keeps the last ad-free session per type, else the oldest one", () => {
@@ -254,6 +260,25 @@ describe("replacement stream sessions kept across a page reload", () => {
 		expect(stored()).toBe(null);
 	});
 
+	it("avoids persisting playback session IDs and cleans up expired records", () => {
+		const now = Date.now();
+		const s = session("site", true, now);
+		s.baseUrl += "&sig=mock&play_session_id=mockSession";
+		expect(store("live:test", [s])).toBe(true);
+		const recorded = stored().sessions[0].baseUrl;
+		vi.spyOn(Date, "now").mockReturnValue(now + 610000);
+		try {
+			T<() => void>("_loadKeptBackupSessions")();
+			expect(
+				(g.__TTVAB_STATE__ as Record<string, unknown>).KeptBackupSessions,
+			).toBe(null);
+			expect.soft(recorded).not.toContain("mockSession");
+			expect(stored()).toBeNull();
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
+
 	it("loads unexpired sessions into page state before workers start", () => {
 		const now = Date.now();
 		window.sessionStorage.setItem(
@@ -267,6 +292,10 @@ describe("replacement stream sessions kept across a page reload", () => {
 			}),
 		);
 		T<() => void>("_loadKeptBackupSessions")();
+		expect(stored().sessions).toHaveLength(1);
+		expect(stored().sessions[0].baseUrl).toBe(
+			"https://usher.ttvnw.net/api/channel/hls/test.m3u8",
+		);
 		expect(g.__TTVAB_STATE__).toMatchObject({
 			KeptBackupSessions: {
 				mediaKey: "live:test",
@@ -278,8 +307,51 @@ describe("replacement stream sessions kept across a page reload", () => {
 		);
 		window.sessionStorage.setItem("ttvab-kept-backup-sessions", "{");
 		T<() => void>("_loadKeptBackupSessions")();
+		expect(stored()).toBeNull();
 		expect(
 			(g.__TTVAB_STATE__ as Record<string, unknown>).KeptBackupSessions,
 		).toBe(null);
+	});
+
+	it("keeps resolvable variants without carrying master query data or signed variants across reloads", () => {
+		const entry = session("site", true, Date.now());
+		entry.baseUrl += "&sig=secret&play_session_id=private";
+		entry.m3u8 = [
+			"#EXTM3U",
+			'#EXT-X-SESSION-DATA:DATA-ID="play_session_id",VALUE="private"',
+			"#EXT-X-STREAM-INF:RESOLUTION=1920x1080,BANDWIDTH=5000",
+			"quality/1080.m3u8?quality=high",
+			"#EXT-X-STREAM-INF:RESOLUTION=640x360,BANDWIDTH=500",
+			"quality/360.m3u8?token=secret&sig=test",
+		].join("\r\n");
+		expect(store("live:test", [entry])).toBe(true);
+		T<() => void>("_loadKeptBackupSessions")();
+		const kept = stored().sessions[0];
+		expect(kept.m3u8).toContain(
+			"https://usher.ttvnw.net/api/channel/hls/quality/1080.m3u8?quality=high",
+		);
+		expect(JSON.stringify(kept)).not.toMatch(
+			/private|secret|sig=|token=|360\.m3u8/,
+		);
+	});
+
+	it("expires each kept session in an open tab without losing a newer session", () => {
+		vi.useFakeTimers();
+		const now = Date.now();
+		expect(
+			store("live:test", [
+				session("site", true, now - 599000),
+				session("embed", true, now - 598000),
+			]),
+		).toBe(true);
+		vi.advanceTimersByTime(1000);
+		expect(stored().sessions.map((s: { type: string }) => s.type)).toEqual([
+			"embed",
+		]);
+		vi.advanceTimersByTime(1000);
+		expect(stored()).toBeNull();
+		expect(
+			(g.__TTVAB_STATE__ as Record<string, unknown>).KeptBackupSessions,
+		).toBeNull();
 	});
 });

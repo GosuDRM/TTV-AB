@@ -17238,6 +17238,74 @@ describe("worker mixed-codec master selection", () => {
 		}
 	});
 
+	it.each(["360.m3u8", "360.m3u8?session=one"])(
+		"keeps a validated relative Previews variant registered (%s)",
+		async (variant) => {
+			const originals = {
+				fetch: g.fetch,
+				_getToken: g._getToken,
+				_extractPlaybackAccessToken: g._extractPlaybackAccessToken,
+				_postWorkerBridgeMessage: g._postWorkerBridgeMessage,
+			};
+			const native =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?p=1234567&sig=test&token=test";
+			const expected = new URL(variant, native).href;
+			const master = [
+				"#EXTM3U",
+				'#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=640x360,CODECS="avc1.4D401F,mp4a.40.2",VIDEO="360p30"',
+				variant,
+			].join("\n");
+			const clean = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:2",
+				"#EXT-X-MEDIA-SEQUENCE:10",
+				"#EXTINF:2.000,",
+				"https://autoplay.example/live-10.ts",
+			].join("\n");
+			const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+				const href = input instanceof Request ? input.url : String(input);
+				if (href.includes("sig=test")) throw new TypeError("Failed to fetch");
+				if (href.includes("sig=autoplay-sig")) return new Response(master);
+				if (href === expected) return new Response(clean);
+				return new Response(null, { status: 404 });
+			});
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			Object.assign(state, {
+				PageMediaType: "live",
+				PageChannel: "testchannel",
+				PageMediaKey: "live:testchannel",
+				IsAdStrippingEnabled: true,
+				AllowPreviewEmergencyAutoplayBackup: true,
+				DisableAutoplayBackup: true,
+				BackupPlayerTypes: ["autoplay"],
+			});
+			g._getToken = async () =>
+				Response.json({ signature: "autoplay-sig", value: "autoplay-token" });
+			g._extractPlaybackAccessToken = (payload: unknown) => payload;
+			g.fetch = rawFetch;
+			g._postWorkerBridgeMessage = vi.fn();
+			try {
+				T<() => void>("_hookWorkerFetch")();
+				const text = await (g.fetch as typeof fetch)(native).then(
+					(res) => res.text(),
+					(err) => `failed:${err.name}`,
+				);
+				const info = (
+					state.StreamInfos as Record<string, Record<string, unknown>>
+				)["live:testchannel"];
+				const registered = (
+					info.BackupVariantPlayerTypes as Map<string, string>
+				).get(expected);
+				expect(info.LastCleanBackupM3U8).toBe(clean);
+				expect.soft(registered).toBe("autoplay");
+				expect(text).toContain(expected);
+			} finally {
+				Object.assign(g, originals);
+			}
+		},
+	);
+
 	it("bounds a stalled Previews fallback sweep and cools down immediate retries", async () => {
 		vi.useFakeTimers({ now: 100_000 });
 		const originalFetch = g.fetch;
@@ -20238,6 +20306,158 @@ describe("allowed channels in the injected worker", () => {
 			streamDecisions,
 		};
 	}
+
+	it("replaces same-channel exemptions even when a reloaded master lists the exact same rendition", async () => {
+		const { harness, runtime, state, workerFetch, streamDecisions } =
+			startAllowedRuntime(["supportme"]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			const masterUrl = usher("supportme", "first");
+			const variant = "https://edge.example/supportme/first/1080.m3u8";
+			await workerFetch(masterUrl);
+			const old = await (await workerFetch(variant)).text();
+			expect(old).toEqual(adPlaylist("supportme"));
+			runtime.deliver(
+				T<(message: Record<string, unknown>) => unknown>(
+					"_createWorkerBridgeMessage",
+				)({ key: "UpdateAdsAllowedChannels", value: [] }),
+			);
+			await workerFetch(masterUrl);
+			expect(streamDecisions()).toEqual([true, false]);
+			await expect(
+				workerFetch("https://edge.example/adsquared/supportme-ad-1.ts"),
+			).rejects.toMatchObject({ name: "AbortError" });
+			const media = workerFetch(variant).then(
+				(res) => res.text(),
+				(err) => `failed:${err.name}`,
+			);
+			await vi.advanceTimersByTimeAsync(8000);
+			const result = await media;
+			expect(result).not.toEqual(old);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it.each(["channel switch", "same-channel reload", "page generation"])(
+		"discards late segment exemptions after a %s",
+		async (change) => {
+			const { harness, runtime, rawFetch, state, workerFetch } =
+				startAllowedRuntime(["supportme"]);
+			try {
+				state.PageMediaKey = "live:supportme";
+				await workerFetch(usher("supportme", "first"));
+				let release: (res: Response) => void = () => {};
+				rawFetch.mockImplementationOnce(
+					() =>
+						new Promise((r) => {
+							release = r;
+						}),
+				);
+				const old = workerFetch(
+					"https://edge.example/supportme/first/1080.m3u8",
+				).catch((error) => error.name);
+				await vi.advanceTimersByTimeAsync(1);
+				if (change === "channel switch") {
+					state.PageMediaKey = "live:otherchan";
+					await workerFetch(usher("otherchan", "next"));
+				} else if (change === "same-channel reload") {
+					runtime.deliver(
+						T<(message: Record<string, unknown>) => unknown>(
+							"_createWorkerBridgeMessage",
+						)({ key: "UpdateAdsAllowedChannels", value: [] }),
+					);
+					await workerFetch(usher("supportme", "first"));
+				} else {
+					state.PagePlaybackContextGeneration =
+						Number(state.PagePlaybackContextGeneration || 0) + 1;
+				}
+				const segment = () =>
+					workerFetch("https://edge.example/adsquared/supportme-ad-1.ts").then(
+						(r) => r.text(),
+						(e) => `failed:${e.name}`,
+					);
+				const before = await segment();
+				expect(before).not.toBe("ad-bytes");
+				release(new Response(adPlaylist("supportme")));
+				expect(await old).toBe("AbortError");
+				const after = await segment();
+				expect(after).not.toBe("ad-bytes");
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it("keeps both allowed players until a blocked main master reuses the small player's URLs", async () => {
+		const { harness, state, workerFetch, runtime } = startAllowedRuntime([
+			"supportme",
+		]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			await workerFetch(usher("supportme", "first"));
+			const small = usher("supportme", "second").replace(
+				"site",
+				"picture-by-picture",
+			);
+			await workerFetch(small);
+			for (const path of ["first", "second"]) {
+				const media = await workerFetch(
+					`https://edge.example/supportme/${path}/360.m3u8`,
+				);
+				expect(await media.text()).toBe(adPlaylist("supportme"));
+			}
+			runtime.deliver(
+				T<(message: Record<string, unknown>) => unknown>(
+					"_createWorkerBridgeMessage",
+				)({ key: "UpdateAdsAllowedChannels", value: [] }),
+			);
+			await workerFetch(usher("supportme", "second"));
+			await expect(
+				workerFetch("https://edge.example/adsquared/supportme-ad-1.ts"),
+			).rejects.toMatchObject({ name: "AbortError" });
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it("resolves relative allowed renditions against the redirected master", async () => {
+		const { harness, rawFetch, state, workerFetch, streamDecisions } =
+			startAllowedRuntime(["supportme"]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			const orig = usher("supportme", "first");
+			const redirect = "https://edge.example/supportme/first/master.m3u8";
+			const masterText = master("supportme", "first").replaceAll(
+				"https://edge.example/supportme/first/",
+				"",
+			);
+			const redirected = new Response(masterText);
+			Object.defineProperty(redirected, "url", { value: redirect });
+			Object.defineProperty(redirected, "redirected", { value: true });
+			rawFetch.mockResolvedValueOnce(redirected);
+			const masterResponse = await workerFetch(orig);
+			expect(masterResponse.redirected).toBe(true);
+			expect(masterResponse.url).toBe(redirect);
+			expect(await masterResponse.text()).toEqual(masterText);
+			expect(streamDecisions()).toEqual([true]);
+			const media = workerFetch(
+				new URL("1080.m3u8", masterResponse.url).href,
+			).then(
+				(res) => res.text(),
+				(err) => `failed:${err.name}`,
+			);
+			await vi.advanceTimersByTimeAsync(8000);
+			const result = await media;
+			expect(result).toBe(adPlaylist("supportme"));
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
 
 	it("passes an allowed channel's master, ad playlist and ad segments through unchanged", async () => {
 		const {

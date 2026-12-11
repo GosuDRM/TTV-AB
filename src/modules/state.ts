@@ -1757,7 +1757,7 @@ function _isKeptBackupSession(
 		openedAt <= readAt &&
 		typeof session.readAt === "number" &&
 		readAt <= now + 60000 &&
-		now - readAt <= _KEPT_SESSION_MAX_IDLE_MS &&
+		now - readAt < _KEPT_SESSION_MAX_IDLE_MS &&
 		typeof session.clean === "boolean"
 	);
 }
@@ -1767,13 +1767,57 @@ function _shouldReplaceKeptBackupSession(
 	incoming: TTVABKeptBackupSession,
 	now = Date.now(),
 ) {
-	if (!existing || now - existing.readAt > _KEPT_SESSION_MAX_IDLE_MS)
+	if (!existing || now - existing.readAt >= _KEPT_SESSION_MAX_IDLE_MS)
 		return true;
 	if (existing.m3u8 === incoming.m3u8 && existing.baseUrl === incoming.baseUrl)
 		return incoming.readAt >= existing.readAt;
 	return (
 		incoming.clean && (!existing.clean || incoming.readAt >= existing.readAt)
 	);
+}
+
+function _getStorableBackupSession(
+	session: TTVABKeptBackupSession,
+): TTVABKeptBackupSession | null {
+	try {
+		const base = new URL(session.baseUrl);
+		const lines = session.m3u8.split(/\r?\n/);
+		const master = ["#EXTM3U"];
+		for (let index = 0; index < lines.length - 1; index++) {
+			const line = lines[index];
+			if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+			const uri = lines[index + 1].trim();
+			if (!uri || uri.startsWith("#")) continue;
+			const variant = new URL(uri, base);
+			if (
+				variant.protocol !== "https:" ||
+				variant.username ||
+				variant.password ||
+				/\b(?:play_session_id|sig|signature|token|authorization|uri)=/i.test(
+					line,
+				) ||
+				Array.from(variant.searchParams.keys()).some((key) =>
+					/^(?:play_session_id|sig|signature|token|authorization)$/i.test(key),
+				)
+			)
+				continue;
+			variant.hash = "";
+			master.push(line, variant.href);
+		}
+		const m3u8 = master.join("\n");
+		if (master.length === 1 || m3u8.length > _KEPT_SESSION_MAX_MASTER_LENGTH)
+			return null;
+		return {
+			type: session.type,
+			m3u8,
+			baseUrl: base.origin + base.pathname,
+			openedAt: session.openedAt,
+			readAt: session.readAt,
+			clean: session.clean,
+		};
+	} catch {
+		return null;
+	}
 }
 
 function _normalizeKeptBackupSessions(
@@ -1786,20 +1830,15 @@ function _normalizeKeptBackupSessions(
 	if (!mediaKey?.startsWith("live:") || !Array.isArray(record.sessions))
 		return null;
 	const byType = new Map<string, TTVABKeptBackupSession>();
-	for (const session of record.sessions.slice(-4 * _KEPT_SESSION_LIMIT)) {
-		if (!_isKeptBackupSession(session, now)) continue;
+	for (const entry of record.sessions.slice(-4 * _KEPT_SESSION_LIMIT)) {
+		if (!_isKeptBackupSession(entry, now)) continue;
+		const session = _getStorableBackupSession(entry);
 		if (
+			!session ||
 			!_shouldReplaceKeptBackupSession(byType.get(session.type), session, now)
 		)
 			continue;
-		byType.set(session.type, {
-			type: session.type,
-			m3u8: session.m3u8,
-			baseUrl: session.baseUrl,
-			openedAt: session.openedAt,
-			readAt: session.readAt,
-			clean: session.clean,
-		});
+		byType.set(session.type, session);
 	}
 	const sessions = [...byType.values()].slice(0, _KEPT_SESSION_LIMIT);
 	return sessions.length > 0 ? { mediaKey, sessions } : null;

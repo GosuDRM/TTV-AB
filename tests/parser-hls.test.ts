@@ -1342,6 +1342,30 @@ describe("_releaseFinishedAdBlock", () => {
 		expect(release()(undated)).toBeNull();
 	});
 
+	it("rejects a repeated segment even with advancing timestamps and a repeated timestamp even with new URLs", () => {
+		const text = makeHeldAdPlaylist({ adStartedAt: 1000000 });
+		expect(release()(text.replace("/live-2.ts", "/live-1.ts"))).toBeNull();
+		expect(
+			release()(
+				text.replace(
+					new Date(1010000).toISOString(),
+					new Date(1008000).toISOString(),
+				),
+			),
+		).toBeNull();
+	});
+
+	it.each(["", "2", "Infinity"])(
+		"declines a malformed pod position (%s)",
+		(position) => {
+			const text = makeHeldAdPlaylist().replace(
+				'POD-POSITION="0"',
+				`POD-POSITION="${position}"`,
+			);
+			expect(release()(text)).toBeNull();
+		},
+	);
+
 	it("drops the start offset and advances elapsed time like Twitch's own drop", () => {
 		const released = release()(
 			makeHeldAdPlaylist().replace(

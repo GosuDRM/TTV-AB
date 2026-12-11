@@ -477,6 +477,169 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		}
 	});
 
+	it.each(["rewound", "undated", "stalled", "changed", "missing-id"])(
+		"keeps the hold when a replacement changes unexpectedly (%s)",
+		async (mode) => {
+			const f = setupMidroll();
+			expect(await f.poll()).toContain(hold);
+			for (const n of [2, 3, 4]) {
+				let body = tail(n);
+				const first = body.indexOf('#EXT-X-DATERANGE:ID="source-live"');
+				const start = body.slice(0, first);
+				const lines = body.slice(first).split("\n");
+				const i = lines.findIndex((l) => l.includes("/live-1.ts"));
+				if (mode === "rewound")
+					lines[i - 2] =
+						`#EXT-X-PROGRAM-DATE-TIME:${new Date(995000).toISOString()}`;
+				if (mode === "undated") lines[i - 2] = "";
+				if (mode === "stalled")
+					for (let j = i + 1; j < lines.length; j++) {
+						if (lines[j].includes("PROGRAM-DATE-TIME:"))
+							lines[j] = lines[i - 2];
+						if (lines[j].endsWith(".ts") && !lines[j].startsWith("#"))
+							lines[j] = lines[i];
+					}
+				if (mode === "missing-id")
+					lines.splice(
+						1,
+						0,
+						'#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",START-DATE="1970-01-01T00:16:42.000Z",DURATION=30.000',
+					);
+				body = start + lines.join("\n");
+				if (mode === "changed")
+					body = makeHeldAdPlaylist({
+						adStartedAt: 993000 - (n - 2) * 2000,
+						ads: [
+							{ id: `stitched-ad-${n}`, position: 0, length: 1, segments: 3 },
+						],
+						liveSegments: n,
+					}).replaceAll("/live-", `/window${n}-`);
+				f.playlist.mockReturnValue(body);
+				expect(await f.poll()).toContain(hold);
+				expect(f.info.LastCleanBackupM3U8).toBeNull();
+			}
+		},
+	);
+
+	it.each([true, false])(
+		"recovers before next search if a different type got an error, fallback disabled=%s",
+		async (disabled) => {
+			const f = setupMidroll(disabled);
+			const base = f.fetch.getMockImplementation();
+			f.fetch.mockImplementation(async (url, opts) => {
+				const res = await base(url, opts);
+				if (new URL(url).pathname.startsWith("/popout/"))
+					return new Response("error", { status: 503 });
+				return res;
+			});
+			await f.poll();
+			const tokenCount = f.tokens.length;
+			let recovered = false;
+
+			f.playlist.mockImplementation(() =>
+				media("recovered", 1080, Math.floor(Date.now() / 2000)),
+			);
+			for (let i = 0; i < 6; i++) {
+				const result = await f.poll();
+				if (result.includes("/recovered/")) {
+					recovered = true;
+					break;
+				}
+			}
+			expect(f.tokens).toHaveLength(tokenCount);
+			expect(recovered).toBe(true);
+		},
+	);
+
+	it("omits query credentials from the master URL sent for reuse", async () => {
+		const f = setupMidroll();
+		f.info.UsherBaseUrl += "?play_session_id=original";
+		expect(await f.poll()).toContain(hold);
+		const event = vi
+			.mocked(f.context._postWorkerBridgeMessage)
+			.mock.calls.map(([, value]) => value)
+			.findLast((value) => value?.key === "BackupSessionsObserved");
+		expect(event?.sessions.length).toBeGreaterThan(0);
+		const { baseUrl } = event.sessions[0];
+		const params = new URL(baseUrl).searchParams;
+		expect.soft(params.has("play_session_id")).toBe(false);
+		expect.soft(params.has("sig")).toBe(false);
+		expect.soft(params.has("token")).toBe(false);
+	});
+
+	for (const nativeFirst of [true, false])
+		it.each([
+			[200, false],
+			[400, false],
+			[500, false],
+			[200, true],
+		] as const)(
+			`resumes on ${nativeFirst ? "finished ad after native playback" : "clean replacement"} before the next sweep, %i ms per request, popout fails %s`,
+			async (delay, failPopout) => {
+				const f = setupMidroll();
+				f.state.BackupPlayerTypes = [
+					"site",
+					"channel_home_live",
+					"dashboard",
+					"embed",
+					"popout",
+					"mobile_web",
+					"autoplay",
+				];
+				f.control.delayMs = delay;
+				if (failPopout) {
+					const fetch = f.fetch.getMockImplementation();
+					f.fetch.mockImplementation(async (url, opts) => {
+						const res = await fetch(url, opts);
+						return new URL(url).pathname.startsWith("/popout/")
+							? new Response("error", { status: 503 })
+							: res;
+					});
+				}
+				if (nativeFirst) {
+					const served = await f.context._processM3U8(
+						nativeUrl(1080),
+						media("native", 1080, 699),
+						f.fetch,
+					);
+					expect(served).toContain("native/1080");
+					expect(f.info._LastServedPlaylistKind).toEqual("native");
+					await vi.advanceTimersByTimeAsync(2000);
+					const mediaFetch = f.fetch.getMockImplementation();
+					f.fetch.mockImplementation(async (url, opts) =>
+						url === nativeUrl(1080)
+							? new Response(f.native())
+							: mediaFetch(url, opts),
+					);
+					expect(await f.poll()).toContain("native/1080");
+				}
+				const start = Date.now();
+				const first = f.poll();
+				for (let i = 0; i < 200 && !f.info._LastBackupSearchCompletedAt; i++)
+					await vi.advanceTimersByTimeAsync(100);
+				const end = f.info._LastBackupSearchCompletedAt;
+				expect(end).toBeGreaterThan(start);
+				expect(await first).toContain(hold);
+				const base = f.tokens.length;
+				let recovered = false;
+				const needle = nativeFirst ? "/live-" : "/recovered/";
+				f.playlist.mockImplementation(() =>
+					nativeFirst
+						? tail(2 + Math.floor((Date.now() - end) / 2000))
+						: media("recovered", 1080, Math.floor(Date.now() / 2000)),
+				);
+				for (let i = 0; i < 7; i++) {
+					const result = await f.poll();
+					if (result.includes(needle)) {
+						recovered = true;
+						break;
+					}
+				}
+				expect(f.tokens).toHaveLength(base);
+				expect(recovered).toBe(true);
+			},
+		);
+
 	it("keeps checking during the wait for a regular search even after the cooldown reset becomes possible", async () => {
 		const f = setupMidroll();
 		for (let step = 0; step < 5; step++) expect(await f.poll()).toContain(hold);
@@ -502,6 +665,11 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		const release = (url = playlistUrl, text = tail(4)) =>
 			f.context._releaseFinishedBackupAdBlock(f.info, text, cache, url);
 		expect(release()?.text).toContain("/live-3.ts");
+		expect(release(playlistUrl, tail(3))?.text).toContain("/live-2.ts");
+		expect(release(playlistUrl, tail(2))).toBeNull();
+		expect(
+			release(playlistUrl, tail(4).replace("/live-1.ts", "/other.ts")),
+		).toBeNull();
 		expect(release(playlistUrl.replace("session=1", "session=2"))).toBeNull();
 		expect(
 			release(playlistUrl, tail(4).replace("SEQUENCE:500", "SEQUENCE:600")),
@@ -511,6 +679,27 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		f.state.PagePlaybackContextGeneration--;
 		cache.releasedAd.cycleStartedAt = cycleStartedAt - 1;
 		expect(release()).toBeNull();
+	});
+
+	it("confirms the new window from scratch when the overlapping media changes", async () => {
+		const f = setupMidroll();
+		expect(await f.poll()).toContain(hold);
+		f.playlist.mockReturnValue(tail(2));
+		expect(await f.poll()).toContain(hold);
+		const replaced = (count: number) =>
+			tail(count).replace("/live-1.ts", "/other.ts");
+		f.playlist.mockReturnValue(replaced(3));
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupM3U8).toBeNull();
+		f.playlist.mockReturnValue(replaced(4));
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupM3U8).toContain("/other.ts");
+		f.playlist.mockReturnValue(replaced(5));
+		expect(await f.poll()).toContain("/live-4.ts");
+		f.playlist.mockReturnValue(
+			replaced(6).replace("/live-4.ts", "/rewritten.ts"),
+		);
+		expect(await f.poll()).toContain(hold);
 	});
 
 	it("rechecks the first session when a fresh one gets its own ads", async () => {
