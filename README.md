@@ -89,6 +89,14 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Allowed Channels During Stream Changes** - A late response from a previous channel can no longer interrupt ads on the channel you chose to support.
 - **Duplicate Ad Break Counts** - When two playback workers in the same tab detect the same break, the counter goes up once.
 - **VOD Channel Statistics** - The first blocked ad now counts toward the VOD owner's channel even when Twitch takes a moment to identify it. If the lookup fails, the ad still counts toward the total without crediting an unrelated live channel.
+- **1440p During Ad Breaks** - The player now distinguishes 1440p from 1080p when their stream addresses differ only by a quality setting.
+- **Delayed Video Requests** - If Twitch reuses a stream address for a different codec, the player discards late responses that could interrupt playback.
+- **Finding a Live Backup** - When a replacement stream has ended or its playlist skips segments, the player keeps looking for a playable backup.
+- **Returning to Live Video** - An ended or incomplete playlist can no longer trigger an early switch back to the original stream.
+- **Restoring the Selected 1440p Stream** - When HEVC and AV1 both offer 1440p at the same frame rate, the player now honors your selected quality even if Twitch lists the other codec first.
+- **1440p After a Redirect** - The player remembers where Twitch moved the quality list so it can check whether 1440p is still available if the list gets shorter.
+- **Switching to AVC** - During an ad break, the AVC player now skips video options with missing or unsupported codecs and keeps audio-only options available.
+- **False Ad Breaks** - A channel name containing `stitched` in ordinary stream metadata no longer triggers ad blocking or increases the counter.
 
 ### v40.0.0 - 2026-12-12
 
