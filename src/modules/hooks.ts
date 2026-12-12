@@ -3088,13 +3088,16 @@ function _scheduleWorkerInitialHeartbeat(worker, pagePlaybackContext) {
 			: HW_INITIAL_PONG_TIMEOUT_MS + HW_PONG_TIMEOUT_MS;
 		const timerWasSuspended = elapsed < 0 || elapsed > schedulingGraceMs;
 		if (timerWasSuspended) {
-			currentWorker.__TTVABMissedPongs = 0;
-			currentWorker.__TTVABLastPingSentAt = now;
 			try {
 				_postWorkerBridgeMessage(currentWorker, { key: "Ping", value: null });
 			} catch {}
 		}
-		if (isThrottled || timerWasSuspended) {
+		const pip = _getActivePictureInPictureWorkerContext(currentWorker);
+		const pausedPip =
+			pip &&
+			typeof _hasUserPauseIntent === "function" &&
+			_hasUserPauseIntent(pip.ChannelName, pip.MediaKey);
+		if (isThrottled || timerWasSuspended || pausedPip) {
 			currentWorker.__TTVABInitialHeartbeatTimer = setTimeout(
 				checkHeartbeat,
 				HW_INITIAL_PONG_TIMEOUT_MS,
@@ -3239,6 +3242,7 @@ function _rememberWorkerPageContext(worker, context) {
 		previousMediaKey &&
 		previousMediaKey !== _normalizeMediaKey(normalizedContext.MediaKey)
 	) {
+		_resetWorkerHeartbeatWindow(worker);
 		worker.__TTVABPlaybackPageContext = null;
 		worker.__TTVABPlaybackObservedAtByMediaKey?.delete?.(previousMediaKey);
 		worker.__TTVABPlaybackBootstrapObservedAtByMediaKey?.delete?.(
@@ -3342,7 +3346,12 @@ function _resetWorkerRecoveryStateIfStable(worker, context, now = Date.now()) {
 	const state = _getWorkerRecoveryState(context, false);
 	if (!state) return;
 	const workerGeneration = Math.max(0, Number(worker?.__TTVABGeneration) || 0);
-	const observationAt = _getWorkerPlaybackObservationAt(worker, context);
+	const observationAt = _getWorkerPlaybackObservationAt(
+		worker,
+		context,
+		false,
+		now,
+	);
 	const observationFreshnessMs = _getWorkerFreshnessMs(context);
 	if (
 		state.phase !== "stabilizing" ||
@@ -3372,7 +3381,12 @@ function _resetWorkerRecoveryStateIfStable(worker, context, now = Date.now()) {
 	_removePageSideM3U8OverrideWhenRecovered(worker, now);
 }
 
-function _getWorkerPlaybackObservationAt(worker, context, bootstrap = false) {
+function _getWorkerPlaybackObservationAt(
+	worker,
+	context,
+	bootstrap = false,
+	now = Date.now(),
+) {
 	let mediaKey = _normalizeMediaKey(
 		_normalizePlaybackContext(context).MediaKey,
 	);
@@ -3400,7 +3414,8 @@ function _getWorkerPlaybackObservationAt(worker, context, bootstrap = false) {
 	const observations = bootstrap
 		? worker?.__TTVABPlaybackBootstrapObservedAtByMediaKey
 		: worker?.__TTVABPlaybackObservedAtByMediaKey;
-	return Math.max(0, Number(observations?.get?.(mediaKey)) || 0);
+	const observedAt = Number(observations?.get?.(mediaKey));
+	return observedAt > 0 && observedAt <= now ? observedAt : 0;
 }
 
 function _isWorkerHeartbeatHealthy(
@@ -3421,7 +3436,10 @@ function _isWorkerHeartbeatHealthy(
 		playbackContext || _getWorkerPlaybackContext(worker),
 	);
 	return (
-		firstPongAt > 0 && lastPongAt > 0 && now - lastPongAt <= heartbeatTimeoutMs
+		firstPongAt > 0 &&
+		lastPongAt > 0 &&
+		lastPongAt <= now &&
+		now - lastPongAt <= heartbeatTimeoutMs
 	);
 }
 
@@ -3437,7 +3455,12 @@ function _promoteWorkerPlaybackOwner(
 	const generation = Math.max(0, Number(worker.__TTVABGeneration) || 0);
 	if (generation <= 0) return false;
 	const mediaKey = _normalizeMediaKey(context.MediaKey);
-	const observationAt = _getWorkerPlaybackObservationAt(worker, context);
+	const observationAt = _getWorkerPlaybackObservationAt(
+		worker,
+		context,
+		false,
+		now,
+	);
 	if (!mediaKey || observationAt <= 0) {
 		return false;
 	}
@@ -3497,7 +3520,12 @@ function _beginExhaustedWorkerRecoveryStabilization(
 	const workerContext = _getWorkerPlaybackContext(worker);
 	if (_isPlaybackContextMismatch(workerContext, context)) return false;
 	const workerGeneration = Math.max(0, Number(worker?.__TTVABGeneration) || 0);
-	const observationAt = _getWorkerPlaybackObservationAt(worker, context);
+	const observationAt = _getWorkerPlaybackObservationAt(
+		worker,
+		context,
+		false,
+		now,
+	);
 	const observationFreshnessMs = _getWorkerFreshnessMs(context);
 	const playbackOwnerGeneration = Math.max(
 		0,
@@ -3556,11 +3584,8 @@ function _markWorkerPong(worker, now = Date.now()) {
 	}
 	worker.__TTVABLastPongAt = now;
 	if (!worker.__TTVABFirstPongAt) worker.__TTVABFirstPongAt = now;
-	worker.__TTVABMissedPongs = 0;
-	if (
-		_promoteWorkerPlaybackOwner(worker, now) &&
-		_getWorkerPlaybackObservationAt(worker, workerContext) > 0
-	) {
+	_resetWorkerHeartbeatWindow(worker);
+	if (_promoteWorkerPlaybackOwner(worker, now)) {
 		_beginExhaustedWorkerRecoveryStabilization(worker, workerContext, now);
 		_resetWorkerRecoveryStateIfStable(worker, workerContext, now);
 		_removePageSideM3U8OverrideWhenRecovered(worker, now);
@@ -3734,6 +3759,8 @@ function _getQualifiedReplacementWorker(
 		const observedAt = _getWorkerPlaybackObservationAt(
 			candidate,
 			playbackContext,
+			false,
+			now,
 		);
 		if (
 			candidateGeneration <= normalizedMinimumGeneration ||
@@ -3819,6 +3846,8 @@ function _getHealthyObservedPlaybackWorker(
 		const observedAt = _getWorkerPlaybackObservationAt(
 			candidate,
 			playbackContext,
+			false,
+			now,
 		);
 		const candidateGeneration = Math.max(
 			0,
@@ -4044,7 +4073,8 @@ function _noteRetiredWorkerMessage(worker, data, now = Date.now()) {
 			_normalizeMediaKey(data.pageMediaKey) === revival.mediaKey &&
 			Number(data.pageContextGeneration) ===
 				revival.recoveryState.pageContextGeneration &&
-			Math.max(0, Number(data.requestStartedAt) || 0) >= revival.proofAfter
+			Number(data.requestStartedAt) >= revival.proofAfter &&
+			Number(data.requestStartedAt) <= now
 		) {
 			worker.__TTVABRevivalObservedAt = now;
 			worker.__TTVABRevivalMediaKey = revival.mediaKey;
@@ -4062,7 +4092,7 @@ function _noteRetiredWorkerMessage(worker, data, now = Date.now()) {
 	);
 }
 
-function _syncRevivedWorkerState(worker) {
+function _syncRevivedWorkerState(worker, mediaKey) {
 	const messages: TTVABWorkerCommand[] = [
 		{
 			key: "UpdateToggleState",
@@ -4101,6 +4131,29 @@ function _syncRevivedWorkerState(worker) {
 			value: __TTVAB_STATE__.PlayerIsPlaying === true,
 		},
 	];
+	const progress = __TTVAB_STATE__.AdPodProgressByMediaKey?.[mediaKey];
+	if (
+		__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+		_isCodecHandoffCycleCurrent(mediaKey, progress?.cycleStartedAt)
+	) {
+		const context = _getWorkerPlaybackContext(worker);
+		messages.push(
+			{
+				key: "UpdateCurrentAdContext",
+				value: { channelName: context.ChannelName, mediaKey },
+			},
+			{
+				key: "UpdateAdPodProgress",
+				value: {
+					...progress,
+					mediaType: context.MediaType,
+					channelName: context.ChannelName,
+					vodID: context.VodID,
+					mediaKey,
+				},
+			},
+		);
+	}
 	for (const [key, value] of [
 		["UpdateDeviceId", __TTVAB_STATE__.GQLDeviceID],
 		["UpdateAuthorizationHeader", __TTVAB_STATE__.AuthorizationHeader],
@@ -4128,6 +4181,8 @@ function _reviveCrashedPlaybackWorker(worker, now = Date.now()) {
 	if (
 		!revival ||
 		worker.__TTVABRevivalMediaKey !== revival.mediaKey ||
+		observedAt < revival.proofAfter ||
+		observedAt > now ||
 		now - observedAt > HW_PONG_TIMEOUT_MS
 	)
 		return false;
@@ -4163,7 +4218,7 @@ function _reviveCrashedPlaybackWorker(worker, now = Date.now()) {
 	recoveryState.waitLog = "";
 	recoveryState.phase = "stabilizing";
 	_promoteTrackedWorker(worker);
-	_syncRevivedWorkerState(worker);
+	_syncRevivedWorkerState(worker, mediaKey);
 	if (typeof _clearWorkerRecoveryNotice === "function") {
 		_clearWorkerRecoveryNotice(mediaKey);
 	}
@@ -4197,6 +4252,33 @@ function _clearWorkerTerminationRecovery(mediaKey) {
 		worker.__TTVABTerminationRecoveryTimer = null;
 	}
 	_WorkerTerminationRecoveryByContext.delete(mediaKey);
+}
+
+function _getWorkerRecoveryMedia(worker, context) {
+	const pip = _getActivePictureInPictureWorkerContext(worker, context.MediaKey);
+	if (pip?.element instanceof HTMLMediaElement) return pip.element;
+	if (
+		_isPlaybackContextMismatch(
+			context,
+			_getPlaybackContextFromUrl(window.location.href),
+		)
+	)
+		return null;
+	if (typeof _getPlaybackMediaElementForContext === "function")
+		return _getPlaybackMediaElementForContext(
+			context.ChannelName,
+			context.MediaKey,
+		);
+	return typeof _getPrimaryMediaElement === "function"
+		? _getPrimaryMediaElement()
+		: null;
+}
+
+function _isWorkerVodComplete(worker, context) {
+	return (
+		context.MediaType === "vod" &&
+		_getWorkerRecoveryMedia(worker, context)?.ended === true
+	);
 }
 
 function _scheduleTerminatedPlaybackWorkerRecovery(
@@ -4500,6 +4582,7 @@ function _scheduleTerminatedPlaybackWorkerRecovery(
 				_isActivePictureInPicturePlaybackContext(recoveryContext),
 		);
 		if (!contextStillCurrent && !contextStillPip) return;
+		if (_isWorkerVodComplete(worker, recoveryContext)) return;
 		const replacement = _getQualifiedReplacementWorker(
 			worker,
 			recoveryContext,
@@ -4591,6 +4674,8 @@ function _recoverCrashedWorker(
 	worker.__TTVABCrashed = true;
 	worker.__TTVABCrashedAt = crashedAt;
 	worker.__TTVABCrashRevivable = !worker.__TTVABIntentionallyTerminated;
+	worker.__TTVABRevivalObservedAt = 0;
+	worker.__TTVABRevivalMediaKey = null;
 	_probeCrashedWorker(worker);
 	_reassignPageAdCycleControlAfterWorkerRetirement(
 		recoveryContext.MediaKey,
@@ -4636,7 +4721,14 @@ function _recoverCrashedWorker(
 		clearTimeout(recoveryState.timerID);
 		recoveryState.timerID = null;
 	}
-	if (recoveryState.phase === "stabilizing") {
+	if (
+		recoveryState.phase === "stabilizing" ||
+		!_isWorkerRecoveryPageCurrent(
+			worker,
+			recoveryContext.MediaKey,
+			recoveryState.pageContextGeneration,
+		)
+	) {
 		recoveryState.playerWaitDeadlineAt = 0;
 		recoveryState.playerWaitSuspendedAt = 0;
 	}
@@ -4884,13 +4976,16 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			_log("Skipping stale worker recovery after navigation", "info");
 			return;
 		}
-		if (_isLiveStreamEndedForContext(recoveryContext)) {
+		if (
+			_isLiveStreamEndedForContext(recoveryContext) ||
+			_isWorkerVodComplete(worker, recoveryContext)
+		) {
 			recoveryState.activeEpoch = 0;
 			recoveryState.phase = "cancelled";
 			if (typeof _clearWorkerRecoveryNotice === "function") {
 				_clearWorkerRecoveryNotice(recoveryContext.MediaKey);
 			}
-			_log("Live stream has ended; cancelling worker recovery", "info");
+			_log("Playback has ended; cancelling worker recovery", "info");
 			return;
 		}
 		if (
@@ -4937,6 +5032,8 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			typeof _hasUserPauseIntent === "function" &&
 			_hasUserPauseIntent(recoveryContext.ChannelName, recoveryContext.MediaKey)
 		) {
+			recoveryState.hiddenLastMediaTime = -1;
+			recoveryState.hiddenLastMediaRef = null;
 			suspendPlayerWait();
 			recoveryState.pipWaitDeadlineAt = Math.max(
 				Number(recoveryState.pipWaitDeadlineAt) || 0,
@@ -5124,6 +5221,8 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 				reloadDispatchedAt >= dispatchStartedAt,
 		);
 		if (didDispatchReload) {
+			worker.__TTVABRevivalObservedAt = 0;
+			worker.__TTVABRevivalMediaKey = null;
 			recoveryState.waitLog = "";
 			_recordWorkerRecoveryAttempt(recoveryContext, reloadDispatchedAt);
 			recoveryState.lastReloadAt = reloadDispatchedAt;
@@ -5149,6 +5248,7 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 		}
 		recoveryState.playerWaitDeadlineAt = 0;
 		recoveryState.playerWaitSuspendedAt = 0;
+		recoveryState.reloadDispatchedAt = reloadDispatchedAt;
 		if (!accepted) {
 			retryRecovery();
 			return;
@@ -5159,7 +5259,6 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			generationBeforeReload,
 		);
 		recoveryState.expectedAfterGeneration = generationBeforeReload;
-		recoveryState.reloadDispatchedAt = reloadDispatchedAt;
 		recoveryState.successorDeadlineAt =
 			reloadDispatchedAt + HW_RECOVERY_SUCCESSOR_TIMEOUT_MS;
 		recoveryState.phase = "awaiting-successor";
@@ -5175,6 +5274,15 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 }
 
 let _workerWatchdogID: ReturnType<typeof setInterval> | null = null;
+
+function _resetWorkerHeartbeatWindow(worker, pingSentAt = 0) {
+	worker.__TTVABMissedPongs = 0;
+	worker.__TTVABLastPingSentAt = pingSentAt;
+	worker.__TTVABAwaitingWakePong = false;
+	worker.__TTVABHiddenHeartbeatMediaTime = -1;
+	worker.__TTVABHiddenHeartbeatMediaRef = null;
+	worker.__TTVABHiddenHeartbeatMissingSamples = 0;
+}
 
 function _startWorkerWatchdog() {
 	if (_workerWatchdogID !== null) return;
@@ -5219,18 +5327,31 @@ function _startWorkerWatchdog() {
 		const schedulingGraceMs = isHidden
 			? HW_HIDDEN_STALE_MIN_MS
 			: HW_PONG_TIMEOUT_MS;
-		if (elapsed < 0 || elapsed > schedulingGraceMs) {
-			worker.__TTVABMissedPongs = 0;
-			worker.__TTVABLastPingSentAt = now;
-			worker.__TTVABHiddenHeartbeatMediaTime = -1;
-			worker.__TTVABHiddenHeartbeatMediaRef = null;
-			worker.__TTVABHiddenHeartbeatMissingSamples = 0;
+		const pageGeneration =
+			Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0;
+		if (
+			worker.__TTVABHeartbeatPageGeneration !== undefined &&
+			!_isWorkerRecoveryPageCurrent(
+				worker,
+				workerContext.MediaKey,
+				worker.__TTVABHeartbeatPageGeneration,
+			)
+		) {
+			_resetWorkerHeartbeatWindow(worker);
+		}
+		worker.__TTVABHeartbeatPageGeneration = pageGeneration;
+		const timerDelayed = elapsed > schedulingGraceMs;
+		if (elapsed < 0 || (timerDelayed && !worker.__TTVABAwaitingWakePong)) {
+			_resetWorkerHeartbeatWindow(worker, now);
+			worker.__TTVABAwaitingWakePong = true;
 			try {
 				_postWorkerBridgeMessage(worker, { key: "Ping", value: null });
 			} catch {}
 			return;
 		}
-		const lastSeen = worker.__TTVABLastPongAt || worker.__TTVABCreatedAt || now;
+		const lastHeartbeat =
+			worker.__TTVABLastPongAt || worker.__TTVABCreatedAt || now;
+		const lastSeen = lastHeartbeat <= now ? lastHeartbeat : 0;
 		const lastPingSentAt = Math.max(
 			0,
 			Number(worker.__TTVABLastPingSentAt) || 0,
@@ -5239,7 +5360,7 @@ function _startWorkerWatchdog() {
 		if (!hasUnansweredPing) {
 			worker.__TTVABLastPingSentAt = now;
 		}
-		let hiddenPlaybackStopped = false;
+		let playbackStopped = false;
 		const workerContextIsCurrent = !_isPlaybackContextMismatch(
 			workerContext,
 			_getPlaybackContextFromUrl(window.location.href),
@@ -5248,35 +5369,29 @@ function _startWorkerWatchdog() {
 			typeof _isActivePictureInPicturePlaybackContext === "function" &&
 				_isActivePictureInPicturePlaybackContext(workerContext),
 		);
-		const hiddenHeartbeatIsStale = Boolean(
-			isHidden &&
-				hasUnansweredPing &&
+		const heartbeatIsStale = Boolean(
+			hasUnansweredPing &&
 				now - lastSeen >= HW_PONG_TIMEOUT_MS &&
 				now - lastPingSentAt >= HW_PONG_TIMEOUT_MS &&
 				(workerContextIsCurrent || workerContextIsActivePip),
 		);
-		const hasUserPauseIntent =
-			hiddenHeartbeatIsStale &&
+		if (
+			heartbeatIsStale &&
+			(isHidden || timerDelayed || workerContextIsActivePip) &&
 			typeof _hasUserPauseIntent === "function" &&
-			_hasUserPauseIntent(workerContext.ChannelName, workerContext.MediaKey);
-		if (hiddenHeartbeatIsStale && hasUserPauseIntent) {
-			worker.__TTVABMissedPongs = 0;
-			worker.__TTVABHiddenHeartbeatMediaTime = -1;
-			worker.__TTVABHiddenHeartbeatMediaRef = null;
-			worker.__TTVABHiddenHeartbeatMissingSamples = 0;
+			_hasUserPauseIntent(workerContext.ChannelName, workerContext.MediaKey)
+		) {
+			_resetWorkerHeartbeatWindow(worker, lastPingSentAt);
 			try {
 				_postWorkerBridgeMessage(worker, { key: "Ping", value: null });
 			} catch {}
 			return;
 		}
-		if (hiddenHeartbeatIsStale && !hasUserPauseIntent) {
-			const hiddenMedia =
-				typeof _getPrimaryMediaElement === "function"
-					? _getPrimaryMediaElement()
-					: null;
+		if (heartbeatIsStale && (isHidden || timerDelayed)) {
+			const hiddenMedia = _getWorkerRecoveryMedia(worker, workerContext);
 			if (hiddenMedia instanceof HTMLMediaElement) {
 				const mediaTime = Number(hiddenMedia.currentTime) || 0;
-				hiddenPlaybackStopped = Boolean(
+				playbackStopped = Boolean(
 					worker.__TTVABHiddenHeartbeatMediaRef?.deref?.() === hiddenMedia &&
 						worker.__TTVABHiddenHeartbeatMediaTime >= 0 &&
 						mediaTime >= worker.__TTVABHiddenHeartbeatMediaTime &&
@@ -5293,24 +5408,26 @@ function _startWorkerWatchdog() {
 						0,
 						Number(worker.__TTVABHiddenHeartbeatMissingSamples) || 0,
 					) + 1;
-				hiddenPlaybackStopped =
-					worker.__TTVABHiddenHeartbeatMissingSamples >= 2;
+				playbackStopped = worker.__TTVABHiddenHeartbeatMissingSamples >= 2;
 			}
 		} else {
 			worker.__TTVABHiddenHeartbeatMediaTime = -1;
 			worker.__TTVABHiddenHeartbeatMediaRef = null;
 			worker.__TTVABHiddenHeartbeatMissingSamples = 0;
 		}
-		if (hiddenPlaybackStopped) {
+		if (playbackStopped) {
 			_recoverCrashedWorker(
 				worker,
 				workerContext,
-				"Worker unresponsive while hidden playback stopped advancing",
+				timerDelayed
+					? "Worker unresponsive after delayed checks and playback stopped advancing"
+					: "Worker unresponsive while hidden playback stopped advancing",
 				"warning",
 			);
 			return;
 		}
 		if (
+			!timerDelayed &&
 			now - lastSeen > HW_PONG_TIMEOUT_MS &&
 			hasUnansweredPing &&
 			now - lastPingSentAt > HW_PONG_TIMEOUT_MS
@@ -6229,6 +6346,8 @@ function _removePageSideM3U8OverrideWhenRecovered(
 		const observationAt = _getWorkerPlaybackObservationAt(
 			worker,
 			workerContext,
+			false,
+			now,
 		);
 		if (
 			!workerMediaKey ||
