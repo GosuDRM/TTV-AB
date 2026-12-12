@@ -1578,10 +1578,10 @@ describe("diagnostic checkpoints outside Twitch tabs", () => {
 	});
 
 	it("keeps the previous page load's last snapshot after the tab reloads", async () => {
-		const readPrevious = (tabId = 1) =>
+		const readPrevious = (loadId?: string) =>
 			send(
 				"ttvab-get-diagnostic-checkpoint",
-				{ tabId, pageUrl, previous: true },
+				{ tabId: 1, pageUrl, previous: true, loadId },
 				{
 					id: "ttvab-test",
 					url: "moz-extension://ttvab-test/src/popup/popup.html",
@@ -1596,7 +1596,16 @@ describe("diagnostic checkpoints outside Twitch tabs", () => {
 		await retain(load("load:aaaaaaaaaaaa", 90000, "before reload 1"));
 		await retain(load("load:aaaaaaaaaaaa", 95000, "before reload 2"));
 		expect((await readPrevious()).ok).toBe(false);
+		expect((await readPrevious("load:bbbbbbbbbbbb")).checkpoint).toMatchObject({
+			entries: [{ m: "before reload 2" }],
+		});
 		await retain(load("load:bbbbbbbbbbbb", 99000, "after reload"));
+		expect((await readPrevious("load:bbbbbbbbbbbb")).checkpoint).toMatchObject({
+			entries: [{ m: "before reload 2" }],
+		});
+		expect((await readPrevious("load:cccccccccccc")).checkpoint).toMatchObject({
+			entries: [{ m: "after reload" }],
+		});
 		expect((await read()).checkpoint).toMatchObject({
 			entries: [{ m: "after reload" }],
 		});
@@ -1628,33 +1637,56 @@ describe("diagnostic checkpoints outside Twitch tabs", () => {
 		expect(updatedListener).not.toHaveBeenCalled();
 	});
 
-	it("keeps writes in order when session storage answers after the response timeout", async () => {
+	it("recovers from a dropped read callback and ignores its late result", async () => {
 		const session = chromeState().storage.session as {
-			set: (value: Record<string, unknown>, callback: () => void) => void;
+			get: (key: string, callback: (result: unknown) => void) => void;
 		};
-		const originalSet = session.set;
-		let releaseFirstSet = () => {};
-		let holdNextSet = true;
-		session.set = (value, callback) => {
-			if (!holdNextSet) {
-				originalSet(value, callback);
-				return;
-			}
-			holdNextSet = false;
-			releaseFirstSet = () => originalSet(value, callback);
+		const get = session.get;
+		let late = () => {};
+		session.get = (_, cb) => {
+			late = () => cb({});
 		};
-
 		const first = retain(checkpoint(99000));
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(await first).toEqual({ ok: false });
-		const newer = checkpoint();
-		const second = retain(newer);
-		await vi.advanceTimersByTimeAsync(0);
-		releaseFirstSet();
-
-		expect(await second).toEqual({ ok: true });
-		expect((await read()).checkpoint).toEqual(newer);
+		session.get = get;
+		const latest = checkpoint();
+		expect(await retain(latest)).toEqual({ ok: true });
+		late();
+		expect((await read()).checkpoint).toEqual(latest);
 	});
+
+	it.each([2000, 5000])(
+		"keeps writes in order when session storage answers after %i ms",
+		async (delay) => {
+			const session = chromeState().storage.session as {
+				set: (value: Record<string, unknown>, callback: () => void) => void;
+			};
+			const originalSet = session.set;
+			let releaseFirstSet = () => {};
+			let holdNextSet = true;
+			session.set = (value, callback) => {
+				if (!holdNextSet) {
+					originalSet(value, callback);
+					return;
+				}
+				holdNextSet = false;
+				releaseFirstSet = () => originalSet(value, callback);
+			};
+
+			const first = retain(checkpoint(99000));
+			await vi.advanceTimersByTimeAsync(delay);
+			expect(await first).toEqual({ ok: false });
+			const newer = checkpoint();
+			const second = retain(newer);
+			await vi.advanceTimersByTimeAsync(0);
+			if (delay > 4000) expect(await second).toEqual({ ok: true });
+			releaseFirstSet();
+
+			expect(await second).toEqual({ ok: true });
+			expect((await read()).checkpoint).toEqual(newer);
+		},
+	);
 
 	it.each(["subframe", "outside Twitch", "wrong page", "oversize"])(
 		"rejects %s writes",

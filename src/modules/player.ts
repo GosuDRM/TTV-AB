@@ -254,6 +254,7 @@ const _AdRebufferState = {
 	videoRef: null as WeakRef<HTMLMediaElement> | null,
 	lastSampleAt: 0,
 	lastCurrentTime: -1,
+	playbackRate: 1,
 	stallStartedAt: 0,
 	stallLostMs: 0,
 	stallCount: 0,
@@ -5405,7 +5406,11 @@ function _getPostAdRecoveryPlaybackDiagnostics() {
 	};
 }
 
-function _recordPostAdRecoveryTransition(phase, reloadResult = null) {
+function _recordPostAdRecoveryTransition(
+	phase,
+	reloadResult = null,
+	framesVerified = null,
+) {
 	try {
 		const transaction = _PostAdRecoveryTransactionState;
 		if (!transaction.mediaKey) return;
@@ -5450,6 +5455,7 @@ function _recordPostAdRecoveryTransition(phase, reloadResult = null) {
 			currentTime: transaction.lastCurrentTime,
 			totalVideoFrames: transaction.lastTotalFrames,
 			...playback,
+			framesVerified,
 			...(reloadResult ? { reloadResult } : {}),
 		});
 		if (!transitionChanged) return;
@@ -5730,7 +5736,7 @@ function _finishPostAdRecoveryTransaction(
 			: "Native playback resumed; playhead is advancing (video-frame proof unavailable)",
 		"success",
 	);
-	_recordPostAdRecoveryTransition("recovered");
+	_recordPostAdRecoveryTransition("recovered", null, framesVerified);
 	_resetPostAdRecoveryTransaction();
 	_resetPostAdRecoveryMonitorSamples();
 	_armPostAdGraceWindow(currentTime);
@@ -7751,6 +7757,7 @@ function _resetAdRebufferState(mediaKey = null, cycleStartedAt = 0) {
 	_AdRebufferState.videoRef = null;
 	_AdRebufferState.lastSampleAt = 0;
 	_AdRebufferState.lastCurrentTime = -1;
+	_AdRebufferState.playbackRate = 1;
 	_AdRebufferState.stallStartedAt = 0;
 	_AdRebufferState.stallLostMs = 0;
 	_AdRebufferState.stallCount = 0;
@@ -7824,9 +7831,13 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 		_AdRebufferState.cycleStartedAt = safeCycleStartedAt;
 	}
 	const now = Date.now();
+	const rate = Number(video?.playbackRate ?? 1);
 	if (
 		!(video instanceof HTMLMediaElement) ||
 		video.ended ||
+		video.seeking ||
+		!Number.isFinite(rate) ||
+		rate <= 0 ||
 		Number(video.readyState) < 1 ||
 		(video.paused &&
 			(_AdRebufferState.videoRef?.deref() !== video ||
@@ -7843,11 +7854,13 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 	if (
 		_AdRebufferState.videoRef?.deref() !== video ||
 		_AdRebufferState.lastSampleAt <= 0 ||
+		_AdRebufferState.playbackRate !== rate ||
 		now - _AdRebufferState.lastSampleAt > _AD_REBUFFER_MAX_SAMPLE_GAP_MS ||
 		currentTime < _AdRebufferState.lastCurrentTime - 0.25
 	) {
 		_closeAdRebufferStall();
 		_AdRebufferState.videoRef = new WeakRef(video);
+		_AdRebufferState.playbackRate = rate;
 		_AdRebufferState.lastSampleAt = now;
 		_AdRebufferState.lastCurrentTime = currentTime;
 		return;
@@ -7855,7 +7868,10 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 	const elapsedMs = now - _AdRebufferState.lastSampleAt;
 	const playedMs = Math.min(
 		elapsedMs,
-		Math.max(0, (currentTime - _AdRebufferState.lastCurrentTime) * 1000),
+		Math.max(
+			0,
+			((currentTime - _AdRebufferState.lastCurrentTime) * 1000) / rate,
+		),
 	);
 	const lostMs = elapsedMs - playedMs;
 	_AdRebufferState.observedMs += elapsedMs;

@@ -2026,6 +2026,56 @@ describe("runtime log collection lifecycle", () => {
 		});
 	});
 
+	it("rejects malformed log entries and identifies a valid empty load", () => {
+		const port = makePagePort();
+		g.pageBridgePort = port;
+		g.pageBridgeConnected = true;
+		for (const entries of ["bad", []]) {
+			const respond = vi.fn();
+			expect(requestRuntimeLogs(respond)).toBe(true);
+			const { requestId } = port.messages[port.messages.length - 1].detail as {
+				requestId: string;
+			};
+			handlePageMessage({ type: "ttvab-logs", detail: { requestId, entries } });
+			expect(respond).toHaveBeenCalledWith(
+				expect.objectContaining(
+					Array.isArray(entries)
+						? { ok: true, loadId: expect.stringMatching(/^load:/), entries: [] }
+						: { ok: false, error: "collection-failed" },
+				),
+			);
+		}
+	});
+
+	it("keeps break milestones and the newest line through both byte limits", () => {
+		const port = makePagePort();
+		g.pageBridgePort = port;
+		g.pageBridgeConnected = true;
+		const respond = vi.fn();
+		expect(requestRuntimeLogs(respond)).toBe(true);
+		const { requestId } = port.messages[0].detail as { requestId: string };
+		const entries = [
+			{ t: 1, m: "Ad detected, blocking...", p: true },
+			{ t: 2, m: "[Break] ended live:route cycle 1: hold", p: true },
+			...Array.from({ length: 2800 }, (_, i) => ({
+				t: i + 3,
+				m: "x".repeat(720),
+			})),
+			{ t: 3000, m: "newest" },
+		];
+		handlePageMessage({ type: "ttvab-logs", detail: { requestId, entries } });
+		const result = respond.mock.calls[0][0];
+		expect(result.truncatedEntries).toBeGreaterThan(0);
+		expect(result.truncatedEntries + result.entries.length).toBe(
+			entries.length,
+		);
+		expect(result.entries.slice(0, 2)).toMatchObject(entries.slice(0, 2));
+		expect(result.entries.at(-1).m).toBe("newest");
+		expect(
+			new TextEncoder().encode(JSON.stringify(result.entries)).byteLength,
+		).toBeLessThanOrEqual(2 * 1024 * 1024);
+	});
+
 	it("routes concurrent out-of-order responses by unique request id", () => {
 		vi.spyOn(Date, "now").mockReturnValue(1000);
 		vi.spyOn(Math, "random").mockReturnValue(0.5);

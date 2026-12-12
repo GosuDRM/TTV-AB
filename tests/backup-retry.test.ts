@@ -1237,9 +1237,17 @@ describe("rechecking ad-marked sessions while the hold plays", () => {
 			line.startsWith("[Break] held sessions "),
 		);
 		expect(summary).toContain(
-			`; another quality of the same session: ${checkedTypes.map((type) => `${type} 640x360 ad-free`).join(", ")}`,
+			`; another quality of the same session on ${checkedTypes.map((type) => `${type} 640x360 ad-free`).join(", ")}`,
 		);
 		expect(summary).toContain("none ad-free");
+		const format = runInContext(
+			`${readFileSync(
+				resolve(__dirname, "../dist/src/modules/logger.js"),
+				"utf8",
+			)}\n_formatLogText`,
+			fixture.context,
+		);
+		expect(format(summary)).toBe(summary);
 	});
 
 	it("answers hold polls at once during a recheck and hands over to a search that has a source to try", async () => {

@@ -691,6 +691,73 @@ describe("bug report flow", () => {
 		expect(url.searchParams.get("version")).toBe("23.0.1");
 	});
 
+	it("leaves the popup open and ready to retry after the export tab is refused", async () => {
+		const tabs = (g.chrome as { tabs: Record<string, unknown> }).tabs;
+		tabs.query = vi.fn((_query, callback) => callback([]));
+		tabs.create = vi.fn(async () => {
+			throw new Error("denied");
+		});
+		mountPopup();
+		await settle();
+		element("reportBugLink").click();
+		element("logDialogGenerate").click();
+		await settle();
+		expect(element("logDialogOverlay").hidden).toBe(false);
+		expect(element("logDialogText").textContent).toBe(
+			"Could not open the log export tab.",
+		);
+		expect(element<HTMLButtonElement>("logDialogGenerate").disabled).toBe(
+			false,
+		);
+	});
+
+	it("offers retry for a failed tab and keeps ready and saved actions across language changes", async () => {
+		window.history.replaceState(null, "", "/?ttvab-log-export=1");
+		const tabs = (g.chrome as { tabs: Record<string, unknown> }).tabs;
+		tabs.query = vi.fn((_query, callback) =>
+			callback([{ id: 7, url: "https://www.twitch.tv/test" }]),
+		);
+		tabs.sendMessage = vi.fn((_id, _message, _opts, callback) =>
+			callback({ ok: false }),
+		);
+		const write = vi.fn(async () => {});
+		Object.defineProperty(window, "showSaveFilePicker", {
+			configurable: true,
+			value: async () => ({
+				createWritable: async () => ({ write, close: async () => {} }),
+			}),
+		});
+		try {
+			mountPopup();
+			await settle();
+			expect(element("logDialogText").textContent).toContain("Failed 1");
+			expect(element("logDialogRetry").hidden).toBe(false);
+			tabs.sendMessage = vi.fn((_id, _message, _opts, callback) =>
+				callback({ ok: true, entries: [{ m: "after retry" }] }),
+			);
+			element("logDialogRetry").click();
+			await settle();
+			expect(element("logDialogTitle").textContent).toBe("Debug log ready");
+			expect(element("logDialogRetry").hidden).toBe(true);
+			for (const listener of storageListeners)
+				listener({ ttvLanguage: { newValue: "es" } }, "local");
+			expect(element("logDialogGenerate").textContent).toBe(
+				"Guardar archivo de registro",
+			);
+			element("logDialogGenerate").click();
+			await settle();
+			expect(write).toHaveBeenCalledWith(
+				expect.stringContaining("after retry"),
+			);
+			for (const listener of storageListeners)
+				listener({ ttvLanguage: { newValue: "en" } }, "local");
+			expect(element("logDialogTitle").textContent).toBe("Debug log saved");
+			expect(element("logDialogGenerate").hidden).toBe(true);
+		} finally {
+			Reflect.deleteProperty(window, "showSaveFilePicker");
+		}
+	});
+
 	it("says a fallback download started and offers to save again", async () => {
 		window.history.replaceState(null, "", "/?ttvab-log-export=1");
 		(g.chrome as { tabs: { query: unknown } }).tabs.query = vi.fn(
@@ -701,7 +768,7 @@ describe("bug report flow", () => {
 			.mockImplementation(() => {});
 		mountPopup();
 		await settle();
-		expect(element("logDialogTitle").textContent).toBe("Debug log ready");
+		expect(element("logDialogTitle").textContent).toBe("Incomplete debug log");
 
 		element("logDialogGenerate").click();
 		await settle();
@@ -715,6 +782,11 @@ describe("bug report flow", () => {
 		element("logDialogGenerate").click();
 		await settle();
 		expect(click).toHaveBeenCalledTimes(2);
+		for (const listener of storageListeners)
+			listener({ ttvLanguage: { newValue: "es" } }, "local");
+		expect(element("logDialogTitle").textContent).toBe(
+			"Registro de depuración descargado",
+		);
 	});
 
 	it("ignores Escape on the log export page", async () => {
@@ -744,5 +816,11 @@ describe("bug report flow", () => {
 		expect(element("logDialogText").textContent).toBe(
 			"No se pudo exportar el registro: boom",
 		);
+		for (const listener of storageListeners)
+			listener({ ttvLanguage: { newValue: "en" } }, "local");
+		expect(element("logDialogText").textContent).toBe(
+			"Log export failed: boom",
+		);
+		expect(element("logDialogGenerate").textContent).toBe("Try again");
 	});
 });

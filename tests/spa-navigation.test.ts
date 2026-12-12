@@ -233,6 +233,7 @@ describe("_collectPageLogEntries", () => {
 				) => { entries: Array<{ m: string }> }
 			>("_collectPageLogEntries")(64, 24 * 1024, false, true);
 			expect(checkpoint.entries.map((entry) => entry.m)).toEqual(["newest"]);
+			expect(checkpoint).toMatchObject({ truncatedEntries: 250 });
 		} finally {
 			delete g.__TTVAB_LOGS_DROPPED__;
 			delete g.__TTVAB_LOG_MILESTONES__;
@@ -655,6 +656,65 @@ describe("_collectPageLogContext", () => {
 		});
 	});
 
+	it("scopes serving to the current visit, worker and blocking state", () => {
+		const record = T<(value: unknown) => boolean>(
+			"_recordPlaybackServedDiagnostic",
+		);
+		const get = T<(...args: unknown[]) => unknown>("_getPageLogServedPlayback");
+		const state = {
+			PageMediaKey: "live:served",
+			PagePlaybackContextGeneration: 1,
+			IsAdStrippingEnabled: true,
+		};
+		const worker = { __TTVABGeneration: 7 };
+		const owner = {
+			mediaKey: state.PageMediaKey,
+			pageGeneration: 1,
+			workerGeneration: 7,
+		};
+		const report = {
+			...owner,
+			served: "backup",
+			source: "autoplay 640x360",
+			since: 90000,
+		};
+		expect(record(report)).toBe(true);
+		expect(get(state, worker)).toMatchObject({ source: report.source });
+		expect(get({ ...state, IsAdStrippingEnabled: false }, worker)).toBeNull();
+		expect(
+			get({ ...state, PagePlaybackContextGeneration: 3 }, worker),
+		).toBeNull();
+		expect(get(state, { __TTVABGeneration: 8 })).toBeNull();
+		expect(record({ ...report, workerGeneration: 6 })).toBe(false);
+		expect(record(owner)).toBe(true);
+		expect(get(state, worker)).toBeNull();
+	});
+
+	it.each([55, 59])(
+		"keeps both sides of the playhead at %i seconds",
+		(currentTime) => {
+			g._getPlaybackMediaElementForContext = () => ({
+				localName: "video",
+				currentTime,
+				buffered: {
+					length: 10,
+					start: (i: number) => i * 10,
+					end: (i: number) => i * 10 + 8,
+				},
+			});
+			const context = T<() => { media: { buffered: unknown[] } }>(
+				"_collectPageLogContext",
+			)();
+			expect(context.media.buffered).toHaveLength(4);
+			expect(context.media.buffered).toEqual(
+				expect.arrayContaining([
+					{ start: 50, end: 58 },
+					{ start: 60, end: 68 },
+				]),
+			);
+		},
+	);
+
 	it("returns a bounded current ownership and playback snapshot", () => {
 		const context = T<() => Record<string, unknown>>(
 			"_collectPageLogContext",
@@ -689,10 +749,10 @@ describe("_collectPageLogContext", () => {
 				height: 1080,
 				totalVideoFrames: 1200,
 				buffered: [
-					{ start: 0, end: 0.5 },
 					{ start: 1, end: 1.5 },
 					{ start: 2, end: 2.5 },
 					{ start: 3, end: 3.5 },
+					{ start: 4, end: 4.5 },
 				],
 			}),
 		);

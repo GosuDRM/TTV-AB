@@ -903,6 +903,27 @@ describe("worker failure evidence survives retirement", () => {
 		]);
 	});
 
+	it("does not mix messages, source locations or stacks within a worker", () => {
+		const record = T<(...args: unknown[]) => void>(
+			"_recordWorkerFailureDiagnostic",
+		);
+		const worker = { __TTVABGeneration: 7 };
+		const context = { MediaKey: "live:route" };
+		record(worker, context, "decoder failure", { lineno: 3, stack: "decode" });
+		record(worker, context, "network failure", { lineno: 3 });
+		record(worker, context, "network failure", { lineno: 7 });
+		record(worker, context, "decoder failure", {
+			lineno: 3,
+			stack: "different frame",
+		});
+		expect(g._workerFailureDiagnostics).toMatchObject([
+			{ message: "decoder failure", line: 3, stack: "decode" },
+			{ message: "network failure", line: 3, stack: "" },
+			{ message: "network failure", line: 7, stack: "" },
+			{ message: "decoder failure", line: 3, stack: "different frame" },
+		]);
+	});
+
 	it("bounds retained failures after many retired workers", () => {
 		const record = T<
 			(worker: unknown, context: unknown, message: string) => void

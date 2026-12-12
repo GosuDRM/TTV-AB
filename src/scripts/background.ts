@@ -1081,6 +1081,10 @@ const DIAGNOSTIC_CHECKPOINT_TTL_MS = 30 * 60 * 1000;
 const DIAGNOSTIC_STORE_RESPONSE_TIMEOUT_MS = 2000;
 let diagnosticStoreWork = Promise.resolve();
 let pendingDiagnosticStoreWork = 0;
+let diagnosticWriteSequence = 0;
+let outstandingDiagnosticWrites = 0;
+let latestDiagnosticWrite: { sequence: number; value: PlainObject } | null =
+	null;
 
 type DiagnosticCheckpointSnapshot = {
 	pageUrl: string;
@@ -1121,15 +1125,47 @@ function diagnosticPageUrl(value) {
 
 function accessDiagnosticSession(method, value): Promise<PlainObject> {
 	return new Promise((resolve, reject) => {
+		const writing = method === "set";
+		const sequence = writing ? ++diagnosticWriteSequence : 0;
+		let expired = false;
+		const timer = setTimeout(
+			() => {
+				expired = true;
+				if (writing) outstandingDiagnosticWrites++;
+				reject(new Error("Diagnostic storage timed out"));
+			},
+			writing ? 2 * DIAGNOSTIC_STORE_RESPONSE_TIMEOUT_MS : 1000,
+		);
 		try {
 			chrome.storage.session[method](value, (result) => {
-				if (chrome.runtime.lastError) {
-					reject(new Error(chrome.runtime.lastError.message));
+				clearTimeout(timer);
+				const error = chrome.runtime.lastError;
+				if (expired) {
+					if (!writing) return;
+					outstandingDiagnosticWrites--;
+					const newer = latestDiagnosticWrite;
+					if (!error && newer && newer.sequence > sequence) {
+						diagnosticStoreWork = diagnosticStoreWork
+							.then(async () => {
+								if (latestDiagnosticWrite === newer)
+									await accessDiagnosticSession("set", newer.value);
+							})
+							.catch(() => {});
+					} else if (!outstandingDiagnosticWrites) latestDiagnosticWrite = null;
+					return;
+				}
+				if (error) {
+					reject(new Error(error.message));
 				} else {
+					if (writing)
+						latestDiagnosticWrite = outstandingDiagnosticWrites
+							? { sequence, value }
+							: null;
 					resolve(result || {});
 				}
 			});
 		} catch (error) {
+			clearTimeout(timer);
 			reject(error);
 		}
 	});
@@ -1322,8 +1358,19 @@ chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
 		const wantsPrevious = detail?.previous === true;
 		void queueDiagnosticStoreWork((records) => {
 			const record = records[tabId];
-			if (wantsPrevious)
-				return record?.previous ? JSON.parse(record.previous.payload) : null;
+			if (wantsPrevious) {
+				const loadId =
+					typeof detail.loadId === "string" &&
+					/^load:[a-z0-9:_-]{8,120}$/i.test(detail.loadId)
+						? detail.loadId
+						: "";
+				if (loadId && record?.loadId && record.loadId !== loadId)
+					return JSON.parse(record.payload);
+				const previous = record?.previous
+					? JSON.parse(record.previous.payload)
+					: null;
+				return loadId && previous?.loadId === loadId ? null : previous;
+			}
 			return record?.pageUrl === pageUrl ? JSON.parse(record.payload) : null;
 		}).then((checkpoint) => {
 			sendResponse({ ok: Boolean(checkpoint), checkpoint });

@@ -7034,12 +7034,13 @@ function _hookWorker() {
 								this.__TTVABPlaybackPageContext = observedPageContext;
 							}
 							_promoteTrackedWorker(this);
-							if (
-								data.serving &&
-								typeof _recordPlaybackServedDiagnostic === "function"
-							)
+							if (typeof _recordPlaybackServedDiagnostic === "function")
 								_recordPlaybackServedDiagnostic({
 									...data.serving,
+									pageGeneration:
+										data.pageContextGeneration ??
+										__TTVAB_STATE__.PagePlaybackContextGeneration,
+									workerGeneration: this.__TTVABGeneration,
 									mediaKey: observedContext.MediaKey,
 								});
 							_rememberPageSidePlaybackOwner(

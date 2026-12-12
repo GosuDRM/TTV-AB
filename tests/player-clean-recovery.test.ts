@@ -755,6 +755,46 @@ describe("ad break rebuffering summary", () => {
 		run("_resetAdRebufferState");
 	});
 
+	it("measures wall-clock stalls across speed changes and seeks", () => {
+		const { video } = makePlayback();
+		let time = 10;
+		let seeking = false;
+		Object.defineProperties(video, {
+			currentTime: { get: () => time },
+			seeking: { get: () => seeking },
+		});
+		const sample = () =>
+			run("_sampleAdRebuffering", video, "live:testchannel", 1000000);
+		video.playbackRate = 0.5;
+		sample();
+		for (let i = 0; i < 8; i++) {
+			vi.advanceTimersByTime(500);
+			time += 0.25;
+			sample();
+		}
+		video.playbackRate = 2;
+		vi.advanceTimersByTime(500);
+		sample();
+		seeking = true;
+		for (let i = 0; i < 4; i++) {
+			vi.advanceTimersByTime(500);
+			sample();
+		}
+		seeking = false;
+		sample();
+		for (let i = 0; i < 4; i++) {
+			vi.advanceTimersByTime(500);
+			sample();
+		}
+		run("_logAdRebufferSummary");
+		expect(rebufferLogs()).toEqual([
+			[
+				expect.stringContaining("1 stall, 2.0s total over 6.0s visible"),
+				"warning",
+			],
+		]);
+	});
+
 	it("reports a stall during the break once the ad context ends", async () => {
 		const playback = makePlayback();
 		const setFrozen = controlClock(playback.video);
