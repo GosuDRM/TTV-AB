@@ -85,6 +85,12 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Black Screen After a Decoder Error** - A stream that goes blank after a decoder error can now recover even if Twitch pauses it just before the video disappears.
 - **Fewer Reloads After Midrolls** - When Twitch replaces the video player, the new player's frame count starts fresh. A lower count no longer triggers a restart.
 - **Switching Tabs During Player Changes** - A retry for the previous video can no longer start a new video that has never played.
+- **Recovery After a Reload** - A late reply from the previous playback session can no longer stop recovery. After a system clock change, the player checks for fresh activity before accepting a replacement.
+- **Returning to a Channel** - A failed restart on an earlier visit no longer prevents recovery when you come back. The player also discards signs of a freeze from the previous visit.
+- **Delayed Browser Checks** - If the browser repeatedly delays its checks, a frozen stream can still recover. The player checks whether the video is moving before restarting it.
+- **Midrolls During Recovery** - If a break starts while the playback worker is unavailable, the worker picks up the current break when it reconnects.
+- **Manual Pauses** - A background stream gets time to resume before the player checks for a freeze. Pausing Picture-in-Picture also keeps the player from treating a missed reply as a crash.
+- **Completed VODs** - Finishing a video no longer triggers a reload when its playback worker shuts down.
 
 ### v39.0.0 - 2026-12-12
 
