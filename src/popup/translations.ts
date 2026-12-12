@@ -135,6 +135,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "No thanks, open GitHub",
 		logExportPreparingTitle: "Preparing your debug log",
 		logExportPreparingAction: "Preparing...",
+		logExportPartialTitle: "Incomplete debug log",
+		logExportCoverage:
+			"Tabs with live data {live} · Saved snapshots {cached} · Failed {failed} · Omitted {omitted}",
 		logExportReadyTitle: "Debug log ready",
 		logExportReadyText:
 			"Save the file, then attach it to your GitHub issue. Nothing is uploaded automatically.",
@@ -316,6 +319,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "No, gracias, abrir GitHub",
 		logExportPreparingTitle: "Preparando tu registro de depuración",
 		logExportPreparingAction: "Preparando...",
+		logExportPartialTitle: "Registro de depuración incompleto",
+		logExportCoverage:
+			"Pestañas con datos en vivo {live} · Capturas guardadas {cached} · Fallidas {failed} · Omitidas {omitted}",
 		logExportReadyTitle: "Registro de depuración listo",
 		logExportReadyText:
 			"Guarda el archivo y adjúntalo a tu incidencia de GitHub. No se sube nada automáticamente.",
@@ -511,6 +517,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "Non merci, ouvrir GitHub",
 		logExportPreparingTitle: "Préparation de votre journal de débogage",
 		logExportPreparingAction: "Préparation...",
+		logExportPartialTitle: "Journal de débogage incomplet",
+		logExportCoverage:
+			"Onglets en direct {live} · Instantanés enregistrés {cached} · Échecs {failed} · Omis {omitted}",
 		logExportReadyTitle: "Journal de débogage prêt",
 		logExportReadyText:
 			"Enregistrez le fichier, puis joignez-le à votre ticket GitHub. Rien n’est envoyé automatiquement.",
@@ -710,6 +719,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "Nein danke, GitHub öffnen",
 		logExportPreparingTitle: "Debug-Protokoll wird vorbereitet",
 		logExportPreparingAction: "Wird vorbereitet...",
+		logExportPartialTitle: "Unvollständiges Debug-Protokoll",
+		logExportCoverage:
+			"Tabs mit Live-Daten {live} · Gespeicherte Momentaufnahmen {cached} · Fehlgeschlagen {failed} · Ausgelassen {omitted}",
 		logExportReadyTitle: "Debug-Protokoll ist bereit",
 		logExportReadyText:
 			"Speichere die Datei und hänge sie dann an dein GitHub-Issue an. Es wird nichts automatisch hochgeladen.",
@@ -919,6 +931,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "Não, obrigado, abrir o GitHub",
 		logExportPreparingTitle: "Preparando seu log de depuração",
 		logExportPreparingAction: "Preparando...",
+		logExportPartialTitle: "Registro de depuração incompleto",
+		logExportCoverage:
+			"Abas com dados ao vivo {live} · Capturas salvas {cached} · Falhas {failed} · Omitidas {omitted}",
 		logExportReadyTitle: "Log de depuração pronto",
 		logExportReadyText:
 			"Salve o arquivo e anexe-o à sua issue no GitHub. Nada é enviado automaticamente.",
@@ -1112,6 +1127,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "No grazie, apri GitHub",
 		logExportPreparingTitle: "Preparazione del log di debug",
 		logExportPreparingAction: "Preparazione...",
+		logExportPartialTitle: "Registro di debug incompleto",
+		logExportCoverage:
+			"Schede con dati in tempo reale {live} · Istantanee salvate {cached} · Errori {failed} · Omesse {omitted}",
 		logExportReadyTitle: "Log di debug pronto",
 		logExportReadyText:
 			"Salva il file, poi allegalo alla segnalazione su GitHub. Nulla viene caricato automaticamente.",
@@ -1306,6 +1324,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "いいえ、GitHub を開く",
 		logExportPreparingTitle: "デバッグログを準備しています",
 		logExportPreparingAction: "準備中...",
+		logExportPartialTitle: "デバッグログは一部のみです",
+		logExportCoverage:
+			"ライブデータのタブ {live} 件 · 保存済みスナップショット {cached} 件 · 失敗 {failed} 件 · 省略 {omitted} 件",
 		logExportReadyTitle: "デバッグログの準備ができました",
 		logExportReadyText:
 			"ファイルを保存し、GitHub の Issue に添付してください。自動的にアップロードされることはありません。",
@@ -1509,6 +1530,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "아니요, GitHub 열기",
 		logExportPreparingTitle: "디버그 로그 준비 중",
 		logExportPreparingAction: "준비 중...",
+		logExportPartialTitle: "일부 디버그 로그만 수집됨",
+		logExportCoverage:
+			"실시간 탭 {live}개 · 저장된 스냅샷 {cached}개 · 실패 {failed}개 · 제외 {omitted}개",
 		logExportReadyTitle: "디버그 로그 준비 완료",
 		logExportReadyText:
 			"파일을 저장한 다음 GitHub 이슈에 첨부하세요. 자동으로 업로드되지 않습니다.",
@@ -1684,6 +1708,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "不用了，打开 GitHub",
 		logExportPreparingTitle: "正在准备调试日志",
 		logExportPreparingAction: "正在准备...",
+		logExportPartialTitle: "调试日志不完整",
+		logExportCoverage:
+			"实时数据标签页 {live} 个 · 已保存快照 {cached} 个 · 失败 {failed} 个 · 已省略 {omitted} 个",
 		logExportReadyTitle: "调试日志已准备好",
 		logExportReadyText:
 			"保存文件，然后将其附加到 GitHub Issue。不会自动上传任何内容。",
@@ -1847,6 +1874,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "不用了，開啟 GitHub",
 		logExportPreparingTitle: "正在準備偵錯記錄",
 		logExportPreparingAction: "正在準備...",
+		logExportPartialTitle: "偵錯記錄不完整",
+		logExportCoverage:
+			"即時資料分頁 {live} 個 · 已儲存快照 {cached} 個 · 失敗 {failed} 個 · 已省略 {omitted} 個",
 		logExportReadyTitle: "偵錯記錄已準備完成",
 		logExportReadyText:
 			"儲存檔案，然後將其附加到 GitHub Issue。不會自動上傳任何內容。",
@@ -2019,6 +2049,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "Нет, спасибо, открыть GitHub",
 		logExportPreparingTitle: "Подготовка журнала отладки",
 		logExportPreparingAction: "Подготовка...",
+		logExportPartialTitle: "Неполный журнал отладки",
+		logExportCoverage:
+			"Вкладки с текущими данными {live} · Сохранённые снимки {cached} · Ошибки {failed} · Пропущено {omitted}",
 		logExportReadyTitle: "Журнал отладки готов",
 		logExportReadyText:
 			"Сохраните файл и прикрепите его к задаче на GitHub. Ничего не отправляется автоматически.",
@@ -2227,6 +2260,9 @@ const TRANSLATIONS = {
 		logDialogSkip: "Ні, дякую, відкрити GitHub",
 		logExportPreparingTitle: "Підготовка журналу налагодження",
 		logExportPreparingAction: "Підготовка...",
+		logExportPartialTitle: "Неповний журнал налагодження",
+		logExportCoverage:
+			"Вкладки з поточними даними {live} · Збережені знімки {cached} · Помилки {failed} · Пропущено {omitted}",
 		logExportReadyTitle: "Журнал налагодження готовий",
 		logExportReadyText:
 			"Збережіть файл і прикріпіть його до завдання на GitHub. Нічого не надсилається автоматично.",

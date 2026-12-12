@@ -269,28 +269,57 @@ describe("popup log formatting", () => {
 		},
 	);
 
-	it("moves collection into a durable extension tab before the action popup unloads", () => {
+	it("moves collection into a durable extension tab before the action popup unloads", async () => {
 		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
-		chromeState.tabs.create = vi.fn();
+		chromeState.tabs.query = vi.fn((_query, callback) => callback([{ id: 7 }]));
+		chromeState.tabs.sendMessage = vi.fn((_tab, _message, _opts, callback) =>
+			callback({ visible: true, focused: false }),
+		);
+		chromeState.tabs.create = vi.fn((_options, callback) =>
+			callback({ id: 8 }),
+		);
 		const isExportPage = T<(search?: string) => boolean>("_isLogExportPage");
-		const openExportPage = T<() => boolean>("_openLogExportPage");
+		const openExportPage = T<() => Promise<boolean>>("_openLogExportPage");
 
 		expect(isExportPage("?ttvab-log-export=1")).toBe(true);
 		expect(isExportPage("")).toBe(false);
-		expect(openExportPage()).toBe(true);
-		expect(chromeState.tabs.create).toHaveBeenCalledWith({
-			url: "moz-extension://ttv-ab/src/popup/popup.html?ttvab-log-export=1",
-			active: true,
-		});
+		expect(await openExportPage()).toBe(true);
+		expect(chromeState.tabs.create).toHaveBeenCalledWith(
+			{
+				url: "moz-extension://ttv-ab/src/popup/popup.html?ttvab-log-export=1&originTab=7&visible=1&focused=0",
+				active: true,
+			},
+			expect.any(Function),
+		);
 	});
 
-	it("counts the fallback window as opened when the tabs API is unavailable", () => {
+	it.each(["promise", "callback", "throw"])(
+		"reports tab creation failure via %s",
+		async (mode) => {
+			const chromeState = g.chrome as Record<string, Record<string, unknown>>;
+			chromeState.tabs.query = vi.fn((_query, callback) => callback([]));
+			chromeState.tabs.create = vi.fn((_options, callback) => {
+				if (mode === "throw") throw new Error("refused");
+				if (mode === "promise") return Promise.reject(new Error("refused"));
+				chromeState.runtime.lastError = { message: "refused" };
+				callback(undefined);
+			});
+			expect(await T<() => Promise<boolean>>("_openLogExportPage")()).toBe(
+				false,
+			);
+		},
+	);
+
+	it("counts the fallback window as opened when the tabs API is unavailable", async () => {
 		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
+		chromeState.tabs.query = vi.fn((_query, callback) => callback([]));
 		const savedCreate = chromeState.tabs.create;
 		chromeState.tabs.create = undefined;
 		const open = vi.spyOn(window, "open").mockReturnValue(null);
 		try {
-			expect(T<() => boolean>("_openLogExportPage")()).toBe(true);
+			expect(await T<() => Promise<boolean>>("_openLogExportPage")()).toBe(
+				true,
+			);
 			expect(open).toHaveBeenCalledWith(
 				"moz-extension://ttv-ab/src/popup/popup.html?ttvab-log-export=1",
 				"_blank",
@@ -420,6 +449,48 @@ describe("popup log formatting", () => {
 		).toBe("macOS");
 	});
 
+	it("probes the served 1440p codec and labels unavailable resolution checks", async () => {
+		const profile = "hvc1.2.4.L153.B0";
+		const getProfiles = T<(result: unknown) => string[]>(
+			"_getLogExport1440Profiles",
+		);
+		const profiles = getProfiles({
+			context: {
+				serving: { resolution: "2560x1440", codec: profile.toLowerCase() },
+			},
+		});
+		expect(
+			getProfiles({
+				context: { serving: { resolution: "1920x1080", codec: profile } },
+			}),
+		).not.toContain(profile);
+		expect(profiles[0]).toBe(profile);
+		const support = T<(...args: unknown[]) => Promise<string>>(
+			"_getLogExportDecoderSupport",
+		);
+		const decodingInfo = vi.fn(async () => ({ supported: true }));
+		expect(
+			await support({ mediaCapabilities: { decodingInfo } }, 1000, profiles),
+		).toContain(`${profile} yes`);
+		expect(decodingInfo).toHaveBeenCalledWith(
+			expect.objectContaining({
+				video: expect.objectContaining({
+					width: 2560,
+					height: 1440,
+					framerate: 60,
+					contentType: `video/mp4; codecs="${profile}"`,
+				}),
+			}),
+		);
+		expect(
+			await support(
+				{ mediaSource: { isTypeSupported: () => true } },
+				1000,
+				profiles,
+			),
+		).toContain(`${profile} unknown`);
+	});
+
 	it("reports decoder support with power efficiency when the browser describes it", async () => {
 		const support = T<(value: unknown) => Promise<string>>(
 			"_getLogExportDecoderSupport",
@@ -475,7 +546,12 @@ describe("popup log formatting", () => {
 			storage: {
 				local: {
 					get: (_keys: string[], callback: (value: unknown) => void) =>
-						callback({ ttvAdTimerEnabled: true, ttvTurboMode: false }),
+						callback({
+							ttvAdTimerEnabled: true,
+							ttvTurboMode: false,
+							ttvAdSpoofingEnabled: false,
+							ttvAutoplayBackupEnabled: false,
+						}),
 				},
 			},
 			permissions: {
@@ -490,6 +566,9 @@ describe("popup log formatting", () => {
 				"Extension settings: Ad Break Timer enabled | Turbo disabled",
 			);
 			expect(lines).toContain("Site access: not granted");
+			expect(lines).toContain(
+				"Saved settings: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled",
+			);
 			expect(output).toContain(
 				"Allow site access for twitch.tv in the browser's extension settings, reload Twitch, then export again.",
 			);
@@ -853,6 +932,32 @@ describe("cached evidence when live tab collection fails", () => {
 				pageUrl: string,
 			) => Promise<Record<string, unknown>>
 		>("_collectTabLogEntries")(7, 100, pageUrl);
+	it("uses saved evidence for malformed success and accepts a real empty array", async () => {
+		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
+		chromeState.runtime.sendMessage = vi.fn((_msg, callback) =>
+			callback({
+				ok: true,
+				checkpoint: {
+					capturedAt: Date.now(),
+					context: { pageUrl },
+					entries: [{ m: "saved" }],
+				},
+			}),
+		);
+		chromeState.tabs.sendMessage = vi.fn((_id, _msg, _opts, callback) =>
+			callback({ ok: true, entries: "bad" }),
+		);
+		expect(await collect()).toMatchObject({
+			entries: [{ m: "saved" }],
+			error: "collection-failed",
+		});
+		chromeState.tabs.sendMessage = vi.fn((_id, _msg, _opts, callback) =>
+			callback({ ok: true, entries: [] }),
+		);
+		expect(await collect()).toMatchObject({ entries: [], error: null });
+		expect(chromeState.runtime.sendMessage).toHaveBeenCalledTimes(1);
+	});
+
 	it("exports the retained snapshot with its timestamp while preserving the timeout failure", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(100000);
@@ -1162,6 +1267,129 @@ describe("popup log collection lifecycle", () => {
 		expect(chromeState.tabs.sendMessage).toHaveBeenCalledTimes(4);
 	});
 
+	it("keeps the originating tab, new evidence and milestones before adding old snapshots", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/?ttvab-log-export=1&originTab=17&visible=1&focused=0",
+		);
+		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
+		const tabs = Array.from({ length: 17 }, (_, i) => ({
+			id: i + 1,
+			url: `https://www.twitch.tv/channel_${i + 1}`,
+			active: i !== 16,
+		}));
+		chromeState.tabs.query = vi.fn((_query, callback) => callback(tabs));
+		const entries = [
+			{ t: 1, m: "Ad detected, blocking...", p: true },
+			...Array.from({ length: 2800 }, (_, i) => ({
+				t: i + 2,
+				m: "x".repeat(720),
+			})),
+			{ t: 3000, m: "newest" },
+		];
+		chromeState.tabs.sendMessage = vi.fn((id, _msg, _opts, callback) =>
+			callback({
+				ok: true,
+				entries: id === 17 ? entries : [{ t: 1, m: `tab ${id} current` }],
+			}),
+		);
+		chromeState.runtime.sendMessage = vi.fn((_msg, callback) =>
+			callback({
+				ok: true,
+				checkpoint: { capturedAt: Date.now(), entries: [{ t: 1, m: "prior" }] },
+			}),
+		);
+		const counts = vi.fn();
+		try {
+			const text = await T<(...args: unknown[]) => Promise<string>>(
+				"_buildLogExport",
+			)(undefined, counts);
+			expect(text.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+			expect(text).toContain(
+				"Tab 1 before export opened: visible yes | focused no",
+			);
+			expect(text).toContain("==== Tab 1: https://www.twitch.tv/channel_17");
+			expect(text).toContain("Ad detected, blocking...");
+			expect(text).toContain("newest");
+			expect(text).toContain("tab 15 current");
+			expect(text.indexOf("prior")).toBeGreaterThan(
+				text.indexOf("tab 15 current"),
+			);
+			expect(counts).toHaveBeenCalledWith({
+				live: 16,
+				cached: 0,
+				failed: 0,
+				omitted: 1,
+			});
+		} finally {
+			window.history.replaceState(null, "", "/");
+		}
+	});
+
+	it("pairs the latest break with its page stall and verified frame evidence", () => {
+		const key = "live:channel";
+		const recovery = {
+			mediaKey: key,
+			cycleStartedAt: 100,
+			phase: "recovered",
+			workerGeneration: 5,
+			pageGeneration: 2,
+			framesVerified: true,
+		};
+		const result = {
+			context: {
+				pageMediaKey: key,
+				pageGeneration: 2,
+				media: { selectedQuality: "1440p60", width: 2560, height: 1440 },
+				serving: {
+					source: "native",
+					served: "native",
+					resolution: "2560x1440",
+				},
+				recovery,
+			},
+			entries: [
+				{
+					w: true,
+					k: key,
+					g: 5,
+					m: "[Break] ended live:channel cycle 100 (midroll): autoplay -> native; native return by playlist; measured 1 ad",
+				},
+				{
+					w: true,
+					k: key,
+					g: 4,
+					m: "[Break] ended live:channel cycle 90: previous",
+				},
+				{
+					w: true,
+					k: "live:else",
+					g: 7,
+					m: "[Break] ended live:else cycle 110: unrelated",
+				},
+				{
+					m: "[Break] rebuffering live:channel cycle 100: 1 stall, 2.0s total over 6.0s visible",
+				},
+			],
+		};
+		const summary = () =>
+			T<(value: unknown) => string[]>("_formatLogIncident")(result).join("\n");
+		expect(summary()).toContain(
+			"Latest break: live:channel cycle 100 | Worker g5",
+		);
+		expect(summary()).toContain("autoplay -> native | Native return: playlist");
+		expect(summary()).toContain(
+			"1 stall, 2.0s total over 6.0s visible | Video advanced after return: yes",
+		);
+		expect(summary()).toContain(
+			"selected 1440p60 | served native 2560x1440 | observed 2560x1440",
+		);
+		recovery.workerGeneration = 4;
+		expect(summary()).toContain("Video advanced after return: unknown");
+		expect(summary()).not.toMatch(/unrelated|previous/);
+	});
+
 	it("hard-bounds the complete export", async () => {
 		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
 		g._LOG_EXPORT_MAX_CHARACTERS = 600;
@@ -1198,6 +1426,7 @@ describe("popup log collection lifecycle", () => {
 			(_tabId, _message, _options, callback) =>
 				callback({
 					ok: true,
+					loadId: "load:current0000",
 					entries: [{ t: 1_999_000, l: "info", m: "current page entry" }],
 					context: {
 						pageUrl: "https://www.twitch.tv/first",
@@ -1233,7 +1462,12 @@ describe("popup log collection lifecycle", () => {
 		try {
 			const output = await T<() => Promise<string>>("_buildLogExport")();
 			expect(previousRequests).toEqual([
-				{ tabId: 1, pageUrl: "https://www.twitch.tv/first", previous: true },
+				{
+					tabId: 1,
+					pageUrl: "https://www.twitch.tv/first",
+					previous: true,
+					loadId: "load:current0000",
+				},
 			]);
 			expect(output).toContain(
 				"Serving: silent hold (no ad-free stream available) since 1970-01-01T00:33:10.000Z (fragmented MP4)",

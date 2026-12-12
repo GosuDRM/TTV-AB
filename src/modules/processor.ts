@@ -4260,7 +4260,7 @@ function _logAdBreakSummary(
 		const at = (time: number) =>
 			`${((time - timeline.cycleStartedAt) / 1000).toFixed(1)}s`;
 		_log(
-			`[Break] held sessions ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: rechecked ad-marked replacements ${rechecks.checks} times during the hold; ${rechecks.adFree > 0 ? `${rechecks.adFree} ad-free, first at ${at(rechecks.firstAdFreeAt)}` : "none ad-free"}${rechecks.selectedAt > 0 ? `; ${rechecks.selectedType} played from ${at(rechecks.selectedAt)}` : ""}${rechecks.otherQualityResults.length > 0 ? `; another quality of the same session: ${rechecks.otherQualityResults.join(", ")}` : ""}`,
+			`[Break] held sessions ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: rechecked ad-marked replacements ${rechecks.checks} times during the hold; ${rechecks.adFree > 0 ? `${rechecks.adFree} ad-free, first at ${at(rechecks.firstAdFreeAt)}` : "none ad-free"}${rechecks.selectedAt > 0 ? `; ${rechecks.selectedType} played from ${at(rechecks.selectedAt)}` : ""}${rechecks.otherQualityResults.length > 0 ? `; another quality of the same session on ${rechecks.otherQualityResults.join(", ")}` : ""}`,
 			"info",
 		);
 	}
@@ -4849,13 +4849,10 @@ function _getNativePlaylistReturnBlocker(
 
 const _ServedPlaylistReports = new WeakMap<
 	object,
-	{
-		served: "native" | "backup" | "hold";
-		source: string;
-		container: string;
-		catalog: string;
-		since: number;
-	}
+	Omit<
+		NonNullable<TTVABWorkerEventPayloads["PlaybackWorkerObserved"]["serving"]>,
+		"catalog"
+	>
 >();
 
 function _describeStreamCatalog(info: Partial<TTVABStreamInfo>) {
@@ -4888,13 +4885,20 @@ function _describeBackupSource(
 }
 
 function _getServedPlaylistReport(info: Partial<TTVABStreamInfo>) {
-	return info ? _ServedPlaylistReports.get(info) || null : null;
+	const report = info && _ServedPlaylistReports.get(info);
+	if (!report) return null;
+	try {
+		return { ...report, catalog: _describeStreamCatalog(info) };
+	} catch {
+		return { ...report, catalog: "" };
+	}
 }
 
 function _recordServedPlaylist(
 	info: Partial<TTVABStreamInfo>,
 	output,
 	backupMetadata = null,
+	url = null,
 ) {
 	try {
 		const served = info?._LastServedPlaylistKind;
@@ -4912,20 +4916,29 @@ function _recordServedPlaylist(
 			? "fragmented MP4"
 			: "transport stream";
 		const previous = _ServedPlaylistReports.get(info);
-		if (
+		const unchanged =
 			previous?.served === served &&
 			previous.source === source &&
-			previous.container === container
-		)
-			return false;
+			previous.container === container;
+		const native =
+			served === "native" && url
+				? _getNativePlaylistVariant(info, url)?.variant
+				: null;
+		const resolution = native?.Resolution || backupMetadata?.resolution;
+		const codec = _getVideoCodecIdentity(
+			native?.Codecs || backupMetadata?.codec,
+		);
 		_ServedPlaylistReports.set(info, {
 			served,
 			source,
 			container,
-			catalog: _describeStreamCatalog(info),
-			since: Date.now(),
+			...(served !== "hold" && /^\d{1,5}x\d{1,5}$/.test(resolution)
+				? { resolution }
+				: {}),
+			...(served !== "hold" && codec ? { codec } : {}),
+			since: unchanged ? previous.since : Date.now(),
 		});
-		return true;
+		return !unchanged;
 	} catch {
 		return false;
 	}
@@ -5062,7 +5075,9 @@ function _applyPlaylistContinuity(
 					: "native";
 		if (info && info._LastServedPlaylistKind !== "hold")
 			info._EmptyAdHoldWindow = null;
-		_recordServedPlaylist(info, output, backupMetadata);
+		if (__TTVAB_STATE__?.IsAdStrippingEnabled === true)
+			_recordServedPlaylist(info, output, backupMetadata, url);
+		else if (info) _ServedPlaylistReports.delete(info);
 		if (
 			info?.MediaType === "live" &&
 			(info.IsShowingAd || info.IsHoldingBackupAfterAd) &&

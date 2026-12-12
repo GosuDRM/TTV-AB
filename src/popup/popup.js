@@ -28,17 +28,44 @@ function _getLogExportPageUrl() {
     }
     return `${pageUrl}?${_LOG_EXPORT_PAGE_PARAMETER}=1`;
 }
-function _openLogExportPage() {
-    const url = _getLogExportPageUrl();
-    try {
-        if (chrome?.tabs?.create) {
-            chrome.tabs.create({ url, active: true });
-            return true;
-        }
+async function _getLogExportOrigin() {
+    const tabId = await _awaitLogExportValue(new Promise((resolve) => {
+        chrome.tabs.query({ active: true, currentWindow: true, url: "*://*.twitch.tv/*" }, (tabs) => {
+            const id = tabs?.[0]?.id;
+            resolve(!chrome.runtime.lastError && Number.isInteger(id) ? id : null);
+        });
+    }), 500, null);
+    if (tabId === null)
+        return "";
+    const focus = await _awaitLogExportValue(new Promise((resolve) => {
+        chrome.tabs.sendMessage(tabId, { type: "ttvab-log-focus" }, { frameId: 0 }, (response) => {
+            if (chrome.runtime.lastError ||
+                typeof response?.visible !== "boolean" ||
+                typeof response?.focused !== "boolean")
+                return resolve("");
+            resolve(`&visible=${Number(response.visible)}&focused=${Number(response.focused)}`);
+        });
+    }), 500, "");
+    return `&originTab=${tabId}${focus}`;
+}
+async function _openLogExportPage() {
+    const url = _getLogExportPageUrl() + (await _getLogExportOrigin());
+    if (chrome?.tabs?.create) {
+        return _awaitLogExportValue(new Promise((resolve) => {
+            const created = chrome.tabs.create({ url, active: true }, (tab) => {
+                resolve(!chrome.runtime.lastError && Boolean(tab));
+            });
+            if (created)
+                Promise.resolve(created).then((tab) => resolve(Boolean(tab)), () => resolve(false));
+        }), _LOG_QUERY_TABS_TIMEOUT_MS, false);
     }
-    catch { }
-    window.open(url, "_blank", "noopener,noreferrer");
-    return true;
+    try {
+        window.open(url, "_blank", "noopener,noreferrer");
+        return true;
+    }
+    catch {
+        return false;
+    }
 }
 function _releaseLogExportUrl() {
     if (!_activeLogExportUrl)
@@ -265,11 +292,15 @@ const _LOG_EXPORT_DECODER_PROBES = [
 async function _getLogExportDecoderSupport(environment = {
     mediaSource: typeof MediaSource === "function" ? MediaSource : null,
     mediaCapabilities: typeof navigator !== "undefined" ? navigator.mediaCapabilities : null,
-}, timeoutMs = 1000) {
-    const results = await Promise.all(_LOG_EXPORT_DECODER_PROBES.map(async ([name, contentType]) => {
+}, timeoutMs = 1000, profiles = null) {
+    const probes = profiles
+        ? profiles.map((codec) => [codec, `video/mp4; codecs="${codec}"`])
+        : _LOG_EXPORT_DECODER_PROBES;
+    const results = await Promise.all(probes.map(async ([name, contentType]) => {
         let support = "unknown";
         try {
-            if (typeof environment.mediaSource?.isTypeSupported === "function") {
+            if (!profiles &&
+                typeof environment.mediaSource?.isTypeSupported === "function") {
                 support = environment.mediaSource.isTypeSupported(contentType)
                     ? "yes"
                     : "no";
@@ -282,9 +313,9 @@ async function _getLogExportDecoderSupport(environment = {
                     type: "media-source",
                     video: {
                         contentType,
-                        width: 1920,
-                        height: 1080,
-                        bitrate: 6000000,
+                        width: profiles ? 2560 : 1920,
+                        height: profiles ? 1440 : 1080,
+                        bitrate: profiles ? 12000000 : 6000000,
                         framerate: 60,
                     },
                 })), timeoutMs, null);
@@ -302,6 +333,19 @@ async function _getLogExportDecoderSupport(environment = {
     }));
     return results.join(" | ");
 }
+function _getLogExport1440Profiles(result) {
+    const profiles = ["hev1.1.6.L153.90", "av01.0.13M.10"];
+    const serving = result.context?.serving;
+    const codec = serving?.codec;
+    if (serving?.resolution === "2560x1440" &&
+        typeof codec === "string" &&
+        /^(?:hev1|hvc1|av01)\.[a-zA-Z0-9.]{1,60}$/.test(codec)) {
+        const [family, ...profile] = codec.split(".");
+        profiles[family === "av01" ? 1 : 0] =
+            `${family}.${profile.join(".").toUpperCase()}`;
+    }
+    return profiles;
+}
 function _formatLogExportLocalTime(date = new Date()) {
     if (!Number.isFinite(date.getTime()))
         return "unknown";
@@ -317,12 +361,18 @@ function _readLogExportExtensionSettings(timeoutMs = 1000) {
     }
     return _awaitLogExportValue(new Promise((resolve) => {
         try {
-            chrome.storage.local.get(["ttvAdTimerEnabled", "ttvTurboMode"], (result) => {
+            chrome.storage.local.get([
+                "ttvAdTimerEnabled",
+                "ttvTurboMode",
+                "ttvAdblockEnabled",
+                "ttvAdSpoofingEnabled",
+                "ttvAutoplayBackupEnabled",
+            ], (result) => {
                 if (chrome.runtime.lastError || !result) {
                     resolve(unavailable);
                     return;
                 }
-                resolve(`Ad Break Timer ${result.ttvAdTimerEnabled === true ? "enabled" : "disabled"} | Turbo ${result.ttvTurboMode === true ? "enabled" : "disabled"}`);
+                resolve(`Ad Break Timer ${result.ttvAdTimerEnabled === true ? "enabled" : "disabled"} | Turbo ${result.ttvTurboMode === true ? "enabled" : "disabled"}\nSaved settings: Ad Blocking ${result.ttvAdblockEnabled === false ? "disabled" : "enabled"} | Ad Spoofing ${result.ttvAdSpoofingEnabled === false ? "disabled" : "enabled"} | Low Quality Fallback ${result.ttvAutoplayBackupEnabled === false ? "disabled" : "enabled"}`);
             });
         }
         catch {
@@ -492,7 +542,15 @@ function _formatLogContextLines(value) {
                 ? `ad-free replacement ${_sanitizeLogExportText(serving.source, 48)}`
                 : "Twitch's own stream";
         const container = _sanitizeLogExportText(serving.container, 24);
+        const servedQuality = [
+            _sanitizeLogExportText(serving.resolution, 16),
+            _sanitizeLogExportText(serving.codec, 64),
+        ]
+            .filter(Boolean)
+            .join(" ");
         lines.push(`Serving: ${servedLabel} since ${_formatLogExportTimestamp(serving.since)}${container ? ` (${container})` : ""}`);
+        if (servedQuality)
+            lines.push(`Served video: ${servedQuality}`);
         const catalog = _sanitizeLogExportText(serving.catalog, 160);
         if (catalog)
             lines.push(`Stream qualities: ${catalog}`);
@@ -543,7 +601,7 @@ function _queryTwitchTabs(timeoutMs = _LOG_QUERY_TABS_TIMEOUT_MS) {
         }
     });
 }
-function _getTabDiagnosticCheckpoint(tabId, pageUrl, previous = false) {
+function _getTabDiagnosticCheckpoint(tabId, pageUrl, previous = false, loadId) {
     return new Promise((resolve) => {
         let settled = false;
         const finish = (value) => {
@@ -557,13 +615,19 @@ function _getTabDiagnosticCheckpoint(tabId, pageUrl, previous = false) {
         try {
             chrome.runtime.sendMessage({
                 type: "ttvab-get-diagnostic-checkpoint",
-                detail: { tabId, pageUrl, ...(previous ? { previous: true } : {}) },
+                detail: {
+                    tabId,
+                    pageUrl,
+                    ...(previous ? { previous: true } : {}),
+                    ...(loadId ? { loadId } : {}),
+                },
             }, (response) => {
                 const checkpoint = response?.checkpoint;
                 if (chrome.runtime.lastError ||
                     response?.ok !== true ||
                     !checkpoint ||
                     typeof checkpoint !== "object" ||
+                    !Array.isArray(checkpoint.entries) ||
                     !Number.isFinite(checkpoint.capturedAt) ||
                     checkpoint.capturedAt <= 0 ||
                     checkpoint.capturedAt > Date.now() ||
@@ -591,12 +655,15 @@ function _getCheckpointLogResult(checkpoint, error) {
         error,
         truncatedEntries: Number(checkpoint.truncatedEntries) || 0,
         cachedAt: Number(checkpoint.capturedAt),
+        ...(typeof checkpoint.loadId === "string"
+            ? { loadId: checkpoint.loadId }
+            : {}),
     };
 }
-async function _getPreviousPageLoadLogResult(tab) {
+async function _getPreviousPageLoadLogResult(tab, loadId) {
     if (typeof tab?.id !== "number" || !tab.url)
         return null;
-    const checkpoint = await _getTabDiagnosticCheckpoint(tab.id, tab.url, true);
+    const checkpoint = await _getTabDiagnosticCheckpoint(tab.id, tab.url, true, loadId);
     return checkpoint ? _getCheckpointLogResult(checkpoint, null) : null;
 }
 function _collectTabLogEntries(tabId, timeoutMs = _LOG_COLLECT_TAB_TIMEOUT_MS, pageUrl = null) {
@@ -629,14 +696,15 @@ function _collectTabLogEntries(tabId, timeoutMs = _LOG_COLLECT_TAB_TIMEOUT_MS, p
                     return;
                 }
                 const data = response;
-                if (data?.ok !== true) {
+                if (data?.ok !== true || !Array.isArray(data.entries)) {
                     fail(typeof data?.error === "string"
                         ? data.error
                         : "collection-failed");
                     return;
                 }
                 finish({
-                    entries: Array.isArray(data?.entries) ? data.entries : [],
+                    entries: data.entries,
+                    ...(typeof data.loadId === "string" ? { loadId: data.loadId } : {}),
                     context: data?.context &&
                         typeof data.context === "object" &&
                         !Array.isArray(data.context)
@@ -655,11 +723,14 @@ function _collectTabLogEntries(tabId, timeoutMs = _LOG_COLLECT_TAB_TIMEOUT_MS, p
         }
     });
 }
-function _selectLogExportTabs(tabs, maxTabs = _LOG_EXPORT_MAX_TABS) {
+function _selectLogExportTabs(tabs, maxTabs = _LOG_EXPORT_MAX_TABS, originTab = -1) {
     const withIds = Array.isArray(tabs)
         ? tabs.filter((tab) => typeof tab?.id === "number")
         : [];
     withIds.sort((a, b) => {
+        const originDelta = Number(b.id === originTab) - Number(a.id === originTab);
+        if (originDelta)
+            return originDelta;
         const activeDelta = Number(b.active === true) - Number(a.active === true);
         if (activeDelta !== 0)
             return activeDelta;
@@ -670,6 +741,75 @@ function _selectLogExportTabs(tabs, maxTabs = _LOG_EXPORT_MAX_TABS) {
         tabs: withIds.slice(0, safeMaxTabs),
         omittedTabs: Math.max(0, withIds.length - safeMaxTabs),
     };
+}
+function _formatLogIncident(result) {
+    const context = result.context;
+    if (!context)
+        return [];
+    const key = context.currentAdMediaKey || context.pageMediaKey;
+    if (!key)
+        return [];
+    const active = Number(context.activeCycleStartedAt) || 0;
+    let cycle = active;
+    let generation = 0;
+    let path = "unknown";
+    let mode = "unknown";
+    let stalls = "unknown";
+    let status = active ? "active" : "unknown";
+    for (let i = result.entries.length - 1; i >= 0; i--) {
+        const entry = result.entries[i];
+        if (typeof entry.m !== "string" ||
+            !entry.m.startsWith("[Break] ") ||
+            (entry.k && entry.k !== key))
+            continue;
+        const match = /^\[Break\] (ended|superseded|rebuffering) (\S+) cycle (\d+)(?: \(\w+\))?: (.*)$/.exec(entry.m);
+        if (!match || match[2] !== key)
+            continue;
+        const started = Number(match[3]);
+        if (!started || (active && started !== active) || started < cycle)
+            continue;
+        if (started > cycle) {
+            cycle = started;
+            generation = 0;
+            path = mode = stalls = status = "unknown";
+        }
+        if (match[1] === "rebuffering") {
+            if (stalls === "unknown" && !entry.w)
+                stalls = match[4].split(" (at ")[0].slice(0, 150);
+        }
+        else if (!generation && entry.w && entry.g) {
+            generation = Number(entry.g);
+            status = match[1];
+            path = match[4].split(";")[0].slice(0, 600);
+            mode =
+                /; native return by ([^;]+)/.exec(match[4])?.[1]?.slice(0, 80) ||
+                    "unknown";
+        }
+    }
+    if (!cycle)
+        return [];
+    const recovery = context.recovery;
+    const advanced = recovery?.mediaKey === key &&
+        recovery.cycleStartedAt === cycle &&
+        recovery.pageGeneration === context.pageGeneration &&
+        recovery.phase === "recovered" &&
+        (!generation || recovery.workerGeneration === generation)
+        ? recovery.framesVerified === true
+            ? "yes"
+            : "unknown (playhead advanced)"
+        : "unknown";
+    const media = context.media;
+    const serving = context.serving;
+    const clean = (value) => _sanitizeLogExportText(value, 160).replace(/\n/g, " ") || "unknown";
+    const resolution = Number(media?.width) > 0 && Number(media?.height) > 0
+        ? `${Number(media.width)}x${Number(media.height)}`
+        : "unknown";
+    return [
+        `Latest break: ${clean(key)} cycle ${cycle} | Worker ${generation ? `g${generation}` : "unknown"} | ${status}`,
+        `Path: ${path} | Native return: ${mode}`,
+        `Rebuffering: ${stalls} | Video advanced after return: ${advanced}`,
+        `At capture: selected ${clean(media?.selectedQuality)} | served ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
+    ];
 }
 function _buildTabLogSection(tab, index, result, maxCharacters, beforeReload = false) {
     const collectedPageUrl = typeof result.context?.pageUrl === "string"
@@ -682,6 +822,7 @@ function _buildTabLogSection(tab, index, result, maxCharacters, beforeReload = f
                 `Last recorded snapshot: ${_formatLogExportTimestamp(result.cachedAt)} (cached before collection; not live state)`,
             ]
             : []),
+        ..._formatLogIncident(result),
         ..._formatLogContextLines(result.context),
     ];
     if (!result.context && !result.error) {
@@ -719,22 +860,34 @@ function _buildTabLogSection(tab, index, result, maxCharacters, beforeReload = f
     let truncated = false;
     let newestLine = "";
     let footer = omissionNote(previousOmissions);
-    for (let index = result.entries.length - 1; index >= 0; index--) {
+    const priority = new Set();
+    const last = result.entries.length - 1;
+    if (last >= 0)
+        priority.add(last);
+    for (let i = last - 1; i >= 0 && priority.size <= 40; i--) {
+        if (result.entries[i]?.p || result.entries[i]?.l === "error")
+            priority.add(i);
+    }
+    const order = [...priority];
+    for (let i = last - 1; i >= 0; i--)
+        if (!priority.has(i))
+            order.push(i);
+    for (const index of order) {
         const line = _formatLogEntryLine(result.entries[index]);
-        if (index === result.entries.length - 1)
+        if (index === last)
             newestLine = line;
         if (usedCharacters + line.length + 1 + footer.length > safeMax) {
             truncated = true;
-            omitted = previousOmissions + index + 1;
+            omitted = previousOmissions + result.entries.length - entryLines.length;
             break;
         }
-        entryLines.push(line);
+        entryLines.push({ index, line });
         usedCharacters += line.length + 1;
     }
     if (truncated) {
         footer = omissionNote(omitted) + marker;
         while (entryLines.length > 0 && usedCharacters + footer.length > safeMax) {
-            usedCharacters -= entryLines[entryLines.length - 1].length + 1;
+            usedCharacters -= entryLines[entryLines.length - 1].line.length + 1;
             entryLines.pop();
             omitted++;
             footer = omissionNote(omitted) + marker;
@@ -743,13 +896,18 @@ function _buildTabLogSection(tab, index, result, maxCharacters, beforeReload = f
             const partialFooter = omissionNote(omitted - 1) + marker;
             const available = safeMax - usedCharacters - partialFooter.length - 1;
             if (available > 0) {
-                entryLines.push(newestLine.slice(0, available));
+                entryLines.push({ index: last, line: newestLine.slice(0, available) });
                 footer = partialFooter;
             }
         }
     }
     const text = header +
-        (entryLines.length > 0 ? `${entryLines.reverse().join("\n")}\n` : "") +
+        (entryLines.length > 0
+            ? `${entryLines
+                .sort((a, b) => a.index - b.index)
+                .map((item) => item.line)
+                .join("\n")}\n`
+            : "") +
         footer;
     return {
         text: text.length <= safeMax
@@ -758,7 +916,7 @@ function _buildTabLogSection(tab, index, result, maxCharacters, beforeReload = f
         truncated: truncated || text.length > safeMax,
     };
 }
-async function _buildLogExport(isCancelled = () => false) {
+async function _buildLogExport(isCancelled = () => false, onCoverage) {
     const manifestVersion = chrome.runtime.getManifest?.()?.version || "?";
     const exportedAt = new Date();
     const [browser, operatingSystem, decoderSupport, extensionSettings, siteAccess,] = await Promise.all([
@@ -775,7 +933,7 @@ async function _buildLogExport(isCancelled = () => false) {
         `Version: ${manifestVersion}`,
         `Browser: ${browser}`,
         `OS: ${operatingSystem}`,
-        `Decoder support: ${decoderSupport}`,
+        `Decoder support: ${decoderSupport} (1920x1080, 60 fps, 6 Mbps probe)`,
         `Extension settings: ${extensionSettings}`,
         `Site access: ${siteAccess === true ? "granted" : siteAccess === false ? "not granted" : "unknown"}`,
         `Exported: ${exportedAt.toISOString()}`,
@@ -788,66 +946,89 @@ async function _buildLogExport(isCancelled = () => false) {
     const queryResult = await _queryTwitchTabs();
     if (isCancelled())
         return "";
+    const coverage = { live: 0, cached: 0, failed: 0, omitted: 0 };
     if (queryResult.error) {
+        onCoverage?.(coverage);
         headerLines.push(`Log collection status: ${_describeLogCollectionError(queryResult.error)}.`);
         return headerLines.join("\n");
     }
-    const selected = _selectLogExportTabs(queryResult.tabs);
+    const params = new URLSearchParams(window.location.search);
+    const originTab = Number(params.get("originTab") || -1);
+    const selected = _selectLogExportTabs(queryResult.tabs, _LOG_EXPORT_MAX_TABS, originTab);
+    coverage.omitted = selected.omittedTabs;
+    if (selected.tabs[0]?.id === originTab) {
+        const flag = (name) => params.get(name) === "1"
+            ? "yes"
+            : params.get(name) === "0"
+                ? "no"
+                : "unknown";
+        headerLines.push(`Tab 1 before export opened: visible ${flag("visible")} | focused ${flag("focused")}. Page state below is from collection time.`, "");
+    }
     if (selected.tabs.length === 0) {
+        onCoverage?.(coverage);
         headerLines.push("No open Twitch tabs were found, so no runtime log entries were captured.", "Open a twitch.tv stream, let the issue happen, then export again.");
         return headerLines.join("\n");
     }
     if (selected.omittedTabs > 0) {
         headerLines.push(`${selected.omittedTabs} older Twitch tabs were omitted to keep the export bounded.`, "");
     }
-    const parts = [headerLines.join("\n")];
-    let usedCharacters = parts[0].length;
-    let stoppedAt = selected.tabs.length;
-    for (let batchStart = 0; batchStart < selected.tabs.length; batchStart += _LOG_EXPORT_BATCH_SIZE) {
+    const parts = [];
+    const previous = [];
+    let usedCharacters = 0;
+    for (let start = 0; start < selected.tabs.length; start += _LOG_EXPORT_BATCH_SIZE) {
         if (isCancelled())
-            break;
-        const batch = selected.tabs.slice(batchStart, batchStart + _LOG_EXPORT_BATCH_SIZE);
-        const [results, previousResults] = await Promise.all([
-            Promise.all(batch.map((tab) => _collectTabLogEntries(tab.id, _LOG_COLLECT_TAB_TIMEOUT_MS, tab.url))),
-            Promise.all(batch.map((tab) => _getPreviousPageLoadLogResult(tab))),
-        ]);
+            return "";
+        const batch = selected.tabs.slice(start, start + _LOG_EXPORT_BATCH_SIZE);
+        const results = await Promise.all(batch.map(async (tab) => {
+            const current = await _collectTabLogEntries(tab.id, _LOG_COLLECT_TAB_TIMEOUT_MS, tab.url);
+            const prior = isCancelled()
+                ? null
+                : await _getPreviousPageLoadLogResult(tab, current.loadId);
+            return { current, prior };
+        }));
         if (isCancelled())
-            break;
-        for (let offset = 0; offset < batch.length; offset += 1) {
+            return "";
+        if (start === 0) {
+            const profiles = _getLogExport1440Profiles(results[0].current);
+            const capability = await _getLogExportDecoderSupport(undefined, 1000, profiles);
+            if (isCancelled())
+                return "";
+            headerLines.splice(5, 0, `2560x1440 capability probe (60 fps, 12 Mbps): ${capability}`);
+            parts.push(headerLines.join("\n"));
+            usedCharacters = parts[0].length;
+        }
+        for (const [offset, { current, prior }] of results.entries()) {
+            const index = start + offset;
+            previous.push(prior);
             const remaining = _LOG_EXPORT_MAX_CHARACTERS - usedCharacters - 1;
+            const later = selected.tabs.length - index - 1;
+            const reserved = Math.min(later * 32768, Math.max(0, remaining - 32768));
             if (remaining <= 0) {
-                stoppedAt = batchStart + offset;
-                break;
+                coverage.omitted++;
+                continue;
             }
-            const section = _buildTabLogSection(batch[offset], batchStart + offset, results[offset], remaining);
+            const section = _buildTabLogSection(batch[offset], index, current, remaining - reserved);
+            if (current.cachedAt)
+                coverage.cached++;
+            else if (current.error)
+                coverage.failed++;
+            else
+                coverage.live++;
             parts.push(section.text);
             usedCharacters += section.text.length + 1;
-            if (section.truncated) {
-                stoppedAt = batchStart + offset + 1;
-                break;
-            }
-            const previous = previousResults[offset];
-            const previousRemaining = _LOG_EXPORT_MAX_CHARACTERS - usedCharacters - 1;
-            if (previous && previousRemaining > 0) {
-                const previousSection = _buildTabLogSection(batch[offset], batchStart + offset, previous, previousRemaining, true);
-                parts.push(previousSection.text);
-                usedCharacters += previousSection.text.length + 1;
-                if (previousSection.truncated) {
-                    stoppedAt = batchStart + offset + 1;
-                    break;
-                }
-            }
         }
-        if (stoppedAt < selected.tabs.length)
-            break;
     }
-    const omittedBySize = selected.tabs.length - stoppedAt;
-    if (omittedBySize > 0 && usedCharacters < _LOG_EXPORT_MAX_CHARACTERS) {
-        const note = `${omittedBySize} additional Twitch tabs were omitted because the export reached its size limit.`;
+    for (const [index, prior] of previous.entries()) {
+        if (!prior)
+            continue;
         const remaining = _LOG_EXPORT_MAX_CHARACTERS - usedCharacters - 1;
-        if (remaining > 0)
-            parts.push(note.slice(0, remaining));
+        if (remaining <= 0)
+            break;
+        const section = _buildTabLogSection(selected.tabs[index], index, prior, remaining, true);
+        parts.push(section.text);
+        usedCharacters += section.text.length + 1;
     }
+    onCoverage?.(coverage);
     return parts.join("\n").slice(0, _LOG_EXPORT_MAX_CHARACTERS);
 }
 function _getLogExportFilename() {
@@ -1543,6 +1724,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const logDialog = document.getElementById("logDialog");
     const logDialogTitle = document.getElementById("logDialogTitle");
     const logDialogGenerate = document.getElementById("logDialogGenerate");
+    const logDialogRetry = document.getElementById("logDialogRetry");
     const logDialogSkip = document.getElementById("logDialogSkip");
     const logDialogClose = document.getElementById("logDialogClose");
     const logDialogText = document.getElementById("logDialogText");
@@ -1654,6 +1836,7 @@ document.addEventListener("DOMContentLoaded", () => {
         logDialog,
         logDialogTitle,
         logDialogGenerate,
+        logDialogRetry,
         logDialogSkip,
         logDialogClose,
         logDialogText,
@@ -2373,6 +2556,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 el.textContent = String(t[key]);
             }
         });
+        if (logExportPhase)
+            applyLogExportPageState(logExportPhase);
         descriptionText.textContent = String(t.descriptionText ?? "");
         allowedAddInput.placeholder = String(t.allowedInputPlaceholder ?? "");
         allowedAddInput.setAttribute("aria-label", String(t.allowedInputPlaceholder ?? ""));
@@ -2539,6 +2724,9 @@ document.addEventListener("DOMContentLoaded", () => {
     let logExportInProgress = false;
     let logExportGeneration = 0;
     let preparedLogExportText = null;
+    let logExportPhase = "";
+    let logExportError = "";
+    let logCoverage = null;
     function getLogExportPageText(key, fallbackKey, fallback) {
         const translations = getTranslations();
         const localizedFallback = fallbackKey ? translations[fallbackKey] : null;
@@ -2550,6 +2738,8 @@ document.addEventListener("DOMContentLoaded", () => {
     function applyLogExportPageState(state) {
         if (!isLogExportPage)
             return;
+        logExportPhase = state;
+        logDialogRetry.hidden = true;
         logDialogGenerate.hidden = false;
         logDialogSkip.classList.remove("primary");
         logDialogSkip.textContent = getLogExportPageText("logExportContinue", "logDialogSkip", "Continue to GitHub without a log");
@@ -2561,12 +2751,25 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
         if (state === "ready") {
-            logDialogTitle.textContent = getLogExportPageText("logExportReadyTitle", "logDialogGenerate", "Debug log ready");
+            const incomplete = logCoverage &&
+                (!logCoverage.live ||
+                    logCoverage.cached ||
+                    logCoverage.failed ||
+                    logCoverage.omitted);
+            logDialogRetry.hidden = !incomplete;
+            logDialogTitle.textContent = getLogExportPageText(incomplete ? "logExportPartialTitle" : "logExportReadyTitle", "logDialogGenerate", "Debug log ready");
             logDialogText.textContent = getLogExportPageText("logExportReadyText", "logDialogText", "Save the file, then attach it to your GitHub issue. Nothing is uploaded automatically.");
+            if (logCoverage) {
+                const counts = formatTemplate(getLogExportPageText("logExportCoverage", null, ""), logCoverage);
+                logDialogText.textContent = `${counts}. ${logDialogText.textContent}`;
+            }
             logDialogGenerate.textContent = getLogExportPageText("logExportSave", "logDialogGenerate", "Save log file");
             return;
         }
         if (state === "failed") {
+            logDialogText.textContent = logExportError
+                ? getLogExportPageText("logExportFailedDetail", null, "Log export failed: {error}").replace("{error}", logExportError)
+                : getLogExportPageText("logExportFailedText", null, "Log export failed. Try again.");
             logDialogTitle.textContent = getLogExportPageText("logExportFailedTitle", "logDialogTitle", "Could not prepare the debug log");
             logDialogGenerate.textContent = getLogExportPageText("logExportRetry", "logDialogGenerate", "Try again");
             return;
@@ -2584,30 +2787,29 @@ document.addEventListener("DOMContentLoaded", () => {
         logDialogSkip.classList.add("primary");
         logDialogSkip.textContent = getLogExportPageText("logExportOpenIssue", "reportBugLabel", "Continue to GitHub");
     }
-    function setLogExportFailure(error, localizedMessage = null) {
+    function setLogExportFailure(error) {
         const rawMessage = error instanceof Error ? error.message : String(error || "");
-        const message = _sanitizeLogExportText(rawMessage, 240)
+        logExportError = _sanitizeLogExportText(rawMessage, 240)
             .replace(/\n/g, " ")
             .trim();
         applyLogExportPageState("failed");
-        logDialogText.textContent =
-            localizedMessage ||
-                (message
-                    ? getLogExportPageText("logExportFailedDetail", null, "Log export failed: {error}").replace("{error}", message)
-                    : getLogExportPageText("logExportFailedText", null, "Log export failed. Try again."));
     }
     function prepareLogExport() {
         if (logExportInProgress)
             return;
         logExportInProgress = true;
         preparedLogExportText = null;
+        logCoverage = null;
         const generation = ++logExportGeneration;
         logDialogOverlay.hidden = false;
         logDialogOverlay.setAttribute("aria-busy", "true");
         logDialogGenerate.disabled = true;
         logDialogSkip.disabled = false;
         applyLogExportPageState("preparing");
-        _buildLogExport(() => generation !== logExportGeneration)
+        _buildLogExport(() => generation !== logExportGeneration, (coverage) => {
+            if (generation === logExportGeneration)
+                logCoverage = coverage;
+        })
             .then((text) => {
             if (generation !== logExportGeneration)
                 return;
@@ -2654,8 +2856,9 @@ document.addEventListener("DOMContentLoaded", () => {
         event.preventDefault();
         openChangelogPage();
     });
+    logDialogRetry.addEventListener("click", prepareLogExport);
     logDialogSkip.addEventListener("click", () => {
-        hideLogDialog();
+        hideLogDialog(true);
         openIssuesPage();
     });
     logDialogClose.addEventListener("click", () => {
@@ -2668,12 +2871,20 @@ document.addEventListener("DOMContentLoaded", () => {
             hideLogDialog(true);
         }
     });
-    logDialogGenerate.addEventListener("click", () => {
+    logDialogGenerate.addEventListener("click", async () => {
         if (logDialogGenerate.disabled || logExportInProgress)
             return;
         if (!isLogExportPage) {
-            if (!_openLogExportPage()) {
-                setLogExportFailure(null, getLogExportPageText("logExportOpenFailed", null, "Could not open the log export tab."));
+            logDialogGenerate.disabled = true;
+            const attempt = ++logExportGeneration;
+            logExportInProgress = true;
+            const opened = await _openLogExportPage();
+            logExportInProgress = false;
+            logDialogGenerate.disabled = false;
+            if (attempt !== logExportGeneration)
+                return;
+            if (!opened) {
+                logDialogText.textContent = getLogExportPageText("logExportOpenFailed", null, "Could not open the log export tab.");
             }
             else {
                 hideLogDialog(true);
@@ -2689,6 +2900,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const generation = ++logExportGeneration;
         logDialogGenerate.disabled = true;
         logDialogSkip.disabled = true;
+        logDialogRetry.disabled = true;
         const text = preparedLogExportText;
         let destination;
         try {
@@ -2725,6 +2937,7 @@ document.addEventListener("DOMContentLoaded", () => {
             .finally(() => {
             logExportInProgress = false;
             logDialogGenerate.disabled = false;
+            logDialogRetry.disabled = false;
             logDialogSkip.disabled = false;
         });
     });

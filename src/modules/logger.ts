@@ -207,7 +207,7 @@ function _formatLogText(value) {
 }
 
 const _PAGE_LOG_MILESTONE_PATTERN =
-	/\bv\d+\.\d+\.\d+ loaded|Stream initialized:|Ad detected, blocking|Ad blocked!|\[Break\] (?:ended|superseded)|Native playback restored|Post-ad recovery reached|Worker #g\d+ error|Worker restart limit reached|Worker recovery timed out/;
+	/\bv\d+\.\d+\.\d+ loaded|Stream initialized:|Ad detected, blocking|Ad blocked!|\[Break\] (?:ended|superseded|rebuffering)|Native playback restored|Post-ad recovery reached|Worker #g\d+ error|Worker restart limit reached|Worker recovery timed out/;
 
 function _isPageLogMilestone(entry) {
 	return Boolean(

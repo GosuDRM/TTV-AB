@@ -14824,9 +14824,14 @@ describe("backup cooldown reset", () => {
 
 describe("served playlist summary for the log export", () => {
 	const record = () =>
-		T<(info: unknown, output: string, metadata?: unknown) => boolean>(
-			"_recordServedPlaylist",
-		);
+		T<
+			(
+				info: unknown,
+				output: string,
+				metadata?: unknown,
+				url?: string,
+			) => boolean
+		>("_recordServedPlaylist");
 	const report = () =>
 		T<(info: unknown) => Record<string, unknown> | null>(
 			"_getServedPlaylistReport",
@@ -14882,6 +14887,38 @@ describe("served playlist summary for the log export", () => {
 			});
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("updates qualities without resetting the native start time", () => {
+		const info = catalogInfo({ _LastServedPlaylistKind: "native" });
+		const playlist = "#EXTM3U\n#EXTINF:2,live\nseg.ts";
+		const clock = vi.spyOn(Date, "now").mockReturnValue(90000);
+		try {
+			record()(info, playlist);
+			clock.mockReturnValue(120000);
+			info.ResolutionList.unshift({
+				Name: "1440p60",
+				Resolution: "2560x1440",
+				Codecs: "hev1.1.6.L153.90",
+			});
+			const url = "https://example.test/native.m3u8";
+			info.Urls = { [url]: info.ResolutionList[0] };
+			expect(record()(info, playlist, null, url)).toBe(false);
+			expect(report()(info)).toMatchObject({
+				resolution: "2560x1440",
+				codec: "hev1.1.6.l153.90",
+				since: 90000,
+				catalog: "HEVC + AVC: 1440p60, 1080p60, 360p30",
+			});
+			info.ResolutionList.shift();
+			record()(info, playlist);
+			expect(report()(info)).toMatchObject({
+				since: 90000,
+				catalog: "AVC only: 1080p60, 360p30",
+			});
+		} finally {
+			clock.mockRestore();
 		}
 	});
 

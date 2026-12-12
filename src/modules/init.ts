@@ -65,14 +65,34 @@ function _recordWorkerFailureDiagnostic(
 			__TTVAB_STATE__?.PagePlaybackContextGeneration,
 		);
 		const now = Date.now();
-		const previous = _workerFailureDiagnostics.find(
-			(entry) =>
-				entry.generation === generation &&
-				entry.pageGeneration === pageGeneration &&
-				now - Number(entry.failedAt) < 2000,
-		);
 		const rawStack = error?.error?.stack || error?.stack;
 		const stack = typeof rawStack === "string" ? rawStack.slice(0, 4000) : "";
+		const evidence = {
+			source: _getSafePageLogString(error?.filename, 512),
+			line: _getSafePageLogNumber(error?.lineno),
+			column: _getSafePageLogNumber(error?.colno),
+			stack: _getSafePageLogString(stack, 2000),
+		};
+		const normalize = (value: string) =>
+			value.replace(/^Worker #g\d+ error:\s*/, "");
+		const description = _getSafePageLogString(message, 1000);
+		const mediaKey = _getSafePageLogString(context?.MediaKey, 160);
+		const previous = _workerFailureDiagnostics
+			.slice()
+			.reverse()
+			.find(
+				(entry) =>
+					entry.generation === generation &&
+					entry.pageGeneration === pageGeneration &&
+					entry.mediaKey === mediaKey &&
+					now - Number(entry.failedAt) < 2000 &&
+					(normalize(String(entry.message)) === normalize(description) ||
+						description === "Worker error" ||
+						entry.message === "Worker error") &&
+					Object.entries(evidence).every(
+						([key, value]) => !value || !entry[key] || value === entry[key],
+					),
+			);
 		let isCurrentPlayerWorker = null;
 		try {
 			if (
@@ -87,7 +107,7 @@ function _recordWorkerFailureDiagnostic(
 		} catch {}
 		const detail = {
 			generation,
-			mediaKey: _getSafePageLogString(context?.MediaKey, 160),
+			mediaKey,
 			observedMediaKey: _getSafePageLogString(
 				worker?.__TTVABPlaybackPageContext?.mediaKey,
 				160,
@@ -108,12 +128,14 @@ function _recordWorkerFailureDiagnostic(
 			isCurrentPlayerWorker,
 			failedAt: previous?.failedAt || now,
 			lastPongAt: _getSafePageLogNumber(worker?.__TTVABLastPongAt),
-			message: _getSafePageLogString(message, 1000),
-			source:
-				_getSafePageLogString(error?.filename, 512) || previous?.source || "",
-			line: _getSafePageLogNumber(error?.lineno) || previous?.line || 0,
-			column: _getSafePageLogNumber(error?.colno) || previous?.column || 0,
-			stack: _getSafePageLogString(stack, 2000) || previous?.stack || "",
+			message:
+				description === "Worker error" && previous
+					? previous.message
+					: description,
+			source: evidence.source || previous?.source || "",
+			line: evidence.line || previous?.line || 0,
+			column: evidence.column || previous?.column || 0,
+			stack: evidence.stack || previous?.stack || "",
 			wasmFrames:
 				stack.match(/wasm-function\[\d+\](?::0x[0-9a-f]+)?/gi)?.slice(0, 16) ||
 				previous?.wasmFrames ||
@@ -134,6 +156,10 @@ function _recordWorkerFailureDiagnostic(
 const _PlaybackServedDiagnostics = new Map<
 	string,
 	{
+		pageGeneration: number;
+		workerGeneration: number;
+		resolution: string;
+		codec: string;
 		served: string;
 		source: string;
 		container: string;
@@ -149,13 +175,31 @@ function _getPageLogMediaKey(value) {
 		: value.trim().toLowerCase().slice(0, 160);
 }
 
-function _getPageLogServedPlayback(state) {
+function _getPageLogServedPlayback(state, currentWorker = null) {
 	try {
-		return (
-			_PlaybackServedDiagnostics.get(
-				_getPageLogMediaKey(state?.CurrentAdMediaKey || state?.PageMediaKey),
-			) || null
+		const mediaKey = _getPageLogMediaKey(
+			state?.CurrentAdMediaKey || state?.PageMediaKey,
 		);
+		const report = _PlaybackServedDiagnostics.get(mediaKey);
+		if (
+			!report ||
+			state?.IsAdStrippingEnabled === false ||
+			(typeof _isPageAdsAllowed === "function" && _isPageAdsAllowed()) ||
+			report.pageGeneration !==
+				_getSafePageLogNumber(state?.PagePlaybackContextGeneration, 0)
+		)
+			return null;
+		const owner =
+			currentWorker?.__TTVABGeneration ||
+			(typeof _WorkerPlaybackOwnerGenerationByContext !== "undefined"
+				? _WorkerPlaybackOwnerGenerationByContext.get(
+						_getWorkerRecoveryContextKey({ MediaKey: mediaKey }),
+					)
+				: 0);
+		if (owner && owner !== report.workerGeneration) return null;
+		const { served, source, container, catalog, since, resolution, codec } =
+			report;
+		return { served, source, container, catalog, since, resolution, codec };
 	} catch {
 		return null;
 	}
@@ -165,6 +209,17 @@ function _recordPlaybackServedDiagnostic(data) {
 	try {
 		const mediaKey = _getPageLogMediaKey(data?.mediaKey);
 		const since = _getSafePageLogNumber(data?.since, 0);
+		const pageGeneration = _getSafePageLogNumber(data?.pageGeneration, 0);
+		const workerGeneration = _getSafePageLogNumber(data?.workerGeneration, 0);
+		const previous = _PlaybackServedDiagnostics.get(mediaKey);
+		if (
+			previous &&
+			(pageGeneration < previous.pageGeneration ||
+				(pageGeneration === previous.pageGeneration &&
+					workerGeneration < previous.workerGeneration))
+		)
+			return false;
+		if (!data?.served) return _PlaybackServedDiagnostics.delete(mediaKey);
 		if (
 			!mediaKey ||
 			!["native", "backup", "hold"].includes(data?.served) ||
@@ -175,8 +230,12 @@ function _recordPlaybackServedDiagnostic(data) {
 			_getSafePageLogString(value, maxLength).replace(/\n/g, " ");
 		_PlaybackServedDiagnostics.delete(mediaKey);
 		_PlaybackServedDiagnostics.set(mediaKey, {
+			pageGeneration,
+			workerGeneration,
 			served: data.served,
 			source: field(data.source, 48),
+			resolution: field(data.resolution, 16),
+			codec: field(data.codec, 64),
 			container: field(data.container, 24),
 			catalog: field(data.catalog, 160),
 			since,
@@ -314,11 +373,11 @@ function _collectPageLogEntries(
 	const earlierEntries: PlainObject[] = [];
 	let trimNote: PlainObject | null = null;
 	let usedBytes = 2;
+	const droppedEntries = Math.max(
+		0,
+		Math.trunc(_getSafePageLogNumber(globalThis.__TTVAB_LOGS_DROPPED__, 0)),
+	);
 	if (includeEarlierMilestones) {
-		const droppedEntries = Math.max(
-			0,
-			Math.trunc(_getSafePageLogNumber(globalThis.__TTVAB_LOGS_DROPPED__, 0)),
-		);
 		const earlierLimit = Math.max(0, maxEntries - 1);
 		try {
 			const trimmedMilestones = Array.isArray(
@@ -339,6 +398,7 @@ function _collectPageLogEntries(
 		} catch {}
 		if (droppedEntries > 0 && earlierEntries.length < earlierLimit) {
 			trimNote = {
+				p: true,
 				t: 0,
 				l: "info",
 				m: `[Log] ${droppedEntries} older entries were trimmed from this tab's log${earlierEntries.length > 0 ? `; ${earlierEntries.length} error and ad break milestones from them are kept above` : ""}`,
@@ -440,7 +500,9 @@ function _collectPageLogEntries(
 
 	return {
 		entries,
-		truncatedEntries: Math.max(0, length - bufferedEntries),
+		truncatedEntries:
+			Math.max(0, length - bufferedEntries) +
+			(retainRecoveryMilestones ? droppedEntries : 0),
 	};
 }
 
@@ -464,6 +526,7 @@ function _toPageLogExportEntry(source: PlainObject): PlainObject {
 			? _getSafePageLogString(source.m, 4000)
 			: "[Invalid log message]";
 	const entry: PlainObject = { t: timestamp, l: level, m: message };
+	if (_isPageLogMilestone(source)) entry.p = true;
 	if (source.w === true) {
 		entry.w = true;
 		const generation = Math.max(
@@ -611,14 +674,25 @@ function _collectPageLogMediaState(state) {
 	}
 	try {
 		const buffered = [];
-		const rangeCount = Math.min(
-			4,
-			Math.max(0, Math.trunc(_getSafePageLogNumber(media.buffered?.length, 0))),
+		const ranges = media.buffered;
+		const rangeCount = Math.max(
+			0,
+			Math.trunc(_getSafePageLogNumber(ranges?.length, 0)),
 		);
-		for (let index = 0; index < rangeCount; index += 1) {
+		let low = 0;
+		let high = rangeCount;
+		try {
+			while (rangeCount > 4 && low < high) {
+				const middle = Math.floor((low + high) / 2);
+				if (ranges.end(middle) < media.currentTime) low = middle + 1;
+				else high = middle;
+			}
+		} catch {}
+		const first = Math.max(0, Math.min(low - 2, rangeCount - 4));
+		for (let index = first; index < Math.min(first + 4, rangeCount); index++) {
 			try {
-				const start = _getSafePageLogNumber(media.buffered.start(index), -1);
-				const end = _getSafePageLogNumber(media.buffered.end(index), -1);
+				const start = _getSafePageLogNumber(ranges.start(index), -1);
+				const end = _getSafePageLogNumber(ranges.end(index), -1);
 				if (start >= 0 && end >= start) buffered.push({ start, end });
 			} catch {}
 		}
@@ -789,7 +863,7 @@ function _collectPageLogContext() {
 				) || null,
 			workers,
 			media: _collectPageLogMediaState(state),
-			serving: _getPageLogServedPlayback(state),
+			serving: _getPageLogServedPlayback(state, currentWorker),
 		};
 	} catch {
 		return null;
@@ -919,6 +993,7 @@ function _initToggleListener() {
 			return;
 		}
 		__TTVAB_STATE__.IsAdStrippingEnabled = enabled;
+		_PlaybackServedDiagnostics.clear();
 		if (!enabled) _clearAdTimerOverlay();
 		if (typeof _setIndependentVideoAdGuardEnabled === "function") {
 			_setIndependentVideoAdGuardEnabled(_isIndependentVideoAdGuardEnabled());

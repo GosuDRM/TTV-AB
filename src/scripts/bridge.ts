@@ -1590,7 +1590,14 @@ function handlePageBridgeMessage(rawMessage) {
 		if (!pending) return;
 		pendingLogCollections.delete(requestId as string);
 		clearTimeout(pending.timer);
-		const sanitized = sanitizeLogEntries(detail?.entries);
+		if (!Array.isArray(detail?.entries)) {
+			respondToLogCollection(pending.respond, {
+				ok: false,
+				error: "collection-failed",
+			});
+			return;
+		}
+		const sanitized = sanitizeLogEntries(detail.entries);
 		const merged = mergePreviewFailureDiagnostics(
 			sanitized.entries,
 			addTruncatedLogEntryCounts(
@@ -1600,6 +1607,7 @@ function handlePageBridgeMessage(rawMessage) {
 		);
 		respondToLogCollection(pending.respond, {
 			ok: true,
+			loadId: diagnosticPageLoadId,
 			entries: merged.entries,
 			context: sanitizeLogContext(detail?.context),
 			truncatedEntries: merged.truncatedEntries,
@@ -1742,6 +1750,7 @@ function sanitizeLogEntry(value) {
 		m: sanitizeLogMessage(value.m),
 		w: value.w === true,
 	};
+	if (value.p === true) entry.p = true;
 	if (entry.w === true) {
 		entry.g = sanitizeLogGeneration(value.g);
 		entry.k = normalizeMediaKey(value.k);
@@ -1749,37 +1758,54 @@ function sanitizeLogEntry(value) {
 	return entry;
 }
 
-function sanitizeLogEntries(value) {
-	if (!Array.isArray(value)) {
-		return { entries: [], truncatedEntries: 0 };
-	}
+function sanitizeLogEntries(value, merged = false) {
+	if (!Array.isArray(value)) return { entries: [], truncatedEntries: 0 };
 	const entries: PlainObject[] = [];
 	let totalBytes = 2;
-	const minimumIndex = Math.max(0, value.length - MAX_LOG_EXPORT_ENTRIES);
-	let truncatedEntries = minimumIndex;
+	const minimumIndex = merged
+		? 0
+		: Math.max(0, value.length - MAX_LOG_EXPORT_ENTRIES);
+	let milestones = 0;
+	let full = false;
 	for (let index = value.length - 1; index >= minimumIndex; index--) {
-		if (entries.length >= MAX_LOG_EXPORT_ENTRIES) {
-			truncatedEntries += index - minimumIndex + 1;
-			break;
-		}
-		const entry = sanitizeLogEntry(value[index]);
-		if (!entry) {
-			truncatedEntries++;
-			continue;
-		}
+		const raw = value[index];
+		if (full && raw?.p !== true && raw?.l !== "error") continue;
+		const entry = sanitizeLogEntry(raw);
+		if (!entry) continue;
 		const entryBytes =
 			getLogEntryByteLength(entry) + (entries.length > 0 ? 1 : 0);
-		if (totalBytes + entryBytes > MAX_LOG_EXPORT_BYTES) {
-			truncatedEntries += index - minimumIndex + 1;
-			break;
+		while (
+			entries.length >= MAX_LOG_EXPORT_ENTRIES ||
+			totalBytes + entryBytes > MAX_LOG_EXPORT_BYTES
+		) {
+			full = true;
+			if ((!entry.p && entry.l !== "error") || milestones >= 40) break;
+			let removable = entries.length - 1;
+			while (
+				removable > 0 &&
+				(entries[removable].p || entries[removable].l === "error")
+			)
+				removable--;
+			if (removable <= 0) break;
+			totalBytes -= getLogEntryByteLength(entries[removable]) + 1;
+			entries.splice(removable, 1);
 		}
+		if (
+			entries.length >= MAX_LOG_EXPORT_ENTRIES ||
+			totalBytes + entryBytes > MAX_LOG_EXPORT_BYTES
+		)
+			continue;
 		entries.push(entry);
+		if (entry.p || entry.l === "error") milestones++;
 		totalBytes += entryBytes;
 	}
 	entries.reverse();
 	return {
 		entries,
-		truncatedEntries: Math.min(MAX_LOG_TRUNCATED_ENTRIES, truncatedEntries),
+		truncatedEntries: Math.min(
+			MAX_LOG_TRUNCATED_ENTRIES,
+			value.length - entries.length,
+		),
 	};
 }
 
@@ -1944,6 +1970,14 @@ function sanitizePlaybackServedDiagnostics(value) {
 	return {
 		served: value.served,
 		source: sanitizeLogContextString(value.source, 48),
+		...(typeof value.resolution === "string" &&
+		/^\d{1,5}x\d{1,5}$/.test(value.resolution)
+			? { resolution: value.resolution }
+			: {}),
+		...(typeof value.codec === "string" &&
+		/^(?:avc1|hev1|hvc1|av01)\.[a-z0-9.]{1,60}$/i.test(value.codec)
+			? { codec: value.codec }
+			: {}),
 		container: sanitizeLogContextString(value.container, 24),
 		catalog: sanitizeLogContextString(value.catalog, 160),
 		since: sanitizeLogTimestamp(value.since),
@@ -1994,6 +2028,8 @@ function sanitizePostAdRecoveryDiagnostics(value) {
 		videoHeight: sanitizeLogContextNumber(value.videoHeight, 0, 16384),
 		workerGeneration: sanitizeLogGeneration(value.workerGeneration),
 		advancingSinceAt: sanitizeLogTimestamp(value.advancingSinceAt),
+		framesVerified:
+			typeof value.framesVerified === "boolean" ? value.framesVerified : null,
 		reloadResult: sanitizeLogContextString(value.reloadResult, 32),
 		nativeSessionPhase: sanitizeLogContextString(value.nativeSessionPhase, 32),
 		nativeSessionUpdatedAt: sanitizeLogTimestamp(value.nativeSessionUpdatedAt),
@@ -2105,7 +2141,10 @@ function forwardDiagnosticCheckpoint(detail) {
 		};
 		while (getLogEntryByteLength(checkpoint) > 60 * 1024) {
 			if (checkpoint.entries.length > 0) {
-				checkpoint.entries.shift();
+				const removable = checkpoint.entries.findIndex(
+					(entry, index) => !entry.p && index < checkpoint.entries.length - 1,
+				);
+				checkpoint.entries.splice(Math.max(0, removable), 1);
 				checkpoint.truncatedEntries += 1;
 			} else if (context.workerFailures.length > 1) {
 				context.workerFailures.shift();
@@ -2266,7 +2305,7 @@ function mergePreviewFailureDiagnostics(entries, truncatedEntries = 0) {
 		(first, second) =>
 			sanitizeLogTimestamp(first?.t) - sanitizeLogTimestamp(second?.t),
 	);
-	const sanitized = sanitizeLogEntries(mergedEntries);
+	const sanitized = sanitizeLogEntries(mergedEntries, true);
 	return {
 		entries: sanitized.entries,
 		truncatedEntries: addTruncatedLogEntryCounts(
@@ -2317,6 +2356,13 @@ chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
 	}
 	if (message?.type === "ttvab-get-ads-allowed-stream") {
 		sendResponse({ ok: true, stream: pageAdsAllowedStream });
+		return undefined;
+	}
+	if (message?.type === "ttvab-log-focus") {
+		sendResponse({
+			visible: document.visibilityState === "visible",
+			focused: document.hasFocus(),
+		});
 		return undefined;
 	}
 	if (message?.type !== "ttvab-collect-logs") {

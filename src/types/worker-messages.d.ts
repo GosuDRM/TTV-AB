@@ -176,6 +176,8 @@ type TTVABWorkerEventPayloads = {
 		serving?: {
 			served: "native" | "backup" | "hold";
 			source: string;
+			resolution?: string;
+			codec?: string;
 			container: string;
 			catalog: string;
 			since: number;
