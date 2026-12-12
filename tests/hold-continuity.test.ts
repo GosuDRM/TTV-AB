@@ -1499,6 +1499,7 @@ describe("empty hold playlist continuity", () => {
 
 	it("shares contiguous silent hold media across simultaneous rendition requests", async () => {
 		const { context, info, serve } = setup();
+		useFakeClock(context);
 		const start = Date.parse("2026-10-07T02:30:10Z");
 		const native = playlist(400).replace(
 			"#EXTINF:",
@@ -1518,7 +1519,7 @@ describe("empty hold playlist continuity", () => {
 		expect(times).toEqual([start + 6000, start + 6000, start + 6000]);
 		expect(segments(second)).toEqual(segments(first));
 		expect(segments(third)).toEqual(segments(first));
-		info._EmptyAdHoldWindow.startedAt -= 2048;
+		vi.advanceTimersByTime(2048);
 		const advanced = context._createEmptyAdHoldPlaylist(playlist(405), info);
 		const entries = segments(advanced);
 		expect(entries).toHaveLength(5);
@@ -1619,6 +1620,7 @@ describe("empty hold playlist continuity", () => {
 
 	it("keeps every hold slot listed until a client polling at the target duration can fetch it", async () => {
 		const { context, info, serve } = setup();
+		useFakeClock(context);
 		const source = playlist(400).replace(
 			"TARGETDURATION:2",
 			"TARGETDURATION:5",
@@ -1631,7 +1633,7 @@ describe("empty hold playlist continuity", () => {
 		let elapsed = 0;
 		for (let poll = 0; poll < 8; poll++) {
 			elapsed += 5500;
-			info._EmptyAdHoldWindow.startedAt -= 5500;
+			vi.advanceTimersByTime(5500);
 			const next = segments(
 				await serve(context._createEmptyAdHoldPlaylist(source, info)),
 			);
@@ -1651,8 +1653,9 @@ describe("empty hold playlist continuity", () => {
 
 	it("keeps a bounded hold window and starts new media for a new ad cycle", async () => {
 		const { context, info, hold } = setup();
+		useFakeClock(context);
 		const first = segments(await hold());
-		info._EmptyAdHoldWindow.startedAt -= 30720;
+		vi.advanceTimersByTime(30720);
 		const later = context._createEmptyAdHoldPlaylist(playlist(400), info);
 		expect(segments(later)).toHaveLength(6);
 		expect(segments(later)[0].sequence).toBe(first[0].sequence + 27);
@@ -1956,6 +1959,7 @@ describe("empty hold playlist continuity", () => {
 
 	it("keeps holds beyond the presented live window across native request URLs", async () => {
 		const { context, info, hold, serve } = setup();
+		useFakeClock(context);
 		await hold();
 		await serve(playlist(100), "site");
 		info.IsUsingBackupStream = false;
@@ -1976,7 +1980,7 @@ describe("empty hold playlist continuity", () => {
 		expect(context._applyPlaylistContinuity(info, nativeUrl, secondHold)).toBe(
 			second,
 		);
-		info._EmptyAdHoldWindow.startedAt -= 4096;
+		vi.advanceTimersByTime(4096);
 		const advanced = context._createEmptyAdHoldPlaylist(playlist(26), info);
 		context._applyPlaylistContinuity(info, otherUrl, advanced);
 		expect(() =>
