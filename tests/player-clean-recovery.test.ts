@@ -103,17 +103,28 @@ afterEach(() => {
 });
 
 function makePlayback() {
-	const startedAt = Date.now();
+	let startedAt = Date.now();
+	let pausedAt = 0;
 	const sample = {
 		advancing: true,
-		paused: false,
+		get paused() {
+			return pausedAt > 0;
+		},
+		set paused(value: boolean) {
+			if (value && !pausedAt) pausedAt = Date.now();
+			if (!value && pausedAt) {
+				startedAt += Date.now() - pausedAt;
+				pausedAt = 0;
+			}
+		},
 		empty: false,
 		error: 0,
 	};
 	const time = () =>
 		sample.empty
 			? 0
-			: 20 + (sample.advancing ? (Date.now() - startedAt) / 1000 : 0);
+			: 20 +
+				(sample.advancing ? ((pausedAt || Date.now()) - startedAt) / 1000 : 0);
 	const video = document.createElement("video");
 	Object.defineProperties(video, {
 		currentTime: { get: time, configurable: true },
@@ -1111,6 +1122,44 @@ describe("buffer holes while the player reports paused", () => {
 		});
 	}
 
+	it.each([true, false])(
+		"resumes advancing from a paused hidden gap after the seek, post=%s",
+		async (post) => {
+			const p = makeHoleVideo();
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			vi.mocked(g._isNativeDocumentHidden).mockReturnValue(true);
+			vi.mocked(g._isPlaybackPageUnfocused).mockReturnValue(true);
+			Object.defineProperty(p.video, "played", { get: () => ({ length: 1 }) });
+			let resumed = 0;
+			const time = Object.getOwnPropertyDescriptor(p.video, "currentTime");
+			const readTime = time?.get;
+			if (!readTime || !time?.set) throw new Error("Missing playhead");
+			Object.defineProperty(p.video, "currentTime", {
+				get: () =>
+					readTime.call(p.video) +
+					(resumed ? (Date.now() - resumed) / 1000 : 0),
+				set: time.set,
+			});
+			Object.defineProperties(p.player.core.state, {
+				position: { get: () => p.video.currentTime },
+				bufferedPosition: { get: () => 58 },
+			});
+			p.player.getBufferDuration = () => Math.max(0, 58 - p.video.currentTime);
+			p.player.play.mockImplementation(async () => {
+				if (p.video.currentTime >= 50 && !resumed) {
+					p.sample.paused = false;
+					resumed = Date.now();
+					p.video.dispatchEvent(new Event("play"));
+				}
+			});
+			if (post) startPostAdRecovery();
+			run("_monitorPlaybackIntent");
+			run("_monitorPlayerBuffering");
+			await vi.advanceTimersByTimeAsync(30000);
+			expect(p.seeks).toHaveLength(1);
+			expect(p.video.currentTime).toBeGreaterThan(51);
+		},
+	);
 	it.each([false, true])(
 		"seeks past a stable two-second gap in a paused hidden stream, post-ad=%s",
 		async (post) => {
@@ -1305,6 +1354,13 @@ describe("playback across focus and visibility changes", () => {
 		async (reason) => {
 			let playback = startUnfocusedPlayback();
 			playback.sample.advancing = reason === "progress";
+			if (reason === "progress") {
+				playback.player.play.mockImplementation(async () => {
+					playback.sample.paused = false;
+					playback.video.dispatchEvent(new Event("play"));
+				});
+			}
+			const before = playback.video.currentTime;
 			const pause = () => {
 				playback.sample.paused = true;
 				playback.video.dispatchEvent(new Event("pause"));
@@ -1325,6 +1381,12 @@ describe("playback across focus and visibility changes", () => {
 			}
 			run("_syncPrimaryMediaPlaybackIntent");
 			await vi.advanceTimersByTimeAsync(reason === "timeout" ? 1600 : 350);
+			if (reason === "progress") {
+				expect(playback.video.paused).toBe(false);
+				expect(playback.video.currentTime).toBeGreaterThan(before + 0.2);
+			} else if (reason !== "new video") {
+				expect(playback.video.currentTime).toBe(before);
+			}
 			pause();
 			expect(playback.player.play).toHaveBeenCalledOnce();
 		},
@@ -1585,3 +1647,251 @@ it.each([true, false])(
 		expect(pinned.forceRefreshCount).toBeGreaterThan(0);
 	},
 );
+
+describe("playback after pauses and player replacements", () => {
+	it.each([
+		"repeated pauses",
+		"viewer pause",
+		"crashed worker",
+		"new worker",
+		"channel change",
+		"new page generation",
+		"new video",
+		"ad start",
+		"offline",
+		"progress",
+	])("bounds or cancels the delayed play after %s", async (change) => {
+		const p = makePlayback();
+		const current = vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+		vi.mocked(g._isPlaybackPageUnfocused).mockReturnValue(true);
+		Object.defineProperty(p.video, "played", { get: () => ({ length: 1 }) });
+		run("_syncPrimaryMediaPlaybackIntent");
+		const pause = () => {
+			p.sample.paused = true;
+			p.video.dispatchEvent(new Event("pause"));
+		};
+		p.player.play.mockImplementation(async () => {
+			p.sample.paused = false;
+			p.video.dispatchEvent(new Event("play"));
+			setTimeout(pause, 1);
+		});
+		pause();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(p.player.play).toHaveBeenCalledOnce();
+		if (change === "viewer pause") {
+			run(
+				"_rememberRecentPlaybackControlInteraction",
+				"testchannel",
+				"live:testchannel",
+			);
+			pause();
+		}
+		if (change === "crashed worker")
+			Object.assign(p.worker, { __TTVABCrashed: true });
+		if (change === "new worker") p.worker.__TTVABGeneration++;
+		if (change === "channel change")
+			p.state.props.content.channelLogin = "otherchannel";
+		if (change === "new page generation")
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				PagePlaybackContextGeneration: 2,
+			});
+		const next = makePlayback();
+		if (change === "new video") current.mockReturnValue(next);
+		if (change === "ad start")
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				CurrentAdMediaKey: "live:testchannel",
+			});
+		if (change === "offline")
+			vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+		if (change === "progress")
+			Object.defineProperty(p.video, "currentTime", { value: 21 });
+		await vi.advanceTimersByTimeAsync(60000);
+		expect(p.player.play).toHaveBeenCalledTimes(
+			change === "repeated pauses" ? 2 : 1,
+		);
+		expect(next.player.play).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])(
+		"keeps decoder errors without empty media out of the rebuild path, viewer pause=%s",
+		async (viewerPaused) => {
+			const p = makePlayback();
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			run("_monitorPlaybackIntent");
+			run("_monitorPlayerBuffering");
+			await vi.advanceTimersByTimeAsync(7200);
+			if (viewerPaused)
+				run(
+					"_rememberRecentPlaybackControlInteraction",
+					"testchannel",
+					"live:testchannel",
+				);
+			Object.assign(p.sample, { error: 3, paused: true });
+			p.video.dispatchEvent(new Event("pause"));
+			await vi.advanceTimersByTimeAsync(30000);
+			expect(
+				run("_hasUserPauseIntent", "testchannel", "live:testchannel"),
+			).toBe(viewerPaused);
+			expect(p.state.setSrc).not.toHaveBeenCalled();
+			expect(p.player.play).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([true, false])(
+		"restores progress when the player immediately pauses the first resume without another focus event, hidden=%s",
+		async (hidden) => {
+			const p = makePlayback();
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			vi.mocked(g._isNativeDocumentHidden).mockReturnValue(hidden);
+			vi.mocked(g._isPlaybackPageUnfocused).mockReturnValue(true);
+			Object.defineProperty(p.video, "played", { get: () => ({ length: 1 }) });
+			const pause = () => {
+				p.sample.paused = true;
+				p.video.dispatchEvent(new Event("pause"));
+			};
+			p.player.play.mockImplementation(async () => {
+				p.sample.paused = false;
+				p.video.dispatchEvent(new Event("play"));
+				if (p.player.play.mock.calls.length === 1) setTimeout(pause, 1);
+			});
+			run("_monitorPlaybackIntent");
+			run("_monitorPlayerBuffering");
+			run(
+				"_guardPlaybackAcrossVisibilityTransition",
+				"testchannel",
+				"live:testchannel",
+			);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(p.player.play).not.toHaveBeenCalled();
+			pause();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(p.player.play).toHaveBeenCalledOnce();
+			expect(p.video.paused).toBe(true);
+			const stoppedAt = p.video.currentTime;
+			expect(
+				run("_hasUserPauseIntent", "testchannel", "live:testchannel"),
+			).toBe(false);
+			await vi.advanceTimersByTimeAsync(60000);
+			expect(p.player.play).toHaveBeenCalledTimes(2);
+			expect(p.video.currentTime).toBeGreaterThan(stoppedAt + 50);
+			expect(p.state.setSrc).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([true, false])(
+		"recovers an unprompted decoder failure on return, pause before empty=%s",
+		async (early) => {
+			const p = makePlayback();
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			run("_monitorPlaybackIntent");
+			run("_monitorPlayerBuffering");
+			await vi.advanceTimersByTimeAsync(7200);
+			const visibility = (value: boolean) => {
+				vi.mocked(g._isNativeDocumentHidden).mockReturnValue(value);
+				vi.mocked(g._isPlaybackPageUnfocused).mockReturnValue(value);
+				run("_syncPagePlaybackVisibilityState");
+				run(
+					"_guardPlaybackAcrossVisibilityTransition",
+					"testchannel",
+					"live:testchannel",
+				);
+			};
+			visibility(true);
+			await vi.advanceTimersByTimeAsync(6500);
+			visibility(false);
+			await vi.advanceTimersByTimeAsync(1000);
+			Object.assign(p.sample, { error: 3, paused: true, empty: !early });
+			p.video.dispatchEvent(new Event("error"));
+			const logged = vi.mocked(g._log);
+			expect(
+				logged.mock.calls.filter(([, level]) => level === "error"),
+			).toEqual([[expect.stringContaining("Video error 3"), "error"]]);
+			logged.mockClear();
+			p.video.dispatchEvent(new Event("pause"));
+			await vi.advanceTimersByTimeAsync(50);
+			p.sample.empty = true;
+			p.video.dispatchEvent(new Event("emptied"));
+			await vi.advanceTimersByTimeAsync(45000);
+			expect(p.state.setSrc).toHaveBeenCalledOnce();
+		},
+	);
+
+	it.each([0, 1])(
+		"ignores a new video's lower frame counter after %i recovery actions",
+		async (attempts) => {
+			const p = makePlayback();
+			const current = vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			const task = vi.spyOn(g, "_doPlayerTask").mockReturnValue(true);
+			vi.spyOn(p.video, "getVideoPlaybackQuality").mockReturnValue({
+				totalVideoFrames: 5000,
+			} as VideoPlaybackQuality);
+			run("_armPostBreakWedgeWatch", "live:testchannel");
+			const wedge = g._PostBreakWedgeState as Record<string, number>;
+			run("_monitorPlayerBuffering");
+			for (
+				let i = 0;
+				i < 150 &&
+				!(wedge.actionCount === attempts && wedge.evidenceCount === 5);
+				i++
+			)
+				await vi.advanceTimersByTimeAsync(300);
+			expect(wedge.evidenceCount).toBe(5);
+			expect(task).toHaveBeenCalledTimes(attempts);
+			const next = makePlayback();
+			const started = Date.now();
+			Object.defineProperty(next.video, "currentTime", {
+				get: () => 100 + (Date.now() - started) / 1000,
+			});
+			Object.defineProperties(next.player.core.state, {
+				position: { get: () => next.video.currentTime },
+				bufferedPosition: { get: () => next.video.currentTime + 2 },
+			});
+			Object.defineProperty(next.video, "buffered", {
+				get: () => ({
+					length: 1,
+					start: () => 95,
+					end: () => next.video.currentTime + 2,
+				}),
+			});
+			vi.spyOn(next.video, "getVideoPlaybackQuality").mockImplementation(
+				() =>
+					({
+						totalVideoFrames: 1 + Math.floor((Date.now() - started) * 0.06),
+					}) as VideoPlaybackQuality,
+			);
+			p.video.remove();
+			current.mockReturnValue(next);
+			await vi.advanceTimersByTimeAsync(6500);
+			expect(next.video.currentTime).toBeGreaterThan(105);
+			expect(
+				next.video.getVideoPlaybackQuality().totalVideoFrames,
+			).toBeGreaterThan(300);
+			expect(task).toHaveBeenCalledTimes(attempts);
+		},
+	);
+
+	it.each([true, false])(
+		"does not start a new player using visibility retries scheduled for a retired player, retired video removed=%s",
+		async (removed) => {
+			const p = makePlayback();
+			const replace = vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			Object.defineProperty(p.video, "played", { get: () => ({ length: 1 }) });
+			run("_syncPrimaryMediaPlaybackIntent");
+			run(
+				"_guardPlaybackAcrossVisibilityTransition",
+				"testchannel",
+				"live:testchannel",
+			);
+			const next = makePlayback();
+			next.sample.paused = true;
+			next.sample.advancing = false;
+			Object.defineProperty(next.video, "played", {
+				get: () => ({ length: 0 }),
+			});
+			if (removed) p.video.remove();
+			replace.mockReturnValue(next);
+			await vi.advanceTimersByTimeAsync(400);
+			expect(next.player.play).not.toHaveBeenCalled();
+		},
+	);
+});

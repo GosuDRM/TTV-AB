@@ -205,7 +205,7 @@ describe("worker event boundary", () => {
 			],
 		},
 	])(
-		"preserves supported legacy forms and data for bounded sanitization: $key",
+		"preserves supported legacy forms and data for bounded sanitization: $key (case %#)",
 		(message) => {
 			expect(decodeEvent(message)).toBe(message);
 		},
@@ -275,9 +275,12 @@ describe("worker event boundary", () => {
 		})),
 		{ key: "UpdateToggleState", value: false },
 		{ key: "UnknownEvent" },
-	])("rejects malformed or wrong-direction events: $key", (message) => {
-		expect(decodeEvent(message)).toBeNull();
-	});
+	])(
+		"rejects malformed or wrong-direction events: $key (case %#)",
+		(message) => {
+			expect(decodeEvent(message)).toBeNull();
+		},
+	);
 
 	it("requires the worker envelope before decoding events", () => {
 		for (const value of [
@@ -422,9 +425,12 @@ describe("worker command boundary", () => {
 			key: "UpdateCodecHandoffContext",
 			value: { mediaKey: "live:buildtest", clearHandoffId: "handoff" },
 		},
-	])("preserves supported clearing and legacy forms: $key", (message) => {
-		expect(decode(message)).toBe(message);
-	});
+	])(
+		"preserves supported clearing and legacy forms: $key (case %#)",
+		(message) => {
+			expect(decode(message)).toBe(message);
+		},
+	);
 
 	it.each([
 		{ key: "UpdateToggleState", value: "false" },
@@ -463,9 +469,12 @@ describe("worker command boundary", () => {
 		{ key: "UpdateToggleState", value: true, handoffId: 1 },
 		{ key: "UnknownCommand", value: true },
 		{ key: "AdDetected", mediaKey: "live:buildtest" },
-	])("rejects malformed or wrong-direction input: $key", (message) => {
-		expect(decode(message)).toBeNull();
-	});
+	])(
+		"rejects malformed or wrong-direction input: $key (case %#)",
+		(message) => {
+			expect(decode(message)).toBeNull();
+		},
+	);
 
 	it("requires the existing worker envelope before decoding commands", () => {
 		for (const value of [
