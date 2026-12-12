@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v39.0.0 - 2026-12-12
+
+- **Shorter Wait at the Start of a Midroll** - When every replacement stream has ads, a slow search could freeze playback. On compatible AVC streams, the player now gets a silent hold within one playlist update interval while the search continues.
+- **No Pause During Repeat Searches** - With Low Quality Fallback on, checking all sources again could interrupt the silent hold for several seconds. The hold now keeps advancing while the player waits for a clean stream.
+
 ### v38.0.0 - 2026-12-12
 
 - **Back to Live Video Sooner During Midrolls** - When every replacement stream has ads, playback can now resume on a stream that has returned to live video even while Twitch still lists its finished ads. Two checks must confirm that the live video is advancing.
@@ -98,13 +103,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **No Late Stream Switch Reports in Debug Logs** - The segment report for a switch to or from Twitch's stream is no longer written for a quality the player had stopped using long before, which made it appear many minutes after the real switch.
 - **Accurate Segment Loads With Twitch's Picture-by-Picture Stream** - In the segment report, segments that Twitch's picture-by-picture player downloaded before your player was given them no longer count as loaded by your player.
 - **No Meaningless Time Jump in the Clock Warning** - When the first playlist served is already ahead of your device's clock, debug logs no longer report a jump of millions of seconds.
-
-### v36.0.2 - 2026-12-10
-
-- **Segment Loading After Stream Switches in Debug Logs** - After each switch to or from Twitch's own stream, debug logs now record whether the player requested and loaded each nearby video segment, to find the cause of the short freeze that can follow an ad break.
-- **Extra Wait When Returning to Twitch's Stream Removed** - The 36.0.1 change that waited for Twitch's next segment when returning to its stream after an ad break is undone. It did not stop the short freeze it was meant to fix and delayed the return by up to a few seconds, including after the player was rebuilt.
-- **Replacement Stream Sooner at Midrolls on HEVC/AV1 Channels** - On channels that also offer HEVC or AV1, the first playlist request of a midroll now waits briefly for the replacement stream instead of failing at once, so the player gets it right away rather than about 2 seconds later on its retry.
-- **No False Restart Log After Player Reloads** - Debug logs no longer report a video restart when the extension rebuilds the player after an ad break.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
