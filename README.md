@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v40.0.0 - 2026-12-12
+
+- **Playback in Background Tabs** - If Twitch pauses a stream again just after it resumes, the player tries once more after a short wait. A manual pause still takes priority.
+- **Playback After a Buffer Gap** - A background stream can now resume after skipping a small gap in buffered video, including just after a midroll.
+- **Black Screen After a Decoder Error** - A stream that goes blank after a decoder error can now recover even if Twitch pauses it just before the video disappears.
+- **Fewer Reloads After Midrolls** - When Twitch replaces the video player, the new player's frame count starts fresh. A lower count no longer triggers a restart.
+- **Switching Tabs During Player Changes** - A retry for the previous video can no longer start a new video that has never played.
+
 ### v39.0.0 - 2026-12-12
 
 - **Shorter Wait at the Start of a Midroll** - When every replacement stream has ads, a slow search could freeze playback. On compatible AVC streams, the player now gets a silent hold within one playlist update interval while the search continues.
@@ -99,15 +107,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Previews Recovery** - Previews can now use a verified replacement stream when Twitch includes extra parameters in a relative playlist URL.
 - **Saved Stream Privacy** - Streams kept for a reload no longer save playback access tokens, signatures or playback session IDs. Expired entries are removed from the tab.
 - **Turbo Mode Statistics** - Pending ad counts and Time Saved from before Turbo was enabled can no longer appear when you switch it off.
-
-### v37.0.0 - 2026-12-11
-
-- **Ad-Free Streams Kept Across Reloads** - When you reload a Twitch tab and the stream starts with an ad break, the replacement streams from before the reload are now checked first, before asking Twitch for new ones. A stream requested during an ad break usually gets ads of its own, while one that was ad-free before the reload usually stays ad-free, so a reload more often keeps full quality instead of showing a black screen or 360p. Kept streams stay in that tab only, for up to 10 minutes after they were last used, and with Low Quality Fallback off a kept 360p stream is still only tried last.
-- **Turbo Changes in Debug Logs** - Debug logs now record when Turbo is turned on or off while a Twitch tab is open, and note it when a page loads with Turbo on.
-- **Ad Break Timer Until the Stream Returns** - The Ad Break Timer now keeps counting until playback is back on Twitch's own stream. It no longer disappears after 90 seconds while a long ad break is still being blocked, or while the lower-quality replacement stream is still playing after the ads.
-- **No Late Stream Switch Reports in Debug Logs** - The segment report for a switch to or from Twitch's stream is no longer written for a quality the player had stopped using long before, which made it appear many minutes after the real switch.
-- **Accurate Segment Loads With Twitch's Picture-by-Picture Stream** - In the segment report, segments that Twitch's picture-by-picture player downloaded before your player was given them no longer count as loaded by your player.
-- **No Meaningless Time Jump in the Clock Warning** - When the first playlist served is already ahead of your device's clock, debug logs no longer report a jump of millions of seconds.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
