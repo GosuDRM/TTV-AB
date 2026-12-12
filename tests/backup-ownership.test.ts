@@ -188,6 +188,9 @@ describe("backup session and fallback ownership through the processor", () => {
 		'#EXTM3U\n#EXT-X-PART:DURATION=0.5,URI="missing.ts",GAP=YES',
 		"#EXTM3U\n#EXTINF:2,live\n#EXT-X-GAP\nmissing.ts",
 		"#EXTM3U\n#EXTINF:0,live\nempty.ts",
+		"#EXTM3U\r\n#EXTINF:2,live\r\nended.ts\r\n#EXT-X-ENDLIST\r\n",
+		"#EXTM3U\n#EXT-X-SKIP:SKIPPED-SEGMENTS=3\n#EXTINF:2,live\npartial.ts",
+		"#EXTM3U\n#EXTINF:2,stitched\nopaque.ts",
 		`${media("site", "unsafe", 100)}\n#EXTINF:2,live`,
 		`${media("site", "unsafe", 100)}\n#EXT-X-PART:DURATION=0.5`,
 		'#EXTM3U\n#EXT-X-DATERANGE:ID="opaque",CLASS="twitch-ad"\n#EXTINF:2,live\nhttps://cdn.example/opaque.ts',
@@ -256,19 +259,54 @@ describe("backup session and fallback ownership through the processor", () => {
 		).toBe(false);
 	});
 
-	it("does not consume verified native recovery on a truncated media response", async () => {
-		const { context, info } = setup();
-		const pending = {
-			mediaKey: info.MediaKey,
-			playlistUrl: nativeUrl,
-			masterServedAt: Date.now() - 10,
-			loaderEpoch: 0,
-			consumed: false,
+	it("accepts a completed VOD when refreshing a backup", async () => {
+		const { context, info, state } = setup();
+		info.MediaType = "vod";
+		info.MediaKey = "vod:1234";
+		info.VodID = "1234";
+		state.StreamInfos[info.MediaKey] = info;
+		state.PageMediaKey = info.MediaKey;
+		info.IsShowingAd = true;
+		info.VisibleAdStartedAt = Date.now() - 1000;
+		state.CurrentAdMediaKey = info.MediaKey;
+		info.ActiveBackupPlayerType = "site";
+		info.BackupEncodingsM3U8Cache.site = {
+			m3u8: master("site", "vod"),
+			baseUrl: info.UsherBaseUrl,
 		};
-		info._PendingPostAdNativeMaster = pending;
-		await context._processM3U8(nativeUrl, "#EXTM3U\n#EXTINF:2,live", vi.fn());
-		expect(pending.consumed).toBe(false);
+		const ended = `${media("site", "vod", 1)}\n#EXT-X-ENDLIST`;
+		expect(
+			await context._refreshActiveBackupMediaPlaylist(
+				info,
+				async () => new Response(ended),
+			),
+		).toBe(ended);
 	});
+
+	it.each([
+		"#EXTM3U\n#EXTINF:2,live",
+		`${media("native", "live", 1)}\n#EXT-X-ENDLIST`,
+		media("native", "live", 1).replace(
+			"#EXTINF:",
+			"#EXT-X-SKIP:SKIPPED-SEGMENTS=1\n#EXTINF:",
+		),
+	])(
+		"does not consume verified native recovery on incomplete live media %s",
+		async (body) => {
+			const { context, info } = setup();
+			const pending = {
+				mediaKey: info.MediaKey,
+				playlistUrl: nativeUrl,
+				masterServedAt: Date.now() - 10,
+				loaderEpoch: 0,
+				consumed: false,
+			};
+			info._PendingPostAdNativeMaster = pending;
+			await context._processM3U8(nativeUrl, body, vi.fn());
+			expect(pending.consumed).toBe(false);
+			expect(info.LastCleanNativeM3U8).toBeNull();
+		},
+	);
 
 	it("carries the empty hold's discontinuity ownership into a clean backup and its live refresh", async () => {
 		const { context, info } = setup();

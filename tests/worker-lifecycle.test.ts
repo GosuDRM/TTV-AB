@@ -21470,3 +21470,345 @@ describe("allowed channels in the injected worker", () => {
 		}
 	});
 });
+
+describe("1440p ad blocking in the injected worker", () => {
+	it("seeds the exact 1440p codec even when the AVC URL shares its path", () => {
+		const url = "https://edge.example/live.m3u8";
+		const low = `${url}?quality=1080`;
+		const codecs = g._pageSideVariantCodecByUrl as Map<string, string>;
+		const remember = T<(text: string, base: string) => boolean>(
+			"_rememberPageSideVariantCodecs",
+		);
+		expect(
+			remember(
+				[
+					"#EXTM3U",
+					'#EXT-X-STREAM-INF:RESOLUTION=2560x1440,CODECS="mp4a.40.2,hev1.1.6.L153.B0"',
+					url,
+					'#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="avc1.64002a"',
+					low,
+				].join("\n"),
+				url,
+			),
+		).toBe(true);
+		expect(codecs.get(url)).toBe("hevc");
+		expect(codecs.get(low)).toBe("avc");
+		confirmPlaybackOwner("live:testchannel", url, "hev1.1.6.L153.B0", 0);
+		confirmPlaybackOwner("live:testchannel", low, "avc1.64002a", 0);
+		expect(codecs.get(url)).toBe("hevc");
+	});
+
+	it.each(["#EXT-X-ENDLIST", "#EXT-X-SKIP:SKIPPED-SEGMENTS=1"])(
+		"resets page-side recovery on %s",
+		(tag) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(100000);
+			const key = "live:testchannel";
+			const url = "https://edge.example/1440p.m3u8";
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			Object.assign(state, {
+				PageMediaType: "live",
+				PageChannel: "testchannel",
+				PageMediaKey: key,
+				CurrentAdMediaKey: key,
+				AdPodProgressByMediaKey: { [key]: { cycleStartedAt: 90000 } },
+			});
+			const recovery = T<(context: object) => Record<string, unknown>>(
+				"_getWorkerRecoveryState",
+			)({ MediaKey: key });
+			recovery.phase = "exhausted";
+			confirmPlaybackOwner(key, url, "hev1.1.6.L153.B0", 90000);
+			const ready = T<
+				(url: string, text: string, info: object, key: string) => boolean
+			>("_isPageSideFallbackRecoveryReady");
+			const info: Record<string, unknown> = {};
+			const clean =
+				"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:2,live\nnative.ts";
+			expect(ready(url, clean, info, key)).toBe(false);
+			expect(info._PageFallbackCleanPlaylistCount).toBe(1);
+			expect(
+				ready(
+					url,
+					`${clean.replace("SEQUENCE:1", "SEQUENCE:2")}\n${tag}`,
+					info,
+					key,
+				),
+			).toBe(false);
+			expect(info._PageFallbackCleanPlaylistCount).toBe(0);
+		},
+	);
+
+	for (const codec of ["hev1.1.6.L153.B0", "av01.0.13M.08"])
+		for (const disabled of [true, false])
+			for (const mode of [
+				"ordinary",
+				"aliased",
+				"label",
+				"unavailable",
+				"late",
+				"redirect",
+				"ads",
+				"inflight",
+				"reassignedAlias",
+				"unchanged",
+				"rotated",
+				"aliasQuery",
+				"aliasReversed",
+				"endedBackup",
+				"skipBackup",
+				"adBackup",
+			]) {
+				it(`${mode} ${codec.slice(0, 4)} LQFoff=${disabled}`, async () => {
+					vi.useFakeTimers();
+					vi.setSystemTime(1_000_000);
+					T<(scope: object) => void>("_declareState")(g);
+					const harness = installWorkerMessageHarness({
+						preserveBlobSources: true,
+					});
+					const masterUrl =
+						"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+					const variant =
+						"https://edge.example/native/1440.m3u8" +
+						(mode === "aliasQuery" ? "?quality=1440" : "");
+					const low = ["aliased", "aliasReversed"].includes(mode)
+						? `${variant}?quality=1080`
+						: mode === "aliasQuery"
+							? "https://edge.example/native/1440.m3u8?quality=1080"
+							: "https://edge.example/native/1080.m3u8";
+					let nativeAds = mode !== "label" && mode !== "late";
+					const master = (name: string) =>
+						[
+							"#EXTM3U",
+							...(name !== "autoplay" &&
+							(name === "native" || mode !== "unavailable")
+								? [
+										'#EXT-X-STREAM-INF:RESOLUTION=2560x1440,FRAME-RATE=60,VIDEO="1440p60",CODECS="mp4a.40.2,' +
+											codec +
+											'"',
+										name === "native"
+											? variant
+											: mode === "redirect"
+												? "1440.m3u8"
+												: `https://edge.example/${name}/1440.m3u8`,
+									]
+								: []),
+							"#EXT-X-STREAM-INF:RESOLUTION=" +
+								(name === "autoplay" ? "640x360" : "1920x1080") +
+								',FRAME-RATE=60,VIDEO="1080p60",CODECS="mp4a.40.2,avc1.64002a"',
+							name === "native" ? low : `https://edge.example/${name}/low.m3u8`,
+						].join("\n");
+					const media = (tag: string, isAd: boolean) => {
+						const seq =
+							mode === "endedBackup" && tag === "high"
+								? 300
+								: 300 + Math.floor((Date.now() - 1_000_000) / 2000);
+						return [
+							"#EXTM3U",
+							"#EXT-X-TARGETDURATION:2",
+							`#EXT-X-MEDIA-SEQUENCE:${seq}`,
+							...(isAd
+								? [
+										'#EXT-X-DATERANGE:ID="stitched-ad-test",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="PREROLL"',
+									]
+								: []),
+							...(mode === "label"
+								? [
+										'#EXT-X-DATERANGE:ID="trigger",CLASS="twitch-trigger",X-TV-TWITCH-TRIGGER-URL="https://edge.example/trigger/stitchedchannel"',
+									]
+								: []),
+							`#EXT-X-MAP:URI="https://edge.example/${tag}/init.mp4"`,
+							"#EXT-X-PROGRAM-DATE-TIME:" +
+								new Date(398000 + 2000 * seq).toISOString(),
+							`#EXTINF:2.000,${isAd ? "stitched-ad" : "live"}`,
+							"https://edge.example/" +
+								(isAd ? "stitched-ad" : tag) +
+								"/seg-" +
+								seq +
+								".m4s",
+						].join("\n");
+					};
+					const raw = vi.fn(
+						async (input: RequestInfo | URL, options?: RequestInit) => {
+							const url = new URL(String(input));
+							if (url.hostname === "gql.twitch.tv") {
+								const name = JSON.parse(String(options?.body)).variables
+									.playerType;
+								return Response.json({
+									data: {
+										streamPlaybackAccessToken: {
+											signature: "test",
+											value: name,
+										},
+									},
+								});
+							}
+							if (url.hostname === "usher.ttvnw.net") {
+								const token = url.searchParams.get("token") || "native";
+								const rsp = new Response(master(token));
+								if (token !== "native" && mode === "redirect")
+									Object.defineProperties(rsp, {
+										url: {
+											value: `https://edge.example/${token}/master.m3u8`,
+										},
+										redirected: { value: true },
+									});
+								return rsp;
+							}
+							const native = url.href === variant || url.href === low;
+							const tag = native
+								? "native"
+								: url.pathname.endsWith("/1440.m3u8")
+									? "high"
+									: "low";
+							const site = url.pathname.startsWith("/site/");
+							let text = media(
+								tag,
+								native
+									? nativeAds
+									: mode === "ads" || (site && mode === "adBackup"),
+							);
+							if (mode === "late") text = text.replace("PREROLL", "MIDROLL");
+							if (site && mode === "endedBackup") text += "\n#EXT-X-ENDLIST";
+							if (site && mode === "skipBackup")
+								text = text.replace(
+									"#EXT-X-MAP:",
+									"#EXT-X-SKIP:SKIPPED-SEGMENTS=3\n#EXT-X-MAP:",
+								);
+							return new Response(text);
+						},
+					);
+					try {
+						const vm = startHarnessWorkerRuntime(harness.worker, raw);
+						vm.scope.Date = Date;
+						vm.scope.navigator = { languages: ["en-US"], language: "en-US" };
+						vm.deliverBootstrap();
+						const state = vm.scope.__TTVAB_STATE__ as {
+							StreamInfos: Record<
+								string,
+								{
+									EnhancedDecoderCodecFamily: string | null;
+									LastCleanBackupResolution: string;
+									LastCleanBackupCodecFamily: string;
+									LastCleanBackupPlayerType: string;
+									_CodecHandoffPendingId?: string;
+								}
+							>;
+						};
+						Object.assign(state, {
+							PageMediaKey: "live:testchannel",
+							PreferredQualityGroup: "1440p60",
+							BackupPlayerTypes: mode.endsWith("Backup")
+								? ["site", "dashboard", "autoplay"]
+								: ["site", "autoplay"],
+							DisableAutoplayBackup: disabled,
+							DisableAdSpoofing: true,
+						});
+						const f = vm.scope.fetch as typeof fetch;
+						if (mode === "aliasReversed") {
+							const lines = master("native").split("\n");
+							raw.mockResolvedValueOnce(
+								new Response(
+									[lines[0], lines[3], lines[4], lines[1], lines[2]].join("\n"),
+								),
+							);
+						}
+						await f(masterUrl);
+						const info = state.StreamInfos["live:testchannel"];
+						const poll = async () => {
+							let done = false;
+							const pending = f(variant)
+								.then((r) => r.text())
+								.catch((e) => e.name)
+								.finally(() => {
+									done = true;
+								});
+							for (let t = 0; t < 120 && !done; t++)
+								await vi.advanceTimersByTimeAsync(100);
+							return done ? await pending : "pending";
+						};
+						if (mode === "late") {
+							expect(await poll()).toContain("/native/");
+							await vi.advanceTimersByTimeAsync(2600);
+							nativeAds = true;
+						}
+						let result: string;
+						const staleRequest = [
+							"inflight",
+							"rotated",
+							"reassignedAlias",
+						].includes(mode);
+						if (staleRequest || mode === "unchanged") {
+							let wake!: (r: Response) => void;
+							raw.mockImplementationOnce(
+								() =>
+									new Promise<Response>((resolve) => {
+										wake = resolve;
+									}),
+							);
+							const pending = poll();
+							let next = master("native");
+							if (staleRequest)
+								next = next
+									.replace(codec, "avc1.64002a")
+									.replace("2560x1440", "1920x1080");
+							if (mode === "reassignedAlias")
+								next = next.replace(variant, `${variant}?quality=1080`);
+							raw.mockResolvedValueOnce(new Response(next));
+							await f(
+								mode === "rotated" ? `${masterUrl}?token=new` : masterUrl,
+							);
+							wake(new Response(media("native", true)));
+							result = await pending;
+						} else result = await poll();
+						const blocked = (vm.scope.postMessage as Mock).mock.calls.filter(
+							([v]) => v.message.key === "AdBlocked",
+						).length;
+						expect(result).not.toContain("stitched-ad");
+						if (mode === "label") {
+							expect(blocked).toBe(0);
+							expect(result).toContain("/native/");
+							return;
+						}
+						if (mode.endsWith("Backup")) {
+							const attempts = [result];
+							for (
+								let i = 0;
+								i < 5 && info.LastCleanBackupPlayerType !== "dashboard";
+								i++
+							) {
+								await vi.advanceTimersByTimeAsync(2000);
+								attempts.push(await poll());
+							}
+							const output = attempts.join("\n");
+							expect(output).not.toContain("stitched-ad");
+							expect(output).not.toContain("#EXT-X-ENDLIST");
+							expect(output).not.toContain("#EXT-X-SKIP:");
+							expect(output).toContain("/high/");
+							expect(info.LastCleanBackupPlayerType).toBe("dashboard");
+							return;
+						}
+						if (staleRequest) {
+							expect(result).toBe("AbortError");
+							expect(blocked).toBe(0);
+							return;
+						}
+						expect(blocked).toBe(1);
+						if (mode === "ads" || mode === "unavailable") {
+							expect(result).toBe("AbortError");
+							if (mode === "unavailable")
+								expect(info._CodecHandoffPendingId).toBeTruthy();
+							return;
+						}
+						const family = codec.startsWith("hev") ? "hevc" : "av1";
+						expect(result).toContain("/high/");
+						expect(info.LastCleanBackupCodecFamily).toBe(family);
+						expect(info._CodecHandoffPendingId).toBeFalsy();
+						expect(info.LastCleanBackupResolution).toBe("2560x1440");
+						expect(info.EnhancedDecoderCodecFamily).toBe(family);
+					} finally {
+						harness.restore();
+						vi.clearAllTimers();
+					}
+				});
+			}
+});

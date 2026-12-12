@@ -3125,3 +3125,304 @@ describe("bounded native session preservation", () => {
 		expect(retryMaster).not.toContain("token=fresh");
 	});
 });
+
+describe("1440p native master and codec handoff", () => {
+	const highCodecs = [hevc, "av01.0.12M.08,mp4a.40.2"];
+	function makeRuntime(codec = hevc, disabled = false) {
+		const fix = setup(false);
+		const { context, info, state, fetch } = fix;
+		context._resetStreamAdState(info);
+		Object.assign(state, {
+			CurrentAdMediaKey: null,
+			CurrentAdChannel: null,
+			PreferredQualityGroup: "1440p60",
+			DisableAutoplayBackup: disabled,
+			DisableAdSpoofing: true,
+			PagePlaybackVisibleSinceAt: 1,
+		});
+		Object.assign(info, {
+			SustainedNativeResolution: null,
+			_NativePlaybackMaster: null,
+			EncodingsM3U8: null,
+			UsherBaseUrl: "",
+			ResolutionList: [],
+			Urls: {},
+		});
+		const hi = master.replace(hevc, codec);
+		const base = fetch.getMockImplementation();
+		if (!base) throw new Error("Missing original fetch");
+		fetch.mockImplementation(async (input: string | URL) => {
+			const url = String(input);
+			if (url === masterUrl) return new Response(hi);
+			if (url === reducedMasterUrl) return new Response(reducedMaster);
+			return base(input);
+		});
+		context.fetch = fetch;
+		context._hookWorkerFetch();
+		return { ...fix, hi, current: () => state.StreamInfos["live:testchannel"] };
+	}
+	for (const codec of highCodecs)
+		for (const disabled of [true, false]) {
+			const id = `${codec.slice(0, 4)} fallbackOff=${disabled}`;
+			it(`keeps the 1440p codec when only the query distinguishes 1080p ${id}`, async () => {
+				const { context, fetch, current, hi } = makeRuntime(codec, disabled);
+				const bare = "https://edge.example/video.m3u8";
+				fetch.mockResolvedValueOnce(
+					new Response(
+						hi
+							.replace(enhancedUrl, bare)
+							.replace(nativeUrl, `${bare}?quality=1080`),
+					),
+				);
+				await context.fetch(masterUrl);
+				const info = current();
+				fetch.mockResolvedValueOnce(new Response(playlist(440, "native")));
+				const text = await (await context.fetch(bare)).text();
+				expect(text).toContain("native-440");
+				expect([
+					info.SustainedNativeResolution?.Resolution,
+					info.EnhancedDecoderCodecFamily,
+				]).toEqual(["2560x1440", codec === hevc ? "hevc" : "av1"]);
+			});
+			for (const ended of [true, false])
+				it(`validates reduced master with ended=${ended} ${id}`, async () => {
+					const { context, current, target, advance } = makeRuntime(
+						codec,
+						disabled,
+					);
+					await context.fetch(masterUrl);
+					const info = current();
+					await context.fetch(enhancedUrl);
+					expect(info.SustainedNativeResolution.Resolution).toBe("2560x1440");
+					advance(500);
+					let seq = 1200;
+					target.mockImplementation(
+						async (url: string) =>
+							new Response(
+								playlist(ended && url === enhancedUrl ? 1200 : ++seq, "q") +
+									(url === enhancedUrl && ended ? "\n#EXT-X-ENDLIST" : ""),
+							),
+					);
+					const body = await (await context.fetch(reducedMasterUrl)).text();
+					expect(target.mock.calls.some(([url]) => url === enhancedUrl)).toBe(
+						true,
+					);
+					expect(body.includes(enhancedUrl)).toBe(!ended);
+				});
+			it(`filters unknown video out of an active AVC handoff ${id}`, async () => {
+				const { context, current, state, fetch, hi } = makeRuntime(
+					codec,
+					disabled,
+				);
+				const mixed =
+					hi +
+					'\n#EXT-X-STREAM-INF:BANDWIDTH=13000000,RESOLUTION=2560x1440,CODECS="mp4a.40.2,vp09.00.51.08"\nhttps://edge.example/unknown.m3u8';
+				fetch.mockResolvedValueOnce(new Response(mixed));
+				await context.fetch(masterUrl);
+				const info = current();
+				const handoffId = "live:testchannel:100:1000:1:exact-current-handoff";
+				Object.assign(info, {
+					EnhancedDecoderCodecFamily: codec === hevc ? "hevc" : "av1",
+					EnhancedDecoderCodec: codec.split(",")[0],
+					IsShowingAd: true,
+					VisibleAdStartedAt: 100,
+					_CodecHandoffPendingId: handoffId,
+				});
+				Object.assign(state, {
+					CurrentAdChannel: "testchannel",
+					CurrentAdMediaKey: info.MediaKey,
+					AdPodProgressByMediaKey: {
+						[info.MediaKey]: { cycleStartedAt: 100 },
+					},
+					ActiveCodecHandoffId: handoffId,
+					ActiveCodecHandoffMediaKey: info.MediaKey,
+					ActiveCodecHandoffChannel: "testchannel",
+				});
+				fetch.mockResolvedValueOnce(new Response(mixed));
+				const out = await (await context.fetch(masterUrl)).text();
+				expect(info.IsUsingModifiedM3U8).toBe(true);
+				expect(out).toContain(nativeUrl);
+				expect(out).not.toContain("unknown.m3u8");
+			});
+			it(
+				"keeps 1440p available after a redirected relative master is reduced " +
+					id,
+				async () => {
+					const { context, fetch, current, hi, advance } = makeRuntime(
+						codec,
+						disabled,
+					);
+					const relative = hi.replaceAll("https://edge.example/", "");
+					const first = new Response(relative);
+					Object.defineProperties(first, {
+						url: { value: "https://edge.example/master.m3u8" },
+						redirected: { value: true },
+					});
+					fetch.mockResolvedValueOnce(first);
+					expect(await (await context.fetch(masterUrl)).text()).toBe(relative);
+					const info = current();
+					await context.fetch(enhancedUrl);
+					expect(info.SustainedNativeResolution.Resolution).toBe("2560x1440");
+					advance(500);
+					fetch.mockClear();
+					const restored = await (await context.fetch(reducedMasterUrl)).text();
+					expect({
+						probes: fetch.mock.calls.map(([u]) => String(u)),
+						restored: restored.includes(enhancedUrl),
+					}).toMatchObject({
+						probes: expect.arrayContaining([enhancedUrl]),
+						restored: true,
+					});
+				},
+			);
+		}
+});
+
+describe("1440p native recovery after a break", () => {
+	it.each(["#EXT-X-ENDLIST", "#EXT-X-SKIP:SKIPPED-SEGMENTS=2"])(
+		"restarts clean native checks after a playlist with %s",
+		async (tag) => {
+			const { context, info, fetch, target } = setup();
+			info.ExpectedAdPodLength = 2;
+			info.CleanPlaylistCount = 2;
+			info.NativeRecoveryCandidateCleanCount = 2;
+			info.NativeRecoveryCleanCount = 2;
+			const result = await context._isAdEndStable(
+				info,
+				fetch,
+				info.ResolutionList[1],
+				{
+					requestStartMediaKey: info.MediaKey,
+					requestStartCycleStartedAt: info.VisibleAdStartedAt,
+					cycleStartedAt: info.VisibleAdStartedAt,
+					loaderEpoch: info.NativeRecoveryLoaderEpoch,
+					backupSearchEpoch: info.BackupSearchEpoch,
+				},
+				null,
+				`${playlist(101, "native")}\n${tag}`,
+				nativeUrl,
+				true,
+			);
+			expect(result).toBe("wait");
+			expect(info.CleanPlaylistCount).toBe(0);
+			expect(info.NativeRecoveryCandidateCleanCount).toBe(0);
+			expect(info.NativeRecoveryCleanCount).toBe(0);
+			expect(target).not.toHaveBeenCalled();
+		},
+	);
+
+	for (const disabled of [true, false]) {
+		for (const altAd of [false, true])
+			for (const first of [true, false])
+				it(
+					"preserves selected HEVC when AV1 first=" +
+						first +
+						" altAd=" +
+						altAd +
+						" LQFoff=" +
+						disabled,
+					async () => {
+						const fixture = setup();
+						const { info, state, serve, restored } = fixture;
+						state.DisableAutoplayBackup = disabled;
+						state.PreferredQualityGroup = "chunked";
+						const alt = "https://edge.example/1440av1.m3u8";
+						const av1 = "av01.0.12M.08,mp4a.40.2";
+						const other = [
+							'#EXT-X-STREAM-INF:RESOLUTION=2560x1440,FRAME-RATE=60,VIDEO="1440p60-av1",CODECS="' +
+								av1 +
+								'"',
+							alt,
+						];
+						const variant = {
+							...info.ResolutionList[0],
+							Name: "1440p60-av1",
+							Codecs: av1,
+							Url: alt,
+						};
+						const lines = master.split("\n");
+						lines.splice(first ? 1 : 3, 0, ...other);
+						info.EncodingsM3U8 = lines.join("\n");
+						info.ResolutionList.splice(first ? 0 : 1, 0, variant);
+						info.Urls[alt] = variant;
+						const raw = fixture.fetch.getMockImplementation();
+						if (!raw) throw new Error("Missing original fetch");
+						let seq = 1400;
+						fixture.fetch.mockImplementation(async (input: string | URL) =>
+							String(input) === alt
+								? new Response(playlist(++seq, "alt", altAd))
+								: raw(input),
+						);
+						info.ExpectedAdPodLength = 2;
+						for (let i = 0; i < 26 && !restored(); i++) await serve();
+						expect({
+							verified: info._PendingPostAdNativeMaster?.playlistUrl,
+							active: info.IsHoldingBackupAfterAd,
+						}).toEqual({ verified: enhancedUrl, active: false });
+					},
+				);
+		for (const scenario of [
+			"clean",
+			"ended",
+			"ad",
+			"skip",
+			"stopped",
+			"final-ended",
+		])
+			it(`checks recovery target ${scenario} LQFoff=${disabled}`, async () => {
+				const fixture = setup();
+				const { info, state, target, serve, restored } = fixture;
+				state.DisableAutoplayBackup = disabled;
+				state.PreferredQualityGroup = "1440p60";
+				info.ExpectedAdPodLength = 2;
+				let count = 0;
+				target.mockImplementation(async (url: string) => {
+					expect(url).toBe(enhancedUrl);
+					count++;
+					let body = playlist(
+						scenario === "stopped"
+							? 901
+							: scenario === "ended"
+								? 904
+								: scenario === "final-ended"
+									? 900 + Math.min(4, count)
+									: 900 + count,
+						"target",
+						scenario === "ad",
+					);
+					if (
+						scenario === "ended" ||
+						(scenario === "final-ended" && count >= 4)
+					)
+						body += "\n#EXT-X-ENDLIST";
+					if (scenario === "skip")
+						body = body.replace(
+							"#EXT-X-TARGETDURATION",
+							"#EXT-X-SKIP:SKIPPED-SEGMENTS=3\n#EXT-X-TARGETDURATION",
+						);
+					return new Response(body);
+				});
+				for (let i = 0; i < 24 && !restored(); i++) await serve();
+				expect(count).toBeGreaterThan(0);
+				if (scenario === "final-ended") expect(count).toBeGreaterThanOrEqual(4);
+				if (scenario === "clean") {
+					expect(info._PendingPostAdNativeMaster?.playlistUrl).toBe(
+						enhancedUrl,
+					);
+					fixture.context.fetch = fixture.fetch;
+					fixture.context._hookWorkerFetch();
+					const next = await (
+						await fixture.context.fetch(masterUrl.replaceAll("owned", "fresh"))
+					).text();
+					expect(next).toContain(enhancedUrl);
+					const body = await (await fixture.context.fetch(enhancedUrl)).text();
+					expect(body).toContain("target-");
+					expect(body).not.toContain("#EXT-X-ENDLIST");
+				} else
+					expect({
+						restored: !!restored(),
+						verified: info._PendingPostAdNativeMaster?.playlistUrl,
+					}).toEqual({ restored: false, verified: undefined });
+			});
+	}
+});
