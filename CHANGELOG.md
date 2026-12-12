@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [41.0.0] - 2026-12-13
+
+Fixed
+
+- **Ad Spoofing After a Player Error** - Turning off Ad Spoofing now stops new ad downloads even if a playback worker keeps running after an error.
+- **Ad Checks for More Stream URLs** - Ad blocking now covers video playlists with uppercase file extensions, links ending in a fragment, and stream URLs that omit the extension.
+- **Switching From Live Video to a VOD** - Ad requests at the very start of a VOD are now blocked even when Twitch reuses the previous live player.
+- **Switching Tabs During Playback Changes** - A delayed attempt to resume playback now skips players that have no video attached or belong to a different stream or VOD.
+- **Playback After a Redirect** - When Twitch redirects a video playlist, the player now loads video segments and startup data from the new location.
+- **Returning From Picture-by-Picture** - If the main stream takes over a playlist from the smaller player, it can now switch to a replacement stream during an ad break.
+- **Allowed Channels During Stream Changes** - A late response from a previous channel can no longer interrupt ads on the channel you chose to support.
+- **Duplicate Ad Break Counts** - When two playback workers in the same tab detect the same break, the counter goes up once.
+- **VOD Channel Statistics** - The first blocked ad now counts toward the VOD owner's channel even when Twitch takes a moment to identify it. If the lookup fails, the ad still counts toward the total without crediting an unrelated live channel.
+
 ## [40.0.0] - 2026-12-12
 
 Fixed
