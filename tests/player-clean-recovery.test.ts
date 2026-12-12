@@ -1326,6 +1326,40 @@ describe("playback across focus and visibility changes", () => {
 		guard();
 	}
 
+	it.each([
+		"unmounted",
+		"other channel",
+		"other worker",
+		"other VOD",
+		"never played",
+	])("visibility retry ignores a replacement in state %s", async (kind) => {
+		const old = startUnfocusedPlayback();
+		guard();
+		old.video.remove();
+		const next = makePlayback();
+		next.sample.paused = true;
+		next.sample.advancing = false;
+		Object.defineProperty(next.video, "played", {
+			get: () => ({ length: kind === "never played" ? 0 : 1 }),
+		});
+		if (kind === "unmounted") {
+			next.video.remove();
+			Object.assign(next.player, { getHTMLVideoElement: () => null });
+		}
+		if (kind === "other channel") {
+			next.state.props.content.channelLogin = "someoneelse";
+		}
+		if (kind === "other worker")
+			next.worker.__TTVABPageMediaKey = "live:someoneelse";
+		if (kind === "other VOD")
+			Object.assign(next.state.props.content, { type: "vod", vodID: "12345" });
+		const play = vi.spyOn(next.video, "play").mockResolvedValue();
+		vi.mocked(g._getPlayerAndState).mockReturnValue(next);
+		await vi.advanceTimersByTimeAsync(1600);
+		expect(next.player.play).not.toHaveBeenCalled();
+		expect(play).not.toHaveBeenCalled();
+	});
+
 	it.each([true, false])(
 		"stops a play/pause loop outside ads in an unfocused stream, hidden=%s",
 		async (hidden) => {

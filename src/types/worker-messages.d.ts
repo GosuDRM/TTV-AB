@@ -191,7 +191,7 @@ type TTVABWorkerEventPayloads = {
 		status?: number;
 	};
 	LogEntry: { value: { t?: number; l?: string; m?: string } };
-	AdBlocked: { count?: number; delta?: number };
+	AdBlocked: { count?: number; delta?: number; podStartsAt?: number };
 	AdSecondsBlocked: {
 		measurements?: {
 			id: string;

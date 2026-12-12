@@ -309,6 +309,8 @@ function _rememberPageSidePlaybackOwner(
 	const hasSamePreviousOwner =
 		_normalizeMediaKey(previous?.mediaKey) === normalizedMediaKey;
 	const isConfirmedPlayback = ownership?.confirmedPlayback === true;
+	if (isConfirmedPlayback && !_hasPlaylistExtension(playlistUrl))
+		_rememberVariantUrl(playlistUrl);
 	const isAdMarked = ownership?.adMarked === true;
 	const previousCycleStartedAt = hasSamePreviousOwner
 		? Math.max(0, Number(previous?.adCycleStartedAt) || 0)
@@ -768,6 +770,29 @@ function _filterMasterToSelectedVariants(
 	return selectedMasterLines.join("\n");
 }
 
+const _extensionlessVariantUrls = new Set<string>();
+
+function _rememberVariantUrl(url) {
+	const key = _getMediaPlaylistSessionKey(url);
+	if (key && !_hasPlaylistExtension(key)) {
+		_extensionlessVariantUrls.delete(key);
+		_extensionlessVariantUrls.add(key);
+		if (_extensionlessVariantUrls.size > _MAX_PAGE_SIDE_VARIANT_CODECS)
+			_extensionlessVariantUrls.delete(
+				_extensionlessVariantUrls.values().next().value,
+			);
+	}
+	return key;
+}
+
+function _isPlaylistRequest(url) {
+	return (
+		_hasPlaylistExtension(url) ||
+		(_extensionlessVariantUrls.size > 0 &&
+			_extensionlessVariantUrls.has(_getMediaPlaylistSessionKey(url)))
+	);
+}
+
 function _hookWorkerFetch() {
 	_log("Installing worker fetch hook", "info");
 	const realFetch = fetch;
@@ -780,11 +805,17 @@ function _hookWorkerFetch() {
 		allowedMaster = null,
 		masterUrl = null,
 	) => {
-		replaceAdsAllowedMaster(mediaKey, false, allowedMaster, masterUrl);
 		if (
 			!adRequestPlaybackContext ||
 			requestSequence > adRequestPlaybackContext.requestSequence
 		) {
+			replaceAdsAllowedMaster(
+				mediaKey,
+				requestSequence,
+				false,
+				allowedMaster,
+				masterUrl,
+			);
 			adRequestPlaybackContext = {
 				mediaKey,
 				requestSequence,
@@ -1295,12 +1326,25 @@ function _hookWorkerFetch() {
 		adsAllowedRefusalLoggedFor = null;
 		return true;
 	};
+	let lastAllowedMasterSequence = 0;
+	let lastAllowedMasterMediaKey = null;
 	const replaceAdsAllowedMaster = (
 		mediaKey,
+		requestSequence,
 		pictureByPicture,
 		master,
 		masterUrl,
 	) => {
+		if (
+			requestSequence < lastAllowedMasterSequence &&
+			mediaKey !== lastAllowedMasterMediaKey
+		)
+			return;
+		lastAllowedMasterSequence = Math.max(
+			lastAllowedMasterSequence,
+			requestSequence,
+		);
+		lastAllowedMasterMediaKey = mediaKey;
 		if (!pictureByPicture && !master) {
 			adsAllowedPlaylists.clear();
 			adsAllowedSegmentUrls.clear();
@@ -1393,7 +1437,7 @@ function _hookWorkerFetch() {
 			if (!uri || uri.startsWith("#")) continue;
 			let key = null;
 			try {
-				key = _getMediaPlaylistSessionKey(new URL(uri, masterUrl).href);
+				key = _rememberVariantUrl(new URL(uri, masterUrl).href);
 			} catch {}
 			if (!key) continue;
 			pictureByPicturePlaylists.delete(key);
@@ -1864,8 +1908,7 @@ function _hookWorkerFetch() {
 			if (
 				lines[i]?.startsWith("#EXT-X-STREAM-INF") &&
 				nextLine &&
-				!nextLine.startsWith("#") &&
-				(nextLine.includes(".m3u8") || nextLine.includes("://"))
+				!nextLine.startsWith("#")
 			) {
 				const attrs = _parseAttrs(lines[i]);
 				const resolution = attrs.RESOLUTION;
@@ -1873,6 +1916,7 @@ function _hookWorkerFetch() {
 				try {
 					variantUrl = new URL(variantUrl, variantBaseUrl).href;
 				} catch {}
+				pictureByPicturePlaylists.delete(_rememberVariantUrl(variantUrl));
 				if (resolution) {
 					const resInfo = _getStreamVariantInfo(
 						attrs,
@@ -2048,10 +2092,10 @@ function _hookWorkerFetch() {
 						: null),
 			};
 
-			const adRequestMediaKey = adRequestPlaybackContext
-				? isPlaybackObservationCurrent(adRequestPlaybackContext)
-					? adRequestPlaybackContext.mediaKey
-					: null
+			const adRequestMediaKey = isPlaybackObservationCurrent(
+				adRequestPlaybackContext,
+			)
+				? adRequestPlaybackContext.mediaKey
 				: __TTVAB_STATE__.PageMediaType === "vod"
 					? playbackRequestOwner.pageMediaKey
 					: null;
@@ -2175,7 +2219,8 @@ function _hookWorkerFetch() {
 				throw _createCodecHandoffAbortError(playbackRequestOwner.signal);
 			}
 
-			const playbackContext = /\.m3u8(?:$|[?#])/i.test(url)
+			const isPlaylist = _isPlaylistRequest(url);
+			const playbackContext = isPlaylist
 				? _getPlaybackContextFromUsherUrl(url)
 				: null;
 			if (playbackContext?.MediaKey) {
@@ -2379,6 +2424,7 @@ function _hookWorkerFetch() {
 						);
 						replaceAdsAllowedMaster(
 							requestMediaKey,
+							requestSequence,
 							true,
 							adsAllowed ? encodings : null,
 							response.url || url,
@@ -2566,7 +2612,7 @@ function _hookWorkerFetch() {
 				}
 			}
 
-			if (/\.m3u8(?:$|\?)/.test(url)) {
+			if (isPlaylist) {
 				const requestStartInfo = _getStreamInfoForPlaylist(url);
 				const requestStartMediaKey = _normalizeMediaKey(
 					requestStartInfo?.MediaKey,
@@ -2640,6 +2686,7 @@ function _hookWorkerFetch() {
 				);
 				const mediaRequestSignal = playbackRequestOwner.signal;
 				const playlistKey = _getMediaPlaylistSessionKey(url);
+				const initialSmallPlayer = pictureByPicturePlaylists.get(playlistKey);
 				const allowedMaster = adsAllowedPlaylists.get(playlistKey);
 				if (
 					__TTVAB_STATE__.IsAdStrippingEnabled === true &&
@@ -2693,7 +2740,7 @@ function _hookWorkerFetch() {
 					return response;
 				}
 				if (response.status === 200) {
-					const text = await response.text();
+					const originalText = await response.text();
 					const responseInfo =
 						requestStartInfo || _getStreamInfoForPlaylist(url);
 					const reportSuccessfulMediaResponse = () => {
@@ -2713,7 +2760,7 @@ function _hookWorkerFetch() {
 					};
 					const returnNativeMediaResponse = () => {
 						reportSuccessfulMediaResponse();
-						return new Response(text, getResponseInit(response));
+						return playlistResponse(originalText, response);
 					};
 					if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) {
 						return returnNativeMediaResponse();
@@ -2721,9 +2768,13 @@ function _hookWorkerFetch() {
 					if (!isPlaybackObservationCurrent(playbackRequestOwner)) {
 						throw _createCodecHandoffAbortError(mediaRequestSignal);
 					}
-					const pictureByPicture = pictureByPicturePlaylists.get(
-						_getMediaPlaylistSessionKey(url),
+					const text = _resolveRedirectedPlaylist(
+						originalText,
+						url,
+						response.url,
 					);
+					const pictureByPicture =
+						initialSmallPlayer || pictureByPicturePlaylists.get(playlistKey);
 					if (pictureByPicture) {
 						const adFree =
 							!_hasPlaylistAdMarkers(text) &&
@@ -2737,7 +2788,7 @@ function _hookWorkerFetch() {
 								adFree,
 								pictureByPicture.quality,
 							);
-							if (adFree) return new Response(text, getResponseInit(response));
+							if (adFree) return playlistResponse(originalText, response);
 						}
 						if (!adFree) {
 							if (!pictureByPicture.adsLogged) {
@@ -2805,7 +2856,7 @@ function _hookWorkerFetch() {
 							throw _createCodecHandoffAbortError(mediaRequestSignal);
 						}
 						reportSuccessfulMediaResponse();
-						return new Response(processedText, getResponseInit(response));
+						return playlistResponse(processedText, response);
 					} catch (err) {
 						if (
 							__TTVAB_STATE__.IsAdStrippingEnabled !== true &&
@@ -2948,7 +2999,7 @@ function _hookWorkerFetch() {
 				typeof requestUrl === "string" ? requestUrl.trimEnd() : null;
 			const isPlaybackRequest = Boolean(
 				(safeUrl && _getPlaybackContextFromUsherUrl(safeUrl)?.MediaKey) ||
-					(safeUrl && /\.m3u8(?:$|\?)/.test(safeUrl)),
+					(safeUrl && _isPlaylistRequest(safeUrl)),
 			);
 			const errorMessage =
 				typeof e?.message === "string" ? e.message : String(e);
@@ -4688,6 +4739,7 @@ function _recoverCrashedWorker(
 		_recordWorkerFailureDiagnostic(worker, recoveryContext, message);
 	}
 	pruneTrackedWorkers([worker]);
+	if (worker.__TTVABCrashRevivable) _rememberDormantWorker(worker);
 	if (!recoveryContext.MediaKey) {
 		_installPageSideM3U8Override();
 		_log(
@@ -6081,7 +6133,7 @@ function _installPageSideM3U8Override() {
 				? urlOrRequest.url
 				: String(urlOrRequest || "");
 		const isM3U8 =
-			/\.m3u8(?:$|\?)/.test(urlStr) &&
+			_isPlaylistRequest(urlStr) &&
 			(urlStr.includes("twitch") ||
 				urlStr.includes("ttvnw.net") ||
 				urlStr.includes("twitchcdn.net"));
@@ -6151,10 +6203,15 @@ function _installPageSideM3U8Override() {
 			if (response.status !== 200) return response;
 
 			const cloned = response.clone();
-			const text = await cloned.text();
+			const originalText = await cloned.text();
 			if (shouldPassThrough()) return response;
 			assertCurrent();
-			_rememberPageSideVariantCodecs(text, urlStr);
+			_rememberPageSideVariantCodecs(originalText, response.url || urlStr);
+			const text = _resolveRedirectedPlaylist(
+				originalText,
+				urlStr,
+				response.url,
+			);
 			const getContinuousResponse = (playlist) => {
 				assertCurrent();
 				if (playlist.includes("#EXT-X-STREAM-INF")) return response;
@@ -6385,12 +6442,13 @@ function _rememberPageSideVariantCodecs(text, baseUrl) {
 		if (!lines[i]?.startsWith("#EXT-X-STREAM-INF")) continue;
 		const rawUrl = lines[i + 1]?.trim();
 		if (!rawUrl || rawUrl.startsWith("#")) continue;
-		const codecFamily = _getVideoCodecFamily(_parseAttrs(lines[i]).CODECS);
-		if (!codecFamily) continue;
 		let variantUrl = rawUrl;
 		try {
 			variantUrl = new URL(rawUrl, baseUrl).href;
 		} catch {}
+		_rememberVariantUrl(variantUrl);
+		const codecFamily = _getVideoCodecFamily(_parseAttrs(lines[i]).CODECS);
+		if (!codecFamily) continue;
 		for (const alias of _getPlaylistUrlAliases(variantUrl, baseUrl)) {
 			_pageSideVariantCodecByUrl.set(alias, codecFamily);
 			remembered = true;
@@ -6428,6 +6486,22 @@ function _hookWorker() {
 	if (typeof window?.Worker !== "function") {
 		return;
 	}
+	const countedBreaks = new Set<string>();
+	const alreadyCountedBreak = (event) => {
+		const mediaKey = _normalizeMediaKey(event.mediaKey);
+		if (!mediaKey || !(event.cycleStartedAt > 0)) return false;
+		const owner = `${event.pageContextGeneration || 0}/${mediaKey}`;
+		const cycleKey = `${owner}/cycle/${event.cycleStartedAt}`;
+		const podKey =
+			event.podStartsAt > 0 ? `${owner}/pod/${event.podStartsAt}` : null;
+		const counted =
+			countedBreaks.has(cycleKey) || (podKey && countedBreaks.has(podKey));
+		countedBreaks.add(cycleKey);
+		if (podKey) countedBreaks.add(podKey);
+		while (countedBreaks.size > 64)
+			countedBreaks.delete(countedBreaks.values().next().value);
+		return counted;
+	};
 	const isAllowedWorkerHost = (hostname) => {
 		const host = String(hostname || "").toLowerCase();
 		return (
@@ -7204,6 +7278,7 @@ function _hookWorker() {
 								);
 								break;
 							}
+							if (alreadyCountedBreak(data)) break;
 							{
 								const reportedCount = Number.isFinite(data.count)
 									? Math.max(0, Math.trunc(data.count))
@@ -8755,7 +8830,7 @@ function _getPageVodAdMediaKey() {
 
 function _getAdOwnerChannel(mediaKey) {
 	return typeof _getVodOwnerChannel === "function"
-		? _getVodOwnerChannel(mediaKey)
+		? _getVodOwnerChannel(mediaKey, true)
 		: null;
 }
 
