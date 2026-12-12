@@ -137,6 +137,10 @@ function mergeWatchIntervalMaps(target, source) {
 
 function getMessagePlaybackContext(detail) {
 	const safeDetail = getBridgeMessageData(detail);
+	const mediaKey = normalizeMediaKey(safeDetail?.mediaKey);
+	if (mediaKey?.startsWith("vod:")) {
+		return { mediaKey, channelName: normalizeChannelName(safeDetail?.channel) };
+	}
 	const channelName =
 		normalizeChannelName(safeDetail?.pageChannel) ||
 		normalizeChannelName(safeDetail?.channel);
@@ -387,6 +391,9 @@ const MAX_PENDING_AD_MEASUREMENTS = 50;
 
 let pendingAdsDelta = 0;
 let pendingAdChannels = createChannelsMap();
+const pendingVodAds = new Map<string, number>();
+let vodOwnerDeadline = 0;
+const VOD_OWNER_WAIT_MS = 4000;
 let pendingWatchSeconds = createChannelsMap();
 let pendingWatchIntervals = createChannelsMap();
 let pendingAdMeasurements = new Map();
@@ -993,6 +1000,8 @@ function clearScheduledFlush() {
 }
 
 function resetPendingCounters() {
+	pendingVodAds.clear();
+	vodOwnerDeadline = 0;
 	pendingAdsDelta = 0;
 	pendingAdChannels = createChannelsMap();
 	pendingWatchSeconds = createChannelsMap();
@@ -1098,6 +1107,11 @@ function scheduleFlush(delay = FLUSH_DELAY_MS) {
 	flushDueAt = dueAt;
 	flushTimeout = setTimeout(() => {
 		flushTimeout = null;
+		const remaining = vodOwnerDeadline - Date.now();
+		if (pendingVodAds.size && remaining > 0 && remaining <= VOD_OWNER_WAIT_MS) {
+			scheduleFlush(remaining);
+			return;
+		}
 		flushCounters();
 	}, flushDelay);
 }
@@ -1479,6 +1493,18 @@ function handlePageBridgeMessage(rawMessage) {
 	) {
 		return;
 	}
+	if (message.type === "ttvab-vod-owner") {
+		const mediaKey = normalizeMediaKey(detail?.mediaKey);
+		const delta = pendingVodAds.get(mediaKey);
+		if (!delta) return;
+		pendingVodAds.delete(mediaKey);
+		const owner = normalizeChannelName(detail?.channel);
+		if (owner)
+			pendingAdChannels[owner] =
+				normalizeCount(pendingAdChannels[owner]) + delta;
+		if (!pendingVodAds.size) scheduleFlush();
+		return;
+	}
 	if (message.type === "ttvab-ad-blocked") {
 		if (!detail || !Number.isFinite(detail.delta)) return;
 		const eventPlaybackContext = getMessagePlaybackContext(detail);
@@ -1488,6 +1514,13 @@ function handlePageBridgeMessage(rawMessage) {
 		if (blockedChannel && delta > 0) {
 			pendingAdChannels[blockedChannel] =
 				normalizeCount(pendingAdChannels[blockedChannel]) + delta;
+		} else if (delta > 0 && eventPlaybackContext.mediaKey?.startsWith("vod:")) {
+			const key = eventPlaybackContext.mediaKey;
+			if (pendingVodAds.size === 0)
+				vodOwnerDeadline = Date.now() + VOD_OWNER_WAIT_MS;
+			if (pendingVodAds.has(key) || pendingVodAds.size < 32) {
+				pendingVodAds.set(key, (pendingVodAds.get(key) || 0) + delta);
+			}
 		}
 		if (delta > 0) {
 			scheduleFlush();

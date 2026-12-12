@@ -7702,7 +7702,11 @@ async function _processM3U8(
 							throw error;
 						}
 						if (typeof refreshed === "string") {
-							playlist = refreshed;
+							playlist = _resolveRedirectedPlaylist(
+								refreshed,
+								url,
+								response.url,
+							);
 							awaitAdStartBackup = true;
 							attemptContext = requestStartContext
 								? {
@@ -7751,7 +7755,11 @@ async function _processM3U8(
 					logCatchUp("could not refetch; failing the request", "warning");
 					throw error;
 				}
-				playlist = await response.text();
+				playlist = _resolveRedirectedPlaylist(
+					await response.text(),
+					url,
+					response.url,
+				);
 				attemptContext = requestStartContext
 					? {
 							...requestStartContext,
@@ -8975,7 +8983,12 @@ async function _processM3U8Core(
 			info._AdCycleRequestController = new AbortController();
 		}
 		if (!isContinuingAdCycle) {
-			_incrementAdsBlocked(info.ChannelName, info.MediaKey);
+			_incrementAdsBlocked(
+				info.ChannelName,
+				info.MediaKey,
+				nextCycleStartedAt,
+				_getListedAdPod(text)?.podStartsAt || 0,
+			);
 		}
 		if (isRecentAdEndReentry) {
 			info.AdEndConfirmEscalation =

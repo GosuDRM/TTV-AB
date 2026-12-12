@@ -60,6 +60,7 @@ beforeEach(() => {
 	(g._WorkerPlaybackOwnerGenerationByContext as Map<string, number>).clear();
 	(g._pageSideEmptyHoldInfoByUrl as Map<string, unknown>).clear();
 	(g._pageSideVariantCodecByUrl as Map<string, unknown>).clear();
+	(g._extensionlessVariantUrls as Set<string>).clear();
 	(g._pageSidePlaybackOwnerByUrl as Map<string, unknown>).clear();
 	(g._pageAdCycleControlByMediaKey as Map<string, unknown>).clear();
 	(g._trackedExtensionBlobUrls as Set<string>).clear();
@@ -9733,6 +9734,44 @@ describe("MAIN GQL response classification", () => {
 });
 
 describe("page-side M3U8 fallback", () => {
+	it("checks only the registered extensionless session after a redirected master", async () => {
+		const original = window.fetch;
+		const real = window.__TTVAB_REAL_FETCH__;
+		const active = window.__TTVAB_M3U8_FALLBACK_ACTIVE;
+		const master = new Response(
+			'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS="avc1.64002A"\n1080/index?token=one',
+		);
+		Object.defineProperty(master, "url", {
+			value: "https://edge.ttvnw.net/new/master.m3u8",
+		});
+		const variant = "https://edge.ttvnw.net/new/1080/index";
+		const ad = "#EXTM3U\n#EXT-X-CUE-OUT:30\n#EXTINF:2.000,\nad-1.ts";
+		const fetch = vi
+			.fn(async () => new Response(ad))
+			.mockResolvedValueOnce(master);
+		window.fetch = fetch;
+		window.__TTVAB_REAL_FETCH__ = null;
+		window.__TTVAB_M3U8_FALLBACK_ACTIVE = false;
+		try {
+			T<() => void>("_installPageSideM3U8Override")();
+			await window.fetch("https://usher.ttvnw.net/master.M3U8#live");
+			expect(await (await window.fetch(`${variant}?token=two`)).text()).toBe(
+				ad,
+			);
+			(g.__TTVAB_STATE__ as Record<string, unknown>).CurrentAdMediaKey =
+				"live:testchannel";
+			await expect(
+				window.fetch(`${variant}?token=one&_HLS_msn=42`),
+			).rejects.toMatchObject({ name: "AbortError" });
+			expect(fetch).toHaveBeenCalledTimes(3);
+		} finally {
+			(g._pageSideM3U8OverrideRemover as (() => void) | null)?.();
+			window.fetch = original;
+			window.__TTVAB_REAL_FETCH__ = real;
+			window.__TTVAB_M3U8_FALLBACK_ACTIVE = active;
+		}
+	});
+
 	it("detects Twitch ad metadata beyond literal stitched-ad markers", () => {
 		const hasMetadata = T<(text: string) => boolean>("_hasTwitchAdMetadata");
 
@@ -20838,6 +20877,300 @@ describe("allowed channels in the injected worker", () => {
 			streamDecisions,
 		};
 	}
+
+	it("resolves the ordinary live media after a CDN redirect", async () => {
+		const { harness, rawFetch, state, workerFetch } = startAllowedRuntime([]);
+		try {
+			state.PageMediaKey = "live:testchannel";
+			await workerFetch(usher("testchannel", "first"));
+			const media = new Response(
+				'#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2,live\n10.m4s\n#EXT-X-TWITCH-PREFETCH:11.m4s',
+			);
+			Object.defineProperties(media, {
+				url: { value: "https://new.example/different/index.m3u8" },
+				redirected: { value: true },
+			});
+			rawFetch.mockResolvedValueOnce(media);
+			const result = await workerFetch(
+				"https://edge.example/testchannel/first/1080.m3u8",
+			);
+			const playlist = await result.text();
+			expect(result.url).toBe(media.url);
+			expect(result.redirected).toBe(true);
+			for (const file of ["init.mp4", "10.m4s", "11.m4s"]) {
+				expect(playlist).toContain(new URL(file, media.url).href);
+			}
+			expect(playlist).not.toContain("edge.example");
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it.each(["site", "picture-by-picture"])(
+		"preserves exemptions on the newer player after a late %s master for another channel",
+		async (playerType) => {
+			const { harness, rawFetch, state, workerFetch, streamDecisions } =
+				startAllowedRuntime(["supportme"]);
+			try {
+				state.PageMediaKey = "live:supportme";
+				let release: (response: Response) => void = () => {};
+				rawFetch.mockImplementationOnce(
+					() =>
+						new Promise<Response>((resolve) => {
+							release = resolve;
+						}),
+				);
+				const stale = workerFetch(
+					usher("otherchan", "old").replace("site", playerType),
+				);
+				await vi.advanceTimersByTimeAsync(1);
+				await workerFetch(usher("supportme", "first"));
+				await workerFetch("https://edge.example/supportme/first/1080.m3u8");
+				const segment = "https://edge.example/adsquared/supportme-ad-1.ts";
+				expect(await (await workerFetch(segment)).text()).toBe("ad-bytes");
+				release(new Response(master("otherchan", "old")));
+				await stale;
+				expect(streamDecisions()[0]).toBe(true);
+				expect(await (await workerFetch(segment)).text()).toBe("ad-bytes");
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it("lets the main stream take over a former picture-by-picture rendition", async () => {
+		const { harness, state, runtime, workerFetch, streamDecisions } =
+			startAllowedRuntime(["supportme"]);
+		try {
+			state.PageMediaKey = "live:supportme";
+			await workerFetch(usher("supportme", "first"));
+			await workerFetch(
+				usher("supportme", "second").replace("site", "picture-by-picture"),
+			);
+			const variant = "https://edge.example/supportme/second/360.m3u8";
+			expect(await (await workerFetch(variant)).text()).toBe(
+				adPlaylist("supportme"),
+			);
+			runtime.deliver(
+				T<(message: Record<string, unknown>) => unknown>(
+					"_createWorkerBridgeMessage",
+				)({ key: "UpdateAdsAllowedChannels", value: [] }),
+			);
+			await workerFetch(usher("supportme", "second"));
+			expect(streamDecisions().at(-1)).toBe(false);
+			await expectBlockedPlaylist(workerFetch(variant));
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
+	it.each([".M3U8", ".m3u8#live", "/index", ".m3u8"])(
+		"processes registered rendition %s",
+		async (suffix) => {
+			const { harness, state, rawFetch, workerFetch, runtime } =
+				startAllowedRuntime([]);
+			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+			try {
+				state.PageMediaKey = "live:testchannel";
+				const variant = `https://edge.example/testchannel/first/1080${suffix}`;
+				rawFetch.mockResolvedValueOnce(
+					new Response(
+						master("testchannel", "first").replace(
+							"1080.m3u8",
+							`1080${suffix}`,
+						),
+					),
+				);
+				await workerFetch(usher("testchannel", "first"));
+				rawFetch.mockResolvedValueOnce(
+					new Response(
+						adPlaylist("testchannel")
+							.replaceAll("/adsquared/", "/chunks/")
+							.replaceAll("testchannel-ad-", "media-"),
+					),
+				);
+				expect(
+					(
+						state.StreamInfos as Record<
+							string,
+							{ ResolutionList: Array<{ Url: string }> }
+						>
+					)["live:testchannel"].ResolutionList.some((r) => r.Url === variant),
+				).toBe(true);
+				await expectBlockedPlaylist(workerFetch(variant));
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it.each([true, false])(
+		"blocks a VOD request before its master with an earlier live master=%s",
+		async (reuse) => {
+			const { harness, state, runtime, rawFetch, workerFetch } =
+				startAllowedRuntime([]);
+			try {
+				if (reuse) await workerFetch(usher("testchannel", "first"));
+				runtime.deliver(
+					T<(message: Record<string, unknown>) => unknown>(
+						"_createWorkerBridgeMessage",
+					)({
+						key: "UpdatePageContext",
+						value: {
+							mediaKey: "vod:12345",
+							mediaType: "vod",
+							vodID: "12345",
+							playbackContextGeneration: 2,
+						},
+					}),
+				);
+				expect(state.PageMediaKey).toBe("vod:12345");
+				expect(state.PageMediaType).toBe("vod");
+				rawFetch.mockResolvedValueOnce(new Response("native"));
+				expect(
+					(await workerFetch("https://edge.ads.twitch.tv/ads?sid=test")).status,
+				).toBe(204);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it.each([false, true])(
+		"switching spoofing off stops ad segment requests with error event=%s",
+		async (error) => {
+			const { harness, runtime, rawFetch, workerFetch, state } =
+				startAllowedRuntime([]);
+			const worker = harness.worker;
+			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+			try {
+				vi.spyOn(g, "_installPageSideM3U8Override").mockReturnValue(undefined);
+				const handlers = new Map<string, (value: unknown) => void>();
+				vi.spyOn(g, "_onInternalMessage").mockImplementation((key, handler) => {
+					handlers.set(key, handler);
+				});
+				T<() => void>("_initToggleListener")();
+				const toggleSpoofing = (enabled: boolean) => {
+					const index = worker.messages.length;
+					handlers.get("ttvab-toggle-ad-spoofing")?.({ enabled });
+					runtime.deliverBootstrap(index);
+				};
+				toggleSpoofing(true);
+				expect(state.DisableAdSpoofing).toBe(false);
+				await workerFetch(usher("testchannel", "first"));
+				if (error) {
+					worker.dispatchEvent(
+						Object.assign(new Event("error"), { message: "runtime error" }),
+					);
+					expect((worker as Worker).__TTVABCrashed).toBe(true);
+				}
+				toggleSpoofing(false);
+				expect(
+					(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAdSpoofing,
+				).toBe(true);
+				rawFetch.mockClear();
+				await expectBlockedPlaylist(
+					workerFetch("https://edge.example/testchannel/first/1080.m3u8"),
+				);
+				expect(
+					rawFetch.mock.calls.some(([url]) =>
+						String(url).includes("/adsquared/"),
+					),
+				).toBe(false);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it.each([
+		[1, 0],
+		[2, 0],
+		[2, 35],
+	])(
+		"counts the same break once with %i workers starting %i ms apart",
+		async (count, offset) => {
+			const { harness, runtime, rawFetch } = startAllowedRuntime([]);
+			try {
+				const pairs: [typeof harness.worker, typeof runtime][] = [
+					[harness.worker, runtime],
+				];
+				if (count === 2) {
+					const second = harness.createWorker();
+					const other = startHarnessWorkerRuntime(second, rawFetch);
+					other.scope.Date = Date;
+					other.deliverBootstrap();
+					pairs.push([second, other]);
+				}
+				const sent = vi.spyOn(g, "_sendBridgeMessage").mockReturnValue(true);
+				const requests = pairs.map(async ([, vm], index) => {
+					if (offset && index)
+						await new Promise((resolve) => setTimeout(resolve, offset));
+					vm.scope.navigator = { languages: ["en-US"], language: "en-US" };
+					await (vm.scope.fetch as typeof fetch)(usher("testchannel", "first"));
+					const output = await (vm.scope.fetch as typeof fetch)(
+						"https://edge.example/testchannel/first/1080.m3u8",
+					);
+					expect(await output.text()).not.toContain("stitched-ad-1");
+				});
+				await vi.advanceTimersByTimeAsync(8000);
+				await Promise.all(requests);
+				const starts = [];
+				for (const [worker, vm] of pairs) {
+					for (const [envelope] of (vm.scope.postMessage as Mock).mock.calls) {
+						const event = envelope.message;
+						if (event.key === "AdDetected") starts.push(event.cycleStartedAt);
+						if (
+							[
+								"Pong",
+								"PlaybackWorkerBootstrapObserved",
+								"AdBlocked",
+								"AdDetected",
+								"AdPodProgress",
+								"PlaybackWorkerObserved",
+							].includes(event.key)
+						)
+							worker.emitMessage(event);
+					}
+				}
+				expect(starts).toHaveLength(count);
+				expect(new Set(starts).size).toBe(offset ? 2 : 1);
+				expect(
+					(g.__TTVAB_STATE__ as Record<string, unknown>).CurrentAdMediaKey,
+				).toBe("live:testchannel");
+				const totals = sent.mock.calls
+					.filter(([type]) => type === "ttvab-ad-blocked")
+					.map(([, detail]) => detail.delta);
+				expect(totals).toEqual([1]);
+				const nextBreak = T<(value: object) => Record<string, unknown>>(
+					"_createPageScopedWorkerEvent",
+				)({
+					key: "AdBlocked",
+					mediaKey: "live:testchannel",
+					channel: "testchannel",
+					count: 2,
+					delta: 1,
+					cycleStartedAt: Date.now() + 60000,
+					podStartsAt: Date.parse("2026-12-01T00:01:00Z"),
+				});
+				const [current] = pairs[pairs.length - 1];
+				current.emitMessage(nextBreak);
+				current.emitMessage(nextBreak);
+				expect(
+					sent.mock.calls.filter(([type]) => type === "ttvab-ad-blocked"),
+				).toHaveLength(2);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
 
 	it("replaces same-channel exemptions even when a reloaded master lists the exact same rendition", async () => {
 		const { harness, runtime, state, workerFetch, streamDecisions } =

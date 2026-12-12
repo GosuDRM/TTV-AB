@@ -628,6 +628,7 @@ function _isWorkerEvent(
 			});
 		case "AdBlocked":
 			return _hasWorkerMessageFields(message, {
+				podStartsAt: "number",
 				count: "number",
 				delta: "number",
 			});
@@ -771,13 +772,13 @@ function _broadcastWorkers(
 	const aliveWorkers = [];
 	const aliveWorkerRefs: WeakRef<object>[] = [];
 	const seenWorkers = new Set();
-	const sendMessages = (worker) => {
+	const sendMessages = (worker, dormant = false) => {
 		if (
 			!worker ||
 			typeof worker.postMessage !== "function" ||
 			seenWorkers.has(worker) ||
 			worker.__TTVABIntentionallyTerminated ||
-			worker.__TTVABCrashed
+			(worker.__TTVABCrashed && !(dormant && worker.__TTVABCrashRevivable))
 		)
 			return false;
 		seenWorkers.add(worker);
@@ -787,6 +788,11 @@ function _broadcastWorkers(
 				: null;
 		let workerPlaybackContext = getPlaybackContext();
 		for (const message of queue) {
+			if (
+				worker.__TTVABCrashed &&
+				!(message.key === "UpdateAdSpoofingState" && message.value === true)
+			)
+				continue;
 			try {
 				const targetMediaKey = _normalizeMediaKey(message?.targetMediaKey);
 				const requiresExactTarget =
@@ -845,7 +851,7 @@ function _broadcastWorkers(
 	}
 	for (const workerRef of workerRefs) {
 		const worker = workerRef?.deref?.();
-		if (sendMessages(worker)) {
+		if (sendMessages(worker, true)) {
 			aliveWorkerRefs.push(workerRef);
 		}
 	}
@@ -1682,7 +1688,12 @@ function _getPageScopedPlaybackEventContext() {
 	};
 }
 
-function _incrementAdsBlocked(channel, mediaKey = null) {
+function _incrementAdsBlocked(
+	channel,
+	mediaKey = null,
+	cycleStartedAt = 0,
+	podStartsAt = 0,
+) {
 	_S.adsBlocked++;
 	const count = Number.isFinite(_S.adsBlocked)
 		? Math.max(0, Math.trunc(_S.adsBlocked))
@@ -1720,6 +1731,8 @@ function _incrementAdsBlocked(channel, mediaKey = null) {
 	} else if (typeof self !== "undefined" && self.postMessage) {
 		_postWorkerBridgeMessage(self, {
 			key: "AdBlocked",
+			cycleStartedAt,
+			podStartsAt,
 			count: _S.adsBlocked,
 			delta: 1,
 			channel: safeChannel,

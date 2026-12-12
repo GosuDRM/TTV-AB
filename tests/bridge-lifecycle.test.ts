@@ -97,11 +97,7 @@ beforeEach(() => {
 		clearTimeout(g.flushTimeout as ReturnType<typeof setTimeout>);
 	}
 	g.flushTimeout = null;
-	g.pendingAdsDelta = 0;
-	g.pendingAdChannels = Object.create(null);
-	g.pendingWatchSeconds = Object.create(null);
-	g.pendingWatchIntervals = Object.create(null);
-	g.pendingAdMeasurements = new Map();
+	(g.resetPendingCounters as () => void)();
 	const pending = g.pendingLogCollections as Map<
 		string,
 		{ timer: ReturnType<typeof setTimeout> }
@@ -2596,4 +2592,112 @@ describe("statistic field fallbacks", () => {
 			},
 		]);
 	});
+});
+
+describe("VOD ad attribution", () => {
+	const mediaKey = "vod:87781331";
+	const block = () =>
+		handlePageMessage({
+			type: "ttvab-ad-blocked",
+			detail: {
+				count: 3,
+				delta: 1,
+				channel: null,
+				mediaKey,
+				pageChannel: "otherchannel",
+				pageMediaKey: "live:otherchannel",
+			},
+		});
+	const resolveOwner = (key = mediaKey) =>
+		handlePageMessage({
+			type: "ttvab-vod-owner",
+			detail: { mediaKey: key, channel: "vodowner" },
+		});
+
+	it("waits for the exact owner and credits each pending count once", () => {
+		vi.useFakeTimers();
+		block();
+		block();
+		resolveOwner("vod:1234");
+		vi.advanceTimersByTime(1000);
+		expect(runtimeMessages).toHaveLength(0);
+		resolveOwner();
+		resolveOwner();
+		vi.advanceTimersByTime(5000);
+		expect(runtimeMessages.map((message) => message.type)).toEqual([
+			"ttvab-persist-counters",
+			"ttvab-confirm-counter-flush",
+		]);
+		expect(runtimeMessages[0].detail).toMatchObject({
+			adsDelta: 2,
+			channelDeltas: { vodowner: 2 },
+		});
+		expect(
+			(runtimeMessages[0].detail as Record<string, unknown>).channelDeltas,
+		).not.toHaveProperty("otherchannel");
+	});
+
+	it.each(["timeout", "exit", "failure"])(
+		"keeps the VOD total without crediting the surrounding live channel on %s",
+		(reason) => {
+			vi.useFakeTimers();
+			block();
+			if (reason === "exit")
+				handlePageMessage({ type: "ttvab-flush-counters" });
+			if (reason === "failure")
+				handlePageMessage({
+					type: "ttvab-vod-owner",
+					detail: { mediaKey, channel: null },
+				});
+			vi.advanceTimersByTime(reason === "timeout" ? 4000 : 200);
+			expect(runtimeMessages.map((message) => message.type)).toEqual([
+				"ttvab-persist-counters",
+				"ttvab-confirm-counter-flush",
+			]);
+			expect(
+				(runtimeMessages[0].detail as Record<string, unknown>).adsDelta,
+			).toBe(1);
+			expect(
+				(runtimeMessages[0].detail as Record<string, unknown>).channelDeltas,
+			).toEqual({});
+			resolveOwner();
+			vi.advanceTimersByTime(5000);
+			expect(runtimeMessages.map((message) => message.type)).toEqual([
+				"ttvab-persist-counters",
+				"ttvab-confirm-counter-flush",
+			]);
+		},
+	);
+
+	it.each(["reset", "turbo"])(
+		"drops unresolved VOD counts across %s",
+		(boundary) => {
+			vi.useFakeTimers();
+			block();
+			vi.advanceTimersByTime(300);
+			if (boundary === "reset")
+				storageChangeListener?.(
+					{ ttvStatsResetAt: { newValue: Date.now() } },
+					"local",
+				);
+			else {
+				storageChangeListener?.({ ttvTurboMode: { newValue: true } }, "local");
+				storageChangeListener?.({ ttvTurboMode: { newValue: false } }, "local");
+			}
+			resolveOwner();
+			handlePageMessage({
+				type: "ttvab-ad-blocked",
+				detail: { delta: 1, channel: "nextchannel" },
+			});
+			vi.advanceTimersByTime(5000);
+			expect(runtimeMessages.map((message) => message.type)).toEqual([
+				"ttvab-persist-counters",
+				"ttvab-confirm-counter-flush",
+			]);
+			expect(runtimeMessages[0].detail).toMatchObject({ adsDelta: 1 });
+			expect(
+				(runtimeMessages[0].detail as Record<string, unknown>).channelDeltas,
+			).toEqual({ nextchannel: 1 });
+		},
+	);
 });

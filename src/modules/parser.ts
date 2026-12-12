@@ -405,10 +405,14 @@ function _hasExplicitAdMetadata(text) {
 	return typeof text === "string" && _AD_METADATA_RE.test(text);
 }
 
+function _hasPlaylistExtension(url) {
+	return /^[^?#]*\.m3u8(?:$|[?#])/i.test(url);
+}
+
 function _isExplicitKnownAdSegmentUrl(segmentUrl) {
 	const url = String(segmentUrl || "").trim();
 	if (!url) return false;
-	if (/\.m3u8(?:$|\?)/.test(url)) return false;
+	if (_hasPlaylistExtension(url)) return false;
 	return (
 		(__TTVAB_STATE__.AdSignifier &&
 			url.includes(__TTVAB_STATE__.AdSignifier)) ||
@@ -569,6 +573,12 @@ function _absolutizePlaylistUrl(
 		if (segmentUrlCollection) segmentUrlCollection.isComplete = false;
 		return rawUrl;
 	}
+}
+
+function _resolveRedirectedPlaylist(text, requestedUrl, responseUrl) {
+	return responseUrl && responseUrl !== requestedUrl
+		? _absolutizeMediaPlaylistUrls(text, responseUrl)
+		: text;
 }
 
 function _absolutizeMediaPlaylistUrls(

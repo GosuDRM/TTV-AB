@@ -4176,6 +4176,19 @@ function _hookSecondaryPlayerHandoffDetection() {
 	_PlaybackIntentState.secondaryPlayerLaunchMonitorInitialized = true;
 }
 
+function _matchesResumeTarget(content, worker, mediaKey) {
+	const workerKey = _normalizeMediaKey(worker?.__TTVABPageMediaKey);
+	const playerKey = _normalizePlaybackContext({
+		MediaType: content?.type,
+		ChannelName: content?.channelLogin,
+		VodID: content?.vodID,
+	}).MediaKey;
+	return (
+		(!workerKey || workerKey === mediaKey) &&
+		(!playerKey || playerKey === mediaKey)
+	);
+}
+
 function _resumeInterruptedVideo(video, mediaKey, workerGeneration = 0) {
 	const channel = __TTVAB_STATE__.PageChannel;
 	if (
@@ -4199,10 +4212,7 @@ function _resumeInterruptedVideo(video, mediaKey, workerGeneration = 0) {
 		!content ||
 		player?.getHTMLVideoElement?.() !== video ||
 		(workerGeneration && workerGeneration !== worker?.__TTVABGeneration) ||
-		(worker?.__TTVABPageMediaKey && worker.__TTVABPageMediaKey !== mediaKey) ||
-		(content.type === "live" &&
-			content.channelLogin &&
-			_buildMediaKey("live", content.channelLogin, null) !== mediaKey)
+		!_matchesResumeTarget(content, worker, mediaKey)
 	)
 		return false;
 	return _playPlaybackTarget(player, channel, mediaKey, true);
@@ -4288,8 +4298,14 @@ function _resumeActivePlayerIfPaused(
 	if (video?.ended) return false;
 	if (
 		requirePlayed &&
-		video instanceof HTMLMediaElement &&
-		(!video.isConnected || video.played.length === 0)
+		(!(video instanceof HTMLMediaElement) ||
+			!video.isConnected ||
+			!video.played.length ||
+			!_matchesResumeTarget(
+				playerState.props.content,
+				playerCore?.worker,
+				safeMediaKey,
+			))
 	)
 		return false;
 
@@ -4326,10 +4342,17 @@ function _resumePrimaryPlaybackIfPaused(channel = null, mediaKey = null) {
 	) {
 		return false;
 	}
-	const { player } = _getPlayerAndState();
+	const { player, state } = _getPlayerAndState();
 	if (_isPlayerWorkerUnavailable(player)) return false;
-	const currentVideo = player?.getHTMLVideoElement?.();
-	if (currentVideo && currentVideo !== media) return false;
+	if (player && player.getHTMLVideoElement?.() !== media) return false;
+	if (
+		!_matchesResumeTarget(
+			state?.props?.content,
+			_getPlayerCore(player)?.worker,
+			safeMediaKey,
+		)
+	)
+		return false;
 	return _playPlaybackTarget(media, safeChannel, safeMediaKey);
 }
 
@@ -8114,22 +8137,32 @@ const _VOD_OWNER_RETRY_MS = 60000;
 const _VOD_OWNER_TIMEOUT_MS = 4000;
 const _VodOwnerByVodID = new Map<
 	string,
-	{ channel: string | null; checkedAt: number; pending: boolean }
+	{
+		channel: string | null;
+		checkedAt: number;
+		pending: boolean;
+		reportOwner: boolean;
+	}
 >();
 
-function _getVodOwnerChannel(mediaKey) {
+function _getVodOwnerChannel(mediaKey, reportOwner = false) {
 	const normalizedMediaKey = _normalizeMediaKey(mediaKey);
 	if (!normalizedMediaKey?.startsWith("vod:")) return null;
 	const vodID = normalizedMediaKey.slice(4);
 	const cached = _VodOwnerByVodID.get(vodID);
 	if (cached?.channel) return cached.channel;
-	if (
-		cached &&
-		(cached.pending || Date.now() - cached.checkedAt < _VOD_OWNER_RETRY_MS)
-	) {
+	if (cached?.pending) {
+		if (reportOwner) cached.reportOwner = true;
 		return null;
 	}
-	const record = { channel: null, checkedAt: Date.now(), pending: true };
+	if (cached && Date.now() - cached.checkedAt < _VOD_OWNER_RETRY_MS)
+		return null;
+	const record = {
+		channel: null,
+		checkedAt: Date.now(),
+		pending: true,
+		reportOwner,
+	};
 	_VodOwnerByVodID.delete(vodID);
 	_VodOwnerByVodID.set(vodID, record);
 	while (_VodOwnerByVodID.size > _VOD_OWNER_CACHE_LIMIT) {
@@ -8170,6 +8203,12 @@ function _getVodOwnerChannel(mediaKey) {
 			clearTimeout(timeoutId);
 			record.pending = false;
 			record.checkedAt = Date.now();
+			if (record.reportOwner) {
+				_sendBridgeMessage("ttvab-vod-owner", {
+					mediaKey: normalizedMediaKey,
+					channel: record.channel,
+				});
+			}
 		});
 	return null;
 }
