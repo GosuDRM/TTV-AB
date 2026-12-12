@@ -1541,7 +1541,13 @@ async function _refreshNativeRecoveryMaster(
 			if (!isCurrent()) return;
 			const masterAvailable = probe?.completed && probe.value.status === 200;
 			stage = "master-validation";
-			const master = masterAvailable ? await probe.value.text() : saved.master;
+			const master = masterAvailable
+				? _resolveRedirectedPlaylist(
+						await probe.value.text(),
+						saved.masterUrl,
+						probe.value.url,
+					)
+				: saved.master;
 			if (
 				!isCurrent() ||
 				!master.trimStart().startsWith("#EXTM3U") ||
@@ -1626,9 +1632,7 @@ async function _refreshNativeRecoveryMaster(
 						_hasPlaylistAdMarkers(media) ||
 						_hasExplicitAdMetadata(media) ||
 						_playlistHasKnownAdSegments(media) ||
-						!_playlistHasMediaSegments(media) ||
-						media.includes("#EXT-X-SKIP:") ||
-						media.includes("#EXT-X-ENDLIST") ||
+						!_playlistHasMediaSegments(media, true) ||
 						sequence == null ||
 						(previousSequence != null && sequence < previousSequence)
 					)
@@ -2030,7 +2034,7 @@ function _isExactNativeRecoveryCandidateOwned(
 			preAdNativePlaylistAt <= cycleStartedAt &&
 			cycleStartedAt - preAdNativePlaylistAt <= 60000 &&
 			preAdNativeLoaderEpoch === currentLoaderEpoch &&
-			_playlistHasMediaSegments(preAdNativeText) &&
+			_playlistHasMediaSegments(preAdNativeText, true) &&
 			!_hasPlaylistAdMarkers(preAdNativeText) &&
 			!_playlistHasKnownAdSegments(preAdNativeText, {
 				includeCached: false,
@@ -2260,6 +2264,18 @@ async function _isAdEndStable(
 		requestAdContext.verifiedNativeRecoveryTarget = null;
 	}
 	if (!info?.IsShowingAd && !info?.IsHoldingBackupAfterAd) return "ended";
+	const candidateIsLive =
+		info?.MediaType !== "vod" &&
+		!_normalizeMediaKey(info?.MediaKey)?.startsWith("vod:");
+	if (candidateIsLive && _isIncompleteLivePlaylist(candidateText)) {
+		info.PendingAdEndAt = 0;
+		info.CleanPlaylistCount = 0;
+		info._IncompletePodCandidateUrl = null;
+		_resetNativeRecoveryCandidateState(info);
+		_resetNativeRecoveryReadyState(info, true);
+		_noteNativeReturnWait(info, "waiting for a complete live playlist");
+		return "wait";
+	}
 
 	const now = Date.now();
 	if (!info.PendingAdEndAt) {
@@ -2446,9 +2462,6 @@ async function _isAdEndStable(
 	} else {
 		_resetNativeRecoveryCandidateState(info);
 	}
-	const candidateIsLive =
-		info?.MediaType !== "vod" &&
-		!_normalizeMediaKey(info?.MediaKey)?.startsWith("vod:");
 	const candidateHasRequestIdentity = Boolean(
 		candidateIsNative === true ||
 			(typeof candidateUrl === "string" && candidateUrl),
@@ -2985,8 +2998,19 @@ function _hasPlaylistAdMarkers(text) {
 	return _hasExplicitAdMetadata(text);
 }
 
-function _playlistHasMediaSegments(text) {
-	if (typeof text !== "string") return false;
+function _isIncompleteLivePlaylist(text) {
+	return (
+		typeof text === "string" &&
+		/^[ \t]*#EXT-X-(?:ENDLIST[ \t]*$|SKIP:)/m.test(text)
+	);
+}
+
+function _playlistHasMediaSegments(text, requireCompleteLive = false) {
+	if (
+		typeof text !== "string" ||
+		(requireCompleteLive && _isIncompleteLivePlaylist(text))
+	)
+		return false;
 	const lines = text.split(/\r?\n/);
 	if (lines[0]?.trim() !== "#EXTM3U") return false;
 	let hasPlayableMedia = false;
@@ -6258,7 +6282,7 @@ async function _canReloadNativePlayerAfterAd(
 		const nativeM3u8 = ownedNativeRecoveryTarget
 			? (_releaseFinishedAdBlock(probedM3u8)?.text ?? probedM3u8)
 			: probedM3u8;
-		if (!_playlistHasMediaSegments(nativeM3u8)) {
+		if (!_playlistHasMediaSegments(nativeM3u8, probeIsLive)) {
 			_resetNativeRecoveryReadyState(info, true);
 			_markNativeRecoveryProbeFailed(info);
 			_log(
@@ -7393,7 +7417,7 @@ async function _holdRetiringCodecRequest(
 			);
 	const sourceIsClean =
 		sourceMatchesRetiringCodec &&
-		_playlistHasMediaSegments(text) &&
+		_playlistHasMediaSegments(text, info.MediaType !== "vod") &&
 		!_hasPlaylistAdMarkers(text) &&
 		!_playlistHasKnownAdSegments(text, { includeCached: false });
 	while (true) {
@@ -8808,14 +8832,8 @@ async function _processM3U8Core(
 	const hasExplicitKnownAdSegments = _playlistHasKnownAdSegments(text, {
 		includeCached: shouldIncludeCachedAdSegments,
 	});
-	const adSignifier =
-		typeof __TTVAB_STATE__?.AdSignifier === "string" &&
-		__TTVAB_STATE__.AdSignifier.trim()
-			? __TTVAB_STATE__.AdSignifier.trim()
-			: "stitched";
 	const hasAds =
-		text.includes(adSignifier) ||
-		_hasExplicitAdMetadata(text) ||
+		_hasPlaylistAdMarkers(text) ||
 		hasExplicitKnownAdSegments ||
 		__TTVAB_STATE__.SimulatedAdsDepth > 0;
 	if (hasAds && !isBackupUrl) _noteAdSegmentEvidence(info, text);
@@ -8857,6 +8875,9 @@ async function _processM3U8Core(
 		throw _createCodecHandoffAbortError(requestSignal);
 	}
 	const hasMediaSegments = _playlistHasMediaSegments(text);
+	const hasCompleteMedia =
+		hasMediaSegments &&
+		(info.MediaType === "vod" || !_isIncompleteLivePlaylist(text));
 	const pendingPostAdNativeMaster = info._PendingPostAdNativeMaster;
 	if (
 		pendingPostAdNativeMaster &&
@@ -8868,7 +8889,7 @@ async function _processM3U8Core(
 				exactRequestUrl,
 			)) &&
 		(hasAds ||
-			(hasMediaSegments &&
+			(hasCompleteMedia &&
 				Number(pendingPostAdNativeMaster.masterServedAt) > 0 &&
 				Number(requestAdContext?.postAdNativeMasterServedAt) ===
 					Number(pendingPostAdNativeMaster.masterServedAt) &&
@@ -9177,7 +9198,7 @@ async function _processM3U8Core(
 	};
 
 	if (!hasAds && hasMediaSegments && !info.IsShowingAd) {
-		if (!info.IsHoldingBackupAfterAd) {
+		if (!info.IsHoldingBackupAfterAd && hasCompleteMedia) {
 			info.LastCleanNativeM3U8 = text;
 			info.LastCleanNativeUrl = url;
 			info.LastCleanNativeCodec =
@@ -9242,6 +9263,7 @@ async function _processM3U8Core(
 		if (
 			confirmation &&
 			!confirmation.confirmed &&
+			hasCompleteMedia &&
 			requestAdContext &&
 			Number(requestAdContext.requestStartedAt) >= confirmation.reloadAt &&
 			!isBackupUrl &&
@@ -10984,7 +11006,8 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		) {
 			return null;
 		}
-		if (!m3u8 || !_playlistHasMediaSegments(m3u8)) return null;
+		if (!m3u8 || !_playlistHasMediaSegments(m3u8, info.MediaType !== "vod"))
+			return null;
 		const hasAds =
 			_hasPlaylistAdMarkers(m3u8) ||
 			_playlistHasKnownAdSegments(m3u8, { includeCached: false });
@@ -11203,7 +11226,8 @@ async function _refreshActiveBackupMediaPlaylist(
 			streamUrl,
 		);
 		const m3u8 = released?.text ?? raw;
-		if (!m3u8 || !_playlistHasMediaSegments(m3u8)) return null;
+		if (!m3u8 || !_playlistHasMediaSegments(m3u8, info.MediaType !== "vod"))
+			return null;
 		const hasAds =
 			_hasPlaylistAdMarkers(m3u8) ||
 			_playlistHasKnownAdSegments(m3u8, { includeCached: false });
@@ -11335,7 +11359,7 @@ async function _prepareFatalMediaRecovery(
 			cleanBackup &&
 			_getVideoCodecFamily(info.LastCleanBackupCodecFamily) === "avc" &&
 			verifiedAt >= requestedAt &&
-			_playlistHasMediaSegments(cleanBackup) &&
+			_playlistHasMediaSegments(cleanBackup, info.MediaType !== "vod") &&
 			!_hasPlaylistAdMarkers(cleanBackup) &&
 			!_playlistHasKnownAdSegments(cleanBackup, { includeCached: false }),
 	);
@@ -12571,7 +12595,10 @@ async function _searchBackupStream(
 								);
 								const m3u8 = released?.text ?? raw;
 								if (m3u8) {
-									const candidateIsPlayable = _playlistHasMediaSegments(m3u8);
+									const candidateIsPlayable = _playlistHasMediaSegments(
+										m3u8,
+										info.MediaType !== "vod",
+									);
 									const candidateHasAds =
 										_hasPlaylistAdMarkers(m3u8) ||
 										_playlistHasKnownAdSegments(m3u8, {
@@ -12639,7 +12666,10 @@ async function _searchBackupStream(
 													? otherResult
 													: otherText.startsWith("status ")
 														? otherText
-														: !_playlistHasMediaSegments(otherText)
+														: !_playlistHasMediaSegments(
+																	otherText,
+																	info.MediaType !== "vod",
+																)
 															? "unplayable"
 															: _hasPlaylistAdMarkers(otherText) ||
 																	_playlistHasKnownAdSegments(otherText, {

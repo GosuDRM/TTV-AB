@@ -357,7 +357,11 @@ function _rememberPageSidePlaybackOwner(
 	});
 	let remembered = true;
 	for (const alias of _getPlaylistUrlAliases(playlistUrl)) {
-		if (!alias) continue;
+		if (
+			!alias ||
+			(alias !== exactPlaylistUrl && _pageSidePlaybackOwnerByUrl.has(alias))
+		)
+			continue;
 		if (isConfirmedPlayback && codecFamily) {
 			_pageSideVariantCodecByUrl.delete(alias);
 			_pageSideVariantCodecByUrl.set(alias, codecFamily);
@@ -980,11 +984,7 @@ function _hookWorkerFetch() {
 							_playlistHasKnownAdSegments(text)
 						)
 							result = "ad-marked";
-						else if (
-							!_playlistHasMediaSegments(text) ||
-							text.includes("#EXT-X-SKIP:") ||
-							sequence == null
-						)
+						else if (!_playlistHasMediaSegments(text, true) || sequence == null)
 							result = "unplayable";
 						else if (previousSequence != null && sequence < previousSequence)
 							result = "rewound";
@@ -1763,7 +1763,7 @@ function _hookWorkerFetch() {
 			info.LastCleanBackupPlayerType !== fallbackType ||
 			info.LastCleanBackupM3U8 !== validatedMedia ||
 			_getVideoCodecFamily(info.LastCleanBackupCodecFamily) !== "avc" ||
-			!_playlistHasMediaSegments(validatedMedia) ||
+			!_playlistHasMediaSegments(validatedMedia, true) ||
 			_hasPlaylistAdMarkers(validatedMedia) ||
 			_playlistHasKnownAdSegments(validatedMedia, { includeCached: false })
 		) {
@@ -1877,17 +1877,9 @@ function _hookWorkerFetch() {
 		);
 		const previousUsherUrl = _getExactPlaylistUrlKey(info.UsherBaseUrl);
 		const nextUsherUrl = _getExactPlaylistUrlKey(usherUrl);
-		if (
-			!preserveNativeSession &&
-			previousUsherUrl &&
-			nextUsherUrl &&
-			previousUsherUrl !== nextUsherUrl
-		) {
-			_invalidateNativeRecoveryAfterPlayerReload(info, true);
-		}
+		const previousResolutions = info.ResolutionList || [];
+		encodings = _resolveRedirectedPlaylist(encodings, usherUrl, variantBaseUrl);
 		info.EncodingsM3U8 = encodings;
-		info.UsherBaseUrl = usherUrl;
-		info.UsherParams = new URL(usherUrl).search;
 		info.Urls = Object.create(null);
 		info.ResolutionList = [];
 		info.ModifiedM3U8 = null;
@@ -1954,6 +1946,29 @@ function _hookWorkerFetch() {
 				}
 			}
 		}
+		for (const variant of info.ResolutionList) {
+			const key = _getMediaPlaylistSessionKey(variant.Url);
+			if (key) info.Urls[key] = variant;
+		}
+		const codecChanged = previousResolutions.some((previous) => {
+			const key = _getMediaPlaylistSessionKey(previous.Url);
+			const current = key && info.Urls[key];
+			return (
+				current &&
+				_getVideoCodecIdentity(previous.Codecs) !==
+					_getVideoCodecIdentity(current.Codecs)
+			);
+		});
+		if (
+			!preserveNativeSession &&
+			previousUsherUrl &&
+			nextUsherUrl &&
+			(previousUsherUrl !== nextUsherUrl || codecChanged)
+		) {
+			_invalidateNativeRecoveryAfterPlayerReload(info, true);
+		}
+		info.UsherBaseUrl = usherUrl;
+		info.UsherParams = new URL(usherUrl).search;
 		const nextHeight = info.ResolutionList.reduce(
 			(height, entry) =>
 				Math.max(
@@ -2000,8 +2015,8 @@ function _hookWorkerFetch() {
 			__TTVAB_STATE__.StreamInfosByUrl[enhancedVariantUrl] = info;
 		}
 
-		const avcList = info.ResolutionList.filter(
-			(r) => _getVideoCodecFamily(r.Codecs) === "avc",
+		const avcList = info.ResolutionList.filter((r) =>
+			_isAvcCodecString(r.Codecs),
 		);
 		const hasEnhanced = info.ResolutionList.some((r) =>
 			_isEnhancedCodecString(r.Codecs),
@@ -2555,11 +2570,10 @@ function _hookWorkerFetch() {
 							"info",
 						);
 					}
-					const playlist = adsAllowed
-						? encodings
-						: info.IsUsingModifiedM3U8 || keepExactPreviewOnAvc
+					const playlist =
+						!adsAllowed && (info.IsUsingModifiedM3U8 || keepExactPreviewOnAvc)
 							? info.ModifiedM3U8
-							: info.EncodingsM3U8;
+							: encodings;
 					reportPlaybackWorkerBootstrapObserved(
 						playbackContext,
 						playbackRequestOwner,
@@ -5750,6 +5764,12 @@ function _isPageSideFallbackRecoveryReady(
 			: null;
 	const isVod = normalizedMediaKey.startsWith("vod:");
 	if (isVod && !text.includes("#EXT-X-ENDLIST")) return false;
+	if (!isVod && _isIncompleteLivePlaylist(text)) {
+		info._PageFallbackCleanStartedAt = 0;
+		info._PageFallbackCleanPlaylistCount = 0;
+		info._PageFallbackLastMediaSequence = null;
+		return false;
+	}
 	if (
 		!isVod &&
 		previousMediaSequence !== null &&
@@ -6437,7 +6457,7 @@ function _rememberPageSideVariantCodecs(text, baseUrl) {
 		return false;
 	}
 	const lines = text.split("\n");
-	let remembered = false;
+	const exactCodecs = new Map();
 	for (let i = 0; i < lines.length - 1; i++) {
 		if (!lines[i]?.startsWith("#EXT-X-STREAM-INF")) continue;
 		const rawUrl = lines[i + 1]?.trim();
@@ -6449,9 +6469,13 @@ function _rememberPageSideVariantCodecs(text, baseUrl) {
 		_rememberVariantUrl(variantUrl);
 		const codecFamily = _getVideoCodecFamily(_parseAttrs(lines[i]).CODECS);
 		if (!codecFamily) continue;
+		const key = _getMediaPlaylistSessionKey(variantUrl);
+		if (key) exactCodecs.set(key, codecFamily);
 		for (const alias of _getPlaylistUrlAliases(variantUrl, baseUrl)) {
-			_pageSideVariantCodecByUrl.set(alias, codecFamily);
-			remembered = true;
+			_pageSideVariantCodecByUrl.set(
+				alias,
+				exactCodecs.get(alias) || codecFamily,
+			);
 		}
 	}
 	while (_pageSideVariantCodecByUrl.size > _MAX_PAGE_SIDE_VARIANT_CODECS) {
@@ -6459,7 +6483,7 @@ function _rememberPageSideVariantCodecs(text, baseUrl) {
 		if (oldest === undefined) break;
 		_pageSideVariantCodecByUrl.delete(oldest);
 	}
-	return remembered;
+	return exactCodecs.size > 0;
 }
 
 function _hasTwitchAdMetadata(text) {

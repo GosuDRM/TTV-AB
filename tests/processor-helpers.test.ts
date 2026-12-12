@@ -11032,6 +11032,14 @@ describe("_degradeToDecodableResolution (enhanced-codec backup targeting)", () =
 		expect(fn()(info, av11440, ladder)).toBe(avc1080);
 	});
 
+	it("skips unidentified video even when it is the closest quality to the target", () => {
+		const info = makeInfo({ IsUsingModifiedM3U8: true });
+		const unknown = { ...hevc1440, Codecs: "mp4a.40.2,vp09.00.51.08" };
+		const mixed = [unknown, { ...hevc1440, Codecs: "" }, avc1080];
+		expect(fn()(info, hevc1440, mixed)).toBe(avc1080);
+		expect(fn()(info, unknown, mixed)).toBe(avc1080);
+	});
+
 	it("leaves an enhanced target alone when no AVC fallback master exists to reload onto", () => {
 		expect(fn()(makeInfo(), hevc1440, ladder)).toBe(hevc1440);
 	});
@@ -13785,6 +13793,26 @@ describe("_dropEnhancedVariantLines (AVC fallback master shape)", () => {
 			"https://edge.example/1080-avc/index.m3u8",
 			"https://edge.example/360-avc/index.m3u8",
 		]);
+	});
+
+	it("keeps audio-only choices and audio-first AVC while dropping unknown or missing video codecs", () => {
+		const safe = [
+			"#EXTM3U",
+			'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",URI="en.m3u8"',
+			'#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="mp4a.40.2,avc1.4D402A"',
+			"1080.m3u8",
+			'#EXT-X-STREAM-INF:BANDWIDTH=160000,VIDEO="audio_only",CODECS="mp4a.40.2"',
+			"audio.m3u8",
+		];
+		expect(
+			fn()([
+				...safe,
+				'#EXT-X-STREAM-INF:RESOLUTION=2560x1440,CODECS="mp4a.40.2,vp09.00.51.08"',
+				"unknown.m3u8",
+				"#EXT-X-STREAM-INF:RESOLUTION=2560x1440",
+				"missing.m3u8",
+			]).kept,
+		).toEqual(safe);
 	});
 
 	it("leaves an AVC-only master untouched", () => {

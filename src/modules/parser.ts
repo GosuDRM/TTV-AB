@@ -402,7 +402,15 @@ function _logOncePerAdBreak(
 }
 
 function _hasExplicitAdMetadata(text) {
-	return typeof text === "string" && _AD_METADATA_RE.test(text);
+	if (typeof text !== "string") return false;
+	if (_AD_METADATA_RE.test(text)) return true;
+	const signifier = __TTVAB_STATE__?.AdSignifier || "stitched";
+	return (
+		text.includes(signifier) &&
+		text
+			.split("\n")
+			.some((line) => line.startsWith("#EXTINF:") && line.includes(signifier))
+	);
 }
 
 function _hasPlaylistExtension(url) {
@@ -591,6 +599,7 @@ function _absolutizeMediaPlaylistUrls(
 		!text ||
 		!baseUrl ||
 		(!text.includes("#EXTINF") &&
+			!text.includes("#EXT-X-STREAM-INF:") &&
 			!text.includes("#EXT-X-TWITCH-PREFETCH:") &&
 			!text.includes("#EXT-X-MAP:") &&
 			!text.includes("#EXT-X-KEY:") &&
@@ -1565,12 +1574,7 @@ function _releaseFinishedAdBlock(text) {
 		output.push(rawLine);
 	}
 	const released = output.join("\n");
-	const adSignifier = String(__TTVAB_STATE__?.AdSignifier || "").trim();
-	if (
-		_hasExplicitAdMetadata(released) ||
-		released.includes(adSignifier || "stitched") ||
-		_playlistHasKnownAdSegments(released)
-	)
+	if (_hasExplicitAdMetadata(released) || _playlistHasKnownAdSegments(released))
 		return null;
 	return {
 		text: released,
@@ -1684,7 +1688,7 @@ function _getStreamUrl(m3u8, res, baseUrl = null) {
 			if (!matchUrl || (!matchFps && matchesFrameRate)) {
 				matchUrl = resolveUrl(lines[i + 1]);
 				matchFps = matchesFrameRate;
-				if (matchFps) return matchUrl;
+				if (matchFps && !targetName) return matchUrl;
 			}
 		}
 
@@ -1790,7 +1794,7 @@ function _degradeToDecodableResolution(
 	resolutionList: TTVABStreamVariant[],
 ): TTVABStreamVariant | null {
 	if (!entry || !info?.IsUsingModifiedM3U8) return entry;
-	if (!_isEnhancedCodecString(entry?.Codecs)) return entry;
+	if (_isAvcCodecString(entry.Codecs)) return entry;
 	const heightOf = (candidate) => {
 		const [, h] = String(candidate?.Resolution || "0x0")
 			.split("x")
@@ -1804,7 +1808,7 @@ function _degradeToDecodableResolution(
 	let best = null;
 	let bestHeight = 0;
 	for (const candidate of list) {
-		if (_isEnhancedCodecString(candidate?.Codecs)) continue;
+		if (!_isAvcCodecString(candidate?.Codecs)) continue;
 		const height = heightOf(candidate);
 		if (height <= 0 || (ceiling > 0 && height > ceiling)) continue;
 		if (height > bestHeight) {
@@ -1895,6 +1899,10 @@ function _applyBackupResolutionFloor(res, resolutionList, floorHeight = 360) {
 	return floored || res;
 }
 
+function _isAvcCodecString(codecs) {
+	return _getVideoCodecIdentity(codecs)?.startsWith("avc1") === true;
+}
+
 function _isHevcCodecString(codecs) {
 	const c = _getVideoCodecIdentity(codecs) || "";
 	return c.startsWith("hev") || c.startsWith("hvc");
@@ -1937,10 +1945,13 @@ function _dropEnhancedVariantLines(lines) {
 		if (line?.startsWith("#EXT-X-STREAM-INF")) {
 			const uri = i + 1 < lines.length ? String(lines[i + 1] || "") : "";
 			const hasUri = uri.trim() && !uri.trim().startsWith("#");
-			if (
-				hasUri &&
-				_isEnhancedCodecString(String(_parseAttrs(line).CODECS || ""))
-			) {
+			const attrs = _parseAttrs(line);
+			const audioOnly =
+				!attrs.RESOLUTION &&
+				(attrs.CODECS
+					? /^(?:mp4a\.[\d.]+|opus|ac-3|ec-3)$/i.test(attrs.CODECS)
+					: attrs.VIDEO === "audio_only");
+			if (hasUri && !audioOnly && !_isAvcCodecString(attrs.CODECS)) {
 				removed++;
 				i++;
 				continue;

@@ -58,6 +58,14 @@ describe("_hasExplicitAdMetadata", () => {
 	it("non-string", () => {
 		expect(fn()(null)).toBe(false);
 	});
+	it("distinguishes a stitched segment title from a channel name in ordinary metadata", () => {
+		const clean = cleanTwitchPlaylist
+			.replace("/trigger/test", "/trigger/stitchedchannel")
+			.replaceAll("\n", "\r\n");
+		expect(fn()(clean)).toBe(false);
+		expect(fn()(clean.replace(",live", ",stitched"))).toBe(true);
+	});
+
 	it("recognizes Twitch ad classes regardless of attribute order", () => {
 		for (const attributes of [
 			'CLASS="twitch-ad",ID="opaque"',

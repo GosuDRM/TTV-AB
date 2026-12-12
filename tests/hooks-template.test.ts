@@ -209,7 +209,7 @@ describe("worker message handler hardening", () => {
 		expect(blockStart).toBeGreaterThan(-1);
 		expect(blockEnd).toBeGreaterThan(blockStart);
 		expect(block).toContain("_findBackupStream(");
-		expect(block).toContain("_playlistHasMediaSegments(validatedMedia)");
+		expect(block).toContain("_playlistHasMediaSegments(validatedMedia, true)");
 		expect(block).toContain("_hasPlaylistAdMarkers(validatedMedia)");
 		expect(block).not.toContain("_hasExplicitAdMetadata(validatedMedia)");
 		expect(block).toContain("_playlistHasKnownAdSegments(validatedMedia");
@@ -604,7 +604,7 @@ describe("enhanced-codec handoff retirement", () => {
 
 	it("keeps ordinary mixed masters and restricts only exact previews or current handoffs", () => {
 		expect(hooksJs()).toMatch(
-			/const playlist = adsAllowed\s*\? encodings\s*: info\.IsUsingModifiedM3U8 \|\| keepExactPreviewOnAvc\s*\? info\.ModifiedM3U8\s*:\s*info\.EncodingsM3U8/,
+			/const playlist = !adsAllowed && \(info\.IsUsingModifiedM3U8 \|\| keepExactPreviewOnAvc\)\s*\? info\.ModifiedM3U8\s*:\s*encodings/,
 		);
 		expect(hooksJs()).not.toMatch(/const playlist = info\.ModifiedM3U8\s*\?/);
 		expect(hooksJs()).toContain("const activeAdMediaMatches = Boolean(");
