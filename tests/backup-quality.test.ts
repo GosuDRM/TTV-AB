@@ -816,6 +816,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			expect(output).toContain(hold);
 			expect(output).not.toContain("stitched-ad");
 			expect(f.maxInFlight()).toBe(1);
+			expect(elapsed).toBeGreaterThanOrEqual(target * 1000 - 250);
 			expect(elapsed).toBeLessThanOrEqual(target * 1000 + 250);
 		},
 	);
@@ -3626,7 +3627,7 @@ describe("HD backup probation through playlist polling", () => {
 		["Live handoff requires an explicit byte range", {}, "unusable byte range"],
 		["Unexpected", {}, "continuity error"],
 	])(
-		"explains an HD source that cannot join the served timeline: %s",
+		"explains an HD source that cannot join the served timeline (case %#): %s",
 		(message, diagnostic, expected) => {
 			const f = setupProbation();
 			expect(

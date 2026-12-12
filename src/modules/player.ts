@@ -564,6 +564,7 @@ const _POST_BREAK_WEDGE_HEALTHY_TO_DISARM = 3;
 const _POST_BREAK_WEDGE_MAX_ACTIONS = 2;
 const _PostBreakWedgeState = {
 	mediaKey: null as string | null,
+	videoRef: null as WeakRef<HTMLVideoElement> | null,
 	remainingEvals: 0,
 	lastCurrentTime: -1,
 	lastTotalFrames: -1,
@@ -574,6 +575,7 @@ const _PostBreakWedgeState = {
 	prevAdMediaKey: null as string | null,
 };
 function _resetPostBreakFrameSamples() {
+	_PostBreakWedgeState.videoRef = null;
 	_PostBreakWedgeState.lastCurrentTime = -1;
 	_PostBreakWedgeState.lastTotalFrames = -1;
 	_PostBreakWedgeState.evidenceCount = 0;
@@ -2599,10 +2601,22 @@ function _pausePlaybackTarget(target) {
 
 const _RecentMediaPlays = new WeakMap<
 	HTMLMediaElement,
-	{ mediaKey: string; pageGeneration: number; at: number; position: number }
+	{
+		mediaKey: string;
+		pageGeneration: number;
+		at: number;
+		position: number;
+		retrySpent: boolean;
+		workerGeneration: number;
+	}
 >();
 
-function _playPlaybackTarget(target, channel = null, mediaKey = null) {
+function _playPlaybackTarget(
+	target,
+	channel = null,
+	mediaKey = null,
+	retrySpent = false,
+) {
 	if (_isPlayerWorkerUnavailable(target)) return false;
 	if (_hasUserPauseIntent(channel, mediaKey)) {
 		return false;
@@ -2623,6 +2637,9 @@ function _playPlaybackTarget(target, channel = null, mediaKey = null) {
 					Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
 				at: Date.now(),
 				position: media.currentTime,
+				retrySpent,
+				workerGeneration:
+					Number(_getPlayerCore(target)?.worker?.__TTVABGeneration) || 0,
 			});
 		}
 		_markProgrammaticPlay();
@@ -2838,7 +2855,10 @@ function _syncPrimaryMediaPlaybackIntent() {
 			null,
 			mediaKey,
 		);
-		if (!hadExplicitInteraction && _isObservedCleanPlaybackFailure(media))
+		if (
+			!hadExplicitInteraction &&
+			_isObservedCleanPlaybackFailure(media, null, true)
+		)
 			return;
 		const wasDuringAd = _isAdOwnedPauseContext(null, mediaKey);
 		if (wasDuringAd && !hadExplicitInteraction) {
@@ -2856,8 +2876,10 @@ function _syncPrimaryMediaPlaybackIntent() {
 				now >= last.at &&
 				now - last.at < 1500 &&
 				Math.abs(media.currentTime - last.position) < 0.2
-			)
+			) {
+				if (!last.retrySpent) _scheduleInterruptedPlayRetry(media, last);
 				return;
+			}
 			_resumePrimaryPlaybackIfPaused(__TTVAB_STATE__.PageChannel, mediaKey);
 			return;
 		}
@@ -4154,7 +4176,73 @@ function _hookSecondaryPlayerHandoffDetection() {
 	_PlaybackIntentState.secondaryPlayerLaunchMonitorInitialized = true;
 }
 
-function _resumeActivePlayerIfPaused(channel = null, mediaKey = null) {
+function _resumeInterruptedVideo(video, mediaKey, workerGeneration = 0) {
+	const channel = __TTVAB_STATE__.PageChannel;
+	if (
+		!mediaKey ||
+		_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !== mediaKey ||
+		!video?.isConnected ||
+		!video.paused ||
+		video.ended ||
+		video.error ||
+		!video.played?.length ||
+		navigator.onLine === false ||
+		_hasRecentPlaybackControlInteraction(channel, mediaKey) ||
+		_shouldSuppressAutomaticPlaybackResume(channel, mediaKey) ||
+		_getActivePictureInPicturePlaybackContext()?.element === video
+	)
+		return false;
+	const { player, state } = _getPlayerAndState();
+	const worker = _getPlayerCore(player)?.worker;
+	const content = state?.props?.content;
+	if (
+		!content ||
+		player?.getHTMLVideoElement?.() !== video ||
+		(workerGeneration && workerGeneration !== worker?.__TTVABGeneration) ||
+		(worker?.__TTVABPageMediaKey && worker.__TTVABPageMediaKey !== mediaKey) ||
+		(content.type === "live" &&
+			content.channelLogin &&
+			_buildMediaKey("live", content.channelLogin, null) !== mediaKey)
+	)
+		return false;
+	return _playPlaybackTarget(player, channel, mediaKey, true);
+}
+
+function _scheduleInterruptedPlayRetry(media, last) {
+	last.retrySpent = true;
+	const { mediaKey } = last;
+	for (const entry of _PlaybackRecoveryTimeoutState.timeouts) {
+		if (entry.visibility && entry.mediaKey === mediaKey) return;
+	}
+	const videoRef = new WeakRef(media);
+	const channel = __TTVAB_STATE__.PageChannel;
+	_schedulePlaybackRecoveryTimeout(
+		() => {
+			const video = videoRef.deref();
+			if (
+				!video ||
+				_RecentMediaPlays.get(video) !== last ||
+				(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) !==
+					last.pageGeneration ||
+				Math.abs(video.currentTime - last.position) >= 0.2 ||
+				!_isUnfocusedPlaybackEnvironment() ||
+				_isAdOwnedPauseContext(channel, mediaKey) ||
+				_PostAdRecoveryTransactionState.mediaKey
+			)
+				return;
+			_resumeInterruptedVideo(video, mediaKey, last.workerGeneration);
+		},
+		1500,
+		channel,
+		mediaKey,
+	);
+}
+
+function _resumeActivePlayerIfPaused(
+	channel = null,
+	mediaKey = null,
+	requirePlayed = false,
+) {
 	const safeChannel = _normalizePlayerChannel(channel);
 	const safeMediaKey = _resolvePlayerMediaKey(channel, mediaKey);
 	if (_hasUserPauseIntent(safeChannel, safeMediaKey)) {
@@ -4177,7 +4265,12 @@ function _resumeActivePlayerIfPaused(channel = null, mediaKey = null) {
 			pipWorker?.__TTVABIntentionallyTerminated === true
 		)
 			return false;
-		if (pipContext.element.ended || !pipContext.element.paused) return false;
+		if (
+			pipContext.element.ended ||
+			!pipContext.element.paused ||
+			(requirePlayed && pipContext.element.played?.length === 0)
+		)
+			return false;
 		return _playPlaybackTarget(
 			pipContext.element,
 			pipContext.ChannelName,
@@ -4193,6 +4286,12 @@ function _resumeActivePlayerIfPaused(channel = null, mediaKey = null) {
 	const playerCore = _getPlayerCore(player);
 	const video = player.getHTMLVideoElement?.() || null;
 	if (video?.ended) return false;
+	if (
+		requirePlayed &&
+		video instanceof HTMLMediaElement &&
+		(!video.isConnected || video.played.length === 0)
+	)
+		return false;
 
 	const isPaused = _isPlayerPaused(player, playerCore, video);
 	if (!isPaused) return false;
@@ -4209,17 +4308,15 @@ function _resumePrimaryPlaybackIfPaused(channel = null, mediaKey = null) {
 	if (_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey)) {
 		return false;
 	}
-	const media = _getPlaybackMediaElementForContext(safeChannel, safeMediaKey);
-	if (media?.played?.length === 0) {
-		return false;
-	}
-	if (_resumeActivePlayerIfPaused(safeChannel, safeMediaKey)) {
+	if (_resumeActivePlayerIfPaused(safeChannel, safeMediaKey, true)) {
 		return true;
 	}
 
+	const media = _getPlaybackMediaElementForContext(safeChannel, safeMediaKey);
 	if (
 		!(media instanceof HTMLMediaElement) ||
 		!media.isConnected ||
+		media.played.length === 0 ||
 		media.ended ||
 		!media.paused ||
 		_isActivePictureInPicturePlaybackContext({
@@ -5095,6 +5192,11 @@ function _trySeekPastFrozenBufferGap(
 		_PlayerBufferState.gapJumpHoleSinceAt = 0;
 		_PlayerBufferState.lastFixTime = Date.now();
 		_PlayerBufferState.numSame = 0;
+		if (hidden && video.paused)
+			_resumeInterruptedVideo(
+				video,
+				_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey),
+			);
 		return true;
 	}
 	if (sustained) _PlayerBufferState.gapJumpStuckTicks = 0;
@@ -7939,6 +8041,14 @@ function _checkPostBreakWedge(
 		return false;
 	}
 	const time = Number(currentTime) || 0;
+	if (
+		_PostBreakWedgeState.videoRef?.deref() !== video ||
+		time < _PostBreakWedgeState.lastCurrentTime ||
+		totalFrames < _PostBreakWedgeState.lastTotalFrames
+	) {
+		_resetPostBreakFrameSamples();
+		_PostBreakWedgeState.videoRef = new WeakRef(video);
+	}
 	const prevTime = _PostBreakWedgeState.lastCurrentTime;
 	const prevFrames = _PostBreakWedgeState.lastTotalFrames;
 	_PostBreakWedgeState.lastCurrentTime = time;
@@ -8359,7 +8469,11 @@ function _ownsCleanPlayback(observed, player, video) {
 	);
 }
 
-function _isObservedCleanPlaybackFailure(video, currentPlayer = null) {
+function _isObservedCleanPlaybackFailure(
+	video,
+	currentPlayer = null,
+	onPause = false,
+) {
 	const observed = _PlayerBufferState.cleanPlayback;
 	return Boolean(
 		observed?.hadAdvancingPlayback &&
@@ -8378,10 +8492,11 @@ function _isObservedCleanPlaybackFailure(video, currentPlayer = null) {
 			video instanceof HTMLMediaElement &&
 			video.isConnected &&
 			!video.ended &&
-			Number(video.readyState) === 0 &&
-			Number(video.networkState) === 0 &&
-			Number(video.currentTime) === 0 &&
-			video.buffered.length === 0,
+			((onPause && video.error?.code === 3) ||
+				(Number(video.readyState) === 0 &&
+					Number(video.networkState) === 0 &&
+					Number(video.currentTime) === 0 &&
+					video.buffered.length === 0)),
 	);
 }
 
