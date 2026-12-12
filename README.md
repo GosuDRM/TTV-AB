@@ -78,6 +78,18 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v41.0.0 - 2026-12-13
+
+- **Ad Spoofing After a Player Error** - Turning off Ad Spoofing now stops new ad downloads even if a playback worker keeps running after an error.
+- **Ad Checks for More Stream URLs** - Ad blocking now covers video playlists with uppercase file extensions, links ending in a fragment, and stream URLs that omit the extension.
+- **Switching From Live Video to a VOD** - Ad requests at the very start of a VOD are now blocked even when Twitch reuses the previous live player.
+- **Switching Tabs During Playback Changes** - A delayed attempt to resume playback now skips players that have no video attached or belong to a different stream or VOD.
+- **Playback After a Redirect** - When Twitch redirects a video playlist, the player now loads video segments and startup data from the new location.
+- **Returning From Picture-by-Picture** - If the main stream takes over a playlist from the smaller player, it can now switch to a replacement stream during an ad break.
+- **Allowed Channels During Stream Changes** - A late response from a previous channel can no longer interrupt ads on the channel you chose to support.
+- **Duplicate Ad Break Counts** - When two playback workers in the same tab detect the same break, the counter goes up once.
+- **VOD Channel Statistics** - The first blocked ad now counts toward the VOD owner's channel even when Twitch takes a moment to identify it. If the lookup fails, the ad still counts toward the total without crediting an unrelated live channel.
+
 ### v40.0.0 - 2026-12-12
 
 - **Playback in Background Tabs** - If Twitch pauses a stream again just after it resumes, the player tries once more after a short wait. A manual pause still takes priority.
@@ -101,18 +113,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Fewer Unnecessary Reloads After Ads** - When you return to a tab, the player checks for fresh video frames before deciding that playback has frozen.
 - **Background Playback Across Small Gaps** - A stream that pauses itself at a short gap in buffered video can now skip past it while the tab is hidden, including just after a midroll.
 - **Manual Pauses During Midrolls** - Pausing a stream no longer uses up attempts to find another replacement stream if playback stalls later.
-
-### v38.0.0 - 2026-12-12
-
-- **Back to Live Video Sooner During Midrolls** - When every replacement stream has ads, playback can now resume on a stream that has returned to live video even while Twitch still lists its finished ads. Two checks must confirm that the live video is advancing.
-- **Earlier Replacement Streams Rechecked** - If a new replacement stream gets ads of its own, the first stream from that source is still checked for up to a minute during the same midroll. This can shorten the black screen when the earlier stream's ads finish first.
-- **Continued Checks Between Searches** - With Low Quality Fallback on, a slow search or an error from one source could leave the screen black after another source recovered. Playback now keeps checking those streams while it waits for the next search.
-- **Safer Return to Live Video** - Playback waits for clear ad timing and a consistent sequence of live segments. Repeated segments and changes to previously listed video no longer count as progress.
-- **Allowed Channels After a Reload** - Removing a channel from the list takes effect on the next stream load even if Twitch reuses the same playlist URL. Late responses from a previous channel can no longer let its ads through.
-- **Allowed Channels After a Redirect** - If Twitch redirects a playlist, allowed channels can keep playing instead of showing a black screen.
-- **Previews Recovery** - Previews can now use a verified replacement stream when Twitch includes extra parameters in a relative playlist URL.
-- **Saved Stream Privacy** - Streams kept for a reload no longer save playback access tokens, signatures or playback session IDs. Expired entries are removed from the tab.
-- **Turbo Mode Statistics** - Pending ad counts and Time Saved from before Turbo was enabled can no longer appear when you switch it off.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
