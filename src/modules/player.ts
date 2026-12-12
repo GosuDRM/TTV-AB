@@ -4,8 +4,10 @@ const _PlayerBufferState = {
 	cleanPlayback: null as {
 		mediaKey: string;
 		pageGeneration: number;
+		playerRef: WeakRef<object> | null;
 		videoRef: WeakRef<HTMLMediaElement> | null;
 		workerRef: WeakRef<object> | null;
+		workerGeneration: number;
 		currentTime: number;
 		totalVideoFrames: number;
 		lastCheckedAt: number;
@@ -30,6 +32,13 @@ const _PlayerBufferState = {
 	gapJumpStuckTicks: 0,
 	gapJumpCheckedAt: 0,
 	gapJumpHoleSinceAt: 0,
+	hiddenHole: null as {
+		videoRef: WeakRef<HTMLMediaElement>;
+		mediaKey: string;
+		pageGeneration: number;
+		end: number;
+		nextStart: number;
+	} | null,
 	postAdUnhealthyCount: 0,
 	postAdRecoveryStartedAt: 0,
 	postAdLastCurrentTime: 0,
@@ -110,6 +119,7 @@ const _PlaybackRecoveryTimeoutState = {
 		channel: string | null;
 		mediaKey: string | null;
 		cycleStartedAt: number;
+		visibility: { pageGeneration: number; hidden: boolean } | null;
 	}>(),
 };
 const _PlayerPreferenceRestoreState = {
@@ -563,13 +573,16 @@ const _PostBreakWedgeState = {
 	prevAdContext: false,
 	prevAdMediaKey: null as string | null,
 };
-function _armPostBreakWedgeWatch(mediaKey = null) {
-	_PostBreakWedgeState.mediaKey = _normalizeMediaKey(mediaKey);
-	_PostBreakWedgeState.remainingEvals = _POST_BREAK_WEDGE_EVAL_BUDGET;
+function _resetPostBreakFrameSamples() {
 	_PostBreakWedgeState.lastCurrentTime = -1;
 	_PostBreakWedgeState.lastTotalFrames = -1;
 	_PostBreakWedgeState.evidenceCount = 0;
 	_PostBreakWedgeState.healthyCount = 0;
+}
+function _armPostBreakWedgeWatch(mediaKey = null) {
+	_PostBreakWedgeState.mediaKey = _normalizeMediaKey(mediaKey);
+	_PostBreakWedgeState.remainingEvals = _POST_BREAK_WEDGE_EVAL_BUDGET;
+	_resetPostBreakFrameSamples();
 	_PostBreakWedgeState.actionCount = 0;
 }
 function _disarmPostBreakWedgeWatch() {
@@ -1029,8 +1042,11 @@ function _getPlayerAndState() {
 	return { player, state: playerState };
 }
 
-function _resetPlayerBufferMonitorState(cooldownMs = 0) {
-	_resetCleanPlaybackFailureSamples();
+function _resetPlayerBufferMonitorState(
+	cooldownMs = 0,
+	resetCleanPlayback = true,
+) {
+	if (resetCleanPlayback) _resetCleanPlaybackFailureSamples();
 	const minRepeatDelay =
 		typeof __TTVAB_STATE__ !== "undefined" && __TTVAB_STATE__
 			? Number(
@@ -1060,6 +1076,7 @@ function _resetPlayerBufferMonitorState(cooldownMs = 0) {
 	_PlayerBufferState.gapJumpLastPosition = -1;
 	_PlayerBufferState.gapJumpStuckTicks = 0;
 	_PlayerBufferState.gapJumpHoleSinceAt = 0;
+	_PlayerBufferState.hiddenHole = null;
 	_PlayerBufferState.postAdUnhealthyCount = 0;
 	_PlayerBufferState.postAdRecoveryStartedAt = 0;
 	_PlayerBufferState.postAdLastCurrentTime = 0;
@@ -1341,6 +1358,8 @@ function _syncPagePlaybackVisibilityState(forceHidden = false) {
 			? Math.max(0, Number(_PlaybackIntentState.pagePlaybackHiddenSinceAt) || 0)
 			: 0;
 	if (isHidden) {
+		_resetPostBreakFrameSamples();
+		_resetCleanPlaybackFailureSamples(true);
 		_PlaybackIntentState.pagePlaybackHiddenSinceAt =
 			currentVisibleSinceAt > 0 || !hiddenSinceAt ? now : hiddenSinceAt;
 	} else {
@@ -1848,6 +1867,7 @@ function _schedulePlaybackRecoveryTimeout(
 	channel = null,
 	mediaKey = null,
 	cycleStartedAt = 0,
+	visibility = null,
 ) {
 	if (typeof callback !== "function") return null;
 
@@ -1856,6 +1876,7 @@ function _schedulePlaybackRecoveryTimeout(
 		channel: _normalizePlayerChannel(channel),
 		mediaKey: _resolvePlayerMediaKey(channel, mediaKey),
 		cycleStartedAt: Math.max(0, Number(cycleStartedAt) || 0),
+		visibility,
 	};
 
 	entry.id = setTimeout(
@@ -1864,6 +1885,12 @@ function _schedulePlaybackRecoveryTimeout(
 			if (!_isPlaybackRecoveryContextCurrent(entry.channel, entry.mediaKey)) {
 				return;
 			}
+			if (
+				visibility &&
+				visibility.pageGeneration !==
+					(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0)
+			)
+				return;
 			if (
 				entry.cycleStartedAt > 0 &&
 				!_isOwnedPlayerLifecycleCycleCurrent(
@@ -2570,7 +2597,13 @@ function _pausePlaybackTarget(target) {
 	}
 }
 
+const _RecentMediaPlays = new WeakMap<
+	HTMLMediaElement,
+	{ mediaKey: string; pageGeneration: number; at: number; position: number }
+>();
+
 function _playPlaybackTarget(target, channel = null, mediaKey = null) {
+	if (_isPlayerWorkerUnavailable(target)) return false;
 	if (_hasUserPauseIntent(channel, mediaKey)) {
 		return false;
 	}
@@ -2578,8 +2611,21 @@ function _playPlaybackTarget(target, channel = null, mediaKey = null) {
 		return false;
 	}
 
-	_markProgrammaticPlay();
 	try {
+		const media =
+			target instanceof HTMLMediaElement
+				? target
+				: target?.getHTMLVideoElement?.();
+		if (media instanceof HTMLMediaElement) {
+			_RecentMediaPlays.set(media, {
+				mediaKey: _resolvePlayerMediaKey(channel, mediaKey),
+				pageGeneration:
+					Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+				at: Date.now(),
+				position: media.currentTime,
+			});
+		}
+		_markProgrammaticPlay();
 		const playResult = target?.play?.();
 		if (typeof playResult?.catch === "function") {
 			playResult.catch((error) => _logRefusedPlay(target, error));
@@ -2802,6 +2848,16 @@ function _syncPrimaryMediaPlaybackIntent() {
 			return;
 		}
 		if (!hadExplicitInteraction && _isUnfocusedPlaybackEnvironment()) {
+			const last = _RecentMediaPlays.get(media);
+			const now = Date.now();
+			if (
+				last?.mediaKey === mediaKey &&
+				last.pageGeneration === pageGeneration &&
+				now >= last.at &&
+				now - last.at < 1500 &&
+				Math.abs(media.currentTime - last.position) < 0.2
+			)
+				return;
 			_resumePrimaryPlaybackIfPaused(__TTVAB_STATE__.PageChannel, mediaKey);
 			return;
 		}
@@ -4153,26 +4209,30 @@ function _resumePrimaryPlaybackIfPaused(channel = null, mediaKey = null) {
 	if (_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey)) {
 		return false;
 	}
-	if (
-		_getPlaybackMediaElementForContext(safeChannel, safeMediaKey)?.played
-			?.length === 0
-	) {
+	const media = _getPlaybackMediaElementForContext(safeChannel, safeMediaKey);
+	if (media?.played?.length === 0) {
 		return false;
 	}
 	if (_resumeActivePlayerIfPaused(safeChannel, safeMediaKey)) {
 		return true;
 	}
 
-	const media = _getPrimaryMediaElement();
 	if (
 		!(media instanceof HTMLMediaElement) ||
 		!media.isConnected ||
 		media.ended ||
-		!media.paused
+		!media.paused ||
+		_isActivePictureInPicturePlaybackContext({
+			ChannelName: safeChannel,
+			MediaKey: safeMediaKey,
+		})
 	) {
 		return false;
 	}
-
+	const { player } = _getPlayerAndState();
+	if (_isPlayerWorkerUnavailable(player)) return false;
+	const currentVideo = player?.getHTMLVideoElement?.();
+	if (currentVideo && currentVideo !== media) return false;
 	return _playPlaybackTarget(media, safeChannel, safeMediaKey);
 }
 
@@ -4188,7 +4248,11 @@ function _guardPlaybackAcrossVisibilityTransition(
 	if (_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey)) {
 		return;
 	}
-	const retryDelays = _isNativeDocumentHidden()
+	const visibility = {
+		pageGeneration: Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+		hidden: _isNativeDocumentHidden(),
+	};
+	const retryDelays = visibility.hidden
 		? _HIDDEN_VISIBILITY_RESUME_RETRY_DELAYS_MS
 		: _VISIBILITY_RESUME_RETRY_DELAYS_MS;
 
@@ -4196,7 +4260,17 @@ function _guardPlaybackAcrossVisibilityTransition(
 		_maintainPostAdRecoveryTransactionLifetime();
 		_tryRunPendingPostAdRecoveryOperation(safeChannel, safeMediaKey);
 	}
-	_resumePrimaryPlaybackIfPaused(safeChannel, safeMediaKey);
+	let pending = false;
+	for (const entry of _PlaybackRecoveryTimeoutState.timeouts) {
+		if (!entry.visibility || entry.mediaKey !== safeMediaKey) continue;
+		if (entry.visibility.pageGeneration === visibility.pageGeneration) {
+			if (entry.visibility.hidden === visibility.hidden) return;
+			pending = true;
+		}
+		clearTimeout(entry.id);
+		_PlaybackRecoveryTimeoutState.timeouts.delete(entry);
+	}
+	if (!pending) _resumePrimaryPlaybackIfPaused(safeChannel, safeMediaKey);
 	for (const delay of retryDelays) {
 		_schedulePlaybackRecoveryTimeout(
 			() => {
@@ -4209,6 +4283,8 @@ function _guardPlaybackAcrossVisibilityTransition(
 			delay,
 			safeChannel,
 			safeMediaKey,
+			0,
+			visibility,
 		);
 	}
 }
@@ -4765,7 +4841,11 @@ function _resumePlayerAfterAdIfNeeded(channel = null, mediaKey = null) {
 	if (!_hasPendingAdResumeIntent(safeChannel, safeMediaKey)) return false;
 
 	const { player, state: playerState } = _getPlayerAndState();
-	if (!player || !playerState?.props?.content) {
+	if (
+		!player ||
+		!playerState?.props?.content ||
+		_isPlayerWorkerUnavailable(player)
+	) {
 		return false;
 	}
 
@@ -4896,26 +4976,30 @@ function _describeBufferedRanges(video) {
 	return ranges.length > 0 ? ranges.join(", ") : "none";
 }
 
-function _seekPastBufferedGap(video, currentTime, maxGapSeconds = Infinity) {
+function _getNextBufferedStart(video, currentTime) {
 	if (!video || !(video.buffered?.length > 1)) return 0;
 	for (let bi = 0; bi < video.buffered.length; bi++) {
-		let gapStart = 0;
 		try {
-			gapStart = video.buffered.start(bi);
-		} catch {
-			continue;
-		}
-		if (gapStart > currentTime) {
-			if (gapStart - currentTime > maxGapSeconds) return 0;
-			try {
-				video.currentTime = gapStart + 0.05;
-			} catch {
-				return 0;
-			}
-			return gapStart - currentTime;
-		}
+			const start = video.buffered.start(bi);
+			if (start > currentTime) return start;
+		} catch {}
 	}
 	return 0;
+}
+
+function _seekPastBufferedGap(video, currentTime, maxGapSeconds = Infinity) {
+	const gapStart = _getNextBufferedStart(video, currentTime);
+	if (!gapStart || gapStart - currentTime > maxGapSeconds) return 0;
+	try {
+		video.currentTime = gapStart + 0.05;
+	} catch {
+		return 0;
+	}
+	return gapStart - currentTime;
+}
+
+function _getHiddenBufferMonitorDelay() {
+	return Math.max(__TTVAB_STATE__.PlayerBufferingDelay * 8, 5000);
 }
 
 function _trySeekPastFrozenBufferGap(
@@ -4923,6 +5007,7 @@ function _trySeekPastFrozenBufferGap(
 	currentTime,
 	readyState,
 	allowSustainedSkip = true,
+	hidden = false,
 ) {
 	const now = Date.now();
 	const lastPosition = _PlayerBufferState.gapJumpLastPosition;
@@ -4937,14 +5022,49 @@ function _trySeekPastFrozenBufferGap(
 	_PlayerBufferState.gapJumpCheckedAt = now;
 
 	const hasLaterRange = Boolean(video && video.buffered?.length > 1);
+	const end = hasLaterRange ? _getContiguousBufferedEnd(video, currentTime) : 0;
 	const atBufferedHole = Boolean(
 		hasLaterRange &&
 			readyState < 3 &&
 			currentTime >= lastPosition &&
-			_getContiguousBufferedEnd(video, currentTime) - currentTime <=
-				_IN_AD_HOLE_EDGE_SECONDS,
+			end - currentTime <= _IN_AD_HOLE_EDGE_SECONDS,
 	);
-	if (!atBufferedHole || now < checkedAt || now - checkedAt > 2000) {
+	const previous = _PlayerBufferState.hiddenHole;
+	_PlayerBufferState.hiddenHole = null;
+	let continuous = !previous && now - checkedAt <= 2000;
+	if (hidden && atBufferedHole) {
+		const nextStart = _getNextBufferedStart(video, currentTime);
+		const mediaKey = _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey);
+		const pageGeneration =
+			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
+		if (
+			!mediaKey ||
+			!video.isConnected ||
+			!end ||
+			!nextStart ||
+			nextStart - currentTime > _LIVE_HOLE_MAX_SECONDS
+		) {
+			_PlayerBufferState.gapJumpHoleSinceAt = 0;
+			return false;
+		}
+		continuous = Boolean(
+			previous?.videoRef.deref() === video &&
+				previous.mediaKey === mediaKey &&
+				previous.pageGeneration === pageGeneration &&
+				previous.end === end &&
+				previous.nextStart === nextStart &&
+				lastPosition === currentTime &&
+				now - checkedAt <= _getHiddenBufferMonitorDelay() + 2000,
+		);
+		_PlayerBufferState.hiddenHole = {
+			videoRef: new WeakRef(video),
+			mediaKey,
+			pageGeneration,
+			end,
+			nextStart,
+		};
+	}
+	if (!atBufferedHole || now < checkedAt || !continuous) {
 		_PlayerBufferState.gapJumpHoleSinceAt = atBufferedHole ? now : 0;
 	} else if (!_PlayerBufferState.gapJumpHoleSinceAt) {
 		_PlayerBufferState.gapJumpHoleSinceAt = now;
@@ -5967,11 +6087,12 @@ function _handlePendingPostAdRecovery(
 		_PlayerBufferState.postAdUnhealthyCount = 0;
 		return false;
 	}
+	const hidden = _isNativeDocumentHidden({
+		ChannelName: safeChannel,
+		MediaKey: safeMediaKey,
+	});
 	if (
-		_isNativeDocumentHidden({
-			ChannelName: safeChannel,
-			MediaKey: safeMediaKey,
-		}) &&
+		hidden &&
 		advanced &&
 		!isLivePaused &&
 		!liveVideo.ended &&
@@ -5989,6 +6110,7 @@ function _handlePendingPostAdRecovery(
 			liveCurrentTime,
 			Number(liveVideo.readyState) || 0,
 			false,
+			hidden,
 		)
 	) {
 		_PostAdRecoveryTransactionState.stallTicks = 0;
@@ -7196,7 +7318,9 @@ function _checkPinnedBackupStall(player, channel = null, mediaKey = null) {
 	if (
 		!(video instanceof HTMLMediaElement) ||
 		video.ended ||
-		Number(video.readyState) < 1
+		Number(video.readyState) < 1 ||
+		_hasUserPauseIntent(safeChannel, safeMediaKey) ||
+		_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey)
 	) {
 		_PinnedBackupStallState.videoRef = null;
 		_PinnedBackupStallState.firstObservedAt = 0;
@@ -7260,8 +7384,6 @@ function _checkPinnedBackupStall(player, channel = null, mediaKey = null) {
 			!currentTimeAdvanced &&
 			playheadOutsidePinnedTimeline &&
 			_getFatalAdMediaErrorCode(video) === 0 &&
-			!_hasUserPauseIntent(safeChannel, safeMediaKey) &&
-			!_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey) &&
 			_getPlaybackMediaElementForContext(safeChannel, safeMediaKey) === video,
 	);
 	const firstOwnedBufferObservation = Boolean(
@@ -7689,6 +7811,27 @@ function _checkHiddenCleanLiveStall(player, channel = null, mediaKey = null) {
 
 	const currentTime = Number(video.currentTime) || 0;
 	const now = Date.now();
+	if (_isPlayerPaused(player, playerCore, video)) {
+		_HiddenCleanLiveStallState.videoRef = null;
+		_HiddenCleanLiveStallState.firstFrozenAt = 0;
+		const workerMediaKey = _normalizeMediaKey(
+			playerCore?.worker?.__TTVABPageMediaKey,
+		);
+		if (
+			!video.isConnected ||
+			(workerMediaKey && workerMediaKey !== safeMediaKey) ||
+			_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !== safeMediaKey ||
+			_getPlaybackContextFromUrl(window.location.href).MediaKey !== safeMediaKey
+		)
+			return false;
+		return _trySeekPastFrozenBufferGap(
+			video,
+			currentTime,
+			Number(video.readyState) || 0,
+			false,
+			true,
+		);
+	}
 	const videoChanged = _HiddenCleanLiveStallState.videoRef?.deref() !== video;
 	if (
 		videoChanged ||
@@ -7697,9 +7840,6 @@ function _checkHiddenCleanLiveStall(player, channel = null, mediaKey = null) {
 		_HiddenCleanLiveStallState.videoRef = new WeakRef(video);
 		_HiddenCleanLiveStallState.lastCurrentTime = currentTime;
 		_HiddenCleanLiveStallState.firstFrozenAt = now;
-		return false;
-	}
-	if (_isPlayerPaused(player, playerCore, video)) {
 		return false;
 	}
 	let bufferedEnd = 0;
@@ -7784,10 +7924,7 @@ function _checkPostBreakWedge(
 			MediaKey: safeMediaKey,
 		})
 	) {
-		_PostBreakWedgeState.lastCurrentTime = -1;
-		_PostBreakWedgeState.lastTotalFrames = -1;
-		_PostBreakWedgeState.evidenceCount = 0;
-		_PostBreakWedgeState.healthyCount = 0;
+		_resetPostBreakFrameSamples();
 		return false;
 	}
 	let totalFrames = -1;
@@ -8194,30 +8331,46 @@ function _trackChannelWatchTime(isHidden) {
 	_flushWatchTime();
 }
 
-function _resetCleanPlaybackFailureSamples() {
+function _resetCleanPlaybackFailureSamples(keepOwner = false) {
 	const observed = _PlayerBufferState.cleanPlayback;
 	if (!observed) return;
-	observed.videoRef = null;
-	observed.workerRef = null;
+	if (!keepOwner) {
+		observed.playerRef = null;
+		observed.videoRef = null;
+		observed.workerRef = null;
+		observed.workerGeneration = 0;
+		observed.hadAdvancingPlayback = false;
+	}
 	observed.currentTime = -1;
 	observed.totalVideoFrames = -1;
 	observed.lastCheckedAt = 0;
 	observed.healthySinceAt = 0;
-	observed.hadAdvancingPlayback = false;
 	observed.unreadySinceAt = 0;
 }
 
-function _isObservedCleanPlaybackFailure(video, currentWorker = null) {
+function _ownsCleanPlayback(observed, player, video) {
+	const worker = _getPlayerCore(player)?.worker;
+	return Boolean(
+		worker &&
+			observed.playerRef?.deref() === player &&
+			observed.videoRef?.deref() === video &&
+			observed.workerRef?.deref() === worker &&
+			observed.workerGeneration === Number(worker.__TTVABGeneration),
+	);
+}
+
+function _isObservedCleanPlaybackFailure(video, currentPlayer = null) {
 	const observed = _PlayerBufferState.cleanPlayback;
 	return Boolean(
 		observed?.hadAdvancingPlayback &&
 			observed.mediaKey === _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) &&
 			observed.pageGeneration ===
 				(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
-			observed.videoRef?.deref() === video &&
-			observed.workerRef?.deref() ===
-				(currentWorker ??
-					_getPlayerCore(_getPlayerAndState().player)?.worker) &&
+			_ownsCleanPlayback(
+				observed,
+				currentPlayer ?? _getPlayerAndState().player,
+				video,
+			) &&
 			!__TTVAB_STATE__.CurrentAdMediaKey &&
 			!__TTVAB_STATE__.CurrentAdChannel &&
 			!__TTVAB_STATE__.PinnedBackupPlayerType &&
@@ -8245,8 +8398,10 @@ function _checkCleanPlaybackFailure(player, playerState) {
 		observed = _PlayerBufferState.cleanPlayback = {
 			mediaKey,
 			pageGeneration,
+			playerRef: null,
 			videoRef: null,
 			workerRef: null,
+			workerGeneration: 0,
 			currentTime: -1,
 			totalVideoFrames: -1,
 			lastCheckedAt: 0,
@@ -8277,7 +8432,6 @@ function _checkCleanPlaybackFailure(player, playerState) {
 			!_hasPendingAdResumeIntent(null, mediaKey) &&
 			!_hasUserPauseIntent(null, mediaKey) &&
 			!_shouldSuppressAutomaticPlaybackResume(null, mediaKey) &&
-			!_isNativeDocumentHidden() &&
 			video instanceof HTMLVideoElement &&
 			video.isConnected &&
 			!video.ended &&
@@ -8286,23 +8440,28 @@ function _checkCleanPlaybackFailure(player, playerState) {
 			worker &&
 			Number(worker.__TTVABGeneration) > 0 &&
 			worker.__TTVABPageMediaKey === mediaKey &&
-			!_isPlayerWorkerUnavailable(player) &&
-			Number(worker.__TTVABLastPongAt) > 0 &&
-			now >= worker.__TTVABLastPongAt &&
-			now - worker.__TTVABLastPongAt <= 10000,
+			!_isPlayerWorkerUnavailable(player),
 	);
+	const hidden = _isNativeDocumentHidden();
 	if (
 		!eligible ||
-		observed.videoRef?.deref() !== video ||
-		observed.workerRef?.deref() !== worker ||
-		(observed.lastCheckedAt > 0 &&
+		!_ownsCleanPlayback(observed, player, video) ||
+		(!hidden &&
+			observed.lastCheckedAt > 0 &&
 			(now < observed.lastCheckedAt || now - observed.lastCheckedAt > 5000))
 	) {
 		_resetCleanPlaybackFailureSamples();
-		observed.videoRef = eligible ? new WeakRef(video) : null;
-		observed.workerRef = eligible ? new WeakRef(worker) : null;
+		if (!eligible || hidden) return false;
+		observed.playerRef = new WeakRef(player);
+		observed.videoRef = new WeakRef(video);
+		observed.workerRef = new WeakRef(worker);
+		observed.workerGeneration = Number(worker.__TTVABGeneration);
 	}
-	if (!eligible) return false;
+	const pongAt = Number(worker.__TTVABLastPongAt);
+	if (hidden || !(pongAt > 0 && now >= pongAt && now - pongAt <= 10000)) {
+		_resetCleanPlaybackFailureSamples(hidden || !observed.lastCheckedAt);
+		return false;
+	}
 	observed.lastCheckedAt = now;
 	const currentTime = Number(video.currentTime) || 0;
 	let frames = -1;
@@ -8333,7 +8492,7 @@ function _checkCleanPlaybackFailure(player, playerState) {
 	}
 	observed.currentTime = currentTime;
 	observed.totalVideoFrames = frames;
-	if (!_isObservedCleanPlaybackFailure(video, worker)) {
+	if (!_isObservedCleanPlaybackFailure(video, player)) {
 		observed.unreadySinceAt = 0;
 		return false;
 	}
@@ -8416,10 +8575,15 @@ function _monitorPlayerBuffering() {
 		const isHidden = _isNativeDocumentHidden();
 		const isOffline =
 			typeof navigator !== "undefined" && navigator.onLine === false;
-		const hiddenDelay = Math.max(
-			__TTVAB_STATE__.PlayerBufferingDelay * 8,
-			5000,
-		);
+		if (isHidden || isOffline) _resetPostBreakFrameSamples();
+		if (
+			!isHidden ||
+			isOffline ||
+			hasActiveAdContext ||
+			_hasUserPauseIntent(__TTVAB_STATE__.PageChannel, currentMediaKey)
+		)
+			_PlayerBufferState.hiddenHole = null;
+		const hiddenDelay = _getHiddenBufferMonitorDelay();
 		const nextDelay = isHidden
 			? hiddenDelay
 			: __TTVAB_STATE__.PlayerBufferingDelay;
@@ -8624,9 +8788,6 @@ function _monitorPlayerBuffering() {
 			_PlayerBufferState.fixAttempts = 0;
 			_PlayerBufferState.gapJumpStuckTicks = 0;
 			_PlayerBufferState.gapJumpLastPosition = -1;
-			_PostBreakWedgeState.lastCurrentTime = -1;
-			_PostBreakWedgeState.lastTotalFrames = -1;
-			_PostBreakWedgeState.evidenceCount = 0;
 			return nextDelay;
 		}
 		const playerAndState = _getPlayerAndState();
@@ -8667,7 +8828,8 @@ function _monitorPlayerBuffering() {
 			_cachedPlayerRef?.player !== currentPlayer ||
 			(_PlayerBufferState.videoRef?.deref() || null) !== currentVideo
 		) {
-			_clearCachedPlayerRef();
+			_clearCachedPlayerRef(false);
+			_resetPlayerBufferMonitorState(0, false);
 			if (_cachedPrimaryMediaElement !== currentVideo) {
 				_clearCachedPrimaryMediaElement();
 			}
