@@ -626,7 +626,7 @@ describe("page-side fallback lifetime", () => {
 		pageFetch: ReturnType<typeof vi.fn>;
 		logs: string[];
 		install: () => void;
-		remove: (worker?: unknown) => boolean;
+		remove: (worker?: unknown, now?: number) => boolean;
 		pageState: Record<string, unknown>;
 	};
 
@@ -660,6 +660,7 @@ describe("page-side fallback lifetime", () => {
 				install: g._installPageSideM3U8Override as () => void,
 				remove: g._removePageSideM3U8OverrideWhenRecovered as (
 					worker?: unknown,
+					now?: number,
 				) => boolean,
 			});
 		} finally {
@@ -733,10 +734,10 @@ describe("page-side fallback lifetime", () => {
 			pageState.PageChannel = "second";
 
 			expect(remove(healthyWorker("live:second", 1))).toBe(false);
-			expect(remove(healthyWorker("live:first"))).toBe(false);
+			expect(remove(healthyWorker("live:first"), Date.now() + 1)).toBe(false);
 			expect(window.fetch).not.toBe(pageFetch);
 
-			expect(remove(healthyWorker("live:second"))).toBe(true);
+			expect(remove(healthyWorker("live:second"), Date.now() + 1)).toBe(true);
 			expect(window.fetch).toBe(pageFetch);
 			expect(states.get("live:first")).toMatchObject({
 				phase: "exhausted",

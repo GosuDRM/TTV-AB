@@ -6791,7 +6791,7 @@ describe("worker recovery lifecycle", () => {
 		const mediaOwner = {
 			__TTVABGeneration: 1,
 			__TTVABFirstPongAt: 90000,
-			__TTVABLastPongAt: 100000,
+			__TTVABLastPongAt: 90000,
 			__TTVABPageMediaType: "vod",
 			__TTVABPageVodID: "2827992810",
 			__TTVABPageMediaKey: "vod:2827992810",
@@ -6818,6 +6818,7 @@ describe("worker recovery lifecycle", () => {
 					"_promoteWorkerPlaybackOwner",
 				)(mediaOwner, 90000),
 			).toBe(true);
+			mediaOwner.__TTVABLastPongAt = Date.now();
 			expect(
 				T<
 					(
@@ -7663,6 +7664,130 @@ describe("crashed playback worker that keeps playing", () => {
 		return sample;
 	};
 
+	it("requires new media after a reload overtakes a delayed pong", () => {
+		const media = playingMedia();
+		fail();
+		vi.advanceTimersByTime(800);
+		media.time = 10.8;
+		media.bufferedEnd = 14;
+		observe();
+		const observedAt = Date.now();
+		expect(worker.__TTVABRevivalObservedAt).toBe(observedAt);
+		vi.advanceTimersByTime(2300);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+		expect(recovery().phase).toBe("awaiting-successor");
+		expect(Number(recovery().reloadDispatchedAt)).toBeGreaterThan(observedAt);
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(true);
+		expect(recovery().phase).toBe("awaiting-successor");
+		expect(tracked()).not.toContain(worker);
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		expect(tracked()).toContain(worker);
+	});
+
+	it("sends the midroll detected by the page to the revived worker", () => {
+		const media = playingMedia();
+		const url = "https://video-weaver.example.ttvnw.net/v1/playlist/held.m3u8";
+		const codec = "avc1.64002A";
+		const adId = "stitched-ad-page-midroll";
+		T<
+			(
+				key: string,
+				url: string,
+				codec: string,
+				cycle: number,
+				owner: object,
+			) => boolean
+		>("_rememberPageSidePlaybackOwner")(mediaKey, url, codec, 0, {
+			confirmedPlayback: true,
+			workerGeneration: worker.__TTVABGeneration,
+			decoderCodec: codec,
+		});
+		fail();
+		worker.messages.length = 0;
+		vi.advanceTimersByTime(300);
+		const cycle = T<(url: string, codec: string, playlist: string) => number>(
+			"_ensurePageSideFallbackAdCycle",
+		)(
+			url,
+			codec,
+			[
+				"#EXTM3U",
+				'#EXT-X-DATERANGE:ID="stitched-ad-page-midroll",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="1"',
+				"#EXTINF:15.000,",
+				"ad.ts",
+			].join("\n"),
+		);
+		expect(cycle).toBe(Date.now());
+		expect(state().CurrentAdMediaKey).toBe(mediaKey);
+		expect(state().AdPodProgressByMediaKey).toMatchObject({
+			[mediaKey]: { adIds: [adId], cycleStartedAt: cycle },
+		});
+		expect((g._S as { adsBlocked: number }).adsBlocked).toBe(1);
+		expect(posted()).not.toContain("UpdateAdPodProgress");
+		vi.advanceTimersByTime(500);
+		media.time += 0.8;
+		media.bufferedEnd += 2;
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		expect(posted()).toContain("UpdatePlayerIsPlaying");
+		expect((g._S as { adsBlocked: number }).adsBlocked).toBe(1);
+		expect(worker.messages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					message: {
+						key: "UpdateCurrentAdContext",
+						value: expect.objectContaining({ mediaKey }),
+					},
+				}),
+				expect.objectContaining({
+					message: {
+						key: "UpdateAdPodProgress",
+						value: expect.objectContaining({
+							mediaKey,
+							adIds: [adId],
+							cycleStartedAt: cycle,
+						}),
+					},
+				}),
+			]),
+		);
+	});
+
+	it.each(["disabled", "ended", "other channel", "superseded cycle"])(
+		"does not restore midroll progress after revival when %s",
+		(reason) => {
+			crashAndReload();
+			const cycleStartedAt = Date.now() - 500;
+			Object.assign(state(), {
+				IsAdStrippingEnabled: reason !== "disabled",
+				CurrentAdMediaKey:
+					reason === "ended"
+						? null
+						: reason === "other channel"
+							? "live:other"
+							: mediaKey,
+				AdPodProgressByMediaKey: {
+					[mediaKey]: { cycleStartedAt, adIds: ["stitched-ad-old"] },
+				},
+				StreamInfos:
+					reason === "superseded cycle"
+						? { [mediaKey]: { VisibleAdStartedAt: Date.now() } }
+						: {},
+			});
+			worker.messages.length = 0;
+			observe();
+			emitHarnessWorkerPong(worker);
+			expect(worker.__TTVABCrashed).toBe(false);
+			expect(posted()).toContain("UpdateToggleState");
+			expect(posted()).not.toContain("UpdateCurrentAdContext");
+			expect(posted()).not.toContain("UpdateAdPodProgress");
+		},
+	);
+
 	it("revives a worker that keeps playing new video after an error without reloading", () => {
 		const media = playingMedia();
 		fail();
@@ -7874,6 +7999,125 @@ describe("worker recovery readiness and replacement races", () => {
 		vi.clearAllTimers();
 		vi.unstubAllGlobals();
 	});
+
+	it("waits for two fresh hidden samples after a manual pause", () => {
+		const video = document.createElement("video");
+		video.currentTime = 10;
+		let paused = false;
+		vi.stubGlobal("_getPrimaryMediaElement", () => video);
+		vi.stubGlobal("_isNativeDocumentHidden", () => true);
+		vi.stubGlobal("_hasUserPauseIntent", () => paused);
+		g._doPlayerTask = vi.fn(() => {
+			recordTestPlayerReload(context.MediaKey);
+			return true;
+		});
+		crash();
+		vi.advanceTimersByTime(1000);
+		expect(recovery().hiddenLastMediaTime).toBe(10);
+		paused = true;
+		vi.advanceTimersByTime(14900);
+		expect(recovery().phase).toBe("waiting-user-pause");
+		expect(g._doPlayerTask).not.toHaveBeenCalled();
+		paused = false;
+		vi.advanceTimersByTime(100);
+		expect(g._doPlayerTask).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(5000);
+		expect(g._doPlayerTask).toHaveBeenCalledOnce();
+	});
+
+	it.each(["heartbeat", "playback", "both"])(
+		"requires new %s evidence after a clock rollback",
+		(kind) => {
+			crash();
+			vi.setSystemTime(220000);
+			const candidate = replacement();
+			vi.setSystemTime(100000);
+			if (kind === "heartbeat")
+				candidate.__TTVABPlaybackObservedAtByMediaKey.set(
+					context.MediaKey,
+					Date.now(),
+				);
+			if (kind === "playback")
+				T<(worker: object) => void>("_markWorkerPong")(candidate);
+			vi.advanceTimersByTime(1000);
+			expect(recovery().phase).not.toBe("stabilizing");
+			expect(
+				(g._WorkerPlaybackOwnerGenerationByContext as Map<string, number>).get(
+					context.MediaKey,
+				),
+			).not.toBe(2);
+			candidate.__TTVABPlaybackObservedAtByMediaKey.set(
+				context.MediaKey,
+				Date.now(),
+			);
+			T<(worker: object) => void>("_markWorkerPong")(candidate);
+			vi.advanceTimersByTime(5000);
+			expect(recovery().phase).toBe("stabilizing");
+		},
+	);
+
+	it.each([
+		"none",
+		"bootstrap",
+		"playback",
+		"completed during grace",
+		"unfinished",
+	])(
+		"does not restart a completed VOD on termination (worker observation: %s)",
+		(kind) => {
+			const vod = {
+				MediaType: "vod",
+				VodID: "2827992810",
+				MediaKey: "vod:2827992810",
+			};
+			window.history.replaceState(null, "", "/videos/2827992810");
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				PageMediaType: "vod",
+				PageVodID: vod.VodID,
+				PageMediaKey: vod.MediaKey,
+				PageChannel: null,
+			});
+			const video = document.createElement("video");
+			video.currentTime = 480;
+			Object.defineProperty(video, "ended", {
+				get: () =>
+					kind !== "unfinished" &&
+					(kind !== "completed during grace" || Date.now() >= 110000),
+			});
+			vi.stubGlobal("_getPrimaryMediaElement", () => video);
+			const worker: Record<string, unknown> = {
+				__TTVABIntentionallyTerminated: true,
+				__TTVABGeneration: 1,
+				__TTVABPageMediaType: "vod",
+				__TTVABPageVodID: vod.VodID,
+				__TTVABPageMediaKey: vod.MediaKey,
+			};
+			if (kind !== "none") {
+				worker[
+					kind === "bootstrap"
+						? "__TTVABPlaybackBootstrapObservedAtByMediaKey"
+						: "__TTVABPlaybackObservedAtByMediaKey"
+				] = new Map([[vod.MediaKey, Date.now()]]);
+			}
+			g._doPlayerTask = vi.fn(() => {
+				recordTestPlayerReload(vod.MediaKey);
+				return true;
+			});
+			expect(
+				T<(worker: object, context: object) => boolean>(
+					"_scheduleTerminatedPlaybackWorkerRecovery",
+				)(worker, vod),
+			).toBe(true);
+			vi.advanceTimersByTime(20000);
+			if (kind === "unfinished") {
+				expect(worker.__TTVABCrashed).toBe(true);
+				expect(g._doPlayerTask).toHaveBeenCalledOnce();
+				return;
+			}
+			expect(g._doPlayerTask).not.toHaveBeenCalled();
+			expect(worker.__TTVABCrashed).toBeUndefined();
+		},
+	);
 
 	it("keeps the reload budget available while Twitch temporarily has no usable player", () => {
 		const task = vi.fn(() => {
@@ -8131,6 +8375,36 @@ describe("worker recovery navigation ownership", () => {
 			{ broadcast: true },
 		);
 	}
+
+	it.each([0, 1])(
+		"resets the player wait on a new visit while retaining %i previous reloads",
+		(attempts) => {
+			const context = { MediaKey: "live:testchannel" };
+			const recover = T<
+				(worker: object, context: object, message: string) => boolean
+			>("_recoverCrashedWorker");
+			const state = T<(context: object) => Record<string, unknown>>(
+				"_getWorkerRecoveryState",
+			)(context);
+			state.attempts = attempts;
+			recover({ __TTVABGeneration: 1 }, context, "First visit");
+			vi.advanceTimersByTime(2200);
+			expect(state.phase).toBe("waiting-player");
+			expect(state.attempts).toBe(attempts);
+			navigate("/otherchannel");
+			vi.advanceTimersByTime(60000);
+			expect(state.phase).toBe("cancelled");
+			navigate("/testchannel");
+			g._doPlayerTask = vi.fn(() => {
+				recordTestPlayerReload(context.MediaKey);
+				return true;
+			});
+			recover({ __TTVABGeneration: 2 }, context, "Next visit");
+			vi.advanceTimersByTime(2500);
+			expect(g._doPlayerTask).toHaveBeenCalledOnce();
+			expect(state.attempts).toBe(attempts + 1);
+		},
+	);
 
 	it.each([
 		"crash",
@@ -14666,6 +14940,7 @@ describe("clean-playback reduced master recovery", () => {
 				pageState.DisableAutoplayBackup = disabled;
 				for (let refresh = 0; refresh < 8; refresh++) {
 					vi.setSystemTime(Date.now() + 480000);
+					emitHarnessWorkerPong(session.harness.worker);
 					session.control.probing = false;
 					await session.fetch(session.variants[0].url);
 					session.control.probing = true;
@@ -18661,6 +18936,7 @@ describe("worker ad-segment codec ownership", () => {
 
 describe("worker watchdog visibility awareness", () => {
 	const stubbedGlobals = [
+		"_getActivePictureInPicturePlaybackContext",
 		"_isNativeDocumentHidden",
 		"_isPlaybackPageUnfocused",
 		"_isActivePictureInPicturePlaybackContext",
@@ -18705,6 +18981,190 @@ describe("worker watchdog visibility awareness", () => {
 		stopWatchdog();
 		restoreGlobals();
 	});
+
+	it.each([
+		[false, 10000],
+		[false, 20000],
+		[true, 60000],
+		[true, 95000],
+	] as const)(
+		"recovers a silent worker with hidden=%s and %i ms callbacks",
+		(hidden, interval) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(100000);
+			g._isPlaybackPageUnfocused = () => hidden;
+			g._isNativeDocumentHidden = () => hidden;
+			g._hasUserPauseIntent = () => false;
+			const video = document.createElement("video");
+			video.currentTime = 12;
+			g._getPrimaryMediaElement = () => video;
+			g._installPageSideM3U8Override = vi.fn();
+			g._doPlayerTask = vi.fn(() => false);
+			const alive = makeTrackedWorker({
+				__TTVABPageMediaKey: "live:otherchannel",
+			});
+			alive.postMessage = () =>
+				T<(worker: object) => void>("_markWorkerPong")(alive);
+			const silent = makeTrackedWorker({
+				__TTVABGeneration: 1,
+				__TTVABPageMediaKey: "live:testchannel",
+			});
+			startWatchdog();
+			for (let tick = 0; tick < 8; tick++) {
+				vi.setSystemTime(Date.now() + interval - 5000);
+				vi.advanceTimersByTime(5000);
+				if (tick === 0) expect(silent.__TTVABCrashed).toBeUndefined();
+			}
+			expect(alive.__TTVABCrashed).toBeUndefined();
+			expect(silent.pings).toBeGreaterThanOrEqual(2);
+			expect(silent.__TTVABCrashed).toBe(true);
+		},
+	);
+
+	it.each([false, true])(
+		"keeps a moving video through repeated timer delays and detects a subsequent freeze (hidden=%s)",
+		(hidden) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(100000);
+			g._isPlaybackPageUnfocused = () => hidden;
+			g._isNativeDocumentHidden = () => hidden;
+			g._installPageSideM3U8Override = vi.fn();
+			g._doPlayerTask = vi.fn(() => false);
+			const video = document.createElement("video");
+			g._getPrimaryMediaElement = () => video;
+			const worker = makeTrackedWorker({
+				__TTVABFirstPongAt: 0,
+				__TTVABPageMediaKey: "live:testchannel",
+			});
+			T<(worker: object, context: object) => void>(
+				"_scheduleWorkerInitialHeartbeat",
+			)(worker, { MediaKey: "live:testchannel" });
+			startWatchdog();
+			for (let tick = 0; tick < 8; tick++) {
+				vi.setSystemTime(Date.now() + 95000);
+				video.currentTime += 1;
+				vi.advanceTimersByTime(5000);
+				expect(worker.__TTVABCrashed).toBeUndefined();
+			}
+			expect(g._doPlayerTask).not.toHaveBeenCalled();
+			vi.setSystemTime(Date.now() + 95000);
+			vi.advanceTimersByTime(5000);
+			expect(worker.__TTVABCrashed).toBe(true);
+			expect(worker.__TTVABInitialHeartbeatTimer).toBeNull();
+		},
+	);
+
+	it.each(["video", "missing"])(
+		"drops hidden %s evidence after leaving and returning to a channel",
+		(kind) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(100000);
+			g._isNativeDocumentHidden = () => true;
+			g._hasUserPauseIntent = () => false;
+			const video = document.createElement("video");
+			video.currentTime = 10;
+			g._getPrimaryMediaElement = () => (kind === "video" ? video : null);
+			g._installPageSideM3U8Override = vi.fn();
+			g._doPlayerTask = vi.fn(() => false);
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			Object.assign(state, {
+				PagePlaybackContextGeneration: 1,
+				StreamInfos: {},
+				StreamInfosByUrl: {},
+			});
+			const worker = makeTrackedWorker({
+				__TTVABGeneration: 1,
+				__TTVABPageMediaKey: "live:testchannel",
+			});
+			startWatchdog();
+			vi.advanceTimersByTime(20000);
+			expect(worker.__TTVABCrashed).toBeUndefined();
+			expect(
+				kind === "video"
+					? worker.__TTVABHiddenHeartbeatMediaTime
+					: worker.__TTVABHiddenHeartbeatMissingSamples,
+			).toBe(kind === "video" ? 10 : 1);
+			for (const path of ["/otherchannel", "/testchannel"]) {
+				window.history.replaceState(null, "", path);
+				T<(options: object) => unknown>("_syncPagePlaybackContext")({
+					broadcast: true,
+				});
+			}
+			expect(state.PagePlaybackContextGeneration).toBe(3);
+			vi.advanceTimersByTime(5000);
+			expect(worker.__TTVABCrashed).toBeUndefined();
+			expect(g._doPlayerTask).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(20000);
+			expect(worker.__TTVABCrashed).toBe(true);
+		},
+	);
+
+	it.each(["startup", "playing"])(
+		"keeps a paused PiP worker with the built player focus rules during %s",
+		(phase) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(100000);
+			const worker = makeTrackedWorker({
+				__TTVABPageMediaType: "live",
+				__TTVABPageChannel: "pipchannel",
+				__TTVABPageMediaKey: "live:pipchannel",
+			});
+			const context = {
+				MediaType: "live",
+				ChannelName: "pipchannel",
+				MediaKey: "live:pipchannel",
+				workerRef: new WeakRef(worker),
+				element: document.createElement("video"),
+			};
+			const player = createContext({
+				_normalizePlaybackContext: g._normalizePlaybackContext,
+				WeakRef,
+				Map,
+				WeakMap,
+				Set,
+				document,
+				window,
+			});
+			runInContext(
+				readFileSync(
+					resolve(__dirname, "../dist/src/modules/player.js"),
+					"utf8",
+				),
+				player,
+			);
+			player._getActivePictureInPicturePlaybackContext = () => context;
+			player._isNativeVisibilityHidden = () => true;
+			g._getActivePictureInPicturePlaybackContext = () => context;
+			g._isPlaybackPageUnfocused = player._isPlaybackPageUnfocused;
+			g._isNativeDocumentHidden = player._isNativeDocumentHidden;
+			g._isActivePictureInPicturePlaybackContext =
+				player._isActivePictureInPicturePlaybackContext;
+			let paused = true;
+			g._hasUserPauseIntent = (_: string, mediaKey: string) =>
+				paused && mediaKey === context.MediaKey;
+			g._installPageSideM3U8Override = vi.fn();
+			g._doPlayerTask = vi.fn(() => false);
+			expect(player._isActivePictureInPicturePlaybackContext(context)).toBe(
+				true,
+			);
+			expect(player._isPlaybackPageUnfocused(context)).toBe(false);
+			if (phase === "startup") {
+				worker.__TTVABFirstPongAt = 0;
+				T<(worker: object, context: object) => void>(
+					"_scheduleWorkerInitialHeartbeat",
+				)(worker, context);
+			}
+			startWatchdog();
+			vi.advanceTimersByTime(120000);
+			expect(g._doPlayerTask).not.toHaveBeenCalled();
+			expect(worker.__TTVABCrashed).toBeUndefined();
+			expect((g._S as { workers: unknown[] }).workers).toContain(worker);
+			paused = false;
+			vi.advanceTimersByTime(10000);
+			expect(worker.__TTVABCrashed).toBe(true);
+			expect(g._doPlayerTask).not.toHaveBeenCalled();
+		},
+	);
 
 	it("keeps pinging every worker when an earlier watchdog step or worker check throws", () => {
 		vi.useFakeTimers();

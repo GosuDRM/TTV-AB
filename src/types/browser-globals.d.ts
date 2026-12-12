@@ -105,6 +105,8 @@ interface Worker {
 	__TTVABTerminationRecoveryTimer?: ReturnType<typeof setTimeout> | null;
 	__TTVABMissedPongs?: number;
 	__TTVABLastPingSentAt?: number;
+	__TTVABAwaitingWakePong?: boolean;
+	__TTVABHeartbeatPageGeneration?: number;
 	__TTVABHiddenHeartbeatMediaTime?: number;
 	__TTVABHiddenHeartbeatMediaRef?: WeakRef<HTMLMediaElement> | null;
 	__TTVABHiddenHeartbeatMissingSamples?: number;

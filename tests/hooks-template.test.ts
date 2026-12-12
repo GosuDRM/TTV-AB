@@ -536,7 +536,9 @@ describe("worker message handler hardening", () => {
 		);
 		const block = source.slice(checkStart, checkEnd);
 		const fallbackAt = block.indexOf("_installPageSideM3U8Override();");
-		const throttleAt = block.indexOf("if (isThrottled || timerWasSuspended)");
+		const throttleAt = block.indexOf(
+			"if (isThrottled || timerWasSuspended || pausedPip)",
+		);
 		const recoveryAt = block.indexOf("_recoverCrashedWorker(");
 
 		expect(checkStart).toBeGreaterThan(-1);
