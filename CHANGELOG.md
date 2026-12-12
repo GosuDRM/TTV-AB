@@ -8,6 +8,11 @@ Fixed
 
 - **Shorter Wait at the Start of a Midroll** - When every replacement stream has ads, a slow search could freeze playback. On compatible AVC streams, the player now gets a silent hold within one playlist update interval while the search continues.
 - **No Pause During Repeat Searches** - With Low Quality Fallback on, checking all sources again could interrupt the silent hold for several seconds. The hold now keeps advancing while the player waits for a clean stream.
+- **Fewer Freezes With Several Streams Open** - A background tab or an unfocused window could get stuck in a rapid play and pause loop. Switching tabs quickly no longer stacks up playback retries, and the player skips attempts to resume a crashed or stopped worker.
+- **Black Screen After Switching Tabs** - If a stream that was playing goes blank while you are away or just after you return, the player can now rebuild it once after 12 seconds of confirmed failure in view.
+- **Fewer Unnecessary Reloads After Ads** - When you return to a tab, the player checks for fresh video frames before deciding that playback has frozen.
+- **Background Playback Across Small Gaps** - A stream that pauses itself at a short gap in buffered video can now skip past it while the tab is hidden, including just after a midroll.
+- **Manual Pauses During Midrolls** - Pausing a stream no longer uses up attempts to find another replacement stream if playback stalls later.
 
 ## [38.0.0] - 2026-12-12
 
