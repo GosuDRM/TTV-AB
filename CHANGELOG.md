@@ -2,6 +2,13 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [39.0.0] - 2026-12-12
+
+Fixed
+
+- **Shorter Wait at the Start of a Midroll** - When every replacement stream has ads, a slow search could freeze playback. On compatible AVC streams, the player now gets a silent hold within one playlist update interval while the search continues.
+- **No Pause During Repeat Searches** - With Low Quality Fallback on, checking all sources again could interrupt the silent hold for several seconds. The hold now keeps advancing while the player waits for a clean stream.
+
 ## [38.0.0] - 2026-12-12
 
 Fixed
