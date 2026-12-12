@@ -23,6 +23,22 @@ Fixed
 - **1440p After a Redirect** - The player remembers where Twitch moved the quality list so it can check whether 1440p is still available if the list gets shorter.
 - **Switching to AVC** - During an ad break, the AVC player now skips video options with missing or unsupported codecs and keeps audio-only options available.
 - **False Ad Breaks** - A channel name containing `stitched` in ordinary stream metadata no longer triggers ad blocking or increases the counter.
+- **Logs After a Reload** - Generate Log now includes the last saved events from the previous page even if you export immediately after reloading.
+- **Large Debug Logs** - Ad detections, break summaries, errors and the newest events are kept when a long log needs trimming. Saved snapshots now count events lost before the snapshot was taken.
+- **Multiple Twitch Tabs** - Generate Log puts the tab you started from first and reserves space for current events from each selected tab before adding older snapshots.
+- **Opening Generate Log** - If the browser refuses to open the export tab, the popup stays open and lets you try again.
+- **Saved Log Recovery** - A missing storage response no longer blocks later snapshots. If a tab returns an invalid log, Generate Log looks for its last saved snapshot.
+- **Language Changes During Export** - Switching languages keeps the correct save, retry or download status.
+- **Stream Quality in Logs** - The quality list updates when 1440p disappears or returns. Revisiting a channel or replacing the player no longer carries over an old backup reading.
+- **Playback Stall Reports** - Smooth slow-motion playback, speed changes and seeking no longer inflate stall time. Buffer details now show the ranges near the playhead.
+- **Playback Errors** - Separate failures in the same player worker keep their own messages, locations and stack traces.
+- **Backup Checks** - When another quality of a backup is tested, the log keeps the source name beside the result.
+
+Added
+
+- **Log Coverage** - Before saving, you can see how many tabs supplied live data or saved snapshots, how many failed and how many were omitted. You can retry or save the partial report.
+- **Latest Ad Break** - Each tab's report summarizes the latest recorded break, the backup path, how playback returned, stalls and whether video resumed. It also distinguishes selected, served and displayed quality.
+- **Playback Diagnostics** - Reports include the saved blocking, spoofing and fallback settings, the original tab's visibility and focus before export, and separate 1080p and 1440p decoder capability checks.
 
 ## [40.0.0] - 2026-12-12
 
