@@ -19487,8 +19487,13 @@ describe("ad break backup joining at the served end in the injected worker", () 
 	function setupServedEndJoin(
 		codec: string,
 		lagSegments: number,
-		options: { markersOnly?: boolean; backupAdMarked?: boolean } = {},
+		options: {
+			markersOnly?: boolean;
+			backupAdMarked?: boolean;
+			delayMs?: number;
+		} = {},
 	) {
+		const backupDelayMs = options.delayMs ?? 150;
 		const start = Date.parse("2026-10-06T00:05:30Z");
 		vi.useFakeTimers();
 		vi.setSystemTime(start + 9000);
@@ -19546,7 +19551,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			async (input: RequestInfo | URL, options?: RequestInit) => {
 				const url = new URL(String(input));
 				if (url.hostname === "gql.twitch.tv") {
-					await new Promise((resolve) => setTimeout(resolve, 150));
+					await new Promise((resolve) => setTimeout(resolve, backupDelayMs));
 					const type = JSON.parse(String(options?.body)).variables.playerType;
 					return Response.json({
 						data: {
@@ -19556,7 +19561,8 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				}
 				if (url.hostname === "usher.ttvnw.net") {
 					const token = url.searchParams.get("token");
-					if (token) await new Promise((resolve) => setTimeout(resolve, 150));
+					if (token)
+						await new Promise((resolve) => setTimeout(resolve, backupDelayMs));
 					if (token?.includes("picture-by-picture"))
 						return new Response(
 							`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,VIDEO="360p30",CODECS="avc1.4D401E,mp4a.40.2"\n${pictureByPictureMediaUrl}`,
@@ -19566,7 +19572,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				if (url.href === nativeUrl) return new Response(media("native"));
 				if (url.href === pictureByPictureMediaUrl)
 					return new Response(media("pbp"));
-				await new Promise((resolve) => setTimeout(resolve, 150));
+				await new Promise((resolve) => setTimeout(resolve, backupDelayMs));
 				return new Response(media("site"));
 			},
 		);
@@ -19635,10 +19641,58 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			startBreak,
 			fetchText,
 			masterUrl,
+			nativeUrl,
 			pictureByPictureMediaUrl,
 		};
 	}
 
+	it.each([
+		[true, false],
+		[false, false],
+		[true, true],
+		[false, true],
+	] as const)(
+		"answers a mapped midroll before the slow search finishes, fallback disabled=%s, markers only=%s",
+		async (disabled, markersOnly) => {
+			const f = setupServedEndJoin("avc1.64002a", 0, {
+				backupAdMarked: true,
+				markersOnly,
+				delayMs: 500,
+			});
+			try {
+				f.state.DisableAutoplayBackup = disabled;
+				f.control.pictureByPictureAdMarked = true;
+				const fetch = f.runtime.scope.fetch as typeof globalThis.fetch;
+				await fetch(f.masterUrl);
+				const native = await (await fetch(f.nativeUrl)).text();
+				expect(native).toContain("/native/segment-503.mp4");
+				await vi.advanceTimersByTimeAsync(2000);
+				f.control.offset += 2000;
+				f.control.adFrom = 504;
+				const start = Date.now();
+				const bridge = await (await fetch(f.nativeUrl)).text();
+				expect(bridge).toContain("/native/segment-503.mp4");
+				expect(bridge).not.toMatch(/ad-segment-|stitched-ad/);
+				await vi.advanceTimersByTimeAsync(2000);
+				f.control.offset += 2000;
+				const pending = fetch(f.nativeUrl).then(async (res) => ({
+					output: await res.text(),
+					elapsed: Date.now() - start,
+				}));
+				const [{ output, elapsed }] = await Promise.all([
+					pending,
+					vi.advanceTimersByTimeAsync(20000),
+				]);
+				expect(output).toContain("__ttvab_empty_hold_init.mp4");
+				expect(output).toContain("__ttvab_empty_hold_segment.m4s");
+				expect(output).not.toMatch(/ad-segment-|stitched-ad/);
+				expect(elapsed).toBeLessThanOrEqual(2250);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
 	it.each(["hev1.1.6.L150.90.0.0.0.0.0", "av01.0.13M.08", "avc1.64002a"])(
 		"repeats the joined %s backup segment until the backup lists a new one",
 		async (codec) => {
@@ -20258,6 +20312,23 @@ describe("allowed channels in the injected worker", () => {
 	const adPlaylist = (channel: string) =>
 		`#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="2026-12-01T00:00:00.000Z",DURATION=30\n#EXTINF:2.000,Amazon\nhttps://edge.example/adsquared/${channel}-ad-1.ts\n#EXT-X-TWITCH-PREFETCH:https://edge.example/adsquared/${channel}-ad-2.ts`;
 
+	async function expectBlockedPlaylist(request: Promise<Response>) {
+		const [response] = await Promise.all([
+			request,
+			vi.advanceTimersByTimeAsync(8000),
+		]);
+		expect(response.ok).toBe(true);
+		const playlist = await response.text();
+		expect(playlist).toMatch(/^#EXTM3U\r?\n/);
+		expect(playlist).not.toMatch(/stitched-ad|\/adsquared\//);
+		const urls = playlist
+			.split(/\r?\n/)
+			.filter((line) => line && !line.startsWith("#"));
+		expect(urls.length).toBeGreaterThan(0);
+		for (const url of urls)
+			expect(new URL(url).pathname).toBe("/__ttvab_empty_hold_segment.ts");
+	}
+
 	function startAllowedRuntime(allowed: string[]) {
 		vi.useFakeTimers();
 		vi.setSystemTime(300000);
@@ -20273,6 +20344,7 @@ describe("allowed channels in the injected worker", () => {
 				/edge\.example\/(\w+)\/\w+\/\d+\.m3u8(?:\?|$)/,
 			);
 			if (mediaMatch) return new Response(adPlaylist(mediaMatch[1]));
+			if (url === g._EMPTY_SEGMENT_URL) return new Response("blank-segment");
 			if (url.includes("/adsquared/")) return new Response("ad-bytes");
 			return new Response("unavailable", { status: 503 });
 		});
@@ -20327,13 +20399,7 @@ describe("allowed channels in the injected worker", () => {
 			await expect(
 				workerFetch("https://edge.example/adsquared/supportme-ad-1.ts"),
 			).rejects.toMatchObject({ name: "AbortError" });
-			const media = workerFetch(variant).then(
-				(res) => res.text(),
-				(err) => `failed:${err.name}`,
-			);
-			await vi.advanceTimersByTimeAsync(8000);
-			const result = await media;
-			expect(result).not.toEqual(old);
+			await expectBlockedPlaylist(workerFetch(variant));
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();
@@ -20374,16 +20440,11 @@ describe("allowed channels in the injected worker", () => {
 						Number(state.PagePlaybackContextGeneration || 0) + 1;
 				}
 				const segment = () =>
-					workerFetch("https://edge.example/adsquared/supportme-ad-1.ts").then(
-						(r) => r.text(),
-						(e) => `failed:${e.name}`,
-					);
-				const before = await segment();
-				expect(before).not.toBe("ad-bytes");
+					workerFetch("https://edge.example/adsquared/supportme-ad-1.ts");
+				await expect(segment()).rejects.toMatchObject({ name: "AbortError" });
 				release(new Response(adPlaylist("supportme")));
 				expect(await old).toBe("AbortError");
-				const after = await segment();
-				expect(after).not.toBe("ad-bytes");
+				await expect(segment()).rejects.toMatchObject({ name: "AbortError" });
 			} finally {
 				harness.restore();
 				vi.clearAllTimers();
@@ -20509,13 +20570,9 @@ describe("allowed channels in the injected worker", () => {
 			await workerFetch("https://edge.example/supportme/first/1080.m3u8");
 			state.PageMediaKey = "live:otherchan";
 			await workerFetch(usher("otherchan", "first"));
-			const segment = await workerFetch(
-				"https://edge.example/adsquared/supportme-ad-1.ts",
-			).then(
-				(response) => response.text(),
-				(error) => `failed:${error?.name}`,
-			);
-			expect(segment).not.toBe("ad-bytes");
+			await expect(
+				workerFetch("https://edge.example/adsquared/supportme-ad-1.ts"),
+			).rejects.toMatchObject({ name: "AbortError" });
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();
@@ -20527,21 +20584,14 @@ describe("allowed channels in the injected worker", () => {
 		try {
 			state.PageMediaKey = "live:otherchan";
 			await workerFetch(usher("otherchan", "first"));
-			const media = workerFetch(
-				"https://edge.example/otherchan/first/1080.m3u8",
-			).then(
-				(response) => response.text(),
-				(error) => `failed:${error?.name}`,
+			await expectBlockedPlaylist(
+				workerFetch("https://edge.example/otherchan/first/1080.m3u8"),
 			);
-			await vi.advanceTimersByTimeAsync(8000);
-			expect(await media).not.toBe(adPlaylist("otherchan"));
 			const segment = await workerFetch(
 				"https://edge.example/adsquared/otherchan-ad-1.ts",
-			).then(
-				(response) => response.text(),
-				(error) => `failed:${error?.name}`,
 			);
-			expect(segment).not.toBe("ad-bytes");
+			expect(segment.ok).toBe(true);
+			expect(await segment.text()).toBe("blank-segment");
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();
@@ -20556,14 +20606,9 @@ describe("allowed channels in the injected worker", () => {
 			state.CurrentAdChannel = "supportme";
 			state.CurrentAdMediaKey = "live:supportme";
 			await workerFetch(usher("supportme", "first"));
-			const media = workerFetch(
-				"https://edge.example/supportme/first/1080.m3u8",
-			).then(
-				(response) => response.text(),
-				(error) => `failed:${error?.name}`,
+			await expectBlockedPlaylist(
+				workerFetch("https://edge.example/supportme/first/1080.m3u8"),
 			);
-			await vi.advanceTimersByTimeAsync(8000);
-			expect(await media).not.toBe(adPlaylist("supportme"));
 			await workerFetch(usher("supportme", "second"));
 			expect(
 				logs().filter((message) =>
@@ -20604,14 +20649,9 @@ describe("allowed channels in the injected worker", () => {
 				).text(),
 			).toBe(adPlaylist("supportme"));
 			await workerFetch(usher("supportme", "second"));
-			const media = workerFetch(
-				"https://edge.example/supportme/second/1080.m3u8",
-			).then(
-				(response) => response.text(),
-				(error) => `failed:${error?.name}`,
+			await expectBlockedPlaylist(
+				workerFetch("https://edge.example/supportme/second/1080.m3u8"),
 			);
-			await vi.advanceTimersByTimeAsync(8000);
-			expect(await media).not.toBe(adPlaylist("supportme"));
 		} finally {
 			harness.restore();
 			vi.clearAllTimers();

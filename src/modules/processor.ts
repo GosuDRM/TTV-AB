@@ -9773,9 +9773,26 @@ async function _processM3U8Core(
 		) {
 			startIdx = __TTVAB_STATE__.PlayerReloadMinimalRequestsPlayerIndex;
 		}
+		const canHoldMidroll =
+			_getIdentifiedLiveAdRollType(info) === "midroll" &&
+			(info._LastServedPlaylistKind === "native" ||
+				(info._LastServedPlaylistKind === "hold" &&
+					info._EmptyAdHoldWindow?.cycleStartedAt ===
+						info.VisibleAdStartedAt)) &&
+			!info.LastCleanBackupM3U8 &&
+			!info.IsUsingBackupStream &&
+			!info.IsHoldingBackupAfterAd &&
+			!info.IsUsingModifiedM3U8 &&
+			!info.EnhancedDecoderCodecFamily &&
+			!info.EnhancedDecoderCodec &&
+			!info._CodecHandoffPendingId &&
+			!isEnhancedCodec &&
+			requestCodecFamily === "avc" &&
+			(!/(?:^|\n)\s*#EXT-X-MAP:/.test(text) || _hasAvcOnlyLiveCatalog(info));
 		const startPrewarmBackupSearch = () => {
 			if (info._BackupSearchStartedAt || info.IsUsingFallbackStream) return;
 			const searchStartToken = {};
+			const previousSearchCompletedAt = info._LastBackupSearchCompletedAt;
 			const searchStartEpoch = Math.max(0, Number(info.BackupSearchEpoch) || 0);
 			const searchCycleStartedAt = Math.max(
 				0,
@@ -9792,7 +9809,11 @@ async function _processM3U8Core(
 				info._BackupSearchStartToken = null;
 				info._BackupSearchStartedAt = 0;
 				if (
-					result?.m3u8 &&
+					(result?.m3u8 ||
+						(canHoldMidroll &&
+							!info.LastCleanBackupM3U8 &&
+							info._LastBackupSearchCompletedAt === previousSearchCompletedAt &&
+							_getIdentifiedLiveAdRollType(info) === "midroll")) &&
 					_isBackupSearchContextCurrent(
 						info,
 						searchStartEpoch,
@@ -10065,6 +10086,12 @@ async function _processM3U8Core(
 			}
 		}
 
+		if (canHoldMidroll) {
+			if (!info._BackupSearchPromise && !info._BackupSearchPromises?.size)
+				startPrewarmBackupSearch();
+			_deferAdStartHold(info, text, requestAdContext);
+			return _stripAds(text, false, info);
+		}
 		const backupTargetRes = _resolveAdBackupTargetResolution(info, url) || res;
 		if (
 			__TTVAB_STATE__.DisableAutoplayBackup === true &&

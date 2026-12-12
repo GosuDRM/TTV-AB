@@ -1116,18 +1116,16 @@ describe("rechecking ad-marked sessions while the hold plays", () => {
 		const logs: string[] = [];
 		fixture.context._log = (message: string) => logs.push(message);
 		const poll = async () => {
-			let output: string | null = null;
-			fixture.process().then(
-				(text) => {
-					output = text;
-				},
-				(error) => {
-					output = `error ${error?.name}`;
-				},
-			);
-			for (let step = 0; output === null && step < 400; step++)
+			let settled = false;
+			const markSettled = () => {
+				settled = true;
+			};
+			const pending = fixture.process();
+			void pending.then(markSettled, markSettled);
+			for (let step = 0; !settled && step < 400; step++)
 				await vi.advanceTimersByTimeAsync(50);
-			return String(output);
+			expect(settled).toBe(true);
+			return pending;
 		};
 		const loseServedBackup = async () => {
 			fixture.controls.clean = true;
