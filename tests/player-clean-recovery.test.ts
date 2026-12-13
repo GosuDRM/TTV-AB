@@ -795,6 +795,43 @@ describe("ad break rebuffering summary", () => {
 		]);
 	});
 
+	it("counts a jump past a buffered hole as skipped stream, but not a new source or player reload", () => {
+		const video = document.createElement("video");
+		document.body.append(video);
+		let time = 10;
+		let source = "blob:first";
+		Object.defineProperties(video, {
+			currentTime: { get: () => time, configurable: true },
+			currentSrc: { get: () => source, configurable: true },
+			paused: { value: false, configurable: true },
+			readyState: { value: 4, configurable: true },
+		});
+		const sample = (advanceMs: number, mediaSeconds = advanceMs / 1000) => {
+			vi.advanceTimersByTime(advanceMs);
+			time += mediaSeconds;
+			run("_sampleAdRebuffering", video, "live:testchannel", 1000000);
+		};
+		run("_sampleAdRebuffering", video, "live:testchannel", 1000000);
+		sample(600);
+		sample(600, 2.663);
+		sample(600);
+		source = "blob:second";
+		sample(600, 5);
+		sample(600);
+		(g.__TTVAB_STATE__ as Record<string, unknown>).LastPlayerReloadAt =
+			Date.now();
+		sample(600, 4);
+		sample(600);
+		sample(600, 0.9);
+		run("_logAdRebufferSummary");
+		expect(rebufferLogs()).toEqual([
+			[
+				"[Break] rebuffering live:testchannel cycle 1000000: none over 4.8s visible; 1 skip ahead, 2.1s of stream skipped (at 1.2s for 2.1s)",
+				"warning",
+			],
+		]);
+	});
+
 	it("reports a stall during the break once the ad context ends", async () => {
 		const playback = makePlayback();
 		const setFrozen = controlClock(playback.video);

@@ -165,6 +165,7 @@ const _AD_REBUFFER_MIN_STALL_MS = 500;
 const _AD_REBUFFER_STALLING_INTERVAL_LOST_MS = 250;
 const _AD_REBUFFER_MAX_SAMPLE_GAP_MS = 5000;
 const _AD_REBUFFER_MAX_LISTED_STALLS = 8;
+const _AD_REBUFFER_MIN_SKIP_MS = 500;
 const _VISIBILITY_RESUME_RETRY_DELAYS_MS = [80, 250, 700, 1500];
 const _HIDDEN_VISIBILITY_RESUME_RETRY_DELAYS_MS = [120, 500, 1500, 3000];
 const _SECONDARY_PLAYER_HANDOFF_WINDOW_MS = 2700000;
@@ -260,6 +261,10 @@ const _AdRebufferState = {
 	stallCount: 0,
 	totalStallMs: 0,
 	stalls: [] as Array<{ startedAt: number; lostMs: number }>,
+	lastSource: "",
+	skipCount: 0,
+	totalSkippedMs: 0,
+	skips: [] as Array<{ at: number; skippedMs: number }>,
 	reloadGapMs: -1,
 };
 const _HiddenCleanLiveStallState = {
@@ -7763,6 +7768,10 @@ function _resetAdRebufferState(mediaKey = null, cycleStartedAt = 0) {
 	_AdRebufferState.stallCount = 0;
 	_AdRebufferState.totalStallMs = 0;
 	_AdRebufferState.stalls = [];
+	_AdRebufferState.lastSource = "";
+	_AdRebufferState.skipCount = 0;
+	_AdRebufferState.totalSkippedMs = 0;
+	_AdRebufferState.skips = [];
 	_AdRebufferState.reloadGapMs = -1;
 }
 
@@ -7806,11 +7815,24 @@ function _logAdRebufferSummary() {
 		const unlisted = stallCount - _AdRebufferState.stalls.length;
 		summary = `${stallCount} stall${stallCount === 1 ? "" : "s"}, ${formatSeconds(_AdRebufferState.totalStallMs)} total ${visible} (at ${listed}${unlisted > 0 ? `, +${unlisted} more` : ""})`;
 	}
+	const skipCount = _AdRebufferState.skipCount;
+	if (skipCount > 0) {
+		const listed = _AdRebufferState.skips
+			.map(
+				(skip) =>
+					`${formatSeconds(skip.at - startedAt)} for ${formatSeconds(skip.skippedMs)}`,
+			)
+			.join(", ");
+		const unlisted = skipCount - _AdRebufferState.skips.length;
+		summary += `; ${skipCount} skip${skipCount === 1 ? "" : "s"} ahead, ${formatSeconds(_AdRebufferState.totalSkippedMs)} of stream skipped (at ${listed}${unlisted > 0 ? `, +${unlisted} more` : ""})`;
+	}
 	if (_AdRebufferState.reloadGapMs >= 0)
 		summary += `; player reload advancing after ${formatSeconds(_AdRebufferState.reloadGapMs)}`;
 	_log(
 		`[Break] rebuffering ${_AdRebufferState.mediaKey}${_AdRebufferState.cycleStartedAt ? ` cycle ${_AdRebufferState.cycleStartedAt}` : ""}: ${summary}`,
-		stallCount > 0 || _AdRebufferState.reloadGapMs >= 0 ? "warning" : "info",
+		stallCount > 0 || skipCount > 0 || _AdRebufferState.reloadGapMs >= 0
+			? "warning"
+			: "info",
 	);
 	_resetAdRebufferState();
 }
@@ -7851,6 +7873,7 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 		return;
 	}
 	const currentTime = Number(video.currentTime) || 0;
+	const source = String(video.currentSrc || video.src || "");
 	if (
 		_AdRebufferState.videoRef?.deref() !== video ||
 		_AdRebufferState.lastSampleAt <= 0 ||
@@ -7863,17 +7886,26 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 		_AdRebufferState.playbackRate = rate;
 		_AdRebufferState.lastSampleAt = now;
 		_AdRebufferState.lastCurrentTime = currentTime;
+		_AdRebufferState.lastSource = source;
 		return;
 	}
 	const elapsedMs = now - _AdRebufferState.lastSampleAt;
-	const playedMs = Math.min(
-		elapsedMs,
-		Math.max(
-			0,
-			((currentTime - _AdRebufferState.lastCurrentTime) * 1000) / rate,
-		),
-	);
+	const advancedMediaMs =
+		(currentTime - _AdRebufferState.lastCurrentTime) * 1000;
+	const playedMs = Math.min(elapsedMs, Math.max(0, advancedMediaMs / rate));
 	const lostMs = elapsedMs - playedMs;
+	const skippedMs = advancedMediaMs - elapsedMs * rate;
+	if (
+		skippedMs >= _AD_REBUFFER_MIN_SKIP_MS &&
+		source === _AdRebufferState.lastSource &&
+		now - (Number(__TTVAB_STATE__?.LastPlayerReloadAt) || 0) >=
+			_VIDEO_TIMELINE_RESTART_OWN_RELOAD_MS
+	) {
+		_AdRebufferState.skipCount += 1;
+		_AdRebufferState.totalSkippedMs += skippedMs;
+		if (_AdRebufferState.skips.length < _AD_REBUFFER_MAX_LISTED_STALLS)
+			_AdRebufferState.skips.push({ at: now, skippedMs });
+	}
 	_AdRebufferState.observedMs += elapsedMs;
 	if (lostMs >= _AD_REBUFFER_STALLING_INTERVAL_LOST_MS) {
 		if (!_AdRebufferState.stallStartedAt) {
@@ -7887,6 +7919,7 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 	}
 	_AdRebufferState.lastSampleAt = now;
 	_AdRebufferState.lastCurrentTime = currentTime;
+	_AdRebufferState.lastSource = source;
 }
 
 function _sampleAdRebufferingAfterBreak(isHidden, isOffline) {

@@ -1369,7 +1369,7 @@ describe("popup log collection lifecycle", () => {
 					m: "[Break] ended live:else cycle 110: unrelated",
 				},
 				{
-					m: "[Break] rebuffering live:channel cycle 100: 1 stall, 2.0s total over 6.0s visible",
+					m: "[Break] rebuffering live:channel cycle 100: 1 stall, 2.0s total over 6.0s visible (at 3.0s for 2.0s); 1 skip ahead, 2.1s of stream skipped (at 5.0s for 2.1s); player reload advancing after 3.4s",
 				},
 			],
 		};
@@ -1380,7 +1380,7 @@ describe("popup log collection lifecycle", () => {
 		);
 		expect(summary()).toContain("autoplay -> native | Native return: playlist");
 		expect(summary()).toContain(
-			"1 stall, 2.0s total over 6.0s visible | Video advanced after return: yes",
+			"Rebuffering: 1 stall, 2.0s total over 6.0s visible; 1 skip ahead, 2.1s of stream skipped; player reload advancing after 3.4s | Video advanced after return: yes",
 		);
 		expect(summary()).toContain(
 			"selected 1440p60 | served native 2560x1440 | observed 2560x1440",
