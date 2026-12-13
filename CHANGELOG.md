@@ -2,6 +2,15 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [41.0.2] - 2026-12-13
+
+Fixed
+
+- **Black Screens During Ad Breaks** - With Low Quality Fallback on, the player now rechecks earlier 360p streams that had ads. Playback can resume when two checks confirm that live video is advancing without ads.
+- **Starting a Stream During Ads** - Even after a slow first search, the player keeps checking for live video while it waits to request new streams.
+- **Long Midrolls** - The player now checks the first replacement stream from each source for up to two minutes. That stream can return to live video while newer streams are still showing ads.
+- **HD Recovery** - The player no longer checks the same HD stream twice under different names. Once it confirms that HD is back, it tries that stream before starting another 360p search.
+
 ## [41.0.1] - 2026-12-13
 
 Fixed
