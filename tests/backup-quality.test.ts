@@ -375,6 +375,22 @@ function setupEmergencyBridge(roll = "preroll") {
 	};
 }
 
+async function settlePoll<T>(response: Promise<T>) {
+	let settled = false;
+	response.then(
+		() => {
+			settled = true;
+		},
+		() => {
+			settled = true;
+		},
+	);
+	for (let waited = 0; !settled && waited < 20000; waited += 100)
+		await vi.advanceTimersByTimeAsync(100);
+	if (!settled) throw new Error("the playlist request did not finish");
+	return response;
+}
+
 describe("midroll recovery when every replacement starts with ads", () => {
 	const hold = "__ttvab_empty_hold_segment.ts";
 	function setupMidroll(disabled = false, mapped = false) {
@@ -1412,6 +1428,49 @@ describe.each(["preroll", "midroll"])(
 				f.poll();
 				await vi.advanceTimersByTimeAsync(16000);
 				expect(keptRequests(f)).toHaveLength(2);
+			});
+
+		if (roll === "preroll")
+			it("finishes checking the kept session it is holding before trying the next one", async () => {
+				const f = setupEmergencyBridge(roll);
+				f.state.DisableAutoplayBackup = false;
+				f.control.keptClean = true;
+				f.control.delayMs = 200;
+				const logs: string[] = [];
+				f.context._log = (message: string) => logs.push(message);
+				keepSessions(f, [
+					{ type: "autoplay", clean: true, readAgoMs: 44000 },
+					{ type: "embed", clean: false, readAgoMs: 136000 },
+					{ type: "popout", clean: false, readAgoMs: 134000 },
+					{ type: "mobile_web", clean: false, readAgoMs: 108000 },
+					{ type: "site", clean: false, readAgoMs: 83000 },
+				]);
+				const keptAutoplay = f.state.KeptBackupSessions.sessions[0];
+				keptAutoplay.m3u8 = master("autoplay", "avc1.640033").replace(
+					"/autoplay/",
+					"/kept-autoplay/",
+				);
+				const startedAt = Date.now();
+				let fullQualityAt = 0;
+				for (let poll = 0; poll < 9 && !fullQualityAt; poll++) {
+					const pollAt = startedAt + poll * 2000;
+					if (Date.now() < pollAt)
+						await vi.advanceTimersByTimeAsync(pollAt - Date.now());
+					const output = await settlePoll(f.poll());
+					expect(output).not.toContain("stitched-ad");
+					if (output.includes("/kept-embed/1080/"))
+						fullQualityAt = Date.now() - startedAt;
+				}
+				expect(fullQualityAt).toBeGreaterThan(0);
+				expect(fullQualityAt).toBeLessThanOrEqual(12000);
+				expect(
+					keptRequests(f).filter(
+						(url) => !/\/kept-(autoplay|embed)\//.test(url),
+					),
+				).toEqual([]);
+				expect(logs).toContain(
+					"[Trace] embed/kept held for a second clean check; continuing clean autoplay bridge",
+				);
 			});
 
 		if (roll === "preroll")
@@ -3009,6 +3068,66 @@ function setupProbation() {
 	};
 }
 
+describe("served full-quality backup that gets its own ads", () => {
+	async function serveSiteUntilItGetsAds(fallbackDisabled: boolean) {
+		const f = setupEmergencyBridge("midroll");
+		f.state.DisableAutoplayBackup = fallbackDisabled;
+		f.control.autoplayClean = false;
+		f.control.normalClean = true;
+		f.control.delayMs = 200;
+		const logs: string[] = [];
+		f.context._log = (message: string) => logs.push(message);
+		expect(await settlePoll(f.poll())).toContain("/site/1080/");
+		await vi.advanceTimersByTimeAsync(16000);
+		expect(await settlePoll(f.poll())).toContain("/site/1080/");
+		await vi.advanceTimersByTimeAsync(2000);
+		f.control.normalClean = false;
+		f.control.autoplayClean = true;
+		const tokensBefore = f.tokens.length;
+		const logsBefore = logs.length;
+		const output = await settlePoll(f.poll());
+		return {
+			f,
+			output,
+			tokens: f.tokens.slice(tokensBefore),
+			logs: logs.slice(logsBefore),
+		};
+	}
+
+	it("checks the 360p source next with Low Quality Fallback on", async () => {
+		const { f, output, tokens, logs } = await serveSiteUntilItGetsAds(false);
+		expect(output).toContain("/autoplay/360/");
+		expect(output).not.toContain("stitched-ad");
+		expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
+		expect(tokens).toEqual(["autoplay"]);
+		expect(logs).toContain(
+			"[Trace] Served backup site/signed-out turned ad-marked; checking autoplay next for a clean 360p fallback",
+		);
+		expect(logs).toContainEqual(
+			expect.stringMatching(
+				/^\[Trace\] Backup search [\d.]+s: checked site, autoplay; using autoplay\/signed-out$/,
+			),
+		);
+		expect(f.info._BackupPinFlipCount).toBe(1);
+		expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+	});
+
+	it("keeps checking full-quality sources first with Low Quality Fallback off", async () => {
+		const { output, tokens, logs } = await serveSiteUntilItGetsAds(true);
+		expect(output).toContain("/autoplay/360/");
+		expect(tokens).toEqual([
+			"embed",
+			"popout",
+			"mobile_web",
+			"mobile_feed",
+			"autoplay",
+		]);
+		expect(logs).not.toContainEqual(
+			expect.stringContaining("checking autoplay next"),
+		);
+	});
+});
+
 describe("HD backup probation through playlist polling", () => {
 	it("asks for a fresh site session in the same search when the session opened before the break gets ads after a clean look", async () => {
 		const f = setupProbation();
@@ -3048,7 +3167,7 @@ describe("HD backup probation through playlist polling", () => {
 			return new Response(media("site", 1080, 400, true));
 		});
 		const heldForAnotherLook =
-			/^\[Trace\] (Fresh site session held|Holding site until)/;
+			/^\[Trace\] (site\/pre-break held|Holding site until)/;
 		const rejected = "[Trace] Rejected site/pre-break (ad-marked)";
 		for (
 			let look = 0;
