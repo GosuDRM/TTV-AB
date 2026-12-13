@@ -92,6 +92,8 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **1440p During Ad Breaks** - The player now distinguishes 1440p from 1080p when their stream addresses differ only by a quality setting.
 - **Delayed Video Requests** - If Twitch reuses a stream address for a different codec, the player discards late responses that could interrupt playback.
 - **Finding a Live Backup** - When a replacement stream has ended or its playlist skips segments, the player keeps looking for a playable backup.
+- **Replacement Stream With Its Own Ads** - With Low Quality Fallback on, when the full-quality replacement gets its own ads during a break, the 360p fallback is now checked next instead of after every other source, so playback waits less. The search for full quality continues behind it.
+- **Full Quality After a Reload** - When a reloaded stream starts with an ad break, a replacement stream kept from before the reload that already looked ad-free now finishes its checks before the next kept stream is tried, so full quality returns sooner.
 - **Returning to Live Video** - An ended or incomplete playlist can no longer trigger an early switch back to the original stream.
 - **Restoring the Selected 1440p Stream** - When HEVC and AV1 both offer 1440p at the same frame rate, the player now honors your selected quality even if Twitch lists the other codec first.
 - **1440p After a Redirect** - The player remembers where Twitch moved the quality list so it can check whether 1440p is still available if the list gets shorter.
@@ -107,6 +109,11 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Playback Stall Reports** - Smooth slow-motion playback, speed changes and seeking no longer inflate stall time. Buffer details now show the ranges near the playhead.
 - **Playback Errors** - Separate failures in the same player worker keep their own messages, locations and stack traces.
 - **Backup Checks** - When another quality of a backup is tested, the log keeps the source name beside the result.
+- **Skipped Video in Debug Logs** - The ad break rebuffering summary now records when the player jumps over a gap in its buffer and how much of the stream it skipped. These jumps were reported as no rebuffering before.
+- **Player Rebuild Time in Generate Log** - The latest break summary keeps how long a rebuilt player took to resume, even when stalls are listed.
+- **Backup Search Summaries** - Every backup search now ends with its summary line. When a newer update replaced its result, the line names the stream that keeps playing instead of saying no clean source was found.
+- **Break End Warnings** - Debug logs no longer warn about a failed request after a break when the request was sent before the break ended, such as one cut off by a player rebuild.
+- **Skipped Clean Checks in Debug Logs** - When the 360p stream cannot be updated while a full-quality stream waits for its clean check, the log now says why, explaining a full-quality stream used without that check.
 
 Added
 
