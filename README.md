@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v41.0.1 - 2026-12-13
+
+- **Old Ads After a Player Restart** - When Twitch lists the same ads again just after a restart, the player can recognize a completed break and check for the original stream sooner.
+- **Backup Playback After a Restart** - If ad markers return just after playback resumes, the player now gives a compatible backup time to load before the request fails.
+- **Repeated Video Segments** - When Twitch repeats the same playlist just after the switch back to the original stream, the player can keep its place without rejecting the update or replaying video.
+- **Returning to the Original Stream** - The player now waits for the original video to line up with the backup before reporting a successful switch back without a reload.
+- **HD Retries During Ad Breaks** - While all HD sources are temporarily unavailable, the 360p backup keeps refreshing. An empty search no longer delays the next HD check.
+- **Generated Logs** - The latest break summary now includes interrupted attempts to return to the original stream. Debug logs also explain when the player cannot safely fill a gap while waiting for a backup.
+
 ### v41.0.0 - 2026-12-13
 
 - **Ad Spoofing After a Player Error** - Turning off Ad Spoofing now stops new ad downloads even if a playback worker keeps running after an error.
@@ -134,16 +143,6 @@ Added
 - **Midrolls During Recovery** - If a break starts while the playback worker is unavailable, the worker picks up the current break when it reconnects.
 - **Manual Pauses** - A background stream gets time to resume before the player checks for a freeze. Pausing Picture-in-Picture also keeps the player from treating a missed reply as a crash.
 - **Completed VODs** - Finishing a video no longer triggers a reload when its playback worker shuts down.
-
-### v39.0.0 - 2026-12-12
-
-- **Shorter Wait at the Start of a Midroll** - When every replacement stream has ads, a slow search could freeze playback. On compatible AVC streams, the player now gets a silent hold within one playlist update interval while the search continues.
-- **No Pause During Repeat Searches** - With Low Quality Fallback on, checking all sources again could interrupt the silent hold for several seconds. The hold now keeps advancing while the player waits for a clean stream.
-- **Fewer Freezes With Several Streams Open** - A background tab or an unfocused window could get stuck in a rapid play and pause loop. Switching tabs quickly no longer stacks up playback retries, and the player skips attempts to resume a crashed or stopped worker.
-- **Black Screen After Switching Tabs** - If a stream that was playing goes blank while you are away or just after you return, the player can now rebuild it once after 12 seconds of confirmed failure in view.
-- **Fewer Unnecessary Reloads After Ads** - When you return to a tab, the player checks for fresh video frames before deciding that playback has frozen.
-- **Background Playback Across Small Gaps** - A stream that pauses itself at a short gap in buffered video can now skip past it while the tab is hidden, including just after a midroll.
-- **Manual Pauses During Midrolls** - Pausing a stream no longer uses up attempts to find another replacement stream if playback stalls later.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
