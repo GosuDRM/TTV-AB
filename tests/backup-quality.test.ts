@@ -3129,6 +3129,38 @@ describe("served full-quality backup that gets its own ads", () => {
 });
 
 describe("HD backup probation through playlist polling", () => {
+	const withAdMarkedBridge = (f: ReturnType<typeof setupProbation>) => {
+		const defaultFetch = f.fetch.getMockImplementation();
+		f.fetch.mockImplementation(async (input, options) =>
+			String(input).includes("/autoplay/")
+				? new Response(media("autoplay", 360, 400, true))
+				: defaultFetch?.(input, options),
+		);
+	};
+
+	it("logs why a clean full-quality session skips its clean check when the 360p bridge gets ads", async () => {
+		const f = setupProbation();
+		const logs: string[] = [];
+		f.context._log = (message: string) => logs.push(String(message));
+		withAdMarkedBridge(f);
+		expect(await f.poll()).toContain("/site/1080/");
+		expect(logs).toContain(
+			"[Trace] Clean autoplay bridge could not be refreshed (ad-marked); site cannot wait behind it for its clean check",
+		);
+	});
+
+	it("stays quiet about the bridge when no 360p session was ever opened", async () => {
+		const f = setupProbation();
+		const logs: string[] = [];
+		f.context._log = (message: string) => logs.push(String(message));
+		withAdMarkedBridge(f);
+		f.info.BackupEncodingsM3U8Cache.autoplay = null;
+		expect(await f.poll()).toContain("/site/1080/");
+		expect(logs).not.toContainEqual(
+			expect.stringContaining("Clean autoplay bridge could not be refreshed"),
+		);
+	});
+
 	it("asks for a fresh site session in the same search when the session opened before the break gets ads after a clean look", async () => {
 		const f = setupProbation();
 		const events: string[] = [];

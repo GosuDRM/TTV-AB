@@ -1032,7 +1032,7 @@ function _formatLogIncident(result: LogCollectionResult) {
 		}
 		if (match[1] === "rebuffering") {
 			if (stalls === "unknown" && !entry.w)
-				stalls = match[4].split(" (at ")[0].slice(0, 150);
+				stalls = match[4].replace(/ \(at [^)]*\)/g, "").slice(0, 200);
 		} else if (!generation && entry.w && entry.g) {
 			generation = Number(entry.g);
 			status = match[1];

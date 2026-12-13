@@ -7855,10 +7855,14 @@ function _logFirstBreakRequestFailure(
 		endedAt > 0 &&
 		now - endedAt <= 60000
 	) {
-		if (_PostBreakRequestFailureLogs.get(info) === endedAt) return;
+		if (
+			startedAt < endedAt ||
+			_PostBreakRequestFailureLogs.get(info) === endedAt
+		)
+			return;
 		_PostBreakRequestFailureLogs.set(info, endedAt);
 		_log(
-			`[Continuity] first playlist request after the break ${outcome} ${((now - endedAt) / 1000).toFixed(1)}s after it ended after ${((now - startedAt) / 1000).toFixed(1)}s for ${_normalizeMediaKey(info.MediaKey) || "unknown media"}`,
+			`[Continuity] first playlist request after the break ${outcome} ${((now - endedAt) / 1000).toFixed(1)}s after the break ended and ${((now - startedAt) / 1000).toFixed(1)}s after it was sent, for ${_normalizeMediaKey(info.MediaKey) || "unknown media"}`,
 			"warning",
 		);
 		return;
@@ -10933,6 +10937,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 	currentResolution = null,
 	codecOverride = null,
 	commitDeadlineAt = 0,
+	failure: { reason?: string } | null = null,
 ): Promise<string | null> {
 	const selectedBackupSequence = info._BackupSelection?.sequence;
 	const selectionSequence =
@@ -10999,11 +11004,15 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		streamUrl,
 		encBaseUrl,
 	);
+	const fail = (reason: string) => {
+		if (failure) failure.reason = reason;
+		return null;
+	};
 	try {
 		const streamRes = await _fetchWithTimeout(realFetch, streamUrl, {
 			signal: info?._AdCycleRequestController?.signal || null,
 		});
-		if (streamRes.status !== 200) return null;
+		if (streamRes.status !== 200) return fail(`HTTP ${streamRes.status}`);
 		const m3u8 = _absolutizeMediaPlaylistUrls(
 			await streamRes.text(),
 			streamRes.url || streamUrl,
@@ -11013,38 +11022,41 @@ async function _refreshHeldAutoplayBackupPlaylist(
 			info._BackupSelection?.sequence !== selectedBackupSequence ||
 			!canRefresh()
 		) {
-			return null;
+			return fail("superseded");
 		}
 		if (
 			Math.max(0, Number(commitDeadlineAt) || 0) > 0 &&
 			Date.now() >= Math.max(0, Number(commitDeadlineAt) || 0)
 		) {
-			return null;
+			return fail("too slow");
 		}
 		if (!m3u8 || !_playlistHasMediaSegments(m3u8, info.MediaType !== "vod"))
-			return null;
+			return fail("no segments");
 		const hasAds =
 			_hasPlaylistAdMarkers(m3u8) ||
 			_playlistHasKnownAdSegments(m3u8, { includeCached: false });
-		if (hasAds) return null;
-		if (info.BackupEncodingsM3U8Cache?.autoplay !== encCache) return null;
-		return _commitBackupPlaylist(
-			info,
-			m3u8,
-			selectionSequence,
-			{
-				playlistUrl: streamUrl,
-				sessionUrl: encBaseUrl,
-				playerType: "autoplay",
-				tokenVariant: encCache?.tokenVariant || null,
-				resolution: selectedResolution,
-				codecFamily: selectedCodecFamily,
-				codec: selectedCodecIdentity,
-			},
-			true,
+		if (hasAds) return fail("ad-marked");
+		if (info.BackupEncodingsM3U8Cache?.autoplay !== encCache)
+			return fail("superseded");
+		return (
+			_commitBackupPlaylist(
+				info,
+				m3u8,
+				selectionSequence,
+				{
+					playlistUrl: streamUrl,
+					sessionUrl: encBaseUrl,
+					playerType: "autoplay",
+					tokenVariant: encCache?.tokenVariant || null,
+					resolution: selectedResolution,
+					codecFamily: selectedCodecFamily,
+					codec: selectedCodecIdentity,
+				},
+				true,
+			) ?? fail("superseded")
 		);
 	} catch {
-		return null;
+		return fail("request failed");
 	}
 }
 
@@ -11754,6 +11766,19 @@ async function _searchBackupStream(
 	};
 	const searchStartedAt = Date.now();
 	const checkedTypes: string[] = [];
+	const finishSearch = (
+		result: TTVABBackupSearchResult,
+		outcome = result.m3u8
+			? `using ${backupSourceLabel || result.type}`
+			: "no clean source",
+	): TTVABBackupSearchResult => {
+		if (!earlyRetry && checkedTypes.length > 0)
+			_log(
+				`[Trace] Backup search ${((Date.now() - searchStartedAt) / 1000).toFixed(1)}s: checked ${checkedTypes.join(", ")}; ${outcome}`,
+				"info",
+			);
+		return result;
+	};
 	const stopSearch = (): TTVABBackupSearchResult => {
 		if (!earlyRetry) {
 			const reason = searchDeadlineExceeded()
@@ -12888,6 +12913,7 @@ async function _searchBackupStream(
 													_isWithinLqHqHold(info)),
 										);
 										if (needsSecondLook || needsStableBridgeLook) {
+											const bridgeRefreshFailure: { reason?: string } = {};
 											const bridgedProbe =
 												await _awaitBackupProbeBeforeDeadline(
 													_refreshHeldAutoplayBackupPlaylist(
@@ -12896,6 +12922,7 @@ async function _searchBackupStream(
 														currentResolution,
 														codecSelection,
 														probeDeadlineAt,
+														bridgeRefreshFailure,
 													),
 													probeDeadlineAt,
 												);
@@ -12922,6 +12949,11 @@ async function _searchBackupStream(
 												backupM3u8 = bridged;
 												break;
 											}
+											if (bridgeRefreshFailure.reason)
+												_log(
+													`[Trace] Clean autoplay bridge could not be refreshed (${bridgeRefreshFailure.reason}); ${sourceLabel} cannot wait behind it for its clean check`,
+													"info",
+												);
 											if (needsSecondLook && isSessionNeutralCandidate) {
 												info._BackupProbation = nextProbation;
 												break;
@@ -12981,7 +13013,13 @@ async function _searchBackupStream(
 												"info",
 											);
 											if (!canReuseRefresh) {
-												return { type: null, m3u8: null };
+												return finishSearch(
+													{ type: null, m3u8: null },
+													info.LastCleanBackupM3U8 &&
+														refreshedAt >= cycleStartedAt
+														? `staying on ${_describeBackupSource(info.BackupPlaylistMetadata?.get(info.LastCleanBackupM3U8)) || info.LastCleanBackupPlayerType}`
+														: undefined,
+												);
 											}
 											backupM3u8 = info.LastCleanBackupM3U8;
 											break;
@@ -13267,11 +13305,5 @@ async function _searchBackupStream(
 			_noteHoldSessionRecheck(info, backupType, true, true);
 		info._NoBackupRecoveryCandidates?.clear?.();
 	}
-	if (!earlyRetry && checkedTypes.length > 0)
-		_log(
-			`[Trace] Backup search ${((Date.now() - searchStartedAt) / 1000).toFixed(1)}s: checked ${checkedTypes.join(", ")}; ${backupM3u8 ? `using ${backupSourceLabel || backupType}` : "no clean source"}`,
-			"info",
-		);
-
-	return { type: backupType, m3u8: backupM3u8 };
+	return finishSearch({ type: backupType, m3u8: backupM3u8 });
 }

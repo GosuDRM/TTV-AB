@@ -2986,6 +2986,12 @@ describe("_findBackupStream fresh-session probation", () => {
 				"[Trace] Kept autoplay @ 640x360; a newer refresh of it committed during this search 1500ms ago, too old to serve",
 				"info",
 			]);
+			expect(logs.at(-1)).toEqual([
+				expect.stringMatching(
+					/^\[Trace\] Backup search [\d.]+s: checked .*autoplay; staying on autoplay$/,
+				),
+				"info",
+			]);
 		});
 	});
 
@@ -14980,13 +14986,23 @@ describe("failed playlist request logging", () => {
 		logFailure()(info, abort(), { aborted: true }, 999_500);
 		logFailure()(info, abort(), { aborted: true }, 999_800);
 		expect(logs).toEqual([
-			"[Continuity] first playlist request after the break cancelled by the player 10.0s after it ended after 0.5s for live:testchannel",
+			"[Continuity] first playlist request after the break cancelled by the player 10.0s after the break ended and 0.5s after it was sent, for live:testchannel",
 		]);
 		info.LastAdEndReloadAt = 995_000;
 		logFailure()(info, abort("boom"), null, 999_000);
 		expect(logs[1]).toBe(
-			"[Continuity] first playlist request after the break failed (boom) 5.0s after it ended after 1.0s for live:testchannel",
+			"[Continuity] first playlist request after the break failed (boom) 5.0s after the break ended and 1.0s after it was sent, for live:testchannel",
 		);
+	});
+
+	it("ignores a request that was already open when the break ended", () => {
+		const info = makeInfo({ LastAdEndReloadAt: 999_500 });
+		logFailure()(info, abort(), { aborted: true }, 999_000);
+		expect(logs).toEqual([]);
+		logFailure()(info, abort(), { aborted: true }, 999_600);
+		expect(logs).toEqual([
+			"[Continuity] first playlist request after the break cancelled by the player 0.5s after the break ended and 0.4s after it was sent, for live:testchannel",
+		]);
 	});
 
 	it("stays quiet long after the break and for ordinary failures", () => {
