@@ -12012,9 +12012,20 @@ async function _searchBackupStream(
 				);
 			}
 		}
+		const currentProbation =
+			!earlyRetry && _isBackupProbationCurrent(info)
+				? info._BackupProbation
+				: null;
+		const probationCandidateIsDue = Boolean(
+			currentProbation &&
+				passPlayerTypes.includes(currentProbation.type) &&
+				(!_isBackupPlayerRetryCoolingDown(info, currentProbation.type) ||
+					_isBackupProbationCooldownExempt(info, currentProbation)),
+		);
 		const keptSessions =
 			!earlyRetry &&
 			!isExactEnhancedPass &&
+			!probationCandidateIsDue &&
 			foregroundQualityProbeAt <= 0 &&
 			cycleStartedAt > 0 &&
 			_getIdentifiedLiveAdRollType(info) === "preroll"
@@ -12899,7 +12910,7 @@ async function _searchBackupStream(
 												info._BackupProbation = nextProbation;
 												if (needsSecondLook)
 													_log(
-														`[Trace] Fresh ${pt} session held for a second clean check; continuing clean autoplay bridge`,
+														`[Trace] ${sourceLabel} held for a second clean check; continuing clean autoplay bridge`,
 														"info",
 													);
 												else if (priorCleanHolds === requiredCleanHolds)
@@ -13050,6 +13061,27 @@ async function _searchBackupStream(
 										if (wasServedCandidate) {
 											info._BackupPinFlipCount =
 												(Number(info._BackupPinFlipCount) || 0) + 1;
+											if (
+												!earlyRetry &&
+												!keptSession &&
+												!isExactEnhancedPass &&
+												foregroundQualityProbeAt <= 0 &&
+												__TTVAB_STATE__.DisableAutoplayBackup !== true &&
+												passPlayerTypes.indexOf("autoplay", pi + 1) > pi + 1 &&
+												!_isBackupPlayerRetryCoolingDown(info, "autoplay")
+											) {
+												passPlayerTypes = [
+													...passPlayerTypes.slice(0, pi + 1),
+													"autoplay",
+													...passPlayerTypes
+														.slice(pi + 1)
+														.filter((playerType) => playerType !== "autoplay"),
+												];
+												_log(
+													`[Trace] Served backup ${sourceLabel} turned ad-marked; checking autoplay next for a clean 360p fallback`,
+													"info",
+												);
+											}
 										}
 										if (!info.LoggedBackupAdsByType) {
 											info.LoggedBackupAdsByType = new Set();
