@@ -283,6 +283,7 @@ function installWorkerMessageHarness(
 			this.responseText = blobSources.get(this.url) || "";
 		}
 	}
+	const createdWorkers: TestWorker[] = [];
 	class TestWorker extends EventTarget {
 		messages: unknown[] = [];
 		url = "";
@@ -290,6 +291,7 @@ function installWorkerMessageHarness(
 
 		constructor(url: unknown, ..._args: unknown[]) {
 			super();
+			createdWorkers.push(this);
 			options.onConstruct?.();
 			this.url = String(url);
 			this.source = blobSources.get(this.url) || "";
@@ -309,6 +311,10 @@ function installWorkerMessageHarness(
 		}
 	}
 	const restore = () => {
+		for (const worker of createdWorkers) {
+			T<(worker: object) => void>("_clearWorkerInitialHeartbeat")(worker);
+		}
+		createdWorkers.length = 0;
 		if (g._workerWatchdogID !== null) {
 			clearInterval(g._workerWatchdogID as ReturnType<typeof setInterval>);
 			g._workerWatchdogID = null;
@@ -1275,6 +1281,19 @@ describe("worker resource cleanup", () => {
 		} finally {
 			harness.restore();
 		}
+	});
+
+	it("cancels every startup heartbeat when the worker harness is restored", () => {
+		vi.useFakeTimers();
+		const recover = vi.spyOn(g, "_recoverCrashedWorker").mockReturnValue(true);
+		const harness = installWorkerMessageHarness();
+		try {
+			harness.createWorker();
+		} finally {
+			harness.restore();
+		}
+		vi.advanceTimersByTime(16000);
+		expect(recover).not.toHaveBeenCalled();
 	});
 
 	it.each(["pong", "silence"])(
