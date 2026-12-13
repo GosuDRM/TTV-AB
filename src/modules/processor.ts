@@ -535,7 +535,9 @@ function _hasBackupSearchWork(
 	);
 }
 
-const _HELD_SESSION_MAX_AGE_MS = 60000;
+function _heldSessionMaxAgeMs(rollType: string | null) {
+	return rollType === "midroll" ? 120000 : 60000;
+}
 
 function _rememberRejectedBackup(
 	info: TTVABStreamInfo,
@@ -544,7 +546,8 @@ function _rememberRejectedBackup(
 ) {
 	const candidates = info._NoBackupRecoveryCandidates;
 	if (!candidates) return;
-	if (_getIdentifiedLiveAdRollType(info) === "midroll") {
+	const rollType = _getIdentifiedLiveAdRollType(info);
+	if (rollType === "midroll" || playerType === "autoplay") {
 		const previous = candidates.get(playerType);
 		const firstKey = `${playerType}:first`;
 		const first = candidates.get(firstKey);
@@ -552,7 +555,7 @@ function _rememberRejectedBackup(
 			entry &&
 			entry.cycleStartedAt === candidate.cycleStartedAt &&
 			entry.backupSearchEpoch === candidate.backupSearchEpoch &&
-			candidate.createdAt - entry.createdAt <= _HELD_SESSION_MAX_AGE_MS;
+			candidate.createdAt - entry.createdAt <= _heldSessionMaxAgeMs(rollType);
 		if (
 			first &&
 			(!current(first) || first.playlistUrl === candidate.playlistUrl)
@@ -587,7 +590,8 @@ function _getEarlyNoBackupRetry(
 			!(Number(info?.LastCleanBackupAt) >= cycleStartedAt),
 	);
 	const holdRecheck = !noBackupYet && info?._LastServedPlaylistKind === "hold";
-	const midroll = _getIdentifiedLiveAdRollType(info) === "midroll";
+	const rollType = _getIdentifiedLiveAdRollType(info);
+	const maxAgeMs = _heldSessionMaxAgeMs(rollType);
 	if (
 		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
 		!(noBackupYet || holdRecheck) ||
@@ -607,7 +611,7 @@ function _getEarlyNoBackupRetry(
 		searchCompletedAt <= 0 ||
 		searchCompletedAt < cycleStartedAt ||
 		now < searchCompletedAt ||
-		deadlineAt - now < 1000 ||
+		deadlineAt - now < (holdRecheck ? 500 : 1000) ||
 		_isRecentPostAdReentry(info) ||
 		_getPendingForegroundQualityProbeAt(info) > 0 ||
 		Number(__TTVAB_STATE__?.BackupSearchForceRefreshAt) > 0 ||
@@ -616,28 +620,34 @@ function _getEarlyNoBackupRetry(
 				info,
 				startIdx,
 				now,
-				midroll && !info.LastCleanBackupM3U8 && now < regularRetryAt,
+				Boolean(rollType) && !info.LastCleanBackupM3U8 && now < regularRetryAt,
 			))
 	) {
 		return null;
 	}
 	const candidates = _getOrderedBackupPlayerTypes(info, startIdx)
-		.filter((type) => type !== "autoplay")
+		.filter(
+			(type) =>
+				type !== "autoplay" ||
+				(holdRecheck && rollType && !__TTVAB_STATE__.DisableAutoplayBackup),
+		)
 		.flatMap((playerType) =>
-			(midroll ? [playerType, `${playerType}:first`] : [playerType]).map(
-				(key) => ({
-					key,
-					playerType,
-					candidate: info._NoBackupRecoveryCandidates?.get?.(key),
-				}),
-			),
+			(rollType === "midroll" || playerType === "autoplay"
+				? [playerType, `${playerType}:first`]
+				: [playerType]
+			).map((key) => ({
+				key,
+				playerType,
+				candidate: info._NoBackupRecoveryCandidates?.get?.(key),
+			})),
 		)
 		.filter(
 			({ candidate }) =>
 				candidate &&
 				candidate.cycleStartedAt === cycleStartedAt &&
 				candidate.backupSearchEpoch === backupSearchEpoch &&
-				now - candidate.createdAt <= _HELD_SESSION_MAX_AGE_MS &&
+				now >= candidate.createdAt &&
+				now - candidate.createdAt <= maxAgeMs &&
 				now - candidate.lastProbeAt >= 900,
 		);
 	for (const { candidate } of candidates) {
@@ -652,21 +662,31 @@ function _getEarlyNoBackupRetry(
 				Number(a.candidate.cleanStartedAt > 0) ||
 			a.candidate.lastProbeAt - b.candidate.lastProbeAt,
 	);
-	return candidates.length
-		? {
-				...candidates[0],
-				candidates: candidates.slice(0, 4),
-				holdRecheck,
-				mediaKey,
-				pageGeneration:
-					Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0,
-				cycleStartedAt,
-				backupSearchEpoch,
-				searchCompletedAt,
-				regularRetryAt,
-				deadlineAt,
-			}
-		: null;
+	const confirmationOnly = deadlineAt - now < 1000;
+	const batch = candidates.slice(0, confirmationOnly ? 1 : 4);
+	if (!batch.length || (confirmationOnly && !batch[0].candidate.cleanStartedAt))
+		return null;
+	const evidence = _HoldSessionRecheckEvidence.get(info);
+	const checkedTypes =
+		evidence?.cycleStartedAt === cycleStartedAt
+			? evidence.otherQualityTypes
+			: null;
+	return {
+		...batch[0],
+		candidates: batch,
+		otherQualityKey:
+			!confirmationOnly &&
+			batch.find(({ playerType }) => !checkedTypes?.has(playerType))?.key,
+		maxAgeMs,
+		holdRecheck,
+		mediaKey,
+		pageGeneration: Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0,
+		cycleStartedAt,
+		backupSearchEpoch,
+		searchCompletedAt,
+		regularRetryAt,
+		deadlineAt,
+	};
 }
 
 function _startEarlyNoBackupRetry(
@@ -11225,7 +11245,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 			signal: info?._AdCycleRequestController?.signal || null,
 		});
 		if (streamRes.status !== 200) return fail(`HTTP ${streamRes.status}`);
-		const m3u8 = _absolutizeMediaPlaylistUrls(
+		const raw = _absolutizeMediaPlaylistUrls(
 			await streamRes.text(),
 			streamRes.url || streamUrl,
 		);
@@ -11242,6 +11262,13 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		) {
 			return fail("too slow");
 		}
+		const released = _releaseFinishedBackupAdBlock(
+			info,
+			raw,
+			encCache,
+			streamUrl,
+		);
+		const m3u8 = released?.text ?? raw;
 		if (!m3u8 || !_playlistHasMediaSegments(m3u8, info.MediaType !== "vod"))
 			return fail("no segments");
 		const hasAds =
@@ -11256,6 +11283,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 				m3u8,
 				selectionSequence,
 				{
+					releasedWindow: released?.liveWindow,
 					playlistUrl: streamUrl,
 					sessionUrl: encBaseUrl,
 					playerType: "autoplay",
@@ -11959,6 +11987,12 @@ async function _searchBackupStream(
 				earlyRetry.pageGeneration === pageGeneration &&
 				info._NoBackupRecoveryCandidates?.get?.(earlyRetry.key) ===
 					earlyRetry.candidate &&
+				Date.now() >= earlyRetry.candidate.createdAt &&
+				Date.now() - earlyRetry.candidate.createdAt <= earlyRetry.maxAgeMs &&
+				(earlyRetry.playerType !== "autoplay" ||
+					(earlyRetry.holdRecheck &&
+						!__TTVAB_STATE__.DisableAutoplayBackup &&
+						_getIdentifiedLiveAdRollType(info))) &&
 				!info.IsUsingModifiedM3U8 &&
 				!info.EnhancedDecoderCodecFamily &&
 				!info.EnhancedDecoderCodec &&
@@ -12158,6 +12192,7 @@ async function _searchBackupStream(
 			}
 		}
 		const mayRestrictToHeldAutoplay =
+			!earlyRetry &&
 			!isExactEnhancedPass &&
 			(!codecFamily || heldBackupCodecFamily === codecFamily);
 		if (mayRestrictToHeldAutoplay && _shouldHoldAutoplayBackupDuringAd(info)) {
@@ -12190,6 +12225,8 @@ async function _searchBackupStream(
 				);
 			}
 		} else if (
+			!earlyRetry &&
+			!probationType &&
 			!isExactEnhancedPass &&
 			foregroundQualityProbeAt <= 0 &&
 			_shouldTryAutoplayFirst(info)
@@ -12891,6 +12928,7 @@ async function _searchBackupStream(
 										);
 									const otherQualityUrl =
 										earlyRetry?.holdRecheck &&
+										earlyRetry.key === earlyRetry.otherQualityKey &&
 										candidateHasAds &&
 										_claimHeldSessionOtherQualityCheck(info, pt)
 											? _getOtherBackupQualityUrl(
@@ -12993,7 +13031,14 @@ async function _searchBackupStream(
 										candidateHasAds &&
 										info.MediaType === "live" &&
 										cycleStartedAt > 0 &&
-										pt !== "autoplay" &&
+										(pt !== "autoplay" ||
+											(!autoplaySearchInfo &&
+												!__TTVAB_STATE__.DisableAutoplayBackup &&
+												_getIdentifiedLiveAdRollType(info) &&
+												selectedResolution?.endsWith("x360") &&
+												(!activeCacheEntry?.tokenVariant ||
+													activeCacheEntry.tokenVariant ===
+														_SIGNED_OUT_BACKUP_TOKEN_VARIANT))) &&
 										!isSessionNeutralCandidate &&
 										!info.IsUsingModifiedM3U8 &&
 										!info.EnhancedDecoderCodecFamily &&
@@ -13124,7 +13169,10 @@ async function _searchBackupStream(
 													_BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS ||
 													_isWithinLqHqHold(info)),
 										);
-										if (needsSecondLook || needsStableBridgeLook) {
+										if (
+											!earlyRetry &&
+											(needsSecondLook || needsStableBridgeLook)
+										) {
 											const bridgeRefreshFailure: { reason?: string } = {};
 											const bridgedProbe =
 												await _awaitBackupProbeBeforeDeadline(

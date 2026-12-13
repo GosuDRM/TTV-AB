@@ -1006,6 +1006,209 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		expect(await f.poll()).toContain(hold);
 	});
 
+	it("checks each held playlist once under its own type and serves confirmed HD ahead of a new 360p search", async () => {
+		const f = setupMidroll();
+		expect(await f.poll()).toContain(hold);
+		f.info.FailedBackupPlayerTypes.delete("autoplay");
+		const before = f.requests.length;
+		const tokens = [...f.tokens];
+		expect(await f.poll()).toContain(hold);
+		const checked = f.requests.slice(before);
+		expect(checked.filter((url) => url.includes("/embed/1080."))).toHaveLength(
+			1,
+		);
+		expect(checked.filter((url) => url.includes("/autoplay/"))).toHaveLength(1);
+		expect(
+			checked.filter((url) => url.includes("/1440.")).length,
+		).toBeLessThanOrEqual(1);
+		expect(new Set(checked).size).toBe(checked.length);
+		f.playlist.mockImplementation(() =>
+			media("embed", 1080, Math.floor(Date.now() / 2000)),
+		);
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupM3U8).toBeNull();
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupPlayerType).toBe("embed");
+		f.control.autoplayClean = true;
+		expect(await f.poll()).toContain("/embed/1080/");
+		expect(f.info.ActiveBackupPlayerType).toBe("embed");
+		expect(f.info.ActiveBackupResolution).toBe("1920x1080");
+		expect(f.info.HevcReloadPendingAfterHold).toBe(false);
+		expect(f.tokens).toEqual(tokens);
+	});
+
+	it("confirms a recovering HD session in the final second before a new search", async () => {
+		const f = setupMidroll();
+		expect(await f.poll()).toContain(hold);
+		const tokens = [...f.tokens];
+		const completedAt = f.info._LastBackupSearchCompletedAt;
+		await vi.advanceTimersByTimeAsync(completedAt + 12000 - Date.now());
+		f.playlist.mockImplementation(() =>
+			media("embed", 1080, Math.floor(Date.now() / 2000)),
+		);
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupM3U8).toBeNull();
+		expect(Date.now()).toBe(completedAt + 14000);
+		expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupPlayerType).toBe("embed");
+		expect(await f.poll()).toContain("/embed/1080/");
+		expect(f.tokens).toEqual(tokens);
+	});
+
+	it("rechecks 360p after a slow preroll search while waiting for the next search", async () => {
+		const f = setupFullMidroll(false, 300);
+		f.state.AuthorizationHeader = `OAuth ${"a".repeat(30)}`;
+		f.state.GQLDeviceID = "viewer";
+		f.control.roll = "preroll";
+		const start = Date.now();
+		const request = f.context._processM3U8(
+			nativeUrl(1080),
+			f.native(),
+			f.fetch,
+		);
+		expect(await settlePoll(request)).toContain(hold);
+		expect(Date.now() - start).toBeGreaterThan(8000);
+		const tokens = [...f.tokens];
+		f.control.autoplayClean = true;
+		for (let step = 0; step < 6; step++) {
+			if ((await f.poll()).includes("/autoplay/360/")) break;
+		}
+		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+		expect(f.tokens).toEqual(tokens);
+	});
+
+	it.each(["preroll", "midroll"])(
+		"keeps the first 360p session separate from later sessions and the small player in a %s",
+		async (roll) => {
+			const f = setupMidroll();
+			f.control.roll = roll;
+			f.state.AuthorizationHeader = `OAuth ${"a".repeat(30)}`;
+			f.state.GQLDeviceID = "viewer";
+			const fetch = f.fetch.getMockImplementation();
+			let sessions = 0;
+			let recovering = false;
+			f.fetch.mockImplementation(async (address, init) => {
+				const response = await fetch(address, init);
+				const url = new URL(address);
+				if (url.searchParams.get("token") === "autoplay-signed-out")
+					return new Response(
+						(await response.text()).replace(
+							"session=signed-out",
+							`session=${++sessions}`,
+						),
+					);
+				if (
+					recovering &&
+					url.pathname.startsWith("/autoplay/") &&
+					url.searchParams.get("session") === "1"
+				)
+					return new Response(
+						media("original", 360, Math.floor(Date.now() / 2000)),
+					);
+				return response;
+			});
+			for (let step = 0; step < 11; step++) {
+				const request = f.context._processM3U8(
+					nativeUrl(1080),
+					f.native(),
+					f.fetch,
+				);
+				expect(await settlePoll(request)).toContain(hold);
+				await vi.advanceTimersByTimeAsync(2000);
+			}
+			expect(sessions).toBe(2);
+			expect(f.tokens).toContain("picture-by-picture");
+			const tokens = [...f.tokens];
+			recovering = true;
+			for (let step = 0; step < 6; step++) {
+				if ((await f.poll()).includes("/original/360/")) break;
+			}
+			expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+			expect(f.info.BackupEncodingsM3U8Cache.autoplay.m3u8).toContain(
+				"session=1",
+			);
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+			expect(f.tokens).toEqual(tokens);
+		},
+	);
+
+	it.each(["midroll", "preroll"])(
+		"recovers the original 360p session on two advancing clean looks during a %s",
+		async (roll) => {
+			const f = setupMidroll();
+			f.control.roll = roll;
+			expect(await f.poll()).toContain(hold);
+			const tokens = [...f.tokens];
+			f.control.autoplayClean = true;
+			expect(await f.poll()).toContain(hold);
+			expect(f.info.LastCleanBackupM3U8).toBeNull();
+			expect(await f.poll()).toContain(hold);
+			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+			expect(await f.poll()).toContain("/autoplay/360/");
+			expect(f.info.ActiveBackupResolution).toBe("640x360");
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+			expect(f.tokens).toEqual(tokens);
+		},
+	);
+
+	it("keeps refreshing confirmed live video behind a finished ad on a 360p session", async () => {
+		const f = setupMidroll();
+		expect(await f.poll()).toContain(hold);
+		const tokens = [...f.tokens];
+		const fetch = f.fetch.getMockImplementation();
+		let count = 2;
+		f.fetch.mockImplementation(async (address, init) => {
+			const response = await fetch(address, init);
+			return address.includes("/autoplay/")
+				? new Response(tail(count))
+				: response;
+		});
+		for (count of [2, 2, 3]) expect(await f.poll()).toContain(hold);
+		expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+		for (count of [4, 5, 6]) {
+			const text = await f.poll();
+			expect(text).toContain(`/live-${count - 1}.ts`);
+			expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+		}
+		expect(f.tokens).toEqual(tokens);
+		count = 2;
+		expect(await f.poll()).toContain(hold);
+	});
+
+	it.each(["off", "disabled during confirmation", "expired", "page changed"])(
+		"rejects an ineligible held 360p session (%s)",
+		async (change) => {
+			const f = setupMidroll(change === "off");
+			expect(await f.poll()).toContain(hold);
+			const tokens = [...f.tokens];
+			const before = f.requests.length;
+			f.control.autoplayClean = true;
+			expect(await f.poll()).toContain(hold);
+			if (change === "off") {
+				expect(
+					f.requests.slice(before).some((url) => url.includes("/autoplay/")),
+				).toBe(false);
+			} else {
+				const entry = f.info._NoBackupRecoveryCandidates.get("autoplay");
+				expect(entry?.cleanStartedAt).toBeGreaterThan(0);
+				if (change === "expired") entry.createdAt = Date.now() - 119950;
+				const pending = f.context._processM3U8(
+					nativeUrl(1080),
+					f.native(),
+					f.fetch,
+				);
+				await vi.advanceTimersByTimeAsync(50);
+				if (change === "disabled during confirmation")
+					f.state.DisableAutoplayBackup = true;
+				if (change === "page changed") f.state.PagePlaybackContextGeneration++;
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(await pending).toContain(hold);
+			}
+			expect(f.info.LastCleanBackupM3U8).toBeNull();
+			expect(f.tokens).toEqual(tokens);
+		},
+	);
+
 	it("rechecks the first session when a fresh one gets its own ads", async () => {
 		const f = setupMidroll();
 		for (let step = 0; step < 10; step++)
@@ -1025,7 +1228,26 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		expect(f.info.BackupEncodingsM3U8Cache.embed.m3u8).toContain("session=1");
 	});
 
-	it("keeps only the first and latest sessions, expires the first and clears both at reset", async () => {
+	it("keeps the first midroll session available past a minute when all newer sessions have ads", async () => {
+		const f = setupMidroll();
+		for (let step = 0; step < 38; step++)
+			expect(await f.poll()).toContain(hold);
+		const tokens = [...f.tokens];
+		f.playlist.mockImplementation((session) =>
+			session === 1
+				? media("original", 1080, Math.floor(Date.now() / 2000))
+				: null,
+		);
+		for (let step = 0; step < 6; step++) {
+			if ((await f.poll()).includes("/original/1080/")) break;
+		}
+		expect(f.info._LastServedPlaylistKind).toBe("backup");
+		expect(f.info.ActiveBackupPlayerType).toBe("embed");
+		expect(f.info.BackupEncodingsM3U8Cache.embed.m3u8).toContain("session=1");
+		expect(f.tokens).toEqual(tokens);
+	});
+
+	it("keeps only the first and latest sessions, expires the first after two minutes and clears both at reset", async () => {
 		const f = setupMidroll();
 		for (let step = 0; step < 20; step++)
 			expect(await f.poll()).toContain(hold);
@@ -1036,10 +1258,13 @@ describe("midroll recovery when every replacement starts with ads", () => {
 				.map((url) => url.searchParams.get("session"))
 				.sort();
 		expect(sessions()).toEqual(["1", "3"]);
+		await vi.advanceTimersByTimeAsync(50000);
+		for (let step = 0; step < 3; step++) expect(await f.poll()).toContain(hold);
+		expect(sessions()).toEqual(["1", "4"]);
 		await vi.advanceTimersByTimeAsync(28000);
 		f.playlist.mockClear();
 		for (let step = 0; step < 3; step++) expect(await f.poll()).toContain(hold);
-		expect(sessions()).toEqual(["3", "4"]);
+		expect(sessions()).toEqual(["4", "5"]);
 		expect(f.playlist).not.toHaveBeenCalledWith(1);
 		f.context._resetStreamAdState(f.info);
 		expect(sessions()).toEqual([]);
