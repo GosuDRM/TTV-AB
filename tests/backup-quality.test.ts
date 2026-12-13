@@ -3611,6 +3611,50 @@ describe("HD backup probation through playlist polling", () => {
 		},
 	);
 
+	it.each([
+		[false, 0],
+		[true, 0],
+		[false, 999_000],
+		[true, 999_000],
+	] as const)(
+		"refreshes the bridge while all HD slots cool, silent hold=%s, foreground since %s",
+		async (holding, foreground) => {
+			const f = setupProbation();
+			f.info.IsShowingAd = !holding;
+			f.info.IsHoldingBackupAfterAd = holding;
+			f.info.SilentBackupHoldStartedAt = 1_000_000;
+			f.info._LastBackupSearchCompletedAt = 991_000;
+			f.info._LqHoldStartAt = 991_000;
+			f.info.FailedBackupPlayerTypes.set("site", Date.now() + 11_000);
+			f.state.PagePlaybackVisibleSinceAt = foreground;
+			const log = vi.fn();
+			f.context._log = log;
+			for (const delta of [7000, 3000]) {
+				f.advance(delta);
+				expect(await f.poll()).toContain("/autoplay/360/");
+				expect(f.info.LastCleanBackupAt).toBe(Date.now());
+				expect(f.info._LastBackupSearchCompletedAt).toBe(991_000);
+				expect(f.info._ForegroundQualityProbeAppliedAt).toBe(0);
+				expect(f.siteRequests()).toHaveLength(0);
+			}
+			expect(
+				log.mock.calls.filter(([message]) =>
+					message.includes("Normal-quality backups are cooling"),
+				),
+			).toHaveLength(1);
+			expect(
+				log.mock.calls.some(([message]) =>
+					message.includes("Backup search order"),
+				),
+			).toBe(false);
+			f.advance(1000);
+			expect(await f.poll()).toContain("/autoplay/360/");
+			await f.info._BackupSearchPromise;
+			expect(f.siteRequests()).toHaveLength(1);
+			expect(f.info._ForegroundQualityProbeAppliedAt).toBe(foreground);
+		},
+	);
+
 	it("logs the backup search order with remaining cooldowns", async () => {
 		const f = setupProbation();
 		const log = vi.fn();

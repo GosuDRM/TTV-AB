@@ -135,6 +135,8 @@ function makeInfo(overrides: Record<string, unknown> = {}) {
 		MaxObservedAdPodPosition: 0,
 		ObservedZeroAdPodPosition: false,
 		CurrentAdPod: null,
+		_CompletedAdPod: null,
+		_AdReentryStartedAt: 0,
 		LastAdPodProgressAt: 0,
 		_IncompletePodCleanStartedAt: 0,
 		_IncompletePodCleanPlaylistCount: 0,
@@ -974,6 +976,13 @@ describe("_resetStreamAdState", () => {
 				zeroPosition: true,
 				completeSent: false,
 			},
+			_CompletedAdPod: {
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 1,
+				pageGeneration: 1,
+				occurrences: new Map(),
+			},
+			_AdReentryStartedAt: 5000,
 			LastAdPodProgressAt: 5000,
 			_IncompletePodCleanStartedAt: 4000,
 			_IncompletePodCleanPlaylistCount: 7,
@@ -1069,6 +1078,8 @@ describe("_resetStreamAdState", () => {
 		expect(info.MaxObservedAdPodPosition).toBe(0);
 		expect(info.ObservedZeroAdPodPosition).toBe(false);
 		expect(info.CurrentAdPod).toBe(null);
+		expect(info._CompletedAdPod).toBeNull();
+		expect(info._AdReentryStartedAt).toBe(0);
 		expect(info.LastAdPodProgressAt).toBe(0);
 		expect(info._IncompletePodCleanStartedAt).toBe(0);
 		expect(info._IncompletePodCleanPlaylistCount).toBe(0);

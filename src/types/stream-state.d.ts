@@ -170,6 +170,8 @@ type TTVABAdPod = {
 	maxPosition: number;
 	zeroPosition: boolean;
 	completeSent: boolean;
+	minPosition?: number;
+	occurrences?: Map<string, string>;
 };
 
 type TTVABEmptyHoldTimeline = {
@@ -195,6 +197,7 @@ type TTVABLivePlaylistTimeline = {
 	minimumTime: number;
 	lastEndTime: number;
 	lastEndSequence?: number | null;
+	nativeJoin?: string;
 	prefetchedSegments?: {
 		sourceUrl: string;
 		url: string;
@@ -282,6 +285,14 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 	MaxObservedAdPodPosition: number;
 	ObservedZeroAdPodPosition: boolean;
 	CurrentAdPod: TTVABAdPod | null;
+	_CompletedAdPod: {
+		mediaKey: string;
+		pageGeneration: number;
+		cycleStartedAt: number;
+		occurrences: Map<string, string>;
+		superseded?: boolean;
+	} | null;
+	_AdReentryStartedAt: number;
 	LastAdPodProgressAt: number;
 	_IncompletePodCleanStartedAt: number;
 	_IncompletePodCleanPlaylistCount: number;

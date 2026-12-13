@@ -752,8 +752,7 @@ function _formatLogIncident(result) {
     const active = Number(context.activeCycleStartedAt) || 0;
     let cycle = active;
     let generation = 0;
-    let path = "unknown";
-    let mode = "unknown";
+    const returns = [];
     let stalls = "unknown";
     let status = active ? "active" : "unknown";
     for (let i = result.entries.length - 1; i >= 0; i--) {
@@ -771,25 +770,33 @@ function _formatLogIncident(result) {
         if (started > cycle) {
             cycle = started;
             generation = 0;
-            path = mode = stalls = status = "unknown";
+            returns.length = 0;
+            stalls = status = "unknown";
         }
         if (match[1] === "rebuffering") {
             if (stalls === "unknown" && !entry.w)
                 stalls = match[4].replace(/ \(at [^)]*\)/g, "").slice(0, 200);
         }
-        else if (!generation && entry.w && entry.g) {
-            generation = Number(entry.g);
-            status = match[1];
-            path = match[4].split(";")[0].slice(0, 600);
-            mode =
-                /; native return by ([^;]+)/.exec(match[4])?.[1]?.slice(0, 80) ||
-                    "unknown";
+        else if (entry.w &&
+            entry.g &&
+            returns.length < 4 &&
+            (!generation || (generation === Number(entry.g) && match[1] === "ended"))) {
+            if (!generation) {
+                generation = Number(entry.g);
+                if (!active)
+                    status = match[1];
+            }
+            const path = match[4].split(";")[0].slice(0, 600);
+            const mode = /; native return by ([^;]+)/.exec(match[4])?.[1]?.slice(0, 80) ||
+                "unknown";
+            returns.unshift(`${path} | Native return: ${mode}`);
         }
     }
     if (!cycle)
         return [];
     const recovery = context.recovery;
-    const advanced = recovery?.mediaKey === key &&
+    const advanced = !active &&
+        recovery?.mediaKey === key &&
         recovery.cycleStartedAt === cycle &&
         recovery.pageGeneration === context.pageGeneration &&
         recovery.phase === "recovered" &&
@@ -806,7 +813,11 @@ function _formatLogIncident(result) {
         : "unknown";
     return [
         `Latest break: ${clean(key)} cycle ${cycle} | Worker ${generation ? `g${generation}` : "unknown"} | ${status}`,
-        `Path: ${path} | Native return: ${mode}`,
+        ...(returns.length
+            ? returns.map((attempt, index) => active || index < returns.length - 1
+                ? `Interrupted return: ${attempt}`
+                : `Path: ${attempt}`)
+            : ["Path: unknown | Native return: unknown"]),
         `Rebuffering: ${stalls} | Video advanced after return: ${advanced}`,
         `At capture: selected ${clean(media?.selectedQuality)} | served ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
     ];

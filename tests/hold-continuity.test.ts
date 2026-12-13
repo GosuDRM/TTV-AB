@@ -1201,6 +1201,43 @@ describe("empty hold playlist continuity", () => {
 			},
 		);
 
+		it.each([0, -545])(
+			"keeps a native prefetch join stable on the next poll (shift %d)",
+			async (shift) => {
+				const { context, info, serve } = setup();
+				await serve(dated(100, "native") + prefetch("native", 103));
+				const last = await serve(
+					dated(101, "site") + prefetch("site", 104),
+					"site",
+				);
+				const timeIndex = shift ? 102 : 101;
+				const window = dated(26, "native", timeIndex, shift);
+				const join = window + prefetch("native", 29);
+				const joined = await serve(join);
+				expect(numberOf(joined, "native-28")).toBe(numberOf(last, "site-103"));
+				expect(await serve(join)).toBe(joined);
+				for (const invalid of [
+					window,
+					join.replace("#EXTINF:", '#EXT-X-MAP:URI="other.mp4"\n#EXTINF:'),
+					join.replace("native-28.ts", "other.ts"),
+					join.replace("native-29.ts", "other.ts"),
+					join.replace("native-30.ts", "other.ts"),
+					join.replace("SEQUENCE:26", "SEQUENCE:25"),
+				]) {
+					expect(() =>
+						context._applyPlaylistContinuity(info, nativeUrl, invalid),
+					).toThrow("behind the served broadcast time");
+				}
+				const next = await serve(
+					dated(27, "native", timeIndex + 1, shift) + prefetch("native", 30),
+				);
+				expect(numberOf(next, "native-29")).toBe(numberOf(joined, "native-29"));
+				expect(() =>
+					context._applyPlaylistContinuity(info, nativeUrl, join),
+				).toThrow("behind the served broadcast time");
+			},
+		);
+
 		it("still refuses a joined backup refresh that drops its prefetch or rewinds before the served end", async () => {
 			const { context, info, serve } = setup();
 			await serve(dated(100, "native") + prefetch("native", 103));

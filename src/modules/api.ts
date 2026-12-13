@@ -611,12 +611,59 @@ function _reportAdCompletionFailure(reason: string) {
 
 const _AdReportRetryIds = new WeakMap<TTVABStreamInfo, Set<string>>();
 
+function _adPodOccurrence(attr) {
+	const start = Date.parse(attr["START-DATE"] || "");
+	const duration = Number(attr.DURATION);
+	const position = attr["X-TV-TWITCH-AD-POD-POSITION"];
+	const length = attr["X-TV-TWITCH-AD-POD-LENGTH"];
+	const roll = String(attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
+	if (
+		!Number.isFinite(start) ||
+		!Number.isFinite(duration) ||
+		duration <= 0 ||
+		!/^\d+$/.test(position) ||
+		!/^\d+$/.test(length) ||
+		Number(length) < 1 ||
+		Number(length) > 50 ||
+		Number(position) > Number(length) ||
+		(roll !== "midroll" && roll !== "preroll")
+	)
+		return "";
+	return JSON.stringify([start, duration, roll, length, position]);
+}
+
 function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 	const pods = new Map<string, TTVABAdPod | null>();
 	const seenBefore =
 		info.ObservedAdPodIds instanceof Set ? info.ObservedAdPodIds : null;
+	const prior = info._CompletedAdPod;
+	if (
+		prior &&
+		info._AdReentryStartedAt &&
+		prior.cycleStartedAt === info.VisibleAdStartedAt &&
+		prior.mediaKey === info.MediaKey &&
+		prior.mediaKey === __TTVAB_STATE__.PageMediaKey &&
+		prior.pageGeneration ===
+			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0)
+	) {
+		const fresh = matches.filter(
+			(attr) => prior.occurrences.get(attr.ID) !== _adPodOccurrence(attr),
+		);
+		if (fresh.length && !prior.superseded) {
+			prior.superseded = true;
+			if (
+				info.CurrentAdPod &&
+				[...info.CurrentAdPod.adIds].every((id) => prior.occurrences.has(id))
+			) {
+				for (const id of info.CurrentAdPod.adIds) seenBefore?.delete(id);
+				info.CurrentAdPod = null;
+			}
+		}
+		if (prior.superseded) matches = fresh;
+	}
 	for (const attr of matches) {
 		const adId = attr.ID;
+		const occurrence = _adPodOccurrence(attr);
 		const parsedPosition = Number.parseInt(
 			attr["X-TV-TWITCH-AD-POD-POSITION"],
 			10,
@@ -659,8 +706,17 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 			pod.adIds.add(adId);
 		}
 		if (position !== null) {
+			pod.minPosition = Math.min(pod.minPosition ?? position, position);
 			pod.maxPosition = Math.max(pod.maxPosition, position);
 			if (position === 0) pod.zeroPosition = true;
+		}
+		if (pod.length > 0 && pod.length <= 50 && pod.adIds.size <= pod.length) {
+			pod.occurrences ??= new Map();
+			const prior = pod.occurrences.get(adId);
+			pod.occurrences.set(
+				adId,
+				prior === undefined || prior === occurrence ? occurrence : "",
+			);
 		}
 		pods.set(adId, pod);
 	}
@@ -742,7 +798,10 @@ async function _notifyAdComplete(
 						Number(info.MaxObservedAdPodPosition) || 0,
 					),
 					observedZeroAdPodPosition: info.ObservedZeroAdPodPosition === true,
-					pod: _getAdPodSnapshot(info.CurrentAdPod),
+					pod:
+						info._AdReentryStartedAt && _matchesCompletedAdPod(info)
+							? null
+							: _getAdPodSnapshot(info.CurrentAdPod),
 					cycleStartedAt: Math.max(0, Number(info.VisibleAdStartedAt) || 0),
 					channel: info.ChannelName || null,
 					mediaKey: info.MediaKey || null,
