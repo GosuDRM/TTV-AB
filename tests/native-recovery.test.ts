@@ -41,7 +41,7 @@ const playlist = (sequence: number, prefix: string, adMarked = false) =>
 		]).flat(),
 	].join("\n");
 
-function setup(withCodecHandoff = true) {
+function setup(withCodecHandoff = true, trackPod = false) {
 	let now = 200000;
 	vi.spyOn(Date, "now").mockImplementation(() => now);
 	const report = vi.fn();
@@ -79,7 +79,7 @@ function setup(withCodecHandoff = true) {
 	);
 	const { info, state } = context;
 	context._postWorkerBridgeMessage = report;
-	context._notifyAdComplete = vi.fn(async () => {});
+	if (!trackPod) context._notifyAdComplete = vi.fn(async () => {});
 	const token = vi.fn(async () =>
 		Response.json({
 			data: {
@@ -310,6 +310,241 @@ function setupEnhancedNativeReturn(codec = hevc) {
 	};
 	return { ...f, native, poll };
 }
+
+describe("rapid native re-entry", () => {
+	const markers = Array.from({ length: 9 }, (_, i) =>
+		[
+			'#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"',
+			`ID="stitched-ad-${i}"`,
+			`START-DATE="${new Date(20000 * i + 100000).toISOString()}"`,
+			"DURATION=20",
+			'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+			'X-TV-TWITCH-AD-POD-LENGTH="9"',
+			`X-TV-TWITCH-AD-POD-POSITION="${i}"`,
+		].join(","),
+	);
+	const tail = markers.slice(-2).join("\n");
+
+	async function ended() {
+		const f = setup(false, true);
+		const { info, context, state } = f;
+		info.ObservedAdPodIds.clear();
+		info.IsUsingModifiedM3U8 = false;
+		info.SustainedNativeResolution = info.ResolutionList[1];
+		state.DisableAdSpoofing = true;
+		const cycle = info.VisibleAdStartedAt;
+		f.advance(98000);
+		await context._notifyAdComplete(markers.join("\n"), info);
+		expect(info.CurrentAdPod.adIds.size).toBe(9);
+		context._resetStreamAdState(info, true);
+		context._rememberLastAdEnd(info, Date.now(), cycle);
+		context._clearAdPodProgress(info.MediaKey);
+		state.CurrentAdMediaKey = null;
+		state.CurrentAdChannel = null;
+		info._LastServedPlaylistKind = "native";
+		info.LastCleanBackupM3U8 = null;
+		info.LastCleanBackupAt = 0;
+		f.advance(1900);
+		return f;
+	}
+
+	it("waits for the mapped live backup and recognizes only the original completed pod after a rebuild", async () => {
+		const { context, info, report, advance } = await ended();
+		const marked = playlist(701, "live").replace(
+			"#EXTINF:",
+			`${tail}\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:`,
+		);
+		const backup = playlist(702, "clean").replace(
+			"#EXTINF:",
+			'#EXT-X-MAP:URI="clean.mp4"\n#EXTINF:',
+		);
+		const log = vi.fn();
+		context._log = log;
+		let finish: () => void;
+		const result = new Promise((resolve) => {
+			finish = () => resolve({ type: "autoplay", m3u8: backup });
+		});
+		context._findBackupStream = vi.fn(() => result);
+		context._waitForAbortableDelay = vi.fn(async () => {
+			advance(300);
+			finish();
+			Object.assign(info, {
+				LastCleanBackupAt: Date.now(),
+				LastCleanBackupM3U8: backup,
+				LastCleanBackupPlayerType: "autoplay",
+				ActiveBackupPlayerType: "autoplay",
+				LastCleanBackupCodec: avc,
+				LastCleanBackupCodecFamily: "avc",
+				LastCleanBackupResolution: "640x360",
+			});
+			context._rememberBackupPlaylistMetadata(info, backup, "avc", avc, {
+				playerType: "autoplay",
+				resolution: "640x360",
+				playlistUrl: backupUrl,
+				sessionUrl: masterUrl,
+			});
+		});
+		const output = await context._processM3U8(
+			nativeUrl,
+			marked,
+			async () => new Response(marked),
+		);
+		expect(output).toContain("clean-702");
+		expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold/);
+		expect(info.VisibleAdStartedAt).toBe(100000);
+		expect(context._waitForAbortableDelay).toHaveBeenCalledOnce();
+		expect(
+			report.mock.calls
+				.filter(([, msg]) => msg.key === "AdDetected")
+				.map(([, msg]) => msg.continued),
+		).toEqual([true]);
+		expect(info.CurrentAdPod.adIds.size).toBe(2);
+		expect(context._isCurrentAdPodComplete(info)).toBe(true);
+		expect(log).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"on 1920x1080: matched the completed pod (observed 2/9, positions 7-8)",
+			),
+			"info",
+		);
+		expect(log.mock.calls.some(([s]) => s.includes("stitched-ad-"))).toBe(
+			false,
+		);
+		const probe = vi.fn(async () => false);
+		context._canReloadNativePlayerAfterAd = probe;
+		for (let i = 0; i < 10; i++) {
+			advance(2000);
+			await context._isAdEndStable(
+				info,
+				null,
+				info.ResolutionList[1],
+				{
+					requestStartMediaKey: info.MediaKey,
+					requestStartCycleStartedAt: info.VisibleAdStartedAt,
+					backupSearchEpoch: info.BackupSearchEpoch,
+					loaderEpoch: info.NativeRecoveryLoaderEpoch,
+				},
+				null,
+				playlist(703 + i, "native"),
+				nativeUrl,
+				true,
+			);
+		}
+		expect(probe).toHaveBeenCalled();
+	});
+
+	it("bounds re-entry waits to one target duration and logs an incompatible hold", async () => {
+		const { context, info, advance } = await ended();
+		const marked = playlist(701, "live").replace(
+			"#EXTINF:",
+			`${tail}\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:`,
+		);
+		const log = vi.fn();
+		context._log = log;
+		context._findBackupStream = vi.fn(() => new Promise(() => {}));
+		context._waitForAbortableDelay = vi.fn(async (ms) => advance(ms));
+		const startedAt = Date.now();
+		const poll = () =>
+			context._processM3U8(nativeUrl, marked, async () => new Response(marked));
+		await expect(poll()).rejects.toThrow(
+			"Transport hold cannot replace media with an initialization map",
+		);
+		expect(Date.now() - startedAt).toBe(2000);
+		expect(info._AdReentryStartedAt).toBe(startedAt);
+		expect(log).toHaveBeenCalledWith(
+			expect.stringMatching(/\[CSAI\].*waiting up to 2.0s.*post-ad re-entry/),
+			"info",
+		);
+		expect(log).toHaveBeenCalledWith(
+			expect.stringMatching(
+				/wait stopped.*after 2\.0s.*no compatible hold for mapped media/,
+			),
+			"warning",
+		);
+		expect(context._getAdStartBackupWaitDeadline(info, marked)).toBe(
+			Date.now(),
+		);
+	});
+
+	it("records the marker composition when no wait is available and a hold would be incompatible", async () => {
+		const { context } = await ended();
+		const marked = playlist(701, "live").replace(
+			"#EXTINF:",
+			`${tail}\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:`,
+		);
+		const log = vi.fn();
+		context._log = log;
+		context._findBackupStream = vi.fn(() => new Promise(() => {}));
+		await expect(
+			context._processM3U8Core(nativeUrl, marked, vi.fn()),
+		).rejects.toThrow(
+			"Transport hold cannot replace media with an initialization map",
+		);
+		expect(log).toHaveBeenCalledWith(
+			expect.stringMatching(
+				/\[CSAI\].*live 3, other 0.*unable to serve a compatible hold.*post-ad re-entry/,
+			),
+			"warning",
+		);
+	});
+
+	it.each([
+		"id",
+		"date",
+		"duration",
+		"roll",
+		"position",
+		"missing",
+		"page",
+		"cycle",
+		"channel",
+	])("keeps the incomplete-pod gate on a different %s", async (change) => {
+		const { context, info, state } = await ended();
+		info.VisibleAdStartedAt = 100000;
+		info._AdReentryStartedAt = Date.now();
+		let incoming = tail;
+		if (change === "id")
+			incoming = tail.replace("stitched-ad-7", "stitched-ad-10");
+		if (change === "date") incoming = tail.replace("00:04:00", "00:04:01");
+		if (change === "duration")
+			incoming = tail.replace("DURATION=20", "DURATION=5");
+		if (change === "roll") incoming = tail.replaceAll("MIDROLL", "PREROLL");
+		if (change === "position")
+			incoming = tail.replace('POSITION="7"', 'POSITION="5"');
+		if (change === "missing")
+			incoming = tail.replace(/START-DATE="[^"]+",/, "");
+		if (change === "page") state.PagePlaybackContextGeneration = 8;
+		if (change === "cycle") info.VisibleAdStartedAt++;
+		if (change === "channel") state.PageMediaKey = "live:other";
+		await context._notifyAdComplete(incoming, info);
+		expect(info.CurrentAdPod.adIds.size).toBeGreaterThan(0);
+		expect(context._isCurrentAdPodComplete(info)).toBe(false);
+	});
+
+	it("keeps the first ad of a new pod separate from the previous terminal marker", async () => {
+		const { context, info, report } = await ended();
+		info.VisibleAdStartedAt = 100000;
+		info._AdReentryStartedAt = Date.now();
+		const observe = async (text) => {
+			report.mockClear();
+			await context._notifyAdComplete(text, info);
+			const progress = report.mock.calls.find(
+				([, message]) => message.key === "AdPodProgress",
+			)[1];
+			const merged = context._mergeAdPodProgress(progress);
+			context._applyAdPodProgressToInfo(info, merged);
+		};
+		await observe(tail);
+		expect(context._isCurrentAdPodComplete(info)).toBe(true);
+		const fresh = markers[0]
+			.replace("stitched-ad-0", "fresh")
+			.replace("00:01:40", "00:06:40");
+		for (const content of [[tail, fresh], [fresh, tail], [tail]]) {
+			await observe(content.join("\n"));
+			expect([...info.CurrentAdPod.adIds]).toEqual(["fresh"]);
+			expect(context._isCurrentAdPodComplete(info)).toBe(false);
+		}
+	});
+});
 
 describe("compatible native playlist return", () => {
 	it.each([false, true])(
@@ -655,14 +890,20 @@ describe("compatible native playlist return", () => {
 					);
 			const originalFetch = f.fetch.getMockImplementation();
 			let refetches = 0;
+			let catchingUp = false;
 			f.fetch.mockImplementation(async (input, options) => {
-				if (String(input) !== nativeUrl || !f.restored())
+				if (String(input) !== nativeUrl || !catchingUp)
 					return originalFetch(input, options);
+				catchingUp = false;
 				refetches++;
 				f.advance(2000);
 				return new Response(native());
 			});
-			f.context._waitForAbortableDelay = vi.fn(async () => {});
+			f.context._waitForAbortableDelay = vi.fn(async () => {
+				expect(f.restored()).toBeUndefined();
+				expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+				catchingUp = true;
+			});
 			const log = vi.fn();
 			f.context._log = log;
 			let output = "";

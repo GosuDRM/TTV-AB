@@ -1390,6 +1390,49 @@ describe("popup log collection lifecycle", () => {
 		expect(summary()).not.toMatch(/unrelated|previous/);
 	});
 
+	it("keeps interrupted returns and the final path for one worker and cycle", () => {
+		const key = "live:channel";
+		const ended = (path: string, g = 2) => ({
+			w: true,
+			g,
+			k: key,
+			m: `[Break] ended ${key} cycle 100 (midroll): ${path}; native return by player rebuild (low-quality bridge served); measured 9 ads (188.5s)`,
+		});
+		const result = {
+			context: {
+				pageMediaKey: key,
+				pageGeneration: 2,
+				activeCycleStartedAt: 100,
+				recovery: {
+					mediaKey: key,
+					cycleStartedAt: 100,
+					pageGeneration: 2,
+					workerGeneration: 2,
+					phase: "recovered",
+					framesVerified: true,
+				},
+			},
+			entries: [
+				ended("other worker", 1),
+				ended("site/android @6.8s -> native @196.2s"),
+			],
+		};
+		const format = () =>
+			T<(value: unknown) => string[]>("_formatLogIncident")(result).join("\n");
+		expect(format()).toContain("Worker g2 | active");
+		expect(format()).toContain("Interrupted return: site/android");
+		expect(format()).toContain("Video advanced after return: unknown");
+		result.context.activeCycleStartedAt = 0;
+		result.entries.push(ended("autoplay @200.5s -> native @314.8s"));
+		const summary = format();
+		expect(summary).toContain("Worker g2 | ended");
+		expect(summary).toMatch(
+			/Interrupted return: site\/android @6.8s -> native @196.2s .*player rebuild.*\nPath: autoplay @200.5s -> native @314.8s .*player rebuild/,
+		);
+		expect(summary).not.toContain("other worker");
+		expect(summary).toContain("Video advanced after return: yes");
+	});
+
 	it("hard-bounds the complete export", async () => {
 		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
 		g._LOG_EXPORT_MAX_CHARACTERS = 600;

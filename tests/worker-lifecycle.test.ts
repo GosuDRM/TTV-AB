@@ -12365,7 +12365,7 @@ describe("injected worker ad playlist validation", () => {
 						),
 					).toEqual([
 						expect.stringMatching(
-							/^\[Continuity\] ad-start backup wait stopped; failing the request after 1\.\ds for live:testchannel$/,
+							/^\[Continuity\] ad-start backup wait stopped; failing the request after 1\.\ds for live:testchannel \(no compatible hold for mapped media\)$/,
 						),
 					]);
 				}
@@ -14373,7 +14373,18 @@ describe("injected worker ad playlist validation", () => {
 				});
 				for (let step = 0; step < 20 && !settled; step++) {
 					await vi.advanceTimersByTimeAsync(0);
-					if (!settled && restored()) {
+					if (
+						!settled &&
+						messages().some(
+							(message) =>
+								message.key === "LogEntry" &&
+								String((message.value as { m: string }).m).includes(
+									"behind-served-time",
+								),
+						)
+					) {
+						expect(restored()).toBeUndefined();
+						expect(info.IsHoldingBackupAfterAd).toBe(true);
 						waitedForNative = true;
 						bridgeOffset += 2000;
 						await vi.advanceTimersByTimeAsync(1000);
