@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v41.0.2 - 2026-12-13
+
+- **Black Screens During Ad Breaks** - With Low Quality Fallback on, the player now rechecks earlier 360p streams that had ads. Playback can resume when two checks confirm that live video is advancing without ads.
+- **Starting a Stream During Ads** - Even after a slow first search, the player keeps checking for live video while it waits to request new streams.
+- **Long Midrolls** - The player now checks the first replacement stream from each source for up to two minutes. That stream can return to live video while newer streams are still showing ads.
+- **HD Recovery** - The player no longer checks the same HD stream twice under different names. Once it confirms that HD is back, it tries that stream before starting another 360p search.
+
 ### v41.0.1 - 2026-12-13
 
 - **Old Ads After a Player Restart** - When Twitch lists the same ads again just after a restart, the player can recognize a completed break and check for the original stream sooner.
@@ -129,20 +136,6 @@ Added
 - **Log Coverage** - Before saving, you can see how many tabs supplied live data or saved snapshots, how many failed and how many were omitted. You can retry or save the partial report.
 - **Latest Ad Break** - Each tab's report summarizes the latest recorded break, the backup path, how playback returned, stalls and whether video resumed. It also distinguishes selected, served and displayed quality.
 - **Playback Diagnostics** - Reports include the saved blocking, spoofing and fallback settings, the original tab's visibility and focus before export, and separate 1080p and 1440p decoder capability checks.
-
-### v40.0.0 - 2026-12-12
-
-- **Playback in Background Tabs** - If Twitch pauses a stream again just after it resumes, the player tries once more after a short wait. A manual pause still takes priority.
-- **Playback After a Buffer Gap** - A background stream can now resume after skipping a small gap in buffered video, including just after a midroll.
-- **Black Screen After a Decoder Error** - A stream that goes blank after a decoder error can now recover even if Twitch pauses it just before the video disappears.
-- **Fewer Reloads After Midrolls** - When Twitch replaces the video player, the new player's frame count starts fresh. A lower count no longer triggers a restart.
-- **Switching Tabs During Player Changes** - A retry for the previous video can no longer start a new video that has never played.
-- **Recovery After a Reload** - A late reply from the previous playback session can no longer stop recovery. After a system clock change, the player checks for fresh activity before accepting a replacement.
-- **Returning to a Channel** - A failed restart on an earlier visit no longer prevents recovery when you come back. The player also discards signs of a freeze from the previous visit.
-- **Delayed Browser Checks** - If the browser repeatedly delays its checks, a frozen stream can still recover. The player checks whether the video is moving before restarting it.
-- **Midrolls During Recovery** - If a break starts while the playback worker is unavailable, the worker picks up the current break when it reconnects.
-- **Manual Pauses** - A background stream gets time to resume before the player checks for a freeze. Pausing Picture-in-Picture also keeps the player from treating a missed reply as a crash.
-- **Completed VODs** - Finishing a video no longer triggers a reload when its playback worker shuts down.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
