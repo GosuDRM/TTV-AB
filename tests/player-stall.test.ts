@@ -1632,11 +1632,32 @@ describe("_checkInAdPlayheadFreeze", () => {
 		);
 	});
 
-	it("waits for a sustained freeze before skipping buffered video or a gap over a second", () => {
+	it("crosses the one-segment hole a break-start join left after a short freeze", () => {
+		const { video, seeks } = makeRangesVideo(
+			[
+				[1240, 1299.216],
+				[1301.216, 1305.4],
+			],
+			1299.163314,
+		);
+		const player = { getHTMLVideoElement: () => video };
+		const nowSpy = vi.spyOn(Date, "now");
+		nowSpy.mockReturnValue(100000);
+		check()(player);
+		nowSpy.mockReturnValue(101100);
+		check()(player);
+		expect(seeks).toEqual([]);
+		nowSpy.mockReturnValue(101300);
+		check()(player);
+		expect(seeks).toEqual([expect.closeTo(1301.266, 6)]);
+		expect(playerTaskCalls).toEqual([]);
+	});
+
+	it("waits for a sustained freeze before skipping buffered video or a gap wider than 2.5 seconds", () => {
 		const { video, seeks } = makeRangesVideo(
 			[
 				[1400, 1463.966],
-				[1465.2, 1470],
+				[1466.6, 1472],
 			],
 			1463.93,
 		);
@@ -1649,7 +1670,7 @@ describe("_checkInAdPlayheadFreeze", () => {
 		expect(seeks).toEqual([]);
 		nowSpy.mockReturnValue(105500);
 		check()(player);
-		expect(seeks).toEqual([expect.closeTo(1465.25, 6)]);
+		expect(seeks).toEqual([expect.closeTo(1466.65, 6)]);
 		expect(playerTaskCalls).toEqual([]);
 
 		const ahead = makeRangesVideo(

@@ -159,7 +159,6 @@ const _IN_AD_FREEZE_ACTION_REPEAT_MS = 5000;
 const _IN_AD_FREEZE_RELOAD_AFTER_ATTEMPTS = 2;
 const _IN_AD_HOLE_SKIP_MS = 1200;
 const _IN_AD_HOLE_EDGE_SECONDS = 0.3;
-const _IN_AD_HOLE_MAX_SECONDS = 1;
 const _LIVE_HOLE_MAX_SECONDS = 2.5;
 const _AD_REBUFFER_MIN_STALL_MS = 500;
 const _AD_REBUFFER_STALLING_INTERVAL_LOST_MS = 250;
@@ -7710,7 +7709,7 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 		? bufferDrained
 			? _seekPastBufferedGap(video, currentTime)
 			: 0
-		: _seekPastBufferedGap(video, currentTime, _IN_AD_HOLE_MAX_SECONDS);
+		: _seekPastBufferedGap(video, currentTime, _LIVE_HOLE_MAX_SECONDS);
 	if (gapJumped > 0) {
 		_log(
 			`In-ad playhead frozen ${frozenSeconds}s at ${currentTime.toFixed(2)}s; seeking ${gapJumped.toFixed(2)}s past buffered gap (buffered ${bufferedRanges}; backup ${__TTVAB_STATE__?.PinnedBackupPlayerType || "none"})`,
