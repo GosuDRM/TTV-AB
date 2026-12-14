@@ -197,12 +197,61 @@ type TTVABLivePlaylistTimeline = {
 	minimumTime: number;
 	lastEndTime: number;
 	lastEndSequence?: number | null;
+	elapsedOffset?: number;
 	nativeJoin?: string;
 	prefetchedSegments?: {
 		sourceUrl: string;
 		url: string;
 		sequence?: number | null;
 	}[];
+};
+
+type TTVABRecordingVariant = {
+	url: string;
+	resolution: string | null;
+	codec: string | null;
+	frameRate: number;
+};
+
+type TTVABRecordingSegment = {
+	sequence: number;
+	elapsed: number;
+	duration: number;
+	uri: string;
+	map: string | null;
+	discontinuity: number;
+	startsDiscontinuity: boolean;
+	startsMap: boolean;
+};
+
+type TTVABRecordingPlaylist = {
+	version: number;
+	targetDuration: number;
+	ownOffset: number | null;
+	segments: TTVABRecordingSegment[];
+};
+
+type TTVABRecordingBackup = {
+	mediaKey: string;
+	state: "pending" | "ready" | "unavailable";
+	retryAt: number;
+	masterUrl: string | null;
+	variants: TTVABRecordingVariant[];
+	lookup: Promise<void> | null;
+	variant: TTVABRecordingVariant | null;
+	text: string | null;
+	parsed: TTVABRecordingPlaylist | null;
+	polledAt: number;
+	fetchedAt: number;
+	poll: Promise<void> | null;
+	rangeRequests: boolean;
+	newestSequence: number;
+	advancedAt: number;
+	cycleStartedAt: number;
+	clockOffset: number | null;
+	joined: boolean;
+	failedCycleStartedAt: number;
+	waitLoggedCycleStartedAt: number;
 };
 
 type TTVABPlaylistAlignmentDiagnostic = {
@@ -380,6 +429,7 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 	_BackupSelection: TTVABBackupSelection | null;
 	_LastNoBackupProbeAt: number;
 	_NoBackupRecoveryCandidates: Map<string, TTVABNoBackupRecoveryCandidate>;
+	_RecordingBackup: TTVABRecordingBackup | null;
 	_PreviewMasterFallbackRetryAt: number;
 	BackupSearchEpoch: number;
 	_ForegroundQualityProbeAppliedAt: number;

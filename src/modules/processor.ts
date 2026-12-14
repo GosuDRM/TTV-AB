@@ -3567,7 +3567,10 @@ function _alignLivePlaylist(
 	const edgeObservations = info._LiveEdgeObservations;
 	const newestEnd = entries.at(-1).end;
 	const observedEdge = edgeObservations.get(identity);
-	if (!observedEdge || newestEnd > observedEdge.end) {
+	if (
+		backupMetadata?.playerType !== _RECORDING_BACKUP_TYPE &&
+		(!observedEdge || newestEnd > observedEdge.end)
+	) {
 		edgeObservations.delete(identity);
 		edgeObservations.set(identity, {
 			end: newestEnd,
@@ -3887,12 +3890,19 @@ function _alignLivePlaylist(
 		(end, entry) => Math.max(end, entry.end),
 		Math.max(previousEndTime, offeredEndTime),
 	);
+	const elapsedOffset =
+		entries[0].time -
+		Math.round(
+			Number(text.match(/#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)/)?.[1]) *
+				1000,
+		);
 	info._LivePlaylistTimeline = {
 		identity,
 		backup: Boolean(backupMetadata),
 		afterHold: false,
 		minimumTime,
 		lastEndTime,
+		...(Number.isFinite(elapsedOffset) ? { elapsedOffset } : {}),
 		...(nativeJoin && (joinsAtServedEnd || repeatsServedEnd)
 			? { nativeJoin }
 			: {}),
@@ -4917,6 +4927,8 @@ function _getNativePlaylistReturnBlocker(
 		return "native target mismatch";
 	if (!metadata?.playerType || metadata.playerType === "autoplay")
 		return "low-quality bridge served";
+	if (metadata.playerType === _RECORDING_BACKUP_TYPE)
+		return "recording served behind live";
 	if (
 		metadata.ambiguous === true ||
 		metadata.resolution !== native.Resolution ||
@@ -5110,7 +5122,8 @@ function _applyPlaylistContinuity(
 			info.MediaType !== "vod" &&
 			__TTVAB_STATE__?.IsAdStrippingEnabled === true &&
 			(info.IsShowingAd || info.IsHoldingBackupAfterAd) &&
-			backupMetadata?.playerType === "autoplay" &&
+			(backupMetadata?.playerType === "autoplay" ||
+				backupMetadata?.playerType === _RECORDING_BACKUP_TYPE) &&
 			backupMetadata.ambiguous !== true &&
 			backupMetadata.playlistUrl &&
 			!info.HevcReloadPendingAfterHold &&
@@ -5118,7 +5131,9 @@ function _applyPlaylistContinuity(
 		) {
 			info.HevcReloadPendingAfterHold = true;
 			_log(
-				"[Recovery] Autoplay bridge served; retaining native rebuild requirement",
+				backupMetadata.playerType === "autoplay"
+					? "[Recovery] Autoplay bridge served; retaining native rebuild requirement"
+					: "[Recovery] Channel recording served; the return to Twitch's stream rebuilds the player at the live edge",
 				"info",
 			);
 		}
@@ -6697,6 +6712,7 @@ function _createStreamInfo(
 		_BackupSelection: null,
 		_LastNoBackupProbeAt: 0,
 		_NoBackupRecoveryCandidates: new Map(),
+		_RecordingBackup: null,
 		_PreviewMasterFallbackRetryAt: 0,
 		BackupSearchEpoch: 0,
 		_ForegroundQualityProbeAppliedAt: 0,
@@ -8272,6 +8288,24 @@ async function _processM3U8Attempt(
 	const responseHasEnhancedDecoderOwner = Boolean(
 		retiringCodecFamily === "hevc" || retiringCodecFamily === "av1",
 	);
+	if (
+		!requestAdContext.backupMetadata &&
+		!responseHasEnhancedDecoderOwner &&
+		info === initialInfo &&
+		initialPageMediaKey === _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) &&
+		initialPageGeneration ===
+			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
+		_isCodecHandoffCycleCurrent(
+			info.MediaKey,
+			requestAdContext.cycleStartedAt,
+			info,
+		) &&
+		typeof result === "string" &&
+		result.includes("https://www.twitch.tv/__ttvab_empty_hold_segment.")
+	)
+		result =
+			_takeRecordingBackupForHold(info, url, text, realFetch, requestCodecs) ||
+			result;
 
 	const resultBackupMetadata =
 		requestAdContext.backupMetadata ||
@@ -9372,7 +9406,11 @@ async function _processM3U8Core(
 					enhancedDecoderCodecIdentity &&
 					backupCodecIdentity === enhancedDecoderCodecIdentity),
 		);
-		if (backupPlayerType === "autoplay") return true;
+		if (
+			backupPlayerType === "autoplay" ||
+			backupPlayerType === _RECORDING_BACKUP_TYPE
+		)
+			return true;
 		return Boolean(enhancedDecoderCodecFamily && !backupMatchesNativeCodec);
 	};
 	const enterSilentBackupHold = (
@@ -10266,7 +10304,8 @@ async function _processM3U8Core(
 				!_getPendingForegroundQualityProbeAt(info) &&
 				!_isBackupQualityProbeDue(info) &&
 				!_isBackupProbationDue(info)) ||
-				_normalQualityBackupsCooling(info))
+				_normalQualityBackupsCooling(info) ||
+				_isServingRecordingBackup(info))
 		) {
 			const forceRefreshAt =
 				Number(__TTVAB_STATE__?.BackupSearchForceRefreshAt) || 0;
@@ -11356,6 +11395,684 @@ function _releaseFinishedBackupAdBlock(
 	return released;
 }
 
+const _RECORDING_BACKUP_TYPE = "recording";
+const _RECORDING_BACKUP_CUSHION_SEGMENTS = 2;
+const _RECORDING_BACKUP_WINDOW_SEGMENTS = 6;
+const _RECORDING_BACKUP_STALL_MS = 30000;
+
+function _isServingRecordingBackup(info: Partial<TTVABStreamInfo>) {
+	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
+	return Boolean(
+		cycleStartedAt > 0 &&
+			info._LastServedPlaylistKind !== "hold" &&
+			info.LastCleanBackupPlayerType === _RECORDING_BACKUP_TYPE &&
+			info.LastCleanBackupM3U8 &&
+			Number(info.LastCleanBackupAt) >= cycleStartedAt &&
+			info._RecordingBackup?.joined === true &&
+			info._RecordingBackup.cycleStartedAt === cycleStartedAt &&
+			info._RecordingBackup.failedCycleStartedAt !== cycleStartedAt,
+	);
+}
+
+function _getRecordingBackup(info: TTVABStreamInfo) {
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	if (!mediaKey) return null;
+	if (info._RecordingBackup?.mediaKey !== mediaKey)
+		info._RecordingBackup = {
+			mediaKey,
+			state: "pending",
+			retryAt: 0,
+			masterUrl: null,
+			variants: [],
+			lookup: null,
+			variant: null,
+			text: null,
+			parsed: null,
+			polledAt: 0,
+			fetchedAt: 0,
+			poll: null,
+			rangeRequests: true,
+			newestSequence: -1,
+			advancedAt: 0,
+			cycleStartedAt: 0,
+			clockOffset: null,
+			joined: false,
+			failedCycleStartedAt: 0,
+			waitLoggedCycleStartedAt: 0,
+		};
+	return info._RecordingBackup;
+}
+
+function _parseRecordingVariants(master: string, baseUrl: string) {
+	const lines = String(master || "").split(/\r?\n/);
+	const variants: TTVABRecordingVariant[] = [];
+	for (let index = 0; index < lines.length; index++) {
+		if (!lines[index].startsWith("#EXT-X-STREAM-INF:")) continue;
+		const uri = lines[index + 1]?.trim();
+		const attributes = _parseAttrs(lines[index].slice(18));
+		if (
+			!uri ||
+			uri.startsWith("#") ||
+			_getVideoCodecFamily(attributes.CODECS) !== "avc" ||
+			!/^\d{2,5}x\d{2,5}$/.test(attributes.RESOLUTION || "")
+		)
+			continue;
+		try {
+			variants.push({
+				url: new URL(uri, baseUrl).href,
+				resolution: attributes.RESOLUTION,
+				codec: attributes.CODECS || null,
+				frameRate: Number(attributes["FRAME-RATE"]) || 0,
+			});
+		} catch {}
+	}
+	return variants;
+}
+
+function _selectRecordingVariant(
+	variants: TTVABRecordingVariant[],
+	target: Partial<TTVABStreamVariant> | null,
+) {
+	const heightOf = (resolution) =>
+		Number(String(resolution || "").split("x")[1]) || 0;
+	const ordered = [...variants].sort(
+		(left, right) =>
+			heightOf(right.resolution) - heightOf(left.resolution) ||
+			right.frameRate - left.frameRate,
+	);
+	const targetHeight = heightOf(target?.Resolution);
+	const targetFrameRate = Number(target?.FrameRate) || 0;
+	if (!targetHeight) return ordered[0] || null;
+	return (
+		ordered.find(
+			(variant) =>
+				variant.resolution === target.Resolution &&
+				(!targetFrameRate || Math.abs(variant.frameRate - targetFrameRate) < 1),
+		) ||
+		ordered.find((variant) => heightOf(variant.resolution) <= targetHeight) ||
+		ordered.at(-1) ||
+		null
+	);
+}
+
+function _startRecordingBackupLookup(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+	realFetch,
+) {
+	if (record.lookup || record.state === "ready" || Date.now() < record.retryAt)
+		return;
+	record.state = "pending";
+	const channel = info.ChannelName;
+	const settle = (retryMs, message, level = "info") => {
+		record.state = "unavailable";
+		record.retryAt = Date.now() + retryMs;
+		_log(`[Recovery] ${message}`, level);
+	};
+	record.lookup = (async () => {
+		const deadlineAt = Date.now() + 10000;
+		const videoId = await _getLiveRecordingVideoId(
+			channel,
+			realFetch,
+			deadlineAt,
+		);
+		if (info._RecordingBackup !== record) return;
+		if (videoId === null)
+			return settle(
+				60000,
+				"Could not look up the channel's recording; trying again in a minute",
+				"warning",
+			);
+		if (!videoId)
+			return settle(
+				600000,
+				"The channel is not recording this stream, so ad breaks without an ad-free stream keep the empty hold",
+			);
+		const tokenResponse = await _getToken(
+			{ MediaType: "vod", VodID: videoId, ChannelName: channel },
+			"site",
+			realFetch,
+			false,
+			deadlineAt,
+			null,
+			"web",
+			false,
+			true,
+		);
+		const token =
+			tokenResponse.status === 200
+				? (await tokenResponse.json().catch(() => null))?.data
+						?.videoPlaybackAccessToken
+				: null;
+		if (info._RecordingBackup !== record) return;
+		if (!token?.value || !token?.signature)
+			return settle(
+				tokenResponse.status === 200 ? 600000 : 60000,
+				`Twitch did not give access to the channel's recording (HTTP ${tokenResponse.status})`,
+				"warning",
+			);
+		const masterUrl = new URL(`https://usher.ttvnw.net/vod/v2/${videoId}.m3u8`);
+		for (const [name, value] of [
+			["allow_source", "true"],
+			["platform", "web"],
+			["player_backend", "mediaplayer"],
+			["playlist_include_framerate", "true"],
+			["supported_codecs", "h264"],
+			["play_session_id", _createRandomHex(16)],
+			["sig", token.signature],
+			["token", token.value],
+		])
+			masterUrl.searchParams.set(name, value);
+		const masterResponse = await _fetchWithTimeout(
+			realFetch,
+			masterUrl.href,
+			{},
+			Math.max(1, Math.min(3500, deadlineAt - Date.now())),
+		);
+		if (info._RecordingBackup !== record) return;
+		if (masterResponse.status !== 200)
+			return masterResponse.status === 403
+				? settle(
+						600000,
+						"The channel's recording is for subscribers only, so ad breaks without an ad-free stream keep the empty hold",
+					)
+				: settle(
+						60000,
+						`The channel's recording did not load (HTTP ${masterResponse.status})`,
+						"warning",
+					);
+		const variants = _parseRecordingVariants(
+			await masterResponse.text(),
+			masterResponse.url || masterUrl.href,
+		);
+		if (info._RecordingBackup !== record) return;
+		if (!variants.length)
+			return settle(
+				600000,
+				"The channel's recording has no compatible quality",
+				"warning",
+			);
+		record.masterUrl = masterResponse.url || masterUrl.href;
+		record.variants = variants;
+		record.state = "ready";
+		record.retryAt = 0;
+		_log(
+			`[Recovery] Found the channel's recording (${variants.map((variant) => variant.resolution).join(", ")}); it replaces the empty hold when a break has no ad-free stream`,
+			"info",
+		);
+	})()
+		.catch((error) => {
+			if (info._RecordingBackup === record)
+				settle(
+					60000,
+					`Could not load the channel's recording: ${error?.message ?? String(error)}`,
+					"warning",
+				);
+		})
+		.finally(() => {
+			record.lookup = null;
+		});
+}
+
+function _keepNewerRecordingText(previous: string | null, text: string) {
+	const segmentCount = (playlist: string) =>
+		playlist.match(/^#EXTINF:/gm)?.length || 0;
+	return previous && segmentCount(text) < segmentCount(previous)
+		? previous
+		: text;
+}
+
+async function _fetchRecordingPlaylistText(
+	record: TTVABRecordingBackup,
+	realFetch,
+	url: string,
+) {
+	const previous = record.text;
+	if (
+		previous &&
+		record.rangeRequests &&
+		!/[^\t\n\r\x20-\x7e]/.test(previous)
+	) {
+		const overlap = Math.min(previous.length, 512);
+		try {
+			const response = await _fetchWithTimeout(
+				realFetch,
+				url,
+				{ headers: { Range: `bytes=${previous.length - overlap}-` } },
+				3500,
+			);
+			if (response.status === 206) {
+				const tail = await response.text();
+				if (tail.startsWith(previous.slice(previous.length - overlap)))
+					return previous + tail.slice(overlap);
+			} else if (response.status === 200)
+				return _keepNewerRecordingText(previous, await response.text());
+			else if (response.status !== 416) return null;
+		} catch (error) {
+			if (error?.name !== "TypeError") return null;
+			record.rangeRequests = false;
+		}
+	}
+	const response = await _fetchWithTimeout(realFetch, url, {}, 8000);
+	if (response.status !== 200) return null;
+	return _keepNewerRecordingText(previous, await response.text());
+}
+
+function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
+	if (
+		typeof text !== "string" ||
+		!text.startsWith("#EXTM3U") ||
+		/^#EXT-X-(?:ENDLIST|KEY|BYTERANGE|PART|SKIP|GAP)\b/m.test(text)
+	)
+		return null;
+	const targetDuration =
+		Number(text.match(/#EXT-X-TARGETDURATION:(\d+)/)?.[1]) || 0;
+	if (targetDuration <= 0) return null;
+	let elapsed = Math.round(
+		(Number(text.match(/#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)/)?.[1]) ||
+			0) * 1000,
+	);
+	let sequence = _parsePlaylistFirstMediaSequence(text) ?? 0;
+	const segments: TTVABRecordingSegment[] = [];
+	let ownOffset = null;
+	let map = null;
+	let discontinuity = 0;
+	let startsDiscontinuity = false;
+	let startsMap = false;
+	let duration = Number.NaN;
+	let time = Number.NaN;
+	for (const rawLine of text.split("\n")) {
+		const line = rawLine.trimEnd();
+		if (line.startsWith("#EXT-X-MAP:")) {
+			map = line;
+			startsMap = true;
+		} else if (line === "#EXT-X-DISCONTINUITY") {
+			discontinuity++;
+			startsDiscontinuity = true;
+		} else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
+			time = Date.parse(line.slice(25));
+		else if (line.startsWith("#EXTINF:"))
+			duration = Math.round(Number.parseFloat(line.slice(8)) * 1000);
+		else if (line && !line.startsWith("#")) {
+			if (!(duration > 0)) return null;
+			if (Number.isFinite(time)) ownOffset = time - elapsed;
+			segments.push({
+				sequence,
+				elapsed,
+				duration,
+				uri: line,
+				map,
+				discontinuity,
+				startsDiscontinuity,
+				startsMap,
+			});
+			sequence++;
+			elapsed += duration;
+			duration = Number.NaN;
+			time = Number.NaN;
+			startsDiscontinuity = false;
+			startsMap = false;
+		}
+	}
+	return segments.length
+		? {
+				version: Number(text.match(/#EXT-X-VERSION:(\d+)/)?.[1]) || 3,
+				targetDuration,
+				ownOffset,
+				segments,
+			}
+		: null;
+}
+
+function _pollRecordingBackupPlaylist(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+	realFetch,
+) {
+	const variant = record.variant;
+	if (!variant || record.poll) return record.poll;
+	if (Date.now() - record.polledAt < (record.rangeRequests ? 2000 : 4000))
+		return null;
+	record.polledAt = Date.now();
+	record.poll = _fetchRecordingPlaylistText(record, realFetch, variant.url)
+		.then((text) => {
+			if (
+				info._RecordingBackup !== record ||
+				record.variant !== variant ||
+				typeof text !== "string"
+			)
+				return;
+			if (/^#EXT-X-ENDLIST\b/m.test(text)) {
+				record.state = "unavailable";
+				record.retryAt = Date.now() + 60000;
+				record.variant = null;
+				record.text = null;
+				record.parsed = null;
+				return;
+			}
+			if (text !== record.text) {
+				record.text = text;
+				record.parsed = _parseRecordingPlaylist(text);
+				const newest = record.parsed?.segments.at(-1)?.sequence ?? -1;
+				if (newest > record.newestSequence) {
+					record.newestSequence = newest;
+					record.advancedAt = Date.now();
+				}
+			}
+			record.fetchedAt = Date.now();
+		})
+		.catch((error) => {
+			if (
+				error?.name !== "TypeError" ||
+				info._RecordingBackup !== record ||
+				record.variant !== variant
+			)
+				return;
+			record.state = "unavailable";
+			record.retryAt = Date.now() + 60000;
+			record.variant = null;
+			_log(
+				"[Recovery] The channel's recording could not be loaded (network or access error); trying again in a minute",
+				"warning",
+			);
+		})
+		.finally(() => {
+			record.poll = null;
+		});
+	return record.poll;
+}
+
+function _getPlaylistElapsedClock(text) {
+	if (typeof text !== "string") return null;
+	let elapsed = Math.round(
+		Number(text.match(/#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)/)?.[1]) *
+			1000,
+	);
+	let offset = Number.NaN;
+	let newestEnd = Number.NaN;
+	let time = Number.NaN;
+	let duration = Number.NaN;
+	for (const rawLine of text.split("\n")) {
+		const line = rawLine.trimEnd();
+		if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
+			time = Date.parse(line.slice(25));
+		else if (line.startsWith("#EXTINF:"))
+			duration = Math.round(Number.parseFloat(line.slice(8)) * 1000);
+		else if (line && !line.startsWith("#") && duration > 0) {
+			if (Number.isFinite(time)) {
+				if (!Number.isFinite(offset)) offset = time - elapsed;
+				newestEnd = time + duration;
+			}
+			elapsed += duration;
+			time = Number.NaN;
+			duration = Number.NaN;
+		}
+	}
+	return { offset, newestEnd };
+}
+
+function _getRecordingBackupWindow(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+	nativeText: string | null,
+) {
+	const parsed = record.parsed;
+	const variant = record.variant;
+	const fetchedAgo = Date.now() - record.fetchedAt;
+	if (
+		!parsed ||
+		!variant ||
+		fetchedAgo > (record.joined ? _RECORDING_BACKUP_STALL_MS : 6000)
+	)
+		return { reason: "not fetched" };
+	const segments = parsed.segments;
+	const newest = segments.at(-1);
+	const newestEnd = (offset) => newest.elapsed + newest.duration + offset;
+	const nativeClock = _getPlaylistElapsedClock(nativeText);
+	const timeline = info._LivePlaylistTimeline;
+	let offset = record.joined ? record.clockOffset : null;
+	if (!Number.isFinite(offset))
+		offset = [timeline?.elapsedOffset, parsed.ownOffset, nativeClock?.offset]
+			.filter((candidate) => Number.isFinite(candidate))
+			.find(
+				(candidate) =>
+					Number.isFinite(nativeClock?.newestEnd) &&
+					newestEnd(candidate) <= nativeClock.newestEnd + 5000 &&
+					newestEnd(candidate) >= nativeClock.newestEnd - 120000,
+			);
+	if (!Number.isFinite(offset)) return { reason: "clock" };
+	const startOf = (segment) => segment.elapsed + offset;
+	const servedEnd = Number(timeline?.lastEndTime) || 0;
+	let firstIndex = Math.max(0, segments.length - 4);
+	if (record.joined)
+		firstIndex = Math.max(
+			0,
+			segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS,
+		);
+	else if (servedEnd > 0) {
+		const eligible = segments.findIndex(
+			(segment) => startOf(segment) >= servedEnd - 50,
+		);
+		if (
+			eligible < 0 ||
+			segments.length - eligible < _RECORDING_BACKUP_CUSHION_SEGMENTS
+		)
+			return {
+				reason: "behind",
+				coveredMs: newestEnd(offset) - servedEnd,
+			};
+		firstIndex = Math.max(
+			eligible,
+			segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS,
+		);
+	}
+	const window = segments.slice(firstIndex);
+	const first = window[0];
+	const lines = [
+		"#EXTM3U",
+		`#EXT-X-VERSION:${parsed.version}`,
+		`#EXT-X-TARGETDURATION:${parsed.targetDuration}`,
+		`#EXT-X-MEDIA-SEQUENCE:${first.sequence}`,
+		...(first.discontinuity > 0
+			? [`#EXT-X-DISCONTINUITY-SEQUENCE:${first.discontinuity}`]
+			: []),
+		`#EXT-X-TWITCH-ELAPSED-SECS:${(first.elapsed / 1000).toFixed(3)}`,
+		...(first.map ? [first.map] : []),
+	];
+	window.forEach((segment, index) => {
+		if (index > 0 && segment.startsDiscontinuity)
+			lines.push("#EXT-X-DISCONTINUITY");
+		if (index > 0 && segment.startsMap && segment.map) lines.push(segment.map);
+		lines.push(
+			`#EXT-X-PROGRAM-DATE-TIME:${new Date(startOf(segment)).toISOString()}`,
+			`#EXTINF:${(segment.duration / 1000).toFixed(3)},live`,
+			segment.uri,
+		);
+	});
+	return {
+		text: _absolutizeMediaPlaylistUrls(lines.join("\n"), variant.url),
+		offset,
+		behindLiveMs: Number.isFinite(nativeClock?.newestEnd)
+			? nativeClock.newestEnd - startOf(first)
+			: Number.NaN,
+	};
+}
+
+function _getRecordingBackupMetadata(record: TTVABRecordingBackup) {
+	return {
+		playlistUrl: record.variant.url,
+		sessionUrl: record.masterUrl,
+		playerType: _RECORDING_BACKUP_TYPE,
+		tokenVariant: null,
+		resolution: record.variant.resolution,
+		codecFamily: "avc" as const,
+		codec: _getVideoCodecIdentity(record.variant.codec),
+	};
+}
+
+function _takeRecordingBackupForHold(
+	info: TTVABStreamInfo,
+	url,
+	text,
+	realFetch,
+	requestCodecs,
+) {
+	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
+	const mapped = (playlist) => /(?:^|\n)\s*#EXT-X-MAP:/.test(playlist);
+	if (
+		info?.MediaType !== "live" ||
+		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
+		!info.ChannelName ||
+		cycleStartedAt <= 0 ||
+		!(info.IsShowingAd || info.IsHoldingBackupAfterAd) ||
+		_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !==
+			_normalizeMediaKey(info.MediaKey) ||
+		_normalizeMediaKey(__TTVAB_STATE__.CurrentAdMediaKey) !==
+			_normalizeMediaKey(info.MediaKey) ||
+		_getVideoCodecFamily(requestCodecs) !== "avc" ||
+		info.EnhancedDecoderCodecFamily ||
+		info.EnhancedDecoderCodec ||
+		info.IsUsingModifiedM3U8 ||
+		info._CodecHandoffPendingId ||
+		(mapped(text) && !_hasAvcOnlyLiveCatalog(info))
+	)
+		return null;
+	const record = _getRecordingBackup(info);
+	if (!record) return null;
+	if (record.cycleStartedAt !== cycleStartedAt) {
+		record.cycleStartedAt = cycleStartedAt;
+		record.clockOffset = null;
+		record.joined = false;
+	}
+	if (record.joined && info._LastServedPlaylistKind === "hold")
+		record.joined = false;
+	if (
+		record.failedCycleStartedAt === cycleStartedAt ||
+		_isBackupPlayerRetryCoolingDown(info, _RECORDING_BACKUP_TYPE)
+	)
+		return null;
+	const searchBusy = Boolean(
+		info._BackupSearchPromise || info._BackupSearchPromises?.size > 0,
+	);
+	if (!searchBusy) _startRecordingBackupLookup(info, record, realFetch);
+	if (record.state !== "ready") return null;
+	const variant = record.joined
+		? record.variant
+		: _selectRecordingVariant(
+				record.variants,
+				_getDirectPlaybackResolutionForUrl(info, url),
+			);
+	if (!variant) return null;
+	if (record.variant?.url !== variant.url) {
+		record.variant = variant;
+		record.text = null;
+		record.parsed = null;
+		record.polledAt = 0;
+		record.fetchedAt = 0;
+		record.newestSequence = -1;
+		record.advancedAt = 0;
+		record.rangeRequests = true;
+	}
+	if (!searchBusy) _pollRecordingBackupPlaylist(info, record, realFetch);
+	if (info._LastServedPlaylistKind !== "hold") return null;
+	const window = _getRecordingBackupWindow(info, record, text);
+	if (!window.text) {
+		if (
+			window.reason === "behind" &&
+			record.waitLoggedCycleStartedAt !== cycleStartedAt
+		) {
+			record.waitLoggedCycleStartedAt = cycleStartedAt;
+			_log(
+				`[Recovery] Waiting for the channel's recording to reach the break start (its newest segment ends ${(Math.abs(window.coveredMs) / 1000).toFixed(1)}s ${window.coveredMs >= 0 ? "after" : "before"} it; ${_RECORDING_BACKUP_CUSHION_SEGMENTS} segments after it are needed)`,
+				"info",
+			);
+		}
+		return null;
+	}
+	const hasAds =
+		_hasPlaylistAdMarkers(window.text) ||
+		_playlistHasKnownAdSegments(window.text, { includeCached: false });
+	if (hasAds || mapped(window.text) !== mapped(text)) {
+		record.failedCycleStartedAt = cycleStartedAt;
+		_log(
+			`[Recovery] Not using the channel's recording for this break (${hasAds ? "it lists ads" : "its container differs from the stream"})`,
+			"warning",
+		);
+		return null;
+	}
+	const selectionSequence =
+		Math.max(0, Number(info._BackupSelectionSequence) || 0) + 1;
+	info._BackupSelectionSequence = selectionSequence;
+	const committed = _commitBackupPlaylist(
+		info,
+		window.text,
+		selectionSequence,
+		_getRecordingBackupMetadata(record),
+		true,
+	);
+	if (!committed) return null;
+	record.joined = true;
+	record.clockOffset = window.offset;
+	info.IsUsingBackupStream = true;
+	info._LastBackupSearchCompletedAt = Date.now();
+	_log(
+		`[Recovery] No ad-free live stream; playing the channel's recording at ${variant.resolution}${Number.isFinite(window.behindLiveMs) ? ` ${Math.max(0, window.behindLiveMs / 1000).toFixed(0)}s behind live` : ""} until the break ends`,
+		"info",
+	);
+	return committed;
+}
+
+async function _refreshRecordingBackupPlaylist(
+	info: TTVABStreamInfo,
+	realFetch,
+	selectionSequence: number,
+) {
+	const record = info._RecordingBackup;
+	const cycleStartedAt = Number(info.VisibleAdStartedAt) || 0;
+	const servingRecording = () =>
+		_isServingRecordingBackup(info) &&
+		info._RecordingBackup === record &&
+		record.mediaKey === _normalizeMediaKey(info.MediaKey) &&
+		Boolean(record.variant);
+	if (!servingRecording()) return null;
+	const poll = _pollRecordingBackupPlaylist(info, record, realFetch);
+	if (poll) {
+		let timer = null;
+		await Promise.race([
+			poll,
+			new Promise((done) => {
+				timer = setTimeout(done, 2500);
+			}),
+		]);
+		clearTimeout(timer);
+	}
+	if (!servingRecording() || Number(info.VisibleAdStartedAt) !== cycleStartedAt)
+		return null;
+	const window =
+		Date.now() - record.advancedAt > _RECORDING_BACKUP_STALL_MS
+			? { reason: "stalled" }
+			: _getRecordingBackupWindow(info, record, null);
+	if (
+		!window.text ||
+		_hasPlaylistAdMarkers(window.text) ||
+		_playlistHasKnownAdSegments(window.text, { includeCached: false })
+	) {
+		record.failedCycleStartedAt = cycleStartedAt;
+		_log(
+			`[Recovery] The channel's recording ${window.reason === "stalled" ? "stopped advancing" : "could not be refreshed"}; going back to the empty hold`,
+			"warning",
+		);
+		return null;
+	}
+	return _commitBackupPlaylist(
+		info,
+		window.text,
+		selectionSequence,
+		_getRecordingBackupMetadata(record),
+		true,
+	);
+}
+
 async function _refreshActiveBackupMediaPlaylist(
 	info: TTVABStreamInfo,
 	realFetch,
@@ -11382,6 +12099,8 @@ async function _refreshActiveBackupMediaPlaylist(
 		null;
 	if (!pt) return null;
 	if (_isBackupPlayerRetryCoolingDown(info, pt)) return null;
+	if (pt === _RECORDING_BACKUP_TYPE)
+		return _refreshRecordingBackupPlaylist(info, realFetch, selectionSequence);
 	if (pt === "autoplay") {
 		return _refreshHeldAutoplayBackupPlaylist(
 			info,

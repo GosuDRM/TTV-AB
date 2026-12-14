@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	isRecordingLookup,
+	notRecordingResponse,
+} from "./helpers/recording-lookup";
 
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
@@ -117,7 +121,9 @@ function setup() {
 		"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
 	info.Urls[nativeUrl] = { Resolution: "1920x1080", Codecs: codec };
 	context.state.StreamInfosByUrl[nativeUrl] = info;
-	const fetch = vi.fn();
+	const fetch = vi.fn(async (_input: string, options?: RequestInit) =>
+		isRecordingLookup(options) ? notRecordingResponse() : undefined,
+	);
 	const serve = async (
 		text: string,
 		type: string | null = null,
@@ -4143,7 +4149,9 @@ describe("empty hold playlist continuity", () => {
 		expect(backup.map((entry) => entry.url)).toEqual(
 			segments(playlist(100)).map((entry) => entry.url),
 		);
-		expect(fetch).not.toHaveBeenCalled();
+		expect(
+			fetch.mock.calls.filter(([, options]) => !isRecordingLookup(options)),
+		).toEqual([]);
 	});
 
 	it("keeps overlapping clean segments stable through refreshes and native restoration", async () => {
@@ -4550,6 +4558,7 @@ describe("empty hold playlist continuity", () => {
 	it("does not commit continuity from a cancelled response", async () => {
 		const { context, info, hold } = setup();
 		await hold();
+		await new Promise((done) => setImmediate(done));
 		const log = vi.fn();
 		context._log = log;
 		const before = JSON.stringify([...info._EmptyHoldTimelineByUrl]);

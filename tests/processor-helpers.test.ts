@@ -220,6 +220,7 @@ function makeInfo(overrides: Record<string, unknown> = {}) {
 		_LastBackupSearchCompletedAt: 0,
 		_LastNoBackupProbeAt: 0,
 		_NoBackupRecoveryCandidates: new Map(),
+		_RecordingBackup: null,
 		_BackupSearchKey: null,
 		_BackupSearchPromises: new Map<string, Promise<unknown>>(),
 		_BackupSelectionSequence: 0,
@@ -1017,6 +1018,7 @@ describe("_resetStreamAdState", () => {
 			]),
 			_LastNoBackupProbeAt: 100,
 			_NoBackupRecoveryCandidates: new Map([["site", { cleanStartedAt: 100 }]]),
+			_RecordingBackup: { mediaKey: "live:test", state: "ready" },
 			_FatalMediaRecoveryRequestId: "fatal-recovery-old",
 			_CodecHandoffSequence: 4,
 			_CodecHandoffPendingId: pendingHandoffId,
@@ -1100,6 +1102,10 @@ describe("_resetStreamAdState", () => {
 		expect(info._LastServedPlaylistKind).toBeNull();
 		expect(info._LastNoBackupProbeAt).toBe(0);
 		expect(info._NoBackupRecoveryCandidates.size).toBe(0);
+		expect(info._RecordingBackup).toEqual({
+			mediaKey: "live:test",
+			state: "ready",
+		});
 		expect(info._FatalMediaRecoveryRequestId).toBe(null);
 		expect(info._CodecHandoffSequence).toBe(5);
 		expect(info._CodecHandoffPendingId).toBe(null);

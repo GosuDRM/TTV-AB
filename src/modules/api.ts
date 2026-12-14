@@ -454,6 +454,50 @@ async function _getToken(
 	return Response.error();
 }
 
+async function _getLiveRecordingVideoId(
+	channelName,
+	realFetch,
+	requestDeadlineAt = 0,
+): Promise<string | null> {
+	const login = _normalizeChannelName(channelName);
+	if (!login) return "";
+	const remainingMs = () =>
+		Math.max(1, Math.min(5000, (Number(requestDeadlineAt) || 0) - Date.now()));
+	const requestOptions = {
+		method: "POST",
+		headers: {
+			"Client-ID": _C.CLIENT_ID,
+			"Content-Type": "text/plain;charset=UTF-8",
+		},
+		body: JSON.stringify({
+			query:
+				"query($login: String!) { user(login: $login) { stream { archiveVideo { id status } } } }",
+			variables: { login },
+		}),
+	};
+	let res = null;
+	try {
+		res = await _fetchViaWorkerBridge(_GQL_URL, requestOptions, remainingMs());
+	} catch {}
+	try {
+		res ||= await _fetchWithTimeout(
+			realFetch || fetch,
+			_GQL_URL,
+			requestOptions,
+			remainingMs(),
+		);
+		if (res.status !== 200) return null;
+		const json = await res.json();
+		if (!json?.data?.user) return json?.data ? "" : null;
+		const video = json.data.user.stream?.archiveVideo;
+		return video?.status === "RECORDING" && /^\d{1,20}$/.test(String(video.id))
+			? String(video.id)
+			: "";
+	} catch {
+		return null;
+	}
+}
+
 function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 	try {
 		if (!textStr || typeof textStr !== "string" || !info) return;
