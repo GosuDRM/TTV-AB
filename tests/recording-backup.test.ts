@@ -4,6 +4,18 @@ import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+	nativeAt,
+	nativeClockShiftMs,
+	nativePlaylist,
+	recordingBase,
+	recordingMaster,
+	recordingPlaylist,
+	recordingUrl,
+	streamStart,
+	videoId,
+} from "./helpers/recording-lookup";
+
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
 		readFileSync(resolve(__dirname, `../dist/src/modules/${name}.js`), "utf8"),
@@ -12,67 +24,6 @@ const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 
 const nativeUrl = "https://edge.example/native.m3u8?token=owned";
 const codec = "avc1.64002a,mp4a.40.2";
-const videoId = "2620000001";
-const recordingBase = "https://vod.example/abc_testchannel/1080p60/";
-const recordingUrl = `${recordingBase}index-dvr.m3u8`;
-const streamStart = Date.parse("2026-12-13T06:12:52.686Z");
-const nativeClockShiftMs = -2000;
-const nativeAt = (elapsedMs: number) =>
-	new Date(streamStart + elapsedMs + nativeClockShiftMs).toISOString();
-
-function nativePlaylist(
-	firstElapsedMs: number,
-	count: number,
-	title = "live",
-	mapped = false,
-) {
-	const firstSequence = firstElapsedMs / 2000;
-	return [
-		"#EXTM3U",
-		`#EXT-X-VERSION:${mapped ? 6 : 3}`,
-		"#EXT-X-TARGETDURATION:5",
-		`#EXT-X-MEDIA-SEQUENCE:${firstSequence}`,
-		`#EXT-X-TWITCH-ELAPSED-SECS:${(firstElapsedMs / 1000).toFixed(3)}`,
-		...(mapped ? ['#EXT-X-MAP:URI="https://edge.example/init.mp4"'] : []),
-		...Array.from({ length: count }, (_, index) => {
-			const elapsed = firstElapsedMs + index * 2000;
-			return [
-				`#EXT-X-PROGRAM-DATE-TIME:${nativeAt(elapsed)}`,
-				`#EXTINF:2.000,${title}`,
-				`https://edge.example/${title}-${firstSequence + index}.${mapped ? "mp4" : "ts"}`,
-			];
-		}).flat(),
-	].join("\n");
-}
-
-function recordingPlaylist(segmentCount: number, mapped = false) {
-	return [
-		"#EXTM3U",
-		`#EXT-X-VERSION:${mapped ? 6 : 3}`,
-		"#EXT-X-TARGETDURATION:10",
-		"#ID3-EQUIV-TDTG:2026-12-13T06:30:00",
-		"#EXT-X-PLAYLIST-TYPE:EVENT",
-		"#EXT-X-MEDIA-SEQUENCE:0",
-		"#EXT-X-TWITCH-ELAPSED-SECS:0.000",
-		`#EXT-X-TWITCH-TOTAL-SECS:${segmentCount * 10}.000`,
-		...(mapped ? ['#EXT-X-MAP:URI="init-0.mp4"'] : []),
-		...Array.from({ length: segmentCount }, (_, index) => [
-			`#EXT-X-PROGRAM-DATE-TIME:${new Date(streamStart + index * 10000).toISOString()}`,
-			"#EXTINF:10.000,",
-			`${index}.${mapped ? "mp4" : "ts"}`,
-		]).flat(),
-	].join("\n");
-}
-
-const recordingMaster = [
-	"#EXTM3U",
-	'#EXT-X-STREAM-INF:BANDWIDTH=7500000,CODECS="avc1.4D402A,mp4a.40.2",RESOLUTION=1920x1080,FRAME-RATE=60.000,STABLE-VARIANT-ID="1080p60"',
-	recordingUrl,
-	'#EXT-X-STREAM-INF:BANDWIDTH=3100000,CODECS="avc1.4D4020,mp4a.40.2",RESOLUTION=1280x720,FRAME-RATE=60.000,STABLE-VARIANT-ID="720p60"',
-	"https://vod.example/abc_testchannel/720p60/index-dvr.m3u8",
-	'#EXT-X-STREAM-INF:BANDWIDTH=200000,CODECS="mp4a.40.2",STABLE-VARIANT-ID="audio_only"',
-	"https://vod.example/abc_testchannel/audio_only/index-dvr.m3u8",
-].join("\n");
 
 function served(text: string) {
 	const lines = text.split("\n");
@@ -149,7 +100,13 @@ function setup({
 		Codecs: codec,
 	};
 	state.StreamInfosByUrl[nativeUrl] = info;
-	const recording = { segments: 100, ended: false };
+	const recording = {
+		segments: 100,
+		ended: false,
+		status: 200,
+		redirect: "",
+		rewrite: (text: string) => text,
+	};
 	const requests: { url: string; range: string | null; body: string }[] = [];
 	const fetch = vi.fn(async (input: string, init?: RequestInit) => {
 		const url = String(input);
@@ -182,12 +139,22 @@ function setup({
 				status: masterStatus,
 			});
 		if (url === recordingUrl) {
-			const text = recordingPlaylist(recording.segments, recordingMapped);
+			if (recording.status !== 200)
+				return new Response("", { status: recording.status });
+			const text = recording.rewrite(
+				recordingPlaylist(recording.segments, recordingMapped),
+			);
+			let response = new Response(text);
 			if (range) {
 				const start = Number(range.match(/^bytes=(\d+)-$/)?.[1]);
-				return new Response(text.slice(start), { status: 206 });
+				response = new Response(text.slice(start), { status: 206 });
 			}
-			return new Response(text);
+			if (recording.redirect)
+				Object.defineProperties(response, {
+					url: { value: recording.redirect },
+					redirected: { value: true },
+				});
+			return response;
 		}
 		return new Response("", { status: 404 });
 	});
@@ -229,6 +196,7 @@ function setup({
 	};
 	const messages = () => log.mock.calls.map(([message]) => String(message));
 	return {
+		flush,
 		context,
 		info,
 		state,
@@ -243,6 +211,186 @@ function setup({
 }
 
 describe("channel recording during ad breaks without an ad-free stream", () => {
+	it("keeps the first preroll segment until the recording advances beyond the initial window", async () => {
+		const f = setup();
+		f.info.IsShowingAd = true;
+		f.info.VisibleAdStartedAt = f.context.Date.now();
+		f.context._findBackupStream = f.searches;
+		f.recording.segments = 103;
+		let output = "";
+		for (let i = 0; i < 4 && !output.includes(recordingBase); i++)
+			output = await f.poll(2100);
+		expect(served(output)[0].url).toBe(`${recordingBase}99.ts`);
+		const first = output.match(/#EXT-X-MEDIA-SEQUENCE:\d+/)?.[0];
+		for (const count of [103, 104, 105]) {
+			f.recording.segments = count;
+			const next = await f.poll(2100);
+			expect(next).toContain(first);
+			expect(served(next)[0].url).toBe(`${recordingBase}99.ts`);
+			expect(served(next).at(-1).url).toBe(`${recordingBase}${count - 1}.ts`);
+		}
+		f.recording.segments = 106;
+		expect(served(await f.poll(2100))[0].url).toBe(`${recordingBase}100.ts`);
+	});
+
+	it.each(["join", "refresh"])(
+		"rejects raw ad metadata at %s even with ordinary media URLs",
+		async (stage) => {
+			for (const marker of [
+				'#EXT-X-DATERANGE:ID="commercial",CLASS="twitch-stitched-ad",DURATION=10\n#EXTINF:10.000,',
+				"#EXTINF:10.000,stitched-ad",
+			]) {
+				const f = setup();
+				await f.start();
+				if (stage === "refresh") {
+					f.recording.segments = 102;
+					await f.poll(2100);
+					expect(await f.poll(2100)).toContain(recordingBase);
+				}
+				f.recording.segments = 103;
+				f.recording.rewrite = (text) =>
+					text.replace("#EXTINF:10.000,\n102.ts", `${marker}\n102.ts`);
+				for (let i = 0; i < 3; i++)
+					expect(await f.poll(2100)).toContain("__ttvab_empty_hold_segment.ts");
+				expect(f.info._RecordingBackup.failedCycleStartedAt).toBe(
+					f.info.VisibleAdStartedAt,
+				);
+				expect(f.info.LastCleanBackupM3U8 || "").not.toContain("102.ts");
+			}
+		},
+	);
+
+	it.each([false, true])(
+		"backs off after an expired recording URL and renews access (joined=%s)",
+		async (joined) => {
+			const f = setup();
+			if (!joined) f.recording.status = 403;
+			await f.start();
+			f.recording.segments = 103;
+			if (joined) {
+				await f.poll(2100);
+				expect(await f.poll(2100)).toContain(recordingBase);
+				f.recording.status = 403;
+			}
+			const requests = () =>
+				f.requests.filter((r) => r.url === recordingUrl).length;
+			for (let i = 0; i < 4; i++)
+				expect(await f.poll(2100)).toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.info._RecordingBackup.state).toBe("unavailable");
+			const before = requests();
+			await f.poll(30000);
+			expect(requests()).toBe(before);
+			f.recording.status = 200;
+			f.recording.segments = 107;
+			await f.poll(30000);
+			await f.poll(2100);
+			const resumed = await f.poll(2100);
+			expect(
+				f.requests.filter((r) => r.body.includes("archiveVideo")),
+			).toHaveLength(2);
+			expect(resumed).toContain(`${recordingBase}106.ts`);
+			if (joined) expect(resumed).not.toContain(`${recordingBase}102.ts`);
+		},
+	);
+
+	it("retains the clean window through a transient server error without renewing access", async () => {
+		const f = setup();
+		await f.start();
+		f.recording.segments = 103;
+		await f.poll(2100);
+		expect(await f.poll(2100)).toContain(recordingBase);
+		const fetchedAt = f.info._RecordingBackup.fetchedAt;
+		f.recording.status = 503;
+		expect(await f.poll(2100)).toContain(`${recordingBase}102.ts`);
+		expect(f.info._RecordingBackup.fetchedAt).toBe(fetchedAt);
+		f.recording.status = 200;
+		f.recording.segments = 104;
+		expect(await f.poll(2100)).toContain(`${recordingBase}103.ts`);
+		expect(
+			f.requests.filter((request) => request.body.includes("archiveVideo")),
+		).toHaveLength(1);
+	});
+
+	it("discards a recording refresh when another selection takes over", async () => {
+		const f = setup();
+		await f.start();
+		f.recording.segments = 103;
+		await f.poll(2100);
+		expect(await f.poll(2100)).toContain(recordingBase);
+		const before = f.info.LastCleanBackupM3U8;
+		const now = f.context.Date.now();
+		f.context.Date.now = () => now + 2100;
+		let finish: (value: Response) => void;
+		const response = new Promise<Response>((resolve) => {
+			finish = resolve;
+		});
+		const fetch = vi.fn(() => response);
+		const pending = f.context._refreshActiveBackupMediaPlaylist(f.info, fetch);
+		expect(fetch).toHaveBeenCalledOnce();
+		f.info._BackupSelection = {
+			...f.info._BackupSelection,
+			sequence: f.info._BackupSelection.sequence + 1,
+		};
+		finish(new Response(recordingPlaylist(104)));
+		expect(await pending).toBeNull();
+		expect(f.info.LastCleanBackupM3U8).toBe(before);
+	});
+
+	it("resolves init and media against the final response URL on full and range responses", async () => {
+		const f = setup({ mapped: true });
+		f.info.ResolutionList = [f.info.Urls[nativeUrl]];
+		f.recording.redirect = "https://cdn.example/first/index-dvr.m3u8";
+		f.recording.segments = 103;
+		await f.start();
+		await f.poll(2100);
+		const output = await f.poll(2100);
+		expect(output).toContain('URI="https://cdn.example/first/init-0.mp4"');
+		expect(output).toContain("https://cdn.example/first/102.mp4");
+		f.recording.redirect = "https://cdn.example/second/index-dvr.m3u8";
+		f.recording.segments = 104;
+		const refreshed = await f.poll(2100);
+		expect(f.requests.at(-1).range).toMatch(/^bytes=/);
+		expect(refreshed).toContain('URI="https://cdn.example/second/init-0.mp4"');
+		expect(refreshed).toContain("https://cdn.example/second/103.mp4");
+	});
+
+	it.each([200, 1100])(
+		"refuses a transport recording on a mapped request after %i ms",
+		async (wait) => {
+			const f = setup();
+			f.info.ResolutionList = [f.info.Urls[nativeUrl]];
+			await f.start();
+			f.recording.segments = 103;
+			await f.poll(2100);
+			expect(await f.poll(2100)).toContain(recordingBase);
+			const now = f.context.Date.now();
+			f.context.Date.now = () => now + wait;
+			const output = await f.context._processM3U8(
+				nativeUrl,
+				nativePlaylist(1024000, 6, "stitched-ad", true),
+				f.fetch,
+			);
+			expect(output).toContain("__ttvab_empty_hold_segment.m4s");
+			expect(output).not.toContain(recordingBase);
+		},
+	);
+
+	it("refuses an init segment appearing partway through a transport recording", async () => {
+		const f = setup();
+		await f.start();
+		f.recording.segments = 103;
+		await f.poll(2100);
+		expect(await f.poll(2100)).toContain(recordingBase);
+		f.recording.segments = 104;
+		f.recording.rewrite = (text) =>
+			text.replace(
+				"#EXTINF:10.000,\n103.ts",
+				'#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:10.000,\n103.mp4',
+			);
+		expect(await f.poll(2100)).toContain("__ttvab_empty_hold_segment.ts");
+		expect(f.info.LastCleanBackupM3U8 || "").not.toContain("103.mp4");
+	});
+
 	it("joins the recording after the break start without replay, keeps it refreshing and latches the live-edge rebuild", async () => {
 		const f = setup();
 		const hold = await f.start();
@@ -506,6 +654,53 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 });
 
 describe("recording playlist handling", () => {
+	it.each([
+		"empty",
+		"live",
+		"page",
+		"generation",
+		"loader",
+		"cycle",
+		"disabled",
+		"decoder",
+	])(
+		"waits for a running search before preparing the recording: %s",
+		async (outcome) => {
+			const f = setup();
+			let finish: (result: unknown) => void;
+			const search = new Promise((resolve) => {
+				finish = resolve;
+			});
+			f.info._BackupSearchPromise = search;
+			f.info._BackupSearchPromises.set("busy", search);
+			await f.start();
+			f.recording.segments = 103;
+			for (let i = 0; i < 3; i++)
+				expect(await f.poll(1100)).toContain("__ttvab_empty_hold_segment.ts");
+			expect(f.fetch).not.toHaveBeenCalled();
+			if (outcome === "page") f.state.PageMediaKey = "live:other";
+			if (outcome === "generation") f.state.PagePlaybackContextGeneration = 7;
+			if (outcome === "loader") f.info.NativeRecoveryLoaderEpoch = 7;
+			if (outcome === "cycle") f.info.VisibleAdStartedAt++;
+			if (outcome === "disabled") f.state.IsAdStrippingEnabled = false;
+			if (outcome === "decoder") f.info.EnhancedDecoderCodecFamily = "hevc";
+			f.info._BackupSearchPromise = null;
+			f.info._BackupSearchPromises.clear();
+			finish({ m3u8: outcome === "live" ? nativePlaylist(1000000, 6) : null });
+			await f.flush();
+			if (outcome !== "empty") {
+				expect(f.fetch).not.toHaveBeenCalled();
+				return;
+			}
+			expect(
+				f.requests.filter((r) => r.body.includes("archiveVideo")),
+			).toHaveLength(1);
+			expect(f.requests.filter((r) => r.url === recordingUrl)).toHaveLength(1);
+			expect(f.state.PinnedBackupPlayerType).not.toBe("recording");
+			expect(await f.poll()).toContain(recordingBase);
+		},
+	);
+
 	const recordFor = (text: string | null, rangeRequests = true) => ({
 		text,
 		rangeRequests,
@@ -559,7 +754,7 @@ describe("recording playlist handling", () => {
 				return new Response(body(full.slice(start), full), { status });
 			});
 			const record = recordFor(previous);
-			const text = await f.context._fetchRecordingPlaylistText(
+			const { text } = await f.context._fetchRecordingPlaylistText(
 				record,
 				fetch,
 				recordingUrl,
@@ -586,7 +781,7 @@ describe("recording playlist handling", () => {
 		const record = recordFor(previous);
 		expect(
 			await f.context._fetchRecordingPlaylistText(record, fetch, recordingUrl),
-		).toBe(previous);
+		).toEqual({ text: previous, baseUrl: recordingUrl });
 		expect(record.rangeRequests).toBe(false);
 		await f.context._fetchRecordingPlaylistText(record, fetch, recordingUrl);
 		expect(

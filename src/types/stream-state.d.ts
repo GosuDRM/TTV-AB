@@ -233,12 +233,15 @@ type TTVABRecordingPlaylist = {
 
 type TTVABRecordingBackup = {
 	mediaKey: string;
+	pageGeneration: number;
+	waitingForSearch: Promise<TTVABBackupSearchResult> | null;
 	state: "pending" | "ready" | "unavailable";
 	retryAt: number;
 	masterUrl: string | null;
 	variants: TTVABRecordingVariant[];
 	lookup: Promise<void> | null;
 	variant: TTVABRecordingVariant | null;
+	baseUrl: string | null;
 	text: string | null;
 	parsed: TTVABRecordingPlaylist | null;
 	polledAt: number;
@@ -249,6 +252,7 @@ type TTVABRecordingBackup = {
 	advancedAt: number;
 	cycleStartedAt: number;
 	clockOffset: number | null;
+	firstSequence: number;
 	joined: boolean;
 	failedCycleStartedAt: number;
 	waitLoggedCycleStartedAt: number;
