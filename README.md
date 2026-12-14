@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v42.0.1 - 2026-12-15
+
+- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it after about a second instead of freezing for 3 seconds or more.
+
 ### v42.0.0 - 2026-12-14
 
 - **Channel Recordings During Ad Breaks** - When every replacement stream has ads, the player can switch to a public recording of the current stream and return to live video after the break. If the recording is missing or restricted to subscribers, playback waits for an ad-free live stream.
@@ -94,15 +98,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Starting a Stream During Ads** - Even after a slow first search, the player keeps checking for live video while it waits to request new streams.
 - **Long Midrolls** - The player now checks the first replacement stream from each source for up to two minutes. That stream can return to live video while newer streams are still showing ads.
 - **HD Recovery** - The player no longer checks the same HD stream twice under different names. Once it confirms that HD is back, it tries that stream before starting another 360p search.
-
-### v41.0.1 - 2026-12-13
-
-- **Old Ads After a Player Restart** - When Twitch lists the same ads again just after a restart, the player can recognize a completed break and check for the original stream sooner.
-- **Backup Playback After a Restart** - If ad markers return just after playback resumes, the player now gives a compatible backup time to load before the request fails.
-- **Repeated Video Segments** - When Twitch repeats the same playlist just after the switch back to the original stream, the player can keep its place without rejecting the update or replaying video.
-- **Returning to the Original Stream** - The player now waits for the original video to line up with the backup before reporting a successful switch back without a reload.
-- **HD Retries During Ad Breaks** - While all HD sources are temporarily unavailable, the 360p backup keeps refreshing. An empty search no longer delays the next HD check.
-- **Generated Logs** - The latest break summary now includes interrupted attempts to return to the original stream. Debug logs also explain when the player cannot safely fill a gap while waiting for a backup.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
