@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v42.0.0 - 2026-12-14
+
+- **Channel Recordings During Ad Breaks** - When every replacement stream has ads, the player can switch to a public recording of the current stream and return to live video after the break. If the recording is missing or restricted to subscribers, playback waits for an ad-free live stream.
+- **Resuming Video During Midrolls** - The player waits for new footage so you do not see the same video twice. The screen may stay black while the recording catches up.
+- **Recording Checks** - The player checks the recording between searches for an ad-free live stream, even on slow connections. It skips recordings with ad markers or an incompatible video format.
+- **Recording Links** - The player follows redirects when loading recorded video. If a link expires during a break, the player can request a new one after a minute.
+- **Black Screen Explanations** - Debug logs now say whether the channel's recording was found, why it could not be used, and when the player is waiting for it to catch up.
+- **Signed-Out Stream Requests** - Replacement streams requested signed out during an ad break no longer send a device ID.
+
 ### v41.0.2 - 2026-12-13
 
 - **Black Screens During Ad Breaks** - With Low Quality Fallback on, the player now rechecks earlier 360p streams that had ads. Playback can resume when two checks confirm that live video is advancing without ads.
@@ -93,51 +102,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Returning to the Original Stream** - The player now waits for the original video to line up with the backup before reporting a successful switch back without a reload.
 - **HD Retries During Ad Breaks** - While all HD sources are temporarily unavailable, the 360p backup keeps refreshing. An empty search no longer delays the next HD check.
 - **Generated Logs** - The latest break summary now includes interrupted attempts to return to the original stream. Debug logs also explain when the player cannot safely fill a gap while waiting for a backup.
-
-### v41.0.0 - 2026-12-13
-
-- **Ad Spoofing After a Player Error** - Turning off Ad Spoofing now stops new ad downloads even if a playback worker keeps running after an error.
-- **Ad Checks for More Stream URLs** - Ad blocking now covers video playlists with uppercase file extensions, links ending in a fragment, and stream URLs that omit the extension.
-- **Switching From Live Video to a VOD** - Ad requests at the very start of a VOD are now blocked even when Twitch reuses the previous live player.
-- **Switching Tabs During Playback Changes** - A delayed attempt to resume playback now skips players that have no video attached or belong to a different stream or VOD.
-- **Playback After a Redirect** - When Twitch redirects a video playlist, the player now loads video segments and startup data from the new location.
-- **Returning From Picture-by-Picture** - If the main stream takes over a playlist from the smaller player, it can now switch to a replacement stream during an ad break.
-- **Allowed Channels During Stream Changes** - A late response from a previous channel can no longer interrupt ads on the channel you chose to support.
-- **Duplicate Ad Break Counts** - When two playback workers in the same tab detect the same break, the counter goes up once.
-- **VOD Channel Statistics** - The first blocked ad now counts toward the VOD owner's channel even when Twitch takes a moment to identify it. If the lookup fails, the ad still counts toward the total without crediting an unrelated live channel.
-- **1440p During Ad Breaks** - The player now distinguishes 1440p from 1080p when their stream addresses differ only by a quality setting.
-- **Delayed Video Requests** - If Twitch reuses a stream address for a different codec, the player discards late responses that could interrupt playback.
-- **Finding a Live Backup** - When a replacement stream has ended or its playlist skips segments, the player keeps looking for a playable backup.
-- **Replacement Stream With Its Own Ads** - With Low Quality Fallback on, when the full-quality replacement gets its own ads during a break, the 360p fallback is now checked next instead of after every other source, so playback waits less. The search for full quality continues behind it.
-- **Full Quality After a Reload** - When a reloaded stream starts with an ad break, a replacement stream kept from before the reload that already looked ad-free now finishes its checks before the next kept stream is tried, so full quality returns sooner.
-- **Returning to Live Video** - An ended or incomplete playlist can no longer trigger an early switch back to the original stream.
-- **Restoring the Selected 1440p Stream** - When HEVC and AV1 both offer 1440p at the same frame rate, the player now honors your selected quality even if Twitch lists the other codec first.
-- **1440p After a Redirect** - The player remembers where Twitch moved the quality list so it can check whether 1440p is still available if the list gets shorter.
-- **Switching to AVC** - During an ad break, the AVC player now skips video options with missing or unsupported codecs and keeps audio-only options available.
-- **False Ad Breaks** - A channel name containing `stitched` in ordinary stream metadata no longer triggers ad blocking or increases the counter.
-- **Logs After a Reload** - Generate Log now includes the last saved events from the previous page even if you export immediately after reloading.
-- **Large Debug Logs** - Ad detections, break summaries, errors and the newest events are kept when a long log needs trimming. Saved snapshots now count events lost before the snapshot was taken.
-- **Multiple Twitch Tabs** - Generate Log puts the tab you started from first and reserves space for current events from each selected tab before adding older snapshots.
-- **Opening Generate Log** - If the browser refuses to open the export tab, the popup stays open and lets you try again.
-- **Saved Log Recovery** - A missing storage response no longer blocks later snapshots. If a tab returns an invalid log, Generate Log looks for its last saved snapshot.
-- **Language Changes During Export** - Switching languages keeps the correct save, retry or download status.
-- **Stream Quality in Logs** - The quality list updates when 1440p disappears or returns. Revisiting a channel or replacing the player no longer carries over an old backup reading.
-- **Playback Stall Reports** - Smooth slow-motion playback, speed changes and seeking no longer inflate stall time. Buffer details now show the ranges near the playhead.
-- **Playback Errors** - Separate failures in the same player worker keep their own messages, locations and stack traces.
-- **Backup Checks** - When another quality of a backup is tested, the log keeps the source name beside the result.
-- **Skipped Video in Debug Logs** - The ad break rebuffering summary now records when the player jumps over a gap in its buffer and how much of the stream it skipped. These jumps were reported as no rebuffering before.
-- **Player Rebuild Time in Generate Log** - The latest break summary keeps how long a rebuilt player took to resume, even when stalls are listed.
-- **Backup Search Summaries** - Every backup search now ends with its summary line. When a newer update replaced its result, the line names the stream that keeps playing instead of saying no clean source was found.
-- **Break End Warnings** - Debug logs no longer warn about a failed request after a break when the request was sent before the break ended, such as one cut off by a player rebuild.
-- **Skipped Clean Checks in Debug Logs** - When the 360p stream cannot be updated while a full-quality stream waits for its clean check, the log now says why, explaining a full-quality stream used without that check.
-
-Added
-
-- **Log Coverage** - Before saving, you can see how many tabs supplied live data or saved snapshots, how many failed and how many were omitted. You can retry or save the partial report.
-- **Latest Ad Break** - Each tab's report summarizes the latest recorded break, the backup path, how playback returned, stalls and whether video resumed. It also distinguishes selected, served and displayed quality.
-- **Playback Diagnostics** - Reports include the saved blocking, spoofing and fallback settings, the original tab's visibility and focus before export, and separate 1080p and 1440p decoder capability checks.
-
-_See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
 ## 🛠️ Development
 
