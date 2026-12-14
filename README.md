@@ -104,6 +104,8 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **HD Retries During Ad Breaks** - While all HD sources are temporarily unavailable, the 360p backup keeps refreshing. An empty search no longer delays the next HD check.
 - **Generated Logs** - The latest break summary now includes interrupted attempts to return to the original stream. Debug logs also explain when the player cannot safely fill a gap while waiting for a backup.
 
+_See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
+
 ## 🛠️ Development
 
 Use the `main` branch for Chrome or `firefox` for Firefox. With Node.js 22 and Python 3 installed, `npm ci` installs dependencies and `npm run build` creates `dist/` and the browser packages.
