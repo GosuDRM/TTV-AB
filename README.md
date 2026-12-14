@@ -85,6 +85,7 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Recording Checks** - The player checks the recording between searches for an ad-free live stream, even on slow connections. It skips recordings with ad markers or an incompatible video format.
 - **Recording Links** - The player follows redirects when loading recorded video. If a link expires during a break, the player can request a new one after a minute.
 - **Black Screen Explanations** - Debug logs now say whether the channel's recording was found, why it could not be used, and when the player is waiting for it to catch up.
+- **Returning From Ad Breaks** - After a break, the player no longer goes back to the ad-free replacement stream and reloads a second time when Twitch's stream still lists ads that already finished. Playback returns to full quality about 30 seconds sooner, and every quality option stays available.
 - **Signed-Out Stream Requests** - Replacement streams requested signed out during an ad break no longer send a device ID.
 
 ### v41.0.2 - 2026-12-13
