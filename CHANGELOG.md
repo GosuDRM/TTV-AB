@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [42.0.1] - 2026-12-15
+
+Fixed
+
+- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it after about a second instead of freezing for 3 seconds or more.
+
 ## [42.0.0] - 2026-12-14
 
 Added
