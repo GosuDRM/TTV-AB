@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [42.0.0] - 2026-12-14
+
+Added
+
+- **Channel Recordings During Ad Breaks** - When every replacement stream has ads, the player can switch to a public recording of the current stream and return to live video after the break. If the recording is missing or restricted to subscribers, playback waits for an ad-free live stream.
+- **Resuming Video During Midrolls** - The player waits for new footage so you do not see the same video twice. The screen may stay black while the recording catches up.
+- **Recording Checks** - The player checks the recording between searches for an ad-free live stream, even on slow connections. It skips recordings with ad markers or an incompatible video format.
+- **Recording Links** - The player follows redirects when loading recorded video. If a link expires during a break, the player can request a new one after a minute.
+- **Black Screen Explanations** - Debug logs now say whether the channel's recording was found, why it could not be used, and when the player is waiting for it to catch up.
+
+Changed
+
+- **Signed-Out Stream Requests** - Replacement streams requested signed out during an ad break no longer send a device ID.
+
 ## [41.0.2] - 2026-12-13
 
 Fixed
