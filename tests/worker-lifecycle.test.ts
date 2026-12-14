@@ -15,7 +15,14 @@ import {
 import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
 import {
 	isRecordingLookup,
+	nativePlaylist,
 	notRecordingResponse,
+	recordingBase,
+	recordingMaster,
+	recordingPlaylist,
+	recordingUrl,
+	streamStart,
+	videoId,
 } from "./helpers/recording-lookup";
 import { loadModule, snapshotGlobals, T } from "./helpers/runtime";
 
@@ -12097,6 +12104,170 @@ describe("injected worker VOD ad requests", () => {
 });
 
 describe("injected worker ad playlist validation", () => {
+	it.each([false, true])(
+		"joins the recording between slow ad-marked searches and returns to native with fallback disabled=%s",
+		async (disabled) => {
+			vi.useFakeTimers();
+			const begin = streamStart + 1_000_000;
+			vi.setSystemTime(begin);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+			const variantUrl = "https://video-weaver.example.ttvnw.net/native.m3u8";
+			const master = (url: string) =>
+				`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p60",CODECS="avc1.64002a,mp4a.40.2"\n${url}`;
+			let ads = false;
+			let lookups = 0;
+			let inFlight = 0;
+			let maxInFlight = 0;
+			const elapsed = () => Date.now() - begin;
+			const nativeFetch = vi.fn(
+				async (input: RequestInfo | URL, options?: RequestInit) => {
+					const url = new URL(String(input));
+					const candidate =
+						url.href !== variantUrl &&
+						url.href !== masterUrl &&
+						!url.pathname.endsWith(".ts");
+					if (candidate) maxInFlight = Math.max(maxInFlight, ++inFlight);
+					await new Promise((resolve) => setTimeout(resolve, 600));
+					if (candidate) inFlight--;
+					if (url.href === masterUrl) return new Response(master(variantUrl));
+					if (isRecordingLookup(options)) {
+						lookups++;
+						return Response.json({
+							data: {
+								user: {
+									stream: {
+										archiveVideo: { id: videoId, status: "RECORDING" },
+									},
+								},
+							},
+						});
+					}
+					if (url.hostname === "gql.twitch.tv") {
+						const { isVod, playerType } = JSON.parse(
+							String(options?.body),
+						).variables;
+						return Response.json({
+							data: isVod
+								? {
+										videoPlaybackAccessToken: {
+											value: "vod",
+											signature: "sig",
+										},
+									}
+								: {
+										streamPlaybackAccessToken: {
+											value: playerType,
+											signature: "sig",
+										},
+									},
+						});
+					}
+					if (url.hostname === "usher.ttvnw.net")
+						return new Response(
+							url.pathname.includes("/vod/")
+								? recordingMaster
+								: master(
+										`https://edge.example/${url.searchParams.get("token")}/index.m3u8`,
+									),
+						);
+					if (url.href === recordingUrl)
+						return new Response(
+							recordingPlaylist(100 + Math.floor(elapsed() / 10000)),
+						);
+					if (!url.pathname.endsWith(".m3u8")) return new Response("");
+					const media = nativePlaylist(
+						988_000 + Math.floor(elapsed() / 2000) * 2000,
+						6,
+						ads ? "stitched-ad" : "live",
+					);
+					return new Response(
+						ads
+							? media.replace(
+									"#EXTINF:",
+									`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${new Date(begin).toISOString()}",DURATION=180,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"\n#EXTINF:`,
+								)
+							: media,
+					);
+				},
+			);
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
+				runtime.scope.Date = Date;
+				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+				runtime.deliverBootstrap();
+				Object.assign(runtime.scope.__TTVAB_STATE__ as object, {
+					PageMediaKey: "live:testchannel",
+					PreferredQualityGroup: "1080p60",
+					DisableAutoplayBackup: disabled,
+					DisableAdSpoofing: true,
+				});
+				const workerFetch = runtime.scope.fetch as typeof fetch;
+				const read = async (url = variantUrl) => {
+					let output: string | null = null;
+					const pending = workerFetch(url)
+						.then((response) => response.text())
+						.then((text) => {
+							output = text;
+						});
+					for (let i = 0; output === null && i < 100; i++)
+						await vi.advanceTimersByTimeAsync(100);
+					expect(output).not.toBeNull();
+					await pending;
+					return output as string;
+				};
+				await read(masterUrl);
+				await vi.advanceTimersByTimeAsync(450);
+				expect(await read()).toContain("live-499.ts");
+				await vi.advanceTimersByTimeAsync(450);
+				ads = true;
+				let output = "";
+				let firstRecording = 0;
+				while (elapsed() < 180000) {
+					output = await read();
+					expect(output).not.toContain("stitched-ad");
+					if (!firstRecording && output.includes(recordingBase))
+						firstRecording = elapsed();
+					if (firstRecording) expect(output).toContain(recordingBase);
+					else expect(elapsed()).toBeLessThan(30000);
+					await vi.advanceTimersByTimeAsync(900);
+				}
+				expect(lookups).toBe(1);
+				expect(maxInFlight).toBe(1);
+				expect(output).toContain(`${recordingBase}116.ts`);
+				ads = false;
+				while (elapsed() < 225000 && output.includes(recordingBase)) {
+					output = await read();
+					await vi.advanceTimersByTimeAsync(900);
+				}
+				expect(output).toContain("https://edge.example/live-");
+				const events = (runtime.scope.postMessage as Mock).mock.calls.map(
+					([value]) => value.message,
+				);
+				expect(
+					events.filter((event) => event?.key === "AdBlocked"),
+				).toHaveLength(1);
+				expect(
+					events.filter((event) => event?.key === "NativePlaybackRestored"),
+				).toMatchObject([
+					{
+						mediaKey: "live:testchannel",
+						requiresReload: true,
+						continuePlayback: false,
+						refreshAccessToken: false,
+					},
+				]);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it.each([false, true])(
 		"keeps concurrent rendition polls advancing until the clean backup is ready with fallback disabled=%s",
 		async (disabled) => {

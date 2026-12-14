@@ -8312,6 +8312,36 @@ async function _processM3U8Attempt(
 		(info.BackupPlaylistMetadata instanceof Map
 			? info.BackupPlaylistMetadata.get(result) || null
 			: null);
+	if (resultBackupMetadata?.playerType === _RECORDING_BACKUP_TYPE) {
+		_assertM3U8RequestContextCurrent(info, requestAdContext, requestSignal);
+		const record = info._RecordingBackup;
+		if (
+			info !== initialInfo ||
+			!record ||
+			record.mediaKey !== initialPageMediaKey ||
+			record.pageGeneration !== initialPageGeneration ||
+			record.cycleStartedAt !== info.VisibleAdStartedAt ||
+			!_isPageMediaOwnerCurrent(initialPageMediaKey, initialPageGeneration) ||
+			(!responseHasEnhancedDecoderOwner &&
+				_getVideoCodecFamily(requestCodecs) !== "avc")
+		)
+			throw _createCodecHandoffAbortError(requestSignal);
+		if (
+			!responseHasEnhancedDecoderOwner &&
+			(!record.joined ||
+				record.failedCycleStartedAt === info.VisibleAdStartedAt ||
+				text.includes("#EXT-X-MAP:") !== result.includes("#EXT-X-MAP:") ||
+				(result.includes("#EXT-X-MAP:") && !_hasAvcOnlyLiveCatalog(info)))
+		) {
+			return _applyPlaylistContinuity(
+				info,
+				url,
+				_createEmptyAdHoldPlaylist(text, info),
+				null,
+				requestAdContext,
+			);
+		}
+	}
 	const returnedCachedBackupBeforeEnhancedStrip = Boolean(
 		resultBackupMetadata ||
 			(typeof info.LastCleanBackupM3U8 === "string" &&
@@ -10281,6 +10311,8 @@ async function _processM3U8Core(
 			return _stripAds(text, false, info);
 		}
 
+		if (_isPreparingRecordingDuringHold(info))
+			return _stripAds(text, false, info);
 		const earlyBackupRetry = _getEarlyNoBackupRetry(
 			info,
 			startIdx,
@@ -10783,6 +10815,8 @@ async function _processM3U8Core(
 				return info.LastCleanBackupM3U8;
 			}
 			info.IsUsingBackupStream = false;
+			if (_isPreparingRecordingDuringHold(info))
+				return _createEmptyAdHoldPlaylist(text, info);
 			const now = Date.now();
 			const lastBackupSearchCompletedAt = Math.max(
 				0,
@@ -11417,15 +11451,23 @@ function _isServingRecordingBackup(info: Partial<TTVABStreamInfo>) {
 function _getRecordingBackup(info: TTVABStreamInfo) {
 	const mediaKey = _normalizeMediaKey(info?.MediaKey);
 	if (!mediaKey) return null;
-	if (info._RecordingBackup?.mediaKey !== mediaKey)
+	const pageGeneration =
+		Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
+	if (
+		info._RecordingBackup?.mediaKey !== mediaKey ||
+		info._RecordingBackup.pageGeneration !== pageGeneration
+	)
 		info._RecordingBackup = {
 			mediaKey,
+			pageGeneration,
+			waitingForSearch: null,
 			state: "pending",
 			retryAt: 0,
 			masterUrl: null,
 			variants: [],
 			lookup: null,
 			variant: null,
+			baseUrl: null,
 			text: null,
 			parsed: null,
 			polledAt: 0,
@@ -11436,6 +11478,7 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 			advancedAt: 0,
 			cycleStartedAt: 0,
 			clockOffset: null,
+			firstSequence: 0,
 			joined: false,
 			failedCycleStartedAt: 0,
 			waitLoggedCycleStartedAt: 0,
@@ -11495,6 +11538,28 @@ function _selectRecordingVariant(
 	);
 }
 
+function _captureRecordingContext(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+) {
+	const cycle = record.cycleStartedAt;
+	const epoch = info.BackupSearchEpoch;
+	const loader = info.NativeRecoveryLoaderEpoch;
+	return () =>
+		info._RecordingBackup === record &&
+		record.cycleStartedAt === cycle &&
+		record.mediaKey === _normalizeMediaKey(info.MediaKey) &&
+		_isPageMediaOwnerCurrent(record.mediaKey, record.pageGeneration) &&
+		loader === info.NativeRecoveryLoaderEpoch &&
+		__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+		!info._AdCycleRequestController?.signal?.aborted &&
+		!info.EnhancedDecoderCodecFamily &&
+		!info.EnhancedDecoderCodec &&
+		!info.IsUsingModifiedM3U8 &&
+		!info._CodecHandoffPendingId &&
+		_isBackupSearchContextCurrent(info, epoch, cycle);
+}
+
 function _startRecordingBackupLookup(
 	info: TTVABStreamInfo,
 	record: TTVABRecordingBackup,
@@ -11503,6 +11568,8 @@ function _startRecordingBackupLookup(
 	if (record.lookup || record.state === "ready" || Date.now() < record.retryAt)
 		return;
 	record.state = "pending";
+	const current = _captureRecordingContext(info, record);
+	const signal = info._AdCycleRequestController?.signal;
 	const channel = info.ChannelName;
 	const settle = (retryMs, message, level = "info") => {
 		record.state = "unavailable";
@@ -11515,8 +11582,9 @@ function _startRecordingBackupLookup(
 			channel,
 			realFetch,
 			deadlineAt,
+			signal,
 		);
-		if (info._RecordingBackup !== record) return;
+		if (!current()) return;
 		if (videoId === null)
 			return settle(
 				60000,
@@ -11534,7 +11602,7 @@ function _startRecordingBackupLookup(
 			realFetch,
 			false,
 			deadlineAt,
-			null,
+			signal,
 			"web",
 			false,
 			true,
@@ -11544,7 +11612,7 @@ function _startRecordingBackupLookup(
 				? (await tokenResponse.json().catch(() => null))?.data
 						?.videoPlaybackAccessToken
 				: null;
-		if (info._RecordingBackup !== record) return;
+		if (!current()) return;
 		if (!token?.value || !token?.signature)
 			return settle(
 				tokenResponse.status === 200 ? 600000 : 60000,
@@ -11566,10 +11634,10 @@ function _startRecordingBackupLookup(
 		const masterResponse = await _fetchWithTimeout(
 			realFetch,
 			masterUrl.href,
-			{},
+			{ signal },
 			Math.max(1, Math.min(3500, deadlineAt - Date.now())),
 		);
-		if (info._RecordingBackup !== record) return;
+		if (!current()) return;
 		if (masterResponse.status !== 200)
 			return masterResponse.status === 403
 				? settle(
@@ -11585,7 +11653,7 @@ function _startRecordingBackupLookup(
 			await masterResponse.text(),
 			masterResponse.url || masterUrl.href,
 		);
-		if (info._RecordingBackup !== record) return;
+		if (!current()) return;
 		if (!variants.length)
 			return settle(
 				600000,
@@ -11602,7 +11670,7 @@ function _startRecordingBackupLookup(
 		);
 	})()
 		.catch((error) => {
-			if (info._RecordingBackup === record)
+			if (current())
 				settle(
 					60000,
 					`Could not load the channel's recording: ${error?.message ?? String(error)}`,
@@ -11614,20 +11682,35 @@ function _startRecordingBackupLookup(
 		});
 }
 
-function _keepNewerRecordingText(previous: string | null, text: string) {
-	const segmentCount = (playlist: string) =>
-		playlist.match(/^#EXTINF:/gm)?.length || 0;
-	return previous && segmentCount(text) < segmentCount(previous)
-		? previous
-		: text;
+function _recordingHasAds(text: string) {
+	return (
+		_hasPlaylistAdMarkers(text) ||
+		_playlistHasKnownAdSegments(text, { includeCached: false })
+	);
 }
 
 async function _fetchRecordingPlaylistText(
 	record: TTVABRecordingBackup,
 	realFetch,
 	url: string,
+	signal: AbortSignal = null,
 ) {
 	const previous = record.text;
+	const full = async (response: Response) => {
+		if (response.status >= 500) return null;
+		if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+		const text = await response.text();
+		const segmentCount = (playlist: string) =>
+			playlist.match(/^#EXTINF:/gm)?.length || 0;
+		if (
+			previous &&
+			segmentCount(text) < segmentCount(previous) &&
+			!/^#EXT-X-ENDLIST\b/m.test(text) &&
+			!_recordingHasAds(text)
+		)
+			return { text: previous, baseUrl: record.baseUrl || url };
+		return { text, baseUrl: response.url || url };
+	};
 	if (
 		previous &&
 		record.rangeRequests &&
@@ -11638,24 +11721,23 @@ async function _fetchRecordingPlaylistText(
 			const response = await _fetchWithTimeout(
 				realFetch,
 				url,
-				{ headers: { Range: `bytes=${previous.length - overlap}-` } },
+				{ signal, headers: { Range: `bytes=${previous.length - overlap}-` } },
 				3500,
 			);
 			if (response.status === 206) {
 				const tail = await response.text();
 				if (tail.startsWith(previous.slice(previous.length - overlap)))
-					return previous + tail.slice(overlap);
-			} else if (response.status === 200)
-				return _keepNewerRecordingText(previous, await response.text());
-			else if (response.status !== 416) return null;
+					return {
+						text: previous + tail.slice(overlap),
+						baseUrl: response.url || url,
+					};
+			} else if (response.status !== 416) return full(response);
 		} catch (error) {
-			if (error?.name !== "TypeError") return null;
+			if (error?.name !== "TypeError") throw error;
 			record.rangeRequests = false;
 		}
 	}
-	const response = await _fetchWithTimeout(realFetch, url, {}, 8000);
-	if (response.status !== 200) return null;
-	return _keepNewerRecordingText(previous, await response.text());
+	return full(await _fetchWithTimeout(realFetch, url, { signal }, 8000));
 }
 
 function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
@@ -11684,6 +11766,7 @@ function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
 	for (const rawLine of text.split("\n")) {
 		const line = rawLine.trimEnd();
 		if (line.startsWith("#EXT-X-MAP:")) {
+			if (segments.length && !map) return null;
 			map = line;
 			startsMap = true;
 		} else if (line === "#EXT-X-DISCONTINUITY") {
@@ -11734,23 +11817,41 @@ function _pollRecordingBackupPlaylist(
 	if (Date.now() - record.polledAt < (record.rangeRequests ? 2000 : 4000))
 		return null;
 	record.polledAt = Date.now();
-	record.poll = _fetchRecordingPlaylistText(record, realFetch, variant.url)
-		.then((text) => {
-			if (
-				info._RecordingBackup !== record ||
-				record.variant !== variant ||
-				typeof text !== "string"
-			)
-				return;
+	const current = _captureRecordingContext(info, record);
+	const expire = () => {
+		record.state = "unavailable";
+		record.retryAt = Date.now() + 60000;
+		record.variant = null;
+		record.baseUrl = null;
+		record.text = null;
+		record.parsed = null;
+		record.joined = false;
+	};
+	record.poll = _fetchRecordingPlaylistText(
+		record,
+		realFetch,
+		variant.url,
+		info._AdCycleRequestController?.signal,
+	)
+		.then((response) => {
+			if (!response || !current() || record.variant !== variant) return;
+			const { text, baseUrl } = response;
 			if (/^#EXT-X-ENDLIST\b/m.test(text)) {
-				record.state = "unavailable";
-				record.retryAt = Date.now() + 60000;
-				record.variant = null;
-				record.text = null;
-				record.parsed = null;
+				expire();
 				return;
 			}
+			record.baseUrl = baseUrl;
 			if (text !== record.text) {
+				if (_recordingHasAds(text)) {
+					record.failedCycleStartedAt = record.cycleStartedAt;
+					record.text = null;
+					record.parsed = null;
+					_log(
+						"[Recovery] Not using the channel's recording for this break (it lists ads)",
+						"warning",
+					);
+					return;
+				}
 				record.text = text;
 				record.parsed = _parseRecordingPlaylist(text);
 				const newest = record.parsed?.segments.at(-1)?.sequence ?? -1;
@@ -11763,14 +11864,12 @@ function _pollRecordingBackupPlaylist(
 		})
 		.catch((error) => {
 			if (
-				error?.name !== "TypeError" ||
-				info._RecordingBackup !== record ||
+				error?.name === "AbortError" ||
+				!current() ||
 				record.variant !== variant
 			)
 				return;
-			record.state = "unavailable";
-			record.retryAt = Date.now() + 60000;
-			record.variant = null;
+			expire();
 			_log(
 				"[Recovery] The channel's recording could not be loaded (network or access error); trying again in a minute",
 				"warning",
@@ -11846,6 +11945,7 @@ function _getRecordingBackupWindow(
 	let firstIndex = Math.max(0, segments.length - 4);
 	if (record.joined)
 		firstIndex = Math.max(
+			record.firstSequence - segments[0].sequence,
 			0,
 			segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS,
 		);
@@ -11890,7 +11990,11 @@ function _getRecordingBackupWindow(
 		);
 	});
 	return {
-		text: _absolutizeMediaPlaylistUrls(lines.join("\n"), variant.url),
+		text: _absolutizeMediaPlaylistUrls(
+			lines.join("\n"),
+			record.baseUrl || variant.url,
+		),
+		firstSequence: first.sequence,
 		offset,
 		behindLiveMs: Number.isFinite(nativeClock?.newestEnd)
 			? nativeClock.newestEnd - startOf(first)
@@ -11910,6 +12014,68 @@ function _getRecordingBackupMetadata(record: TTVABRecordingBackup) {
 	};
 }
 
+function _isPreparingRecordingDuringHold(info: TTVABStreamInfo) {
+	const record = info._RecordingBackup;
+	return (
+		info._LastServedPlaylistKind === "hold" &&
+		(record?.lookup || record?.poll) &&
+		info._LastBackupSearchCompletedAt >= info.VisibleAdStartedAt &&
+		record.cycleStartedAt === info.VisibleAdStartedAt &&
+		_isPageMediaOwnerCurrent(record.mediaKey, record.pageGeneration) &&
+		(!info.LastCleanBackupM3U8 ||
+			info.LastCleanBackupPlayerType === _RECORDING_BACKUP_TYPE)
+	);
+}
+
+function _prepareRecordingBackup(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+	url: string,
+	realFetch,
+) {
+	if (
+		record.lookup ||
+		record.poll ||
+		record.failedCycleStartedAt === record.cycleStartedAt ||
+		Date.now() < record.retryAt
+	)
+		return;
+	if (record.state !== "ready") {
+		const current = _captureRecordingContext(info, record);
+		_startRecordingBackupLookup(info, record, realFetch);
+		void record.lookup?.then(() => {
+			if (
+				current() &&
+				record.state === "ready" &&
+				info._LastServedPlaylistKind === "hold" &&
+				!info._BackupSearchPromise &&
+				!info._BackupSearchPromises?.size
+			)
+				_prepareRecordingBackup(info, record, url, realFetch);
+		});
+		return;
+	}
+	const variant = record.joined
+		? record.variant
+		: _selectRecordingVariant(
+				record.variants,
+				_getDirectPlaybackResolutionForUrl(info, url),
+			);
+	if (!variant) return;
+	if (record.variant?.url !== variant.url) {
+		record.variant = variant;
+		record.baseUrl = null;
+		record.text = null;
+		record.parsed = null;
+		record.polledAt = 0;
+		record.fetchedAt = 0;
+		record.newestSequence = -1;
+		record.advancedAt = 0;
+		record.rangeRequests = true;
+	}
+	_pollRecordingBackupPlaylist(info, record, realFetch);
+}
+
 function _takeRecordingBackupForHold(
 	info: TTVABStreamInfo,
 	url,
@@ -11924,6 +12090,7 @@ function _takeRecordingBackupForHold(
 		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
 		!info.ChannelName ||
 		cycleStartedAt <= 0 ||
+		info._AdCycleRequestController?.signal?.aborted ||
 		!(info.IsShowingAd || info.IsHoldingBackupAfterAd) ||
 		_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !==
 			_normalizeMediaKey(info.MediaKey) ||
@@ -11941,6 +12108,7 @@ function _takeRecordingBackupForHold(
 	if (!record) return null;
 	if (record.cycleStartedAt !== cycleStartedAt) {
 		record.cycleStartedAt = cycleStartedAt;
+		record.waitingForSearch = null;
 		record.clockOffset = null;
 		record.joined = false;
 	}
@@ -11951,30 +12119,40 @@ function _takeRecordingBackupForHold(
 		_isBackupPlayerRetryCoolingDown(info, _RECORDING_BACKUP_TYPE)
 	)
 		return null;
-	const searchBusy = Boolean(
-		info._BackupSearchPromise || info._BackupSearchPromises?.size > 0,
-	);
-	if (!searchBusy) _startRecordingBackupLookup(info, record, realFetch);
-	if (record.state !== "ready") return null;
-	const variant = record.joined
-		? record.variant
-		: _selectRecordingVariant(
-				record.variants,
-				_getDirectPlaybackResolutionForUrl(info, url),
-			);
-	if (!variant) return null;
-	if (record.variant?.url !== variant.url) {
-		record.variant = variant;
-		record.text = null;
-		record.parsed = null;
-		record.polledAt = 0;
-		record.fetchedAt = 0;
-		record.newestSequence = -1;
-		record.advancedAt = 0;
-		record.rangeRequests = true;
+	const search =
+		info._BackupSearchPromise ||
+		info._BackupSearchPromises?.values().next().value;
+	if (search && record.waitingForSearch !== search) {
+		record.waitingForSearch = search;
+		const current = _captureRecordingContext(info, record);
+		const selection = info._BackupSelection?.sequence;
+		const needsMap = mapped(text);
+		const prepare = (result: TTVABBackupSearchResult | null) => {
+			if (record.waitingForSearch !== search) return;
+			record.waitingForSearch = null;
+			if (
+				result?.m3u8 ||
+				!current() ||
+				info._LastServedPlaylistKind !== "hold" ||
+				info._BackupSelection?.sequence !== selection ||
+				(needsMap && !_hasAvcOnlyLiveCatalog(info)) ||
+				info._BackupSearchPromise ||
+				info._BackupSearchPromises?.size
+			)
+				return;
+			_prepareRecordingBackup(info, record, url, realFetch);
+		};
+		void search.then(prepare, () => prepare(null));
+	} else if (!search) {
+		_prepareRecordingBackup(info, record, url, realFetch);
 	}
-	if (!searchBusy) _pollRecordingBackupPlaylist(info, record, realFetch);
-	if (info._LastServedPlaylistKind !== "hold") return null;
+	const variant = record.variant;
+	if (
+		!variant ||
+		record.state !== "ready" ||
+		info._LastServedPlaylistKind !== "hold"
+	)
+		return null;
 	const window = _getRecordingBackupWindow(info, record, text);
 	if (!window.text) {
 		if (
@@ -11991,7 +12169,7 @@ function _takeRecordingBackupForHold(
 	}
 	const hasAds =
 		_hasPlaylistAdMarkers(window.text) ||
-		_playlistHasKnownAdSegments(window.text, { includeCached: false });
+		_playlistHasKnownAdSegments(window.text);
 	if (hasAds || mapped(window.text) !== mapped(text)) {
 		record.failedCycleStartedAt = cycleStartedAt;
 		_log(
@@ -12012,6 +12190,7 @@ function _takeRecordingBackupForHold(
 	);
 	if (!committed) return null;
 	record.joined = true;
+	record.firstSequence = window.firstSequence;
 	record.clockOffset = window.offset;
 	info.IsUsingBackupStream = true;
 	info._LastBackupSearchCompletedAt = Date.now();
@@ -12029,10 +12208,13 @@ async function _refreshRecordingBackupPlaylist(
 ) {
 	const record = info._RecordingBackup;
 	const cycleStartedAt = Number(info.VisibleAdStartedAt) || 0;
+	if (!record) return null;
+	const current = _captureRecordingContext(info, record);
+	const selectedSequence = info._BackupSelection?.sequence;
 	const servingRecording = () =>
 		_isServingRecordingBackup(info) &&
-		info._RecordingBackup === record &&
-		record.mediaKey === _normalizeMediaKey(info.MediaKey) &&
+		current() &&
+		info._BackupSelection?.sequence === selectedSequence &&
 		Boolean(record.variant);
 	if (!servingRecording()) return null;
 	const poll = _pollRecordingBackupPlaylist(info, record, realFetch);
@@ -12054,8 +12236,10 @@ async function _refreshRecordingBackupPlaylist(
 			: _getRecordingBackupWindow(info, record, null);
 	if (
 		!window.text ||
+		window.text.includes("#EXT-X-MAP:") !==
+			info.LastCleanBackupM3U8.includes("#EXT-X-MAP:") ||
 		_hasPlaylistAdMarkers(window.text) ||
-		_playlistHasKnownAdSegments(window.text, { includeCached: false })
+		_playlistHasKnownAdSegments(window.text)
 	) {
 		record.failedCycleStartedAt = cycleStartedAt;
 		_log(

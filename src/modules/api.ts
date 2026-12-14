@@ -458,6 +458,7 @@ async function _getLiveRecordingVideoId(
 	channelName,
 	realFetch,
 	requestDeadlineAt = 0,
+	signal: AbortSignal = null,
 ): Promise<string | null> {
 	const login = _normalizeChannelName(channelName);
 	if (!login) return "";
@@ -477,13 +478,19 @@ async function _getLiveRecordingVideoId(
 	};
 	let res = null;
 	try {
-		res = await _fetchViaWorkerBridge(_GQL_URL, requestOptions, remainingMs());
+		res = await _fetchViaWorkerBridge(
+			_GQL_URL,
+			requestOptions,
+			remainingMs(),
+			signal,
+		);
 	} catch {}
 	try {
+		if (signal?.aborted) return null;
 		res ||= await _fetchWithTimeout(
 			realFetch || fetch,
 			_GQL_URL,
-			requestOptions,
+			{ ...requestOptions, signal },
 			remainingMs(),
 		);
 		if (res.status !== 200) return null;
