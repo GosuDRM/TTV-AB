@@ -647,27 +647,6 @@ function _reportAdCompletionFailure(reason: string) {
 
 const _AdReportRetryIds = new WeakMap<TTVABStreamInfo, Set<string>>();
 
-function _adPodOccurrence(attr) {
-	const start = Date.parse(attr["START-DATE"] || "");
-	const duration = Number(attr.DURATION);
-	const position = attr["X-TV-TWITCH-AD-POD-POSITION"];
-	const length = attr["X-TV-TWITCH-AD-POD-LENGTH"];
-	const roll = String(attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
-	if (
-		!Number.isFinite(start) ||
-		!Number.isFinite(duration) ||
-		duration <= 0 ||
-		!/^\d+$/.test(position) ||
-		!/^\d+$/.test(length) ||
-		Number(length) < 1 ||
-		Number(length) > 50 ||
-		Number(position) > Number(length) ||
-		(roll !== "midroll" && roll !== "preroll")
-	)
-		return "";
-	return JSON.stringify([start, duration, roll, length, position]);
-}
-
 function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 	const pods = new Map<string, TTVABAdPod | null>();
 	const seenBefore =

@@ -2718,11 +2718,23 @@ describe("owned native recovery after a codec fallback", () => {
 });
 
 describe("bounded native session preservation", () => {
-	it.each(["none", "stall", "ad", "finished-ad", "running-ad"])(
+	it.each([
+		"none",
+		"stall",
+		"ad",
+		"finished-ad",
+		"running-ad",
+		"finished-pod-markers",
+		"unknown-pod-markers",
+	])(
 		"validates responsive quality options within the deadline with a %s failure",
 		async (failure) => {
 			const stalled = failure === "stall";
-			const rejected = failure !== "none" && failure !== "finished-ad";
+			const rejected = ![
+				"none",
+				"finished-ad",
+				"finished-pod-markers",
+			].includes(failure);
 			const { context, info, state, fetch, serve, restored } = setup();
 			state.PreferredQualityGroup = "1080p60";
 			for (let index = 0; index < 30 && !restored(); index++) await serve();
@@ -2735,6 +2747,28 @@ describe("bounded native session preservation", () => {
 			for (const { height, url } of extras)
 				pending.master += `\n#EXT-X-STREAM-INF:RESOLUTION=${Math.round((height * 16) / 9)}x${height},CODECS="${avc}"\n${url}`;
 			const now = Date.now();
+			const podMarkers = makeHeldAdPlaylist({
+				adStartedAt: now - 30000,
+				ads: [7, 8].map((position) => ({ position, length: 9, segments: 2 })),
+				adSegmentsRolledOut: true,
+			});
+			info._CompletedAdPod =
+				failure === "finished-pod-markers"
+					? {
+							mediaKey: info.MediaKey,
+							pageGeneration: Number(state.PagePlaybackContextGeneration) || 0,
+							cycleStartedAt: info.VisibleAdStartedAt,
+							occurrences: new Map(
+								podMarkers
+									.split("\n")
+									.filter((line) => line.includes('CLASS="twitch-stitched-ad"'))
+									.map((line) => {
+										const attrs = context._parseAttrs(line.slice(17));
+										return [attrs.ID, context._adPodOccurrence(attrs)];
+									}),
+							),
+						}
+					: null;
 			vi.useFakeTimers();
 			vi.setSystemTime(now);
 			context.Date = Date;
@@ -2751,6 +2785,10 @@ describe("bounded native session preservation", () => {
 				return new Promise<Response>((resolve) =>
 					setTimeout(() => {
 						active--;
+						if (input === extras[0].url && failure.endsWith("-markers")) {
+							resolve(new Response(podMarkers));
+							return;
+						}
 						if (input === extras[0].url && failure.endsWith("-ad")) {
 							resolve(
 								new Response(
