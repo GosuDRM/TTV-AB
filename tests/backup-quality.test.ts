@@ -1470,8 +1470,7 @@ describe.each(["preroll", "midroll"])(
 			expect(headers).not.toHaveProperty("Authorization");
 			expect(headers).not.toHaveProperty("Client-Integrity");
 			expect(headers).not.toHaveProperty("Client-Session-Id");
-			expect(headers["X-Device-Id"]).toMatch(/^[0-9a-f]{32}$/);
-			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
+			expect(headers).not.toHaveProperty("X-Device-Id");
 		});
 
 		it("does not ask for a mobile feed session outside an identified break", async () => {
@@ -1557,8 +1556,7 @@ describe.each(["preroll", "midroll"])(
 			expect(headers).not.toHaveProperty("Authorization");
 			expect(headers).not.toHaveProperty("Client-Integrity");
 			expect(headers).not.toHaveProperty("Client-Session-Id");
-			expect(headers["X-Device-Id"]).toMatch(/^[0-9a-f]{32}$/);
-			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
+			expect(headers).not.toHaveProperty("X-Device-Id");
 			const [usher] = f.requests
 				.filter((url) => url.includes("usher.ttvnw.net"))
 				.map((url) => new URL(url).searchParams);
@@ -1886,8 +1884,7 @@ describe.each(["preroll", "midroll"])(
 				.filter(([input]) => String(input).includes("gql.twitch.tv"))
 				.map(([, options]) => options?.headers as Record<string, string>);
 			expect(headers).not.toHaveProperty("Client-Session-Id");
-			expect(headers["X-Device-Id"]).toMatch(/^[0-9a-f]{32}$/);
-			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
+			expect(headers).not.toHaveProperty("X-Device-Id");
 		});
 
 		it("asks as this browser when Twitch refuses a signed-out viewer's separate request", async () => {
@@ -1917,7 +1914,7 @@ describe.each(["preroll", "midroll"])(
 				})
 				.map(([, options]) => options?.headers as Record<string, string>);
 			const [signedOutHeaders, browserHeaders] = siteHeaders;
-			expect(signedOutHeaders["X-Device-Id"]).not.toBe(pageDevice);
+			expect(signedOutHeaders).not.toHaveProperty("X-Device-Id");
 			expect(browserHeaders["X-Device-Id"]).toBe(pageDevice);
 			expect(browserHeaders).not.toHaveProperty("Client-Session-Id");
 		});
@@ -1943,7 +1940,7 @@ describe.each(["preroll", "midroll"])(
 				.filter(([input]) => String(input).includes("gql.twitch.tv"))
 				.map(([, options]) => options?.headers as Record<string, string>);
 			expect(headers).not.toHaveProperty("Client-Session-Id");
-			expect(headers["X-Device-Id"]).not.toBe(pageDevice);
+			expect(headers).not.toHaveProperty("X-Device-Id");
 		});
 
 		it("keeps serving a kept signed-in session this break already uses when the roll is identified later", async () => {
