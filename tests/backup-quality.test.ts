@@ -6,6 +6,10 @@ import {
 	HELD_SEGMENT_HOST,
 	makeHeldAdPlaylist,
 } from "./helpers/held-ad-playlist";
+import {
+	isRecordingLookup,
+	notRecordingResponse,
+} from "./helpers/recording-lookup";
 
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
@@ -242,6 +246,10 @@ function setupEmergencyBridge(roll = "preroll") {
 	const fetch = vi.fn(async (input: string, options?: RequestInit) => {
 		const url = new URL(String(input));
 		if (url.pathname.endsWith(".ts")) return new Response("");
+		if (isRecordingLookup(options)) {
+			maxInFlight = Math.max(maxInFlight, inFlight + 1);
+			return notRecordingResponse();
+		}
 		requests.push(String(input));
 		maxInFlight = Math.max(maxInFlight, ++inFlight);
 		const variables =

@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	isRecordingLookup,
+	notRecordingResponse,
+} from "./helpers/recording-lookup";
 
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
@@ -117,6 +121,10 @@ function setup(
 		const url = new URL(rawUrl);
 		if (url.pathname.startsWith("/stitched-ad-")) {
 			return new Response(new Uint8Array());
+		}
+		if (isRecordingLookup(options)) {
+			maxInFlight = Math.max(maxInFlight, inFlight + 1);
+			return notRecordingResponse();
 		}
 		const stage =
 			url.hostname === "gql.twitch.tv"

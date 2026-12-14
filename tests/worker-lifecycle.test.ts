@@ -13,6 +13,10 @@ import {
 	vi,
 } from "vitest";
 import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
+import {
+	isRecordingLookup,
+	notRecordingResponse,
+} from "./helpers/recording-lookup";
 import { loadModule, snapshotGlobals, T } from "./helpers/runtime";
 
 const g = globalThis as Record<string, unknown>;
@@ -13236,6 +13240,10 @@ describe("injected worker ad playlist validation", () => {
 					const url = new URL(String(input));
 					const native =
 						String(input) === masterUrl || String(input) === variantUrl;
+					if (isRecordingLookup(options)) {
+						maxInFlight = Math.max(maxInFlight, inFlight + 1);
+						return notRecordingResponse();
+					}
 					if (
 						!native &&
 						url.pathname !== "/gql" &&
@@ -13523,6 +13531,7 @@ describe("injected worker ad playlist validation", () => {
 		const nativeFetch = vi.fn(
 			async (input: RequestInfo | URL, options?: RequestInit) => {
 				const url = new URL(String(input));
+				if (isRecordingLookup(options)) return notRecordingResponse();
 				if (url.hostname === "gql.twitch.tv") {
 					const type = JSON.parse(String(options?.body)).variables.playerType;
 					tokens.push(type);
