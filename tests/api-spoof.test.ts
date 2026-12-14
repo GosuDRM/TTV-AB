@@ -1366,7 +1366,7 @@ describe("_getToken viewer header policy", () => {
 		});
 	});
 
-	it("asks as a separate signed-out viewer with one device ID per ad break and a new one after it", async () => {
+	it("asks as a separate signed-out viewer without any device ID", async () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 		state.AuthorizationHeader = "OAuth viewer";
 		state.ClientIntegrityHeader = "integrity";
@@ -1466,22 +1466,19 @@ describe("_getToken viewer header policy", () => {
 			nextBreak,
 			afterBreak,
 		] = requests.map((request) => request.headers as Record<string, string>);
-		const deviceOf = (headers: Record<string, string>) =>
-			headers["X-Device-Id"];
-		expect(deviceOf(firstBreak)).toMatch(/^[0-9a-f]{32}$/);
-		expect(deviceOf(firstBreak)).not.toBe(deviceOf(first));
-		expect(deviceOf(sameBreak)).toBe(deviceOf(firstBreak));
-		expect(deviceOf(nextBreak)).toMatch(/^[0-9a-f]{32}$/);
-		expect(deviceOf(nextBreak)).not.toBe(deviceOf(firstBreak));
-		expect(deviceOf(afterBreak)).toMatch(/^[0-9a-f]{32}$/);
-		expect(deviceOf(afterBreak)).not.toBe(deviceOf(nextBreak));
-		expect(first).toEqual({
-			"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
-			"X-Device-Id": expect.stringMatching(/^[0-9a-f]{32}$/),
-			"Client-Version": "version",
-			"Accept-Language": expect.any(String),
-		});
-		expect(second["X-Device-Id"]).toBe(first["X-Device-Id"]);
+		for (const headers of [
+			first,
+			second,
+			firstBreak,
+			sameBreak,
+			nextBreak,
+			afterBreak,
+		])
+			expect(headers).toEqual({
+				"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
+				"Client-Version": "version",
+				"Accept-Language": expect.any(String),
+			});
 		expect(viewer).toMatchObject({
 			"X-Device-Id": "changed-device",
 			"Client-Session-Id": "session",

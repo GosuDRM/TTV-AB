@@ -278,24 +278,11 @@ async function _fetchViaWorkerBridge(
 	});
 }
 
-const _SignedOutTokenDevice = { id: "", cycleStartedAt: 0 };
-
 function _createRandomHex(byteCount: number) {
 	const values = globalThis.crypto.getRandomValues(new Uint8Array(byteCount));
 	return Array.from(values, (value) =>
 		value.toString(16).padStart(2, "0"),
 	).join("");
-}
-
-function _getSignedOutTokenDeviceId(cycleStartedAt = 0) {
-	if (
-		!_SignedOutTokenDevice.id ||
-		cycleStartedAt !== _SignedOutTokenDevice.cycleStartedAt
-	) {
-		_SignedOutTokenDevice.id = _createRandomHex(16);
-		_SignedOutTokenDevice.cycleStartedAt = cycleStartedAt;
-	}
-	return _SignedOutTokenDevice.id;
 }
 
 async function _getToken(
@@ -381,11 +368,9 @@ async function _getToken(
 
 			const headers: Record<string, string> = {
 				"Client-ID": _C.CLIENT_ID,
-				"X-Device-Id": signedOut
-					? _getSignedOutTokenDeviceId(
-							Math.max(0, Number(playbackContext?.VisibleAdStartedAt) || 0),
-						)
-					: __TTVAB_STATE__.GQLDeviceID || "oauth",
+				...(signedOut
+					? {}
+					: { "X-Device-Id": __TTVAB_STATE__.GQLDeviceID || "oauth" }),
 				"Client-Version": __TTVAB_STATE__.ClientVersion || "k8s-v1",
 				...(signedOut || omitPageSession
 					? {}
