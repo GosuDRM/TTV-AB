@@ -976,7 +976,10 @@ function _hookWorkerFetch() {
 							break;
 						}
 						const text =
-							_releaseFinishedAdBlock(probedText)?.text ?? probedText;
+							_releaseFinishedAdBlock(
+								probedText,
+								_getCompletedAdPodOccurrences(info),
+							)?.text ?? probedText;
 						const sequence = _parsePlaylistFirstMediaSequence(text);
 						if (
 							_hasPlaylistAdMarkers(text) ||

@@ -1669,7 +1669,10 @@ async function _refreshNativeRecoveryMaster(
 					const probedMedia = await mediaProbe.value.text();
 					if (!isCurrent()) return;
 					const media =
-						_releaseFinishedAdBlock(probedMedia)?.text ?? probedMedia;
+						_releaseFinishedAdBlock(
+							probedMedia,
+							_getCompletedAdPodOccurrences(info),
+						)?.text ?? probedMedia;
 					const sequence = _parsePlaylistFirstMediaSequence(media);
 					if (
 						_hasPlaylistAdMarkers(media) ||
@@ -2161,6 +2164,19 @@ function _matchesCompletedAdPod(info: TTVABStreamInfo) {
 					prior.occurrences.get(id) === pod.occurrences.get(id),
 			),
 	);
+}
+
+function _getCompletedAdPodOccurrences(info: TTVABStreamInfo | null) {
+	const prior = info?._CompletedAdPod;
+	return prior &&
+		!prior.superseded &&
+		info.MediaType === "live" &&
+		prior.mediaKey === info.MediaKey &&
+		prior.mediaKey === __TTVAB_STATE__.PageMediaKey &&
+		prior.pageGeneration ===
+			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0)
+		? prior.occurrences
+		: null;
 }
 
 function _isCurrentAdPodComplete(info: TTVABStreamInfo) {
@@ -6446,7 +6462,10 @@ async function _canReloadNativePlayerAfterAd(
 			return cancelProbe();
 		}
 		const nativeM3u8 = ownedNativeRecoveryTarget
-			? (_releaseFinishedAdBlock(probedM3u8)?.text ?? probedM3u8)
+			? (_releaseFinishedAdBlock(
+					probedM3u8,
+					_getCompletedAdPodOccurrences(info),
+				)?.text ?? probedM3u8)
 			: probedM3u8;
 		if (!_playlistHasMediaSegments(nativeM3u8, probeIsLive)) {
 			_resetNativeRecoveryReadyState(info, true);
@@ -8013,6 +8032,7 @@ async function _processM3U8(
 }
 
 const _BreakRequestFailureLogs = new WeakMap<object, number>();
+const _FinishedAdMarkerLogs = new WeakMap<object, number>();
 const _PostBreakRequestFailureLogs = new WeakMap<object, number>();
 
 function _logFirstBreakRequestFailure(
@@ -8080,9 +8100,20 @@ function _releaseFinishedNativeAdBlock(
 		!Object.hasOwn(info.Urls, _getMediaPlaylistSessionKey(url) || "")
 	)
 		return text;
-	const released = _releaseFinishedAdBlock(text);
+	const released = _releaseFinishedAdBlock(
+		text,
+		_getCompletedAdPodOccurrences(info),
+	);
 	if (!released) return text;
-	if (info.IsShowingAd || info.IsHoldingBackupAfterAd)
+	if (released.releasedSegments === 0) {
+		if (_FinishedAdMarkerLogs.get(info) !== released.liveWindow.liveStartsAt) {
+			_FinishedAdMarkerLogs.set(info, released.liveWindow.liveStartsAt);
+			_log(
+				"[Trace] Twitch's playlist still lists a finished ad's markers after its segments; serving the stream without them",
+				"info",
+			);
+		}
+	} else if (info.IsShowingAd || info.IsHoldingBackupAfterAd)
 		_logOncePerAdBreak(
 			info,
 			"finished-ad-block",

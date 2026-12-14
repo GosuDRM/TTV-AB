@@ -15166,6 +15166,102 @@ describe("_processM3U8 finished ad block release", () => {
 		expect(sentKeys()).not.toContain("AdEnded");
 	});
 
+	it("starts no second break for a finished pod's markers Twitch keeps listing after its segments", async () => {
+		restore = snapshotGlobals([
+			"postMessage",
+			"_log",
+			"_postWorkerBridgeMessage",
+			"_createPageScopedWorkerEvent",
+			"_findBackupStream",
+			"_notifyAdComplete",
+			"_recordAdDurations",
+		]);
+		g.postMessage = () => {};
+		g._log = vi.fn();
+		g._postWorkerBridgeMessage = vi.fn();
+		g._createPageScopedWorkerEvent = (value: unknown) => value;
+		g._findBackupStream = async () => ({ type: null, m3u8: null });
+		g._notifyAdComplete = () => Promise.resolve();
+		g._recordAdDurations = () => {};
+		const adStartedAt = Date.now() - 30000;
+		const lingering = (liveSegments: number) =>
+			makeHeldAdPlaylist({
+				adStartedAt,
+				ads: [7, 8].map((position) => ({ position, length: 9, segments: 2 })),
+				adSegmentsRolledOut: true,
+				liveSegments,
+			});
+		const occurrences = new Map([
+			["stitched-ad-earlier", '[1,2,"midroll","9","6"]'],
+			...lingering(3)
+				.split("\n")
+				.filter((line) => line.includes('CLASS="twitch-stitched-ad"'))
+				.map((line) => {
+					const attrs = T<(s: string) => Record<string, string>>("_parseAttrs")(
+						line.slice(17),
+					);
+					return [
+						attrs.ID,
+						T<(a: unknown) => string>("_adPodOccurrence")(attrs),
+					] as [string, string];
+				}),
+		]);
+		const state = getState();
+		const cycleStartedAt = Date.now() - 200000;
+		const endedBreak = (completedPod: unknown) => {
+			const info = makeInfo({
+				_LastServedPlaylistKind: "native",
+				_CompletedAdPod: completedPod,
+			});
+			declareAvcPlaybackUrl(info, NATIVE_URL);
+			state.StreamInfosByUrl = { [NATIVE_URL]: info };
+			state.PageMediaKey = info.MediaKey;
+			state.LastAdEndedAt = Date.now() - 1000;
+			state.LastAdEndedChannel = info.ChannelName;
+			state.LastAdEndedMediaKey = info.MediaKey;
+			state.LastAdEndedCycleStartedAt = cycleStartedAt;
+			return info;
+		};
+		const completedPod = (overrides: Record<string, unknown> = {}) => ({
+			mediaKey: "live:testchannel",
+			pageGeneration: Number(state.PagePlaybackContextGeneration) || 0,
+			cycleStartedAt,
+			occurrences,
+			...overrides,
+		});
+
+		const info = endedBreak(completedPod());
+		const first = await processM3U8()(NATIVE_URL, lingering(3), noFetch);
+		const next = await processM3U8()(NATIVE_URL, lingering(4), noFetch);
+		expect(info.IsShowingAd).toBe(false);
+		expect(sentKeys()).not.toContain("AdDetected");
+		for (const output of [first, next]) {
+			expect(output).toContain(`${HELD_SEGMENT_HOST}/live-0.ts`);
+			expect(output).not.toContain("__ttvab_empty_hold_segment");
+			expect(output).not.toMatch(/stitched|twitch-ad-quartile/);
+		}
+		expect(
+			(g._log as ReturnType<typeof vi.fn>).mock.calls.filter(([message]) =>
+				String(message).includes("still lists a finished ad's markers"),
+			),
+		).toHaveLength(1);
+
+		for (const pod of [
+			null,
+			completedPod({ superseded: true }),
+			completedPod({ mediaKey: "live:otherchannel" }),
+			completedPod({
+				pageGeneration: Number(state.PagePlaybackContextGeneration || 0) + 1,
+			}),
+		]) {
+			(g._postWorkerBridgeMessage as ReturnType<typeof vi.fn>).mockClear();
+			const unowned = endedBreak(pod);
+			await processM3U8()(NATIVE_URL, lingering(3), noFetch);
+			expect(unowned.IsShowingAd).toBe(true);
+			expect(sentKeys()).toContain("AdDetected");
+		}
+	});
+
 	it("releases only Twitch's own live playlists while blocking is on", () => {
 		const releaseNative = T<
 			(info: unknown, url: string, text: string) => string

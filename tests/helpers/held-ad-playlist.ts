@@ -15,6 +15,7 @@ export type HeldAdPlaylistOptions = {
 	discontinuitySequence?: number;
 	lineEnding?: string;
 	mapped?: boolean;
+	adSegmentsRolledOut?: boolean;
 };
 
 export const HELD_SEGMENT_HOST = "https://edge.example.ttvnw.net/v1/segment";
@@ -26,15 +27,19 @@ export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
 	const liveSegments = options.liveSegments ?? 3;
 	const extension = options.mapped ? "mp4" : "ts";
 	const iso = (time: number) => new Date(time).toISOString();
+	const rolledOut = options.adSegmentsRolledOut === true;
+	const rolledOutSegments = rolledOut
+		? ads.reduce((total, ad) => total + ad.segments, 0)
+		: 0;
 	const header = [
 		"#EXTM3U",
 		"#EXT-X-VERSION:6",
 		"#EXT-X-TARGETDURATION:6",
-		`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+		`#EXT-X-MEDIA-SEQUENCE:${sequence + rolledOutSegments}`,
 	];
 	if (options.discontinuitySequence != null)
 		header.push(
-			`#EXT-X-DISCONTINUITY-SEQUENCE:${options.discontinuitySequence}`,
+			`#EXT-X-DISCONTINUITY-SEQUENCE:${options.discontinuitySequence + (rolledOut ? 1 : 0)}`,
 		);
 	header.push(
 		"#EXT-X-TWITCH-ELAPSED-SECS:1200.000",
@@ -84,5 +89,7 @@ export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
 	liveLines.push(
 		`#EXT-X-TWITCH-PREFETCH:${HELD_SEGMENT_HOST}/live-next.${extension}`,
 	);
-	return [...header, ...adLines, ...liveLines].join(options.lineEnding ?? "\n");
+	return [...header, ...(rolledOut ? [] : adLines), ...liveLines].join(
+		options.lineEnding ?? "\n",
+	);
 }

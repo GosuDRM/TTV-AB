@@ -1510,6 +1510,117 @@ describe("_releaseFinishedAdBlock", () => {
 		).toBe(true);
 	});
 
+	describe("once the finished ad's segments have left the playlist", () => {
+		const releaseWithPod = () =>
+			T<(text: unknown, occurrences: Map<string, string> | null) => Released>(
+				"_releaseFinishedAdBlock",
+			);
+		const lastTwoOfNine = [7, 8].map((position) => ({
+			position,
+			length: 9,
+			segments: 2,
+		}));
+		const lingering = (ads = lastTwoOfNine) =>
+			makeHeldAdPlaylist({
+				adStartedAt: 1000000,
+				ads,
+				discontinuitySequence: 7,
+				adSegmentsRolledOut: true,
+			});
+		const finishedPod = (text: string) =>
+			new Map([
+				["stitched-ad-earlier", '[1,2,"midroll","9","6"]'],
+				...text
+					.split("\n")
+					.filter((line) => line.includes('CLASS="twitch-stitched-ad"'))
+					.map((line) => {
+						const attrs = T<(s: string) => Record<string, string>>(
+							"_parseAttrs",
+						)(line.slice(17));
+						return [
+							attrs.ID,
+							T<(a: unknown) => string>("_adPodOccurrence")(attrs),
+						] as [string, string];
+					}),
+			]);
+
+		it("serves the stream unchanged except for the finished pod's markers", () => {
+			const text = lingering();
+			expect(text).not.toContain("/ad-");
+			expect(release()(text)).toBeNull();
+			const released = releaseWithPod()(text, finishedPod(text));
+			expect(released?.releasedSegments).toBe(0);
+			const served = String(released?.text);
+			expect(segmentUrls(served)).toEqual(
+				[0, 1, 2].map((index) => `${HELD_SEGMENT_HOST}/live-${index}.ts`),
+			);
+			expect(served).toContain("#EXT-X-MEDIA-SEQUENCE:504");
+			expect(served).toContain("#EXT-X-DISCONTINUITY-SEQUENCE:8");
+			expect(served).toContain("#EXT-X-TWITCH-ELAPSED-SECS:1200.000");
+			expect(served).toContain(
+				"#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:600",
+			);
+			expect(served).toContain(
+				`#EXT-X-TWITCH-PREFETCH:${HELD_SEGMENT_HOST}/live-next.ts`,
+			);
+			expect(served).toContain('X-TV-TWITCH-STREAM-SOURCE="live"');
+			expect(served).not.toMatch(/stitched|twitch-ad-quartile|DCM\|/);
+			expect(T<(t: string) => boolean>("_hasExplicitAdMetadata")(served)).toBe(
+				false,
+			);
+			expect(
+				served
+					.split("\n")
+					.filter((line) => !/stitched|quartile|DCM/.test(line)),
+			).toEqual(
+				text.split("\n").filter((line) => !/stitched|quartile|DCM/.test(line)),
+			);
+		});
+
+		it("needs every listed ad to be one the finished pod played", () => {
+			const text = lingering();
+			const pod = finishedPod(text);
+			const missing = new Map(pod);
+			missing.delete("stitched-ad-1");
+			const moved = new Map(pod);
+			moved.set(
+				"stitched-ad-1",
+				String(pod.get("stitched-ad-1")).replace('"8"]', '"7"]'),
+			);
+			expect(releaseWithPod()(text, missing)).toBeNull();
+			expect(releaseWithPod()(text, moved)).toBeNull();
+			expect(releaseWithPod()(text, new Map())).toBeNull();
+			expect(releaseWithPod()(text, null)).toBeNull();
+		});
+
+		it("uses the finished pod while the listing still shows its ad segments", () => {
+			const text = makeHeldAdPlaylist({ ads: lastTwoOfNine });
+			expect(release()(text)).toBeNull();
+			const released = releaseWithPod()(text, finishedPod(text));
+			expect(released?.releasedSegments).toBe(4);
+			expect(released?.text).toContain("#EXT-X-MEDIA-SEQUENCE:504");
+		});
+
+		it("keeps a live-titled segment dated inside the finished ad blocked", () => {
+			const text = lingering().replace(
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(1008000).toISOString()}`,
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(1006000).toISOString()}`,
+			);
+			expect(releaseWithPod()(text, finishedPod(text))).toBeNull();
+		});
+
+		it("needs no record when the listing shows the pod's last ad", () => {
+			const released = release()(
+				lingering([
+					{ position: 0, length: 2, segments: 1 },
+					{ position: 1, length: 2, segments: 1 },
+				]),
+			);
+			expect(released?.releasedSegments).toBe(0);
+			expect(released?.text).toContain("#EXT-X-MEDIA-SEQUENCE:502");
+		});
+	});
+
 	it("leaves clean playlists and running ads alone", () => {
 		expect(release()(cleanTwitchPlaylist)).toBeNull();
 		expect(release()(null)).toBeNull();

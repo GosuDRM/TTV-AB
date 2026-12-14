@@ -1347,6 +1347,27 @@ function _isFinishedAdBlockTag(line) {
 	);
 }
 
+function _adPodOccurrence(attr) {
+	const start = Date.parse(attr["START-DATE"] || "");
+	const duration = Number(attr.DURATION);
+	const position = attr["X-TV-TWITCH-AD-POD-POSITION"];
+	const length = attr["X-TV-TWITCH-AD-POD-LENGTH"];
+	const roll = String(attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
+	if (
+		!Number.isFinite(start) ||
+		!Number.isFinite(duration) ||
+		duration <= 0 ||
+		!/^\d+$/.test(position) ||
+		!/^\d+$/.test(length) ||
+		Number(length) < 1 ||
+		Number(length) > 50 ||
+		Number(position) > Number(length) ||
+		(roll !== "midroll" && roll !== "preroll")
+	)
+		return "";
+	return JSON.stringify([start, duration, roll, length, position]);
+}
+
 function _isLatestListedAdPodComplete(ads) {
 	const ordered = ads.sort((a, b) => a.startsAt - b.startsAt);
 	const latest = ordered.at(-1);
@@ -1374,7 +1395,10 @@ function _isLatestListedAdPodComplete(ads) {
 	);
 }
 
-function _releaseFinishedAdBlock(text) {
+function _releaseFinishedAdBlock(
+	text,
+	completedAdOccurrences: Map<string, string> | null = null,
+) {
 	if (
 		typeof text !== "string" ||
 		!text.includes('CLASS="twitch-stitched-ad"') ||
@@ -1424,6 +1448,7 @@ function _releaseFinishedAdBlock(text) {
 						roll: String(attrs["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase(),
 						length,
 						position,
+						occurrence: completedAdOccurrences ? _adPodOccurrence(attrs) : "",
 					});
 			} else if (
 				attrs.CLASS === "twitch-stitched-ad" ||
@@ -1483,7 +1508,14 @@ function _releaseFinishedAdBlock(text) {
 		adEndsAt <= 0 ||
 		liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt ||
 		adSourceStartsAt > liveStartsAt ||
-		!_isLatestListedAdPodComplete(Array.from(ads.values()))
+		!(
+			_isLatestListedAdPodComplete(Array.from(ads.values())) ||
+			(completedAdOccurrences &&
+				[...ads].every(
+					([id, ad]) =>
+						ad.occurrence && completedAdOccurrences.get(id) === ad.occurrence,
+				))
+		)
 	)
 		return null;
 	let keepFrom = segments.length;
@@ -1500,7 +1532,7 @@ function _releaseFinishedAdBlock(text) {
 	const dropped = segments.slice(0, keepFrom);
 	if (
 		kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS ||
-		!dropped.some((segment) => !segment.live) ||
+		(keepFrom > 0 && !dropped.some((segment) => !segment.live)) ||
 		(hasMap && !kept[0].map)
 	)
 		return null;
@@ -1566,6 +1598,7 @@ function _releaseFinishedAdBlock(text) {
 				continue;
 			}
 		} else if (
+			keepFrom > 0 &&
 			index < firstKept.durationIndex &&
 			line === "#EXT-X-DISCONTINUITY"
 		) {
