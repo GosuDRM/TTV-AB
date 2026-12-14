@@ -1653,6 +1653,50 @@ describe("_checkInAdPlayheadFreeze", () => {
 		expect(playerTaskCalls).toEqual([]);
 	});
 
+	it.each([
+		["Twitch's player paused at the hole", null, [1301.266], 1],
+		["the viewer paused", "live:testchannel", [], 0],
+	])(
+		"handles a paused video at a one-segment hole when %s",
+		(_label, userPausedMediaKey, expectedSeeks, expectedResumes) => {
+			const { video, seeks } = makeRangesVideo(
+				[
+					[1240, 1299.216],
+					[1301.216, 1305.4],
+				],
+				1299.163314,
+				true,
+			);
+			const player = { getHTMLVideoElement: () => video };
+			const intent = g._PlaybackIntentState as Record<string, unknown>;
+			const previousUserPause = intent.userPausedMediaKey;
+			const realResume = g._resumeInterruptedVideo;
+			const resumes: unknown[][] = [];
+			intent.userPausedMediaKey = userPausedMediaKey;
+			g._resumeInterruptedVideo = (...args: unknown[]) => {
+				resumes.push(args);
+				return true;
+			};
+			try {
+				const nowSpy = vi.spyOn(Date, "now");
+				for (const at of [100000, 101300, 106000, 111000, 116000]) {
+					nowSpy.mockReturnValue(at);
+					check()(player, "testchannel", "live:testchannel");
+				}
+			} finally {
+				intent.userPausedMediaKey = previousUserPause;
+				g._resumeInterruptedVideo = realResume;
+			}
+			expect(seeks).toEqual(
+				expectedSeeks.map((seek) => expect.closeTo(seek, 6)),
+			);
+			expect(resumes).toHaveLength(expectedResumes);
+			if (expectedResumes)
+				expect(resumes[0]).toEqual([video, "live:testchannel"]);
+			expect(playerTaskCalls).toEqual([]);
+		},
+	);
+
 	it("waits for a sustained freeze before skipping buffered video or a gap wider than 2.5 seconds", () => {
 		const { video, seeks } = makeRangesVideo(
 			[
