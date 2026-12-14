@@ -7676,7 +7676,11 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 	const advanced =
 		_InAdFreezeState.lastCurrentTime >= 0 &&
 		currentTime > _InAdFreezeState.lastCurrentTime + 0.25;
-	if (!playbackHasStarted || video.paused || advanced) {
+	const pausedByViewer =
+		video.paused &&
+		(_hasUserPauseIntent(safeChannel, safeMediaKey) ||
+			_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey));
+	if (!playbackHasStarted || pausedByViewer || advanced) {
 		_resetInAdFreezeState(safeMediaKey);
 		_InAdFreezeState.videoRef = new WeakRef(video);
 		_InAdFreezeState.lastCurrentTime = currentTime;
@@ -7691,6 +7695,7 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 	const frozenMs = now - _InAdFreezeState.firstFrozenAt;
 	const contiguousEnd = _getContiguousBufferedEnd(video, currentTime);
 	const actionDue =
+		!video.paused &&
 		frozenMs >= _IN_AD_FREEZE_DETECT_MS &&
 		now - _InAdFreezeState.lastActionAt >= _IN_AD_FREEZE_ACTION_REPEAT_MS;
 	const atBufferedHole =
@@ -7716,6 +7721,7 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 			"warning",
 		);
 		_resetInAdFreezeState(safeMediaKey);
+		if (video.paused) _resumeInterruptedVideo(video, safeMediaKey);
 		return;
 	}
 	if (!actionDue) {
