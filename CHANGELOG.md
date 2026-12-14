@@ -6,7 +6,7 @@ All notable changes to TTV AB will be documented in this file.
 
 Fixed
 
-- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it after about a second instead of freezing for 3 seconds or more.
+- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it within about 2 seconds instead of freezing for 3 seconds or more, also when Twitch's player has paused at the gap.
 
 ## [42.0.0] - 2026-12-14
 

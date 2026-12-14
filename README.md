@@ -80,7 +80,7 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ### v42.0.1 - 2026-12-15
 
-- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it after about a second instead of freezing for 3 seconds or more.
+- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it within about 2 seconds instead of freezing for 3 seconds or more, also when Twitch's player has paused at the gap.
 
 ### v42.0.0 - 2026-12-14
 
