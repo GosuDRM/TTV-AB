@@ -665,6 +665,104 @@ describe("popup statistics", () => {
 		expect(document.activeElement).toBe(element("resetStatsCancel"));
 	});
 
+	function manyChannels(count: number) {
+		return Object.fromEntries(
+			Array.from({ length: count }, (_, index) => [
+				`streamer${String(index + 1).padStart(2, "0")}`,
+				{ ads: count - index },
+			]),
+		);
+	}
+
+	function listedChannels() {
+		return Array.from(
+			element("channelList").querySelectorAll<HTMLElement>("[data-channel]"),
+		).map((item) => item.dataset.channel);
+	}
+
+	it("expands the top channels into a filterable list of every channel", async () => {
+		storageData = statsWithChannels(manyChannels(12));
+		mountPopup();
+		await settle();
+
+		const more = element<HTMLButtonElement>("channelMoreButton");
+		const filter = element<HTMLInputElement>("channelFilterInput");
+		expect(listedChannels()).toHaveLength(5);
+		expect(more.hidden).toBe(false);
+		expect(more.textContent).toBe("Show all 12 channels");
+		expect(more.getAttribute("aria-expanded")).toBe("false");
+		expect(filter.hidden).toBe(true);
+
+		more.click();
+		expect(listedChannels()).toHaveLength(12);
+		expect(element("channelList").classList.contains("is-expanded")).toBe(true);
+		expect(
+			element("channelList").style.getPropertyValue("--channel-rank-width"),
+		).toBe("3ch");
+		expect(more.textContent).toBe("Show top 5");
+		expect(more.getAttribute("aria-expanded")).toBe("true");
+		expect(filter.hidden).toBe(false);
+		expect(filter.placeholder).toBe("Filter channels");
+
+		filter.value = " Streamer1 ";
+		filter.dispatchEvent(new Event("input"));
+		expect(listedChannels()).toEqual([
+			"streamer10",
+			"streamer11",
+			"streamer12",
+		]);
+		expect(
+			element("channelList").querySelector(".channel-rank")?.textContent,
+		).toBe("10.");
+
+		filter.value = "nobody";
+		filter.dispatchEvent(new Event("input"));
+		expect(listedChannels()).toEqual([]);
+		expect(element("channelList").textContent).toContain(
+			"No channel matches that filter.",
+		);
+
+		filter.value = "streamer07";
+		filter.dispatchEvent(new Event("input"));
+		element("channelList")
+			.querySelector<HTMLElement>("[data-channel]")
+			?.click();
+		expect(element("channelModalName").textContent).toBe("streamer07");
+		element("channelModalClose").click();
+
+		more.click();
+		expect(listedChannels()).toHaveLength(5);
+		expect(filter.hidden).toBe(true);
+		expect(filter.value).toBe("");
+		expect(element("channelList").classList.contains("is-expanded")).toBe(
+			false,
+		);
+	});
+
+	it("keeps the expanded list and its filter through statistics updates", async () => {
+		storageData = statsWithChannels(manyChannels(8));
+		mountPopup();
+		await settle();
+		element("channelMoreButton").click();
+		const filter = element<HTMLInputElement>("channelFilterInput");
+		filter.value = "streamer0";
+		filter.dispatchEvent(new Event("input"));
+		expect(listedChannels()).toHaveLength(8);
+
+		updateStatistics(statsWithChannels(manyChannels(9)));
+		await settle();
+		expect(filter.value).toBe("streamer0");
+		expect(listedChannels()).toHaveLength(9);
+		expect(element("channelMoreButton").textContent).toBe("Show top 5");
+
+		updateStatistics(statsWithChannels(manyChannels(3)));
+		await settle();
+		expect(element("channelMoreButton").hidden).toBe(true);
+		expect(filter.hidden).toBe(true);
+		expect(filter.value).toBe("");
+		expect(listedChannels()).toHaveLength(3);
+	});
+
 	it("keeps both channel avatars when two lookups finish together", async () => {
 		storageData = statsWithChannels({
 			firststreamer: { ads: 6 },
