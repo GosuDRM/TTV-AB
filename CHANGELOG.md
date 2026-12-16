@@ -2,6 +2,19 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [43.0.0] - 2026-12-17
+
+Fixed
+
+- **Black Screens During Ad Breaks** - If the player cannot use the silent placeholder during an ad break, it now rechecks earlier streams. It can confirm that ad-free video is advancing and resume playback without waiting for another player request. ([#136](https://github.com/GosuDRM/TTV-AB/issues/136))
+- **HD During Ad Breaks** - A routine check no longer switches a working HD replacement to 360p while Twitch briefly offers fewer qualities. Choosing a lower quality still works.
+
+Changed
+
+- **Smoother Ad Breaks** - While HD replacements are being checked, the 360p replacement now refreshes after a quarter second instead of a full second, so playback is less likely to stall on slow connections.
+- **Replacement Streams With Ads** - When the HD replacement and the earlier 360p replacement both get ads, signed-in viewers now try Twitch's picture-by-picture stream before making another signed-out request, so ad-free video can return sooner.
+- **Returning to Full Quality** - After a break that needs a player reload, quality checks now start while Twitch is still loading the stream's quality list, so full quality comes back sooner.
+
 ## [42.0.1] - 2026-12-15
 
 Fixed

@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v43.0.0 - 2026-12-17
+
+- **Black Screens During Ad Breaks** - If the player cannot use the silent placeholder during an ad break, it now rechecks earlier streams. It can confirm that ad-free video is advancing and resume playback without waiting for another player request.
+- **HD During Ad Breaks** - A routine check no longer switches a working HD replacement to 360p while Twitch briefly offers fewer qualities. Choosing a lower quality still works.
+- **Smoother Ad Breaks** - While HD replacements are being checked, the 360p replacement now refreshes after a quarter second instead of a full second, so playback is less likely to stall on slow connections.
+- **Replacement Streams With Ads** - When the HD replacement and the earlier 360p replacement both get ads, signed-in viewers now try Twitch's picture-by-picture stream before making another signed-out request, so ad-free video can return sooner.
+- **Returning to Full Quality** - After a break that needs a player reload, quality checks now start while Twitch is still loading the stream's quality list, so full quality comes back sooner.
+
 ### v42.0.1 - 2026-12-15
 
 - **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it within about 2 seconds instead of freezing for 3 seconds or more, also when Twitch's player has paused at the gap.
@@ -91,13 +99,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Black Screen Explanations** - Debug logs now say whether the channel's recording was found, why it could not be used, and when the player is waiting for it to catch up.
 - **Returning From Ad Breaks** - After a break, the player no longer goes back to the ad-free replacement stream and reloads a second time when Twitch's stream still lists ads that already finished. Playback returns to full quality about 30 seconds sooner, and every quality option stays available.
 - **Signed-Out Stream Requests** - Replacement streams requested signed out during an ad break no longer send a device ID.
-
-### v41.0.2 - 2026-12-13
-
-- **Black Screens During Ad Breaks** - With Low Quality Fallback on, the player now rechecks earlier 360p streams that had ads. Playback can resume when two checks confirm that live video is advancing without ads.
-- **Starting a Stream During Ads** - Even after a slow first search, the player keeps checking for live video while it waits to request new streams.
-- **Long Midrolls** - The player now checks the first replacement stream from each source for up to two minutes. That stream can return to live video while newer streams are still showing ads.
-- **HD Recovery** - The player no longer checks the same HD stream twice under different names. Once it confirms that HD is back, it tries that stream before starting another 360p search.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
