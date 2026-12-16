@@ -1301,9 +1301,9 @@
             max-width: 252px;
             padding: 16px;
             border-radius: 12px;
-            border: 1px solid rgba(145, 70, 255, 0.45);
-            background: linear-gradient(165deg, #1d0d3d 0%, #140530 60%, #1a0a38 100%);
-            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 22px rgba(145, 70, 255, 0.25);
+            border: 1px solid rgba(145, 70, 255, 0.35);
+            background: linear-gradient(135deg, #1f1f3a 0%, #16213e 100%);
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
             animation: channel-modal-in 0.3s cubic-bezier(0.21, 1.02, 0.55, 1);
         }
 
@@ -1338,7 +1338,7 @@
             align-items: center;
             justify-content: center;
             border-radius: 9px;
-            background: linear-gradient(135deg, #ff3db4 0%, #9146FF 60%, #2ff0e6 130%);
+            background: linear-gradient(135deg, #9146FF 0%, #772CE8 100%);
             color: #fff;
             font-size: 16px;
             font-weight: 800;
@@ -1374,9 +1374,9 @@
             display: inline-block;
             padding: 1px 7px;
             border-radius: 999px;
-            border: 1px solid rgba(47, 240, 230, 0.35);
-            background: rgba(47, 240, 230, 0.08);
-            color: #7df3ec;
+            border: 1px solid rgba(145, 70, 255, 0.4);
+            background: rgba(145, 70, 255, 0.12);
+            color: #bf94ff;
             font-size: 10px;
             font-weight: 600;
         }
@@ -1550,7 +1550,7 @@
             font-size: 9px;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            color: #9d8cc9;
+            color: #888;
             margin-bottom: 3px;
         }
 
@@ -1575,13 +1575,13 @@
             font-size: 9px;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            color: #9d8cc9;
+            color: #888;
         }
 
         .channel-modal-share-pct {
             font-size: 11px;
             font-weight: 700;
-            color: #7df3ec;
+            color: #bf94ff;
         }
 
         .channel-modal-share-track {
@@ -1595,7 +1595,7 @@
             height: 100%;
             width: 0%;
             border-radius: 999px;
-            background: linear-gradient(90deg, #ff3db4, #9146FF, #2ff0e6);
+            background: linear-gradient(90deg, #772CE8, #9146FF);
             transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
@@ -1615,14 +1615,14 @@
             font-size: 9px;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            color: #9d8cc9;
+            color: #888;
             margin-bottom: 2px;
         }
 
         .channel-modal-date-value {
             font-size: 11px;
             font-weight: 600;
-            color: #d9ccff;
+            color: #ddd;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1634,7 +1634,7 @@
             padding: 9px 12px;
             border-radius: 9px;
             border: none;
-            background: linear-gradient(120deg, #ff3db4 0%, #9146FF 60%, #772CE8 100%);
+            background: linear-gradient(120deg, #9146FF 0%, #772CE8 100%);
             color: #fff;
             font-size: 12px;
             font-weight: 700;
@@ -1646,7 +1646,7 @@
 
         .channel-modal-visit:hover {
             transform: translateY(-1px);
-            box-shadow: 0 6px 20px rgba(255, 61, 180, 0.45);
+            box-shadow: 0 6px 20px rgba(145, 70, 255, 0.55);
         }
 
         .channel-modal-visit:focus-visible {
@@ -2230,6 +2230,48 @@
         html[data-theme="retro"] .channel-count,
         html[data-theme="retro"] .channel-rank {
             color: var(--r-cyan);
+        }
+
+        html[data-theme="retro"] .channel-modal {
+            border-color: rgba(145, 70, 255, 0.45);
+            background: linear-gradient(165deg, #1d0d3d 0%, #140530 60%, #1a0a38 100%);
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 22px rgba(145, 70, 255, 0.25);
+        }
+
+        html[data-theme="retro"] .channel-modal-monogram {
+            background: linear-gradient(135deg, var(--r-magenta) 0%, #9146FF 60%, var(--r-cyan) 130%);
+        }
+
+        html[data-theme="retro"] .channel-modal-rank {
+            border-color: rgba(47, 240, 230, 0.35);
+            background: rgba(47, 240, 230, 0.08);
+            color: #7df3ec;
+        }
+
+        html[data-theme="retro"] .channel-modal-tile-label,
+        html[data-theme="retro"] .channel-modal-share-label,
+        html[data-theme="retro"] .channel-modal-date-label {
+            color: #9d8cc9;
+        }
+
+        html[data-theme="retro"] .channel-modal-share-pct {
+            color: #7df3ec;
+        }
+
+        html[data-theme="retro"] .channel-modal-share-bar {
+            background: linear-gradient(90deg, var(--r-magenta), #9146FF, var(--r-cyan));
+        }
+
+        html[data-theme="retro"] .channel-modal-date-value {
+            color: #d9ccff;
+        }
+
+        html[data-theme="retro"] .channel-modal-visit {
+            background: linear-gradient(120deg, var(--r-magenta) 0%, #9146FF 60%, #772CE8 100%);
+        }
+
+        html[data-theme="retro"] .channel-modal-visit:hover {
+            box-shadow: 0 6px 20px rgba(255, 61, 180, 0.45);
         }
 
         html[data-theme="retro"] .achievement-badge {
