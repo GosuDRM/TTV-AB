@@ -326,7 +326,10 @@ describe("popup statistics", () => {
 		expect(rule(".channel-modal-pulse.is-offline .pulse-wave")).toMatch(
 			/animation:\s*none;/,
 		);
-		expect(rule(".channel-modal-offline")).toMatch(/display:\s*none;/);
+		expect(rule(".channel-modal-live")).toMatch(/display:\s*none;/);
+		expect(rule(".channel-modal-pulse.is-live ~ .channel-modal-live")).toMatch(
+			/display:\s*flex;/,
+		);
 		expect(
 			rule(".channel-modal-pulse.is-offline + .channel-modal-offline"),
 		).toMatch(/display:\s*flex;/);
@@ -692,6 +695,359 @@ describe("popup statistics", () => {
 		expect(Object.keys(storageData.ttvChannelAvatars as object).sort()).toEqual(
 			["firststreamer", "secondstreamer"],
 		);
+	});
+
+	function mockChannelStatus(user: Record<string, unknown>) {
+		const statusRequests: string[] = [];
+		vi.spyOn(window, "fetch").mockImplementation(async (_url, init) => {
+			const body = JSON.parse(String(init?.body));
+			const isStatus = String(body.query).includes("lastBroadcast");
+			if (isStatus) statusRequests.push(body.variables.login);
+			return new Response(
+				JSON.stringify({ data: { user: isStatus ? user : {} } }),
+			);
+		});
+		return statusRequests;
+	}
+
+	function broadcastsAt(...starts: Array<Date | [Date, number]>) {
+		return {
+			edges: starts.map((start) => {
+				const [at, lengthSeconds] = Array.isArray(start)
+					? start
+					: [start, 4 * 60 * 60];
+				return { node: { createdAt: at.toISOString(), lengthSeconds } };
+			}),
+		};
+	}
+
+	function localTime(hours: number, minutes: number) {
+		return new Intl.DateTimeFormat("en", {
+			hour: "numeric",
+			minute: "2-digit",
+		}).format(new Date(2026, 11, 17, hours, minutes));
+	}
+
+	const regularEvenings = () =>
+		broadcastsAt(
+			new Date(2026, 11, 16, 20, 0),
+			new Date(2026, 11, 15, 20, 0),
+			new Date(2026, 11, 14, 20, 0),
+			new Date(2026, 11, 13, 21, 0),
+			[new Date(2026, 11, 12, 3, 0), 300],
+			new Date(2026, 11, 9, 9, 0),
+			new Date(2026, 11, 8, 3, 0),
+		);
+
+	async function openStatusChannel(
+		now: Date,
+		user: Record<string, unknown>,
+		fakeTimers: Array<"setInterval" | "clearInterval"> = [],
+	) {
+		vi.useFakeTimers({ toFake: ["Date", ...fakeTimers] });
+		vi.setSystemTime(now);
+		storageData = statsWithChannels({ somestreamer: { ads: 6 } });
+		const statusRequests = mockChannelStatus(user);
+		mountPopup();
+		await settle();
+		await openChannel("somestreamer");
+		return statusRequests;
+	}
+
+	function openPredictedChannel(now: Date, videos: unknown) {
+		return openStatusChannel(now, {
+			stream: null,
+			lastBroadcast: null,
+			videos,
+		});
+	}
+
+	it("predicts the next stream from the past week's start times", async () => {
+		try {
+			await openPredictedChannel(
+				new Date(2026, 11, 17, 10, 0),
+				regularEvenings(),
+			);
+			expect(element("channelModalNext").hidden).toBe(false);
+			expect(element("channelModalNextLabel").textContent).toBe(
+				"Likely next stream",
+			);
+			expect(element("channelModalNextValue").textContent).toBe(
+				`Today ~${localTime(20, 15)} · in 10h 15m`,
+			);
+
+			element("channelModalClose").click();
+			expect(element("channelModalNext").hidden).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("predicts tomorrow when the streamer already went live today", async () => {
+		try {
+			await openPredictedChannel(
+				new Date(2026, 11, 17, 16, 0),
+				broadcastsAt(
+					[new Date(2026, 11, 17, 15, 0), 600],
+					new Date(2026, 11, 16, 17, 0),
+					new Date(2026, 11, 15, 17, 0),
+					new Date(2026, 11, 14, 17, 0),
+				),
+			);
+			expect(element("channelModalNextValue").textContent).toBe(
+				`Tomorrow ~${localTime(16, 30)} · in 24h 30m`,
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		[
+			"irregular",
+			[
+				new Date(2026, 11, 16, 2, 0),
+				new Date(2026, 11, 15, 10, 0),
+				new Date(2026, 11, 14, 18, 0),
+			],
+		],
+		["rare", [new Date(2026, 11, 16, 20, 0), new Date(2026, 11, 14, 20, 0)]],
+	])("reports no regular schedule for %s streams", async (_kind, starts) => {
+		try {
+			await openPredictedChannel(
+				new Date(2026, 11, 17, 10, 0),
+				broadcastsAt(...starts),
+			);
+			expect(
+				element("channelModalPulse").classList.contains("is-offline"),
+			).toBe(true);
+			expect(element("channelModalNext").hidden).toBe(false);
+			expect(element("channelModalNextValue").textContent).toBe(
+				"No regular schedule",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("prefers the streamer's own upcoming schedule over the prediction", async () => {
+		try {
+			const scheduledAt = new Date(2026, 11, 20, 19, 0);
+			await openStatusChannel(new Date(2026, 11, 17, 10, 0), {
+				stream: null,
+				lastBroadcast: null,
+				channel: {
+					schedule: { nextSegment: { startAt: scheduledAt.toISOString() } },
+				},
+				videos: regularEvenings(),
+			});
+			const weekday = new Intl.DateTimeFormat("en", {
+				weekday: "long",
+			}).format(scheduledAt);
+			expect(element("channelModalNextLabel").textContent).toBe(
+				"Next scheduled stream",
+			);
+			expect(element("channelModalNextValue").textContent).toBe(
+				`${weekday} ${localTime(19, 0)} · in 3d 9h`,
+			);
+			element("channelModalClose").click();
+
+			mockChannelStatus({
+				stream: null,
+				lastBroadcast: null,
+				channel: {
+					schedule: {
+						nextSegment: {
+							startAt: new Date(2026, 11, 17, 9, 0).toISOString(),
+						},
+					},
+				},
+				videos: regularEvenings(),
+			});
+			await openChannel("somestreamer");
+			expect(element("channelModalNextLabel").textContent).toBe(
+				"Likely next stream",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("rechecks the channel every minute while its details stay open", async () => {
+		try {
+			const statusRequests = await openStatusChannel(
+				new Date(2026, 11, 17, 10, 0),
+				{ stream: null, lastBroadcast: null, videos: regularEvenings() },
+				["setInterval", "clearInterval"],
+			);
+			expect(statusRequests).toEqual(["somestreamer"]);
+			expect(element("channelModalNextValue").textContent).toBe(
+				`Today ~${localTime(20, 15)} · in 10h 15m`,
+			);
+
+			mockChannelStatus({
+				stream: {
+					id: "1",
+					createdAt: new Date(2026, 11, 17, 7, 46).toISOString(),
+				},
+				lastBroadcast: null,
+				videos: regularEvenings(),
+			});
+			vi.advanceTimersByTime(60_000);
+			await settle();
+			expect(element("channelModalPulse").classList.contains("is-live")).toBe(
+				true,
+			);
+			expect(element("channelModalStatusTime").textContent).toBe("2h 15m");
+			expect(element("channelModalNext").hidden).toBe(true);
+
+			vi.advanceTimersByTime(60_000);
+			await settle();
+			expect(element("channelModalStatusTime").textContent).toBe("2h 16m");
+
+			expect(vi.getTimerCount()).toBe(1);
+			const liveRequests = mockChannelStatus({ stream: null });
+			element("channelModalClose").click();
+			expect(vi.getTimerCount()).toBe(0);
+			vi.advanceTimersByTime(5 * 60_000);
+			await settle();
+			expect(liveRequests).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	async function openChannel(channel: string) {
+		element("channelList")
+			.querySelector<HTMLElement>(`[data-channel="${channel}"]`)
+			?.click();
+		await settle();
+	}
+
+	it("shrinks crowded tile text to one shared size that fits", async () => {
+		storageData = statsWithChannels({
+			somestreamer: { ads: 6, measuredAds: 23, watchSeconds: 852420 },
+		});
+		mockChannelStatus({ stream: null });
+		const baseSize = (element: Element) =>
+			element.classList.contains("channel-modal-tile-label") ? 9 : 14;
+		const fontSize = (element: Element) =>
+			Number.parseFloat((element as HTMLElement).style.fontSize) ||
+			baseSize(element);
+		const realComputedStyle = window.getComputedStyle.bind(window);
+		vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+			const style = realComputedStyle(element);
+			return new Proxy(style, {
+				get: (target, key) =>
+					key === "fontSize"
+						? `${fontSize(element)}px`
+						: Reflect.get(target, key, target),
+			});
+		});
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			left: 0,
+			right: 80,
+			width: 80,
+			top: 0,
+			bottom: 10,
+			height: 10,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		});
+		vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (
+			this: Range,
+		) {
+			const element = this.startContainer as Element;
+			const width =
+				(element.textContent || "").length * fontSize(element) * 0.8;
+			return [{ left: 0, right: width }] as unknown as DOMRectList;
+		});
+		mountPopup();
+		await settle();
+		await openChannel("somestreamer");
+
+		const values = ["channelModalAds", "channelModalWatch"].map(element);
+		expect(values[1].textContent).toBe("236h 47m");
+		expect(values[1].style.fontSize).toBe("12.5px");
+		expect(values[0].style.fontSize).toBe("12.5px");
+		expect(element("channelModalSaved").style.fontSize).toBe("12.5px");
+		const labels = Array.from(
+			document.querySelectorAll<HTMLElement>(".channel-modal-tile-label"),
+		);
+		expect(new Set(labels.map((label) => label.style.fontSize))).toEqual(
+			new Set(["7px"]),
+		);
+		expect(element("channelModalName").style.fontSize).toBe("10px");
+	});
+
+	it("shows when an offline channel was last live", async () => {
+		storageData = statsWithChannels({ somestreamer: { ads: 6 } });
+		mockChannelStatus({
+			stream: null,
+			lastBroadcast: {
+				startedAt: new Date(Date.now() - 13.5 * 60 * 60 * 1000).toISOString(),
+			},
+		});
+		mountPopup();
+		await settle();
+		await openChannel("somestreamer");
+
+		expect(element("channelModalPulse").classList.contains("is-offline")).toBe(
+			true,
+		);
+		const statusTime = element("channelModalStatusTime");
+		expect(statusTime.hidden).toBe(false);
+		expect(statusTime.textContent).toBe(
+			new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
+				-13,
+				"hour",
+			),
+		);
+
+		element("channelModalClose").click();
+		expect(statusTime.hidden).toBe(true);
+		expect(statusTime.textContent).toBe("");
+	});
+
+	it("shows uptime while live and nothing when the last stream is unknown", async () => {
+		storageData = statsWithChannels({
+			livestreamer: { ads: 6 },
+			newstreamer: { ads: 4 },
+		});
+		mountPopup();
+		await settle();
+
+		const day = 24 * 60 * 60 * 1000;
+		mockChannelStatus({
+			stream: {
+				id: "1",
+				createdAt: new Date(
+					Date.now() - 3 * 60 * 60 * 1000 - 5000,
+				).toISOString(),
+			},
+			lastBroadcast: { startedAt: new Date().toISOString() },
+			videos: broadcastsAt(
+				new Date(Date.now() - day),
+				new Date(Date.now() - 2 * day),
+				new Date(Date.now() - 3 * day),
+			),
+		});
+		await openChannel("livestreamer");
+		expect(element("channelModalPulse").classList.contains("is-live")).toBe(
+			true,
+		);
+		expect(element("channelModalStatusTime").hidden).toBe(false);
+		expect(element("channelModalStatusTime").textContent).toBe("3h 0m");
+		expect(element("channelModalNext").hidden).toBe(true);
+		element("channelModalClose").click();
+
+		mockChannelStatus({ stream: null, lastBroadcast: null });
+		await openChannel("newstreamer");
+		expect(element("channelModalPulse").classList.contains("is-offline")).toBe(
+			true,
+		);
+		expect(element("channelModalStatusTime").hidden).toBe(true);
 	});
 });
 

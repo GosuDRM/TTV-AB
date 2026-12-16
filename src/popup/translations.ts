@@ -70,6 +70,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Share of all blocks",
 		channelModalSince: "Blocking since",
 		channelModalLast: "Last ad blocked",
+		channelModalNext: "Likely next stream",
+		channelModalNextScheduled: "Next scheduled stream",
+		channelModalNoSchedule: "No regular schedule",
+		channelModalNextIn: "in {time}",
 		channelModalVisit: "Visit channel",
 		channelModalRank: "#{rank} of {total}",
 		chartBreaks: "Ad breaks",
@@ -128,6 +132,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Supporters as of version {version}. The list updates with each release.",
 		channelOffline: "Offline",
+		channelLive: "Live",
 		logDialogTitle: "Attach debug logs?",
 		logDialogText:
 			"The file includes recent extension events and limited playback and page context from your open Twitch tabs. Nothing is uploaded.",
@@ -253,6 +258,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Porcentaje del total de bloqueos",
 		channelModalSince: "Bloqueando desde",
 		channelModalLast: "Último anuncio bloqueado",
+		channelModalNext: "Próximo directo probable",
+		channelModalNextScheduled: "Próximo directo programado",
+		channelModalNoSchedule: "Sin horario fijo",
+		channelModalNextIn: "en {time}",
 		channelModalVisit: "Visitar el canal",
 		channelModalRank: "n.º {rank} de {total}",
 		chartBreaks: "Pausas publicitarias",
@@ -312,6 +321,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Colaboradores hasta la versión {version}. La lista se actualiza con cada versión.",
 		channelOffline: "Desconectado",
+		channelLive: "En directo",
 		logDialogTitle: "¿Adjuntar registros de depuración?",
 		logDialogText:
 			"El archivo incluye eventos recientes de la extensión y contexto limitado de reproducción y página de tus pestañas de Twitch abiertas. No se sube nada.",
@@ -451,6 +461,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Part de tous les blocages",
 		channelModalSince: "Premier blocage",
 		channelModalLast: "Dernière pub bloquée",
+		channelModalNext: "Prochain live probable",
+		channelModalNextScheduled: "Prochain live prévu",
+		channelModalNoSchedule: "Pas d'horaire régulier",
+		channelModalNextIn: "dans {time}",
 		channelModalVisit: "Visiter la chaîne",
 		channelModalRank: "n° {rank} sur {total}",
 		chartBreaks: "Coupures pub",
@@ -510,6 +524,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Soutiens à la version {version}. La liste est mise à jour à chaque version.",
 		channelOffline: "Hors ligne",
+		channelLive: "En direct",
 		logDialogTitle: "Joindre les journaux de débogage ?",
 		logDialogText:
 			"Le fichier contient les événements récents de l’extension et un contexte limité de lecture et de page provenant de vos onglets Twitch ouverts. Rien n’est envoyé.",
@@ -653,6 +668,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Anteil aller Blockierungen",
 		channelModalSince: "Blockiert seit",
 		channelModalLast: "Letzte blockierte Werbung",
+		channelModalNext: "Voraussichtlich nächster Stream",
+		channelModalNextScheduled: "Nächster geplanter Stream",
+		channelModalNoSchedule: "Kein fester Zeitplan",
+		channelModalNextIn: "in {time}",
 		channelModalVisit: "Kanal besuchen",
 		channelModalRank: "Nr. {rank} von {total}",
 		chartBreaks: "Werbepausen",
@@ -712,6 +731,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Unterstützer bis Version {version}. Die Liste wird mit jeder Version aktualisiert.",
 		channelOffline: "Offline",
+		channelLive: "Live",
 		logDialogTitle: "Debug-Protokolle anhängen?",
 		logDialogText:
 			"Die Datei enthält aktuelle Erweiterungsereignisse sowie begrenzte Wiedergabe- und Seiteninformationen aus deinen offenen Twitch-Tabs. Es wird nichts hochgeladen.",
@@ -865,6 +885,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Porcentagem do total de bloqueios",
 		channelModalSince: "Bloqueando desde",
 		channelModalLast: "Último anúncio bloqueado",
+		channelModalNext: "Próxima live provável",
+		channelModalNextScheduled: "Próxima live agendada",
+		channelModalNoSchedule: "Sem horário fixo",
+		channelModalNextIn: "em {time}",
 		channelModalVisit: "Visitar o canal",
 		channelModalRank: "nº {rank} de {total}",
 		chartBreaks: "Intervalos de anúncios",
@@ -924,6 +948,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Apoiadores até a versão {version}. A lista é atualizada a cada versão.",
 		channelOffline: "Offline",
+		channelLive: "Ao vivo",
 		logDialogTitle: "Anexar logs de depuração?",
 		logDialogText:
 			"O arquivo inclui eventos recentes da extensão e contexto limitado de reprodução e página das abas abertas da Twitch. Nada é enviado.",
@@ -1062,6 +1087,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Percentuale sul totale dei blocchi",
 		channelModalSince: "Blocco attivo dal",
 		channelModalLast: "Ultimo annuncio bloccato",
+		channelModalNext: "Prossima live probabile",
+		channelModalNextScheduled: "Prossima live in programma",
+		channelModalNoSchedule: "Nessun orario fisso",
+		channelModalNextIn: "tra {time}",
 		channelModalVisit: "Visita il canale",
 		channelModalRank: "n. {rank} di {total}",
 		chartBreaks: "Pause pubblicitarie",
@@ -1120,6 +1149,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Sostenitori fino alla versione {version}. L'elenco si aggiorna a ogni versione.",
 		channelOffline: "Offline",
+		channelLive: "In diretta",
 		logDialogTitle: "Allegare i log di debug?",
 		logDialogText:
 			"Il file include eventi recenti dell'estensione e un contesto limitato di riproduzione e pagina dalle schede Twitch aperte. Non viene caricato nulla.",
@@ -1256,6 +1286,10 @@ const TRANSLATIONS = {
 		channelModalShare: "全ブロックに占める割合",
 		channelModalSince: "ブロック開始日",
 		channelModalLast: "最後にブロックした広告",
+		channelModalNext: "次の配信予想",
+		channelModalNextScheduled: "次の配信予定",
+		channelModalNoSchedule: "決まった配信時間なし",
+		channelModalNextIn: "{time}後",
 		channelModalVisit: "チャンネルを見る",
 		channelModalRank: "{total}件中 {rank}位",
 		chartBreaks: "広告ブレイク",
@@ -1317,6 +1351,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"バージョン {version} 時点のサポーターです。リストはリリースごとに更新されます。",
 		channelOffline: "オフライン",
+		channelLive: "配信中",
 		logDialogTitle: "デバッグログを添付しますか？",
 		logDialogText:
 			"ファイルには、開いている Twitch タブの最近の拡張機能イベントと、限定的な再生およびページ情報が含まれます。何もアップロードされません。",
@@ -1465,6 +1500,10 @@ const TRANSLATIONS = {
 		channelModalShare: "전체 차단 중 비중",
 		channelModalSince: "차단 시작일",
 		channelModalLast: "마지막 차단 광고",
+		channelModalNext: "다음 방송 예상",
+		channelModalNextScheduled: "다음 예정 방송",
+		channelModalNoSchedule: "정해진 방송 시간 없음",
+		channelModalNextIn: "{time} 후",
 		channelModalVisit: "채널 방문",
 		channelModalRank: "{total}개 중 {rank}위",
 		chartBreaks: "광고 구간",
@@ -1523,6 +1562,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"버전 {version} 기준 후원자입니다. 목록은 새 버전마다 업데이트됩니다.",
 		channelOffline: "오프라인",
+		channelLive: "방송 중",
 		logDialogTitle: "디버그 로그를 첨부할까요?",
 		logDialogText:
 			"파일에는 열려 있는 Twitch 탭의 최근 확장 프로그램 이벤트와 제한된 재생 및 페이지 정보가 포함됩니다. 아무것도 업로드되지 않습니다.",
@@ -1647,6 +1687,10 @@ const TRANSLATIONS = {
 		channelModalShare: "占全部拦截的比例",
 		channelModalSince: "拦截开始于",
 		channelModalLast: "最近拦截的广告",
+		channelModalNext: "预计下次直播",
+		channelModalNextScheduled: "下次预定直播",
+		channelModalNoSchedule: "无固定直播时间",
+		channelModalNextIn: "{time}后",
 		channelModalVisit: "访问频道",
 		channelModalRank: "第 {rank} 名（共 {total} 个）",
 		chartBreaks: "广告时段",
@@ -1701,6 +1745,7 @@ const TRANSLATIONS = {
 		supportersTop: "最大支持者",
 		supportersFooter: "截至版本 {version} 的支持者。列表随每次发布更新。",
 		channelOffline: "离线",
+		channelLive: "直播中",
 		logDialogTitle: "附加调试日志？",
 		logDialogText:
 			"文件包含已打开的 Twitch 标签页中的近期扩展事件，以及有限的播放和页面信息。不会上传任何内容。",
@@ -1813,6 +1858,10 @@ const TRANSLATIONS = {
 		channelModalShare: "佔全部攔截的比例",
 		channelModalSince: "攔截開始於",
 		channelModalLast: "最近攔截的廣告",
+		channelModalNext: "預計下次直播",
+		channelModalNextScheduled: "下次預定直播",
+		channelModalNoSchedule: "無固定直播時間",
+		channelModalNextIn: "{time}後",
 		channelModalVisit: "造訪頻道",
 		channelModalRank: "第 {rank} 名（共 {total} 個）",
 		chartBreaks: "廣告時段",
@@ -1867,6 +1916,7 @@ const TRANSLATIONS = {
 		supportersTop: "最大支持者",
 		supportersFooter: "截至版本 {version} 的支持者。清單隨每次發布更新。",
 		channelOffline: "離線",
+		channelLive: "直播中",
 		logDialogTitle: "附加偵錯記錄？",
 		logDialogText:
 			"檔案包含已開啟的 Twitch 分頁中的近期擴充功能事件，以及有限的播放和頁面資訊。不會上傳任何內容。",
@@ -1983,6 +2033,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Доля от всех блокировок",
 		channelModalSince: "Блокируется с",
 		channelModalLast: "Последняя заблокированная реклама",
+		channelModalNext: "Вероятный следующий стрим",
+		channelModalNextScheduled: "Следующий запланированный стрим",
+		channelModalNoSchedule: "Нет постоянного расписания",
+		channelModalNextIn: "через {time}",
 		channelModalVisit: "Открыть канал",
 		channelModalRank: "№{rank} из {total}",
 		chartBreaks: "Рекламные паузы",
@@ -2042,6 +2096,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Поддержавшие на момент версии {version}. Список обновляется с каждым выпуском.",
 		channelOffline: "Не в сети",
+		channelLive: "В эфире",
 		logDialogTitle: "Прикрепить журналы отладки?",
 		logDialogText:
 			"Файл содержит недавние события расширения и ограниченные сведения о воспроизведении и странице из открытых вкладок Twitch. Ничего не отправляется.",
@@ -2194,6 +2249,10 @@ const TRANSLATIONS = {
 		channelModalShare: "Частка від усіх блокувань",
 		channelModalSince: "Блокування з",
 		channelModalLast: "Остання заблокована реклама",
+		channelModalNext: "Ймовірний наступний стрим",
+		channelModalNextScheduled: "Наступний запланований стрим",
+		channelModalNoSchedule: "Немає сталого розкладу",
+		channelModalNextIn: "через {time}",
 		channelModalVisit: "Відкрити канал",
 		channelModalRank: "№{rank} з {total}",
 		chartBreaks: "Рекламні паузи",
@@ -2253,6 +2312,7 @@ const TRANSLATIONS = {
 		supportersFooter:
 			"Підтримали станом на версію {version}. Список оновлюється з кожним випуском.",
 		channelOffline: "Не в мережі",
+		channelLive: "В ефірі",
 		logDialogTitle: "Прикріпити журнали налагодження?",
 		logDialogText:
 			"Файл містить останні події розширення та обмежені відомості про відтворення і сторінку з відкритих вкладок Twitch. Нічого не надсилається.",
