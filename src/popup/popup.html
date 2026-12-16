@@ -1324,7 +1324,7 @@
             display: flex;
             align-items: center;
             gap: 10px;
-            margin-bottom: 12px;
+            margin-bottom: 10px;
             padding-right: 26px;
         }
 
@@ -1359,14 +1359,18 @@
         }
 
         .channel-modal-titles {
+            flex: 1;
             min-width: 0;
         }
 
         .channel-modal-name {
             font-size: 14px;
             font-weight: 700;
+            line-height: 18px;
             color: #fff;
-            overflow-wrap: anywhere;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .channel-modal-rank {
@@ -1381,16 +1385,22 @@
             font-weight: 600;
         }
 
+        .channel-modal-status {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 84px;
+            align-items: center;
+            column-gap: 8px;
+            row-gap: 4px;
+            margin-bottom: 10px;
+        }
+
         .channel-modal-pulse {
-            position: absolute;
-            top: 50%;
-            right: 24px;
-            transform: translateY(-50%);
+            grid-column: 2;
+            grid-row: 1 / span 2;
             width: 84px;
             height: 30px;
             overflow: hidden;
             pointer-events: none;
-            z-index: 2;
             color: #6b7280;
             -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
             mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
@@ -1447,10 +1457,6 @@
             filter: drop-shadow(0 0 4px currentColor);
         }
 
-        .channel-modal-pulse.is-offline {
-            transform: translateY(-85%);
-        }
-
         .channel-modal-pulse.is-offline .pulse-beat {
             display: none;
         }
@@ -1469,26 +1475,25 @@
             animation: none;
         }
 
-        .channel-modal-offline {
-            position: absolute;
-            top: calc(50% + 2px);
-            right: 24px;
-            width: 84px;
+        .channel-modal-offline,
+        .channel-modal-live {
+            grid-column: 1;
+            grid-row: 1;
             display: none;
             align-items: center;
-            justify-content: center;
             gap: 5px;
+            min-width: 0;
             color: #ff7a82;
-            font-size: 9.5px;
+            font-size: 10px;
             font-weight: 700;
             letter-spacing: 0.08em;
-            line-height: 1;
+            line-height: 1.1;
             text-transform: uppercase;
-            pointer-events: none;
-            z-index: 2;
+            white-space: nowrap;
         }
 
-        .channel-modal-offline::before {
+        .channel-modal-offline::before,
+        .channel-modal-live::before {
             content: "";
             width: 5px;
             height: 5px;
@@ -1502,15 +1507,49 @@
             display: flex;
         }
 
+        .channel-modal-live {
+            color: #7dffa6;
+        }
+
+        .channel-modal-live::before {
+            background: #35f06a;
+            box-shadow: 0 0 6px #35f06a;
+        }
+
+        .channel-modal-pulse.is-live ~ .channel-modal-live {
+            display: flex;
+        }
+
+        .channel-modal-status-time {
+            grid-column: 1;
+            grid-row: 2;
+            min-width: 0;
+            padding-left: 10px;
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 10px;
+            font-weight: 600;
+            line-height: 1.1;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .channel-modal-status-time[hidden] {
+            display: none;
+        }
+
         .channel-modal-grid {
             display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px;
             margin-bottom: 10px;
         }
 
         .channel-modal-tile {
-            padding: 8px 9px;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            padding: 8px 7px;
             border-radius: 9px;
             border: 1px solid rgba(145, 70, 255, 0.22);
             background: rgba(145, 70, 255, 0.08);
@@ -1547,17 +1586,25 @@
         }
 
         .channel-modal-tile-label {
+            display: flex;
+            gap: 3px;
             font-size: 9px;
             text-transform: uppercase;
-            letter-spacing: 0.06em;
+            line-height: 1.25;
             color: #888;
             margin-bottom: 3px;
+            text-wrap: balance;
         }
 
         .channel-modal-tile-value {
+            margin-top: auto;
             font-size: 14px;
             font-weight: 700;
+            line-height: 18px;
             color: #fff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .channel-modal-share {
@@ -1575,7 +1622,9 @@
             font-size: 9px;
             text-transform: uppercase;
             letter-spacing: 0.06em;
+            line-height: 1.25;
             color: #888;
+            text-wrap: balance;
         }
 
         .channel-modal-share-pct {
@@ -1609,14 +1658,19 @@
         .channel-modal-date {
             flex: 1;
             min-width: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
         }
 
         .channel-modal-date-label {
             font-size: 9px;
             text-transform: uppercase;
             letter-spacing: 0.06em;
+            line-height: 1.25;
             color: #888;
             margin-bottom: 2px;
+            text-wrap: balance;
         }
 
         .channel-modal-date-value {
@@ -1626,6 +1680,10 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        .channel-modal-next {
+            margin: -4px 0 12px;
         }
 
         .channel-modal-visit {
@@ -3658,6 +3716,8 @@
                     <div class="channel-modal-name" id="channelModalName">channel</div>
                     <span class="channel-modal-rank" id="channelModalRank">#1</span>
                 </div>
+            </div>
+            <div class="channel-modal-status">
                 <div class="channel-modal-pulse" id="channelModalPulse" aria-hidden="true">
                     <svg class="pulse-wave" viewBox="0 0 168 30" preserveAspectRatio="none">
                         <polyline class="pulse-trace pulse-beat"
@@ -3667,6 +3727,8 @@
                     </svg>
                 </div>
                 <span class="channel-modal-offline" data-i18n="channelOffline">Offline</span>
+                <span class="channel-modal-live" data-i18n="channelLive">Live</span>
+                <span class="channel-modal-status-time" id="channelModalStatusTime" hidden></span>
             </div>
             <div class="channel-modal-grid">
                 <div class="channel-modal-tile">
@@ -3707,6 +3769,10 @@
                     <div class="channel-modal-date-label" data-i18n="channelModalLast">Last ad blocked</div>
                     <div class="channel-modal-date-value" id="channelModalLast">—</div>
                 </div>
+            </div>
+            <div class="channel-modal-next" id="channelModalNext" hidden>
+                <div class="channel-modal-date-label" id="channelModalNextLabel">Likely next stream</div>
+                <div class="channel-modal-date-value" id="channelModalNextValue"></div>
             </div>
             <button type="button" class="channel-modal-visit" id="channelModalVisit"
                 data-i18n="channelModalVisit">Visit channel</button>

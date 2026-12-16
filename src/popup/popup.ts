@@ -2291,6 +2291,18 @@ document.addEventListener("DOMContentLoaded", () => {
 	const channelModalPulse = document.getElementById(
 		"channelModalPulse",
 	) as HTMLElement | null;
+	const channelModalStatusTime = document.getElementById(
+		"channelModalStatusTime",
+	) as HTMLElement | null;
+	const channelModalNext = document.getElementById(
+		"channelModalNext",
+	) as HTMLElement | null;
+	const channelModalNextLabel = document.getElementById(
+		"channelModalNextLabel",
+	) as HTMLElement | null;
+	const channelModalNextValue = document.getElementById(
+		"channelModalNextValue",
+	) as HTMLElement | null;
 	const statsExportButton = document.getElementById(
 		"statsExportButton",
 	) as HTMLButtonElement | null;
@@ -2478,6 +2490,10 @@ document.addEventListener("DOMContentLoaded", () => {
 		channelModalSince,
 		channelModalLast,
 		channelModalPulse,
+		channelModalStatusTime,
+		channelModalNext,
+		channelModalNextLabel,
+		channelModalNextValue,
 		statsExportButton,
 		statsResetButton,
 		resetStatsOverlay,
@@ -3794,6 +3810,10 @@ document.addEventListener("DOMContentLoaded", () => {
 	let latestAdsTotal = 0;
 	let latestMeasuredMilliseconds = 0;
 	let openChannelModalName: string | null = null;
+	let openChannelLiveStatus: ChannelLiveStatus | null = null;
+	let channelLiveStatusTimer: ReturnType<typeof setInterval> | null = null;
+	let channelLiveStatusGeneration = 0;
+	let channelLiveStatusPending = false;
 
 	function prefersReducedMotion() {
 		try {
@@ -3825,6 +3845,33 @@ document.addEventListener("DOMContentLoaded", () => {
 			if (progress < 1) requestAnimationFrame(step);
 		};
 		requestAnimationFrame(step);
+	}
+
+	function shrinkTextToFit(element, minimumSize) {
+		element.style.fontSize = "";
+		const box = element.getBoundingClientRect();
+		if (box.width <= 0) return;
+		const range = document.createRange();
+		range.selectNodeContents(element);
+		const overflows = () =>
+			Array.from(range.getClientRects()).some(
+				(line) => line.right > box.right || line.left < box.left,
+			);
+		let size = Number.parseFloat(getComputedStyle(element).fontSize);
+		while (size > minimumSize && overflows()) {
+			size -= 0.5;
+			element.style.fontSize = `${size}px`;
+		}
+	}
+
+	function shrinkTextsToFit(elements: HTMLElement[], minimumSize) {
+		const sizes = elements.map((element) => {
+			shrinkTextToFit(element, minimumSize);
+			return Number.parseFloat(getComputedStyle(element).fontSize);
+		});
+		const size = Math.min(...sizes);
+		if (!Number.isFinite(size)) return;
+		for (const element of elements) element.style.fontSize = `${size}px`;
 	}
 
 	function formatChannelDate(timestamp) {
@@ -3885,6 +3932,15 @@ document.addEventListener("DOMContentLoaded", () => {
 	const TWITCH_GQL_URL = "https://gql.twitch.tv/gql";
 	const TWITCH_PUBLIC_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 	const AVATAR_CDN_PREFIX = "https://static-cdn.jtvnw.net/";
+	const STREAM_PREDICTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+	const STREAM_PREDICTION_MIN_STREAMS = 3;
+	const STREAM_PREDICTION_MIN_CONSISTENCY = 0.8;
+	const STREAM_PREDICTION_MIN_SECONDS = 600;
+	const STREAM_PREDICTION_STEP_MINUTES = 15;
+	const STREAM_PREDICTION_MIN_GAP_MS = 12 * 60 * 60 * 1000;
+	const CHANNEL_LIVE_STATUS_REFRESH_MS = 60 * 1000;
+	const MIN_FITTED_VALUE_FONT_PX = 10;
+	const MIN_FITTED_LABEL_FONT_PX = 7;
 	const avatarMemoryCache = new Map<string, string | null>();
 
 	function sanitizeAvatarUrl(value): string | null {
@@ -4014,7 +4070,21 @@ document.addEventListener("DOMContentLoaded", () => {
 			.catch(() => {});
 	}
 
-	function fetchChannelLiveStatus(channelName): Promise<boolean | null> {
+	type ChannelLiveStatus = {
+		isLive: boolean;
+		liveSince: number;
+		lastLiveAt: number;
+		nextStreamAt: number;
+		nextStreamScheduled: boolean;
+	};
+
+	function readTwitchTimestamp(value) {
+		return normalizeTimestamp(Date.parse(String(value ?? "")));
+	}
+
+	function fetchChannelLiveStatus(
+		channelName,
+	): Promise<ChannelLiveStatus | null> {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(
 			() => controller.abort(),
@@ -4029,7 +4099,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			},
 			body: JSON.stringify({
 				query:
-					"query($login: String!) { user(login: $login) { stream { id } } }",
+					"query($login: String!) { user(login: $login) { stream { id createdAt } lastBroadcast { startedAt } channel { schedule { nextSegment { startAt } } } videos(first: 20, type: ARCHIVE, sort: TIME) { edges { node { createdAt lengthSeconds } } } } }",
 				variables: { login: channelName },
 			}),
 		})
@@ -4040,11 +4110,132 @@ document.addEventListener("DOMContentLoaded", () => {
 					| PlainObject
 					| undefined;
 				if (!user) return null;
-				const stream = user.stream;
-				return stream != null && typeof stream === "object";
+				const stream = isPlainObject(user.stream) ? user.stream : null;
+				const lastBroadcast = isPlainObject(user.lastBroadcast)
+					? user.lastBroadcast
+					: null;
+				const schedule =
+					isPlainObject(user.channel) && isPlainObject(user.channel.schedule)
+						? user.channel.schedule
+						: null;
+				const nextSegment = isPlainObject(schedule?.nextSegment)
+					? schedule.nextSegment
+					: null;
+				const videos = isPlainObject(user.videos) ? user.videos : null;
+				const streamStarts = (Array.isArray(videos?.edges) ? videos.edges : [])
+					.map((edge) =>
+						isPlainObject(edge) && isPlainObject(edge.node) ? edge.node : null,
+					)
+					.filter(
+						(node) =>
+							node &&
+							Number(node.lengthSeconds) >= STREAM_PREDICTION_MIN_SECONDS,
+					)
+					.map((node) => readTwitchTimestamp(node.createdAt))
+					.filter((start) => start > 0);
+				const now = Date.now();
+				const scheduledAt = Date.parse(String(nextSegment?.startAt ?? ""));
+				const hasSchedule = Number.isFinite(scheduledAt) && scheduledAt > now;
+				return {
+					isLive: stream !== null,
+					liveSince: readTwitchTimestamp(stream?.createdAt),
+					lastLiveAt: readTwitchTimestamp(lastBroadcast?.startedAt),
+					nextStreamAt: hasSchedule
+						? scheduledAt
+						: predictNextStreamAt(streamStarts, now),
+					nextStreamScheduled: hasSchedule,
+				};
 			})
 			.catch(() => null)
 			.finally(() => clearTimeout(timeoutId));
+	}
+
+	function predictNextStreamAt(streamStarts: number[], now: number) {
+		const recentStarts = streamStarts.filter(
+			(start) => start <= now && now - start <= STREAM_PREDICTION_WINDOW_MS,
+		);
+		if (recentStarts.length < STREAM_PREDICTION_MIN_STREAMS) return 0;
+		let x = 0;
+		let y = 0;
+		for (const start of recentStarts) {
+			const date = new Date(start);
+			const angle =
+				((date.getHours() * 60 + date.getMinutes()) / 1440) * 2 * Math.PI;
+			x += Math.cos(angle);
+			y += Math.sin(angle);
+		}
+		if (
+			Math.hypot(x, y) / recentStarts.length <
+			STREAM_PREDICTION_MIN_CONSISTENCY
+		) {
+			return 0;
+		}
+		const meanMinutes =
+			((Math.atan2(y, x) / (2 * Math.PI)) * 1440 + 1440) % 1440;
+		const usualMinutes =
+			Math.round(meanMinutes / STREAM_PREDICTION_STEP_MINUTES) *
+			STREAM_PREDICTION_STEP_MINUTES;
+		const latestStart = Math.max(...recentStarts);
+		const candidate = new Date(now);
+		candidate.setHours(0, usualMinutes, 0, 0);
+		while (
+			candidate.getTime() <= now ||
+			candidate.getTime() - latestStart < STREAM_PREDICTION_MIN_GAP_MS
+		) {
+			candidate.setDate(candidate.getDate() + 1);
+		}
+		return candidate.getTime();
+	}
+
+	function formatCountdown(seconds) {
+		if (seconds < 2 * 86400) return formatWatchTime(seconds);
+		const days = Math.floor(seconds / 86400);
+		const hours = Math.floor((seconds % 86400) / 3600);
+		return formatDuration(
+			hours > 0
+				? [
+						[days, "day"],
+						[hours, "hour"],
+					]
+				: [[days, "day"]],
+		);
+	}
+
+	function formatNextStream(timestamp, approximate, now) {
+		const localeTag = getLocaleTag();
+		const date = new Date(timestamp);
+		const dayOffset = Math.round(
+			(new Date(timestamp).setHours(0, 0, 0, 0) -
+				new Date(now).setHours(0, 0, 0, 0)) /
+				86400000,
+		);
+		try {
+			const day =
+				dayOffset <= 1
+					? new Intl.RelativeTimeFormat(localeTag, {
+							numeric: "auto",
+						}).format(dayOffset, "day")
+					: new Intl.DateTimeFormat(
+							localeTag,
+							dayOffset < 7
+								? { weekday: "long" }
+								: { month: "short", day: "numeric" },
+						).format(date);
+			const time = new Intl.DateTimeFormat(localeTag, {
+				hour: "numeric",
+				minute: "2-digit",
+			}).format(date);
+			const when = `${day.charAt(0).toLocaleUpperCase(localeTag)}${day.slice(1)} ${approximate ? "~" : ""}${time}`;
+			const remainingSeconds = Math.floor((timestamp - now) / 1000);
+			if (remainingSeconds <= 0) return when;
+			const countdown = formatTemplate(
+				String(getTranslations().channelModalNextIn ?? "in {time}"),
+				{ time: formatCountdown(remainingSeconds) },
+			);
+			return `${when} · ${countdown}`;
+		} catch {
+			return date.toLocaleString();
+		}
 	}
 
 	function setChannelPulseState(state) {
@@ -4056,14 +4247,69 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 	}
 
-	function applyChannelLiveStatus(channelName) {
-		setChannelPulseState("loading");
+	function renderChannelLiveStatus() {
+		const status = openChannelLiveStatus;
+		const now = Date.now();
+		setChannelPulseState(
+			status ? (status.isLive ? "live" : "offline") : "loading",
+		);
+		let statusTime = "";
+		if (status?.isLive && status.liveSince > 0) {
+			statusTime = formatWatchTime(Math.floor((now - status.liveSince) / 1000));
+		} else if (status && !status.isLive && status.lastLiveAt > 0) {
+			statusTime = formatRelativeTime(status.lastLiveAt);
+		}
+		channelModalStatusTime.hidden = statusTime === "";
+		channelModalStatusTime.textContent = statusTime;
+		channelModalNext.hidden = !status || status.isLive;
+		if (!status || status.isLive) return;
+		const t = getTranslations();
+		channelModalNextLabel.textContent = String(
+			status.nextStreamScheduled
+				? (t.channelModalNextScheduled ?? "Next scheduled stream")
+				: (t.channelModalNext ?? "Likely next stream"),
+		);
+		channelModalNextValue.textContent =
+			status.nextStreamAt > 0
+				? formatNextStream(
+						status.nextStreamAt,
+						!status.nextStreamScheduled,
+						now,
+					)
+				: String(t.channelModalNoSchedule ?? "No regular schedule");
+	}
+
+	function refreshChannelLiveStatus() {
+		const channelName = openChannelModalName;
+		if (!channelName) return;
+		renderChannelLiveStatus();
+		if (channelLiveStatusPending) return;
+		channelLiveStatusPending = true;
+		const generation = channelLiveStatusGeneration;
 		fetchChannelLiveStatus(channelName)
-			.then((isLive) => {
-				if (openChannelModalName !== channelName || isLive === null) return;
-				setChannelPulseState(isLive ? "live" : "offline");
+			.then((status) => {
+				if (generation !== channelLiveStatusGeneration || status === null) {
+					return;
+				}
+				openChannelLiveStatus = status;
+				renderChannelLiveStatus();
 			})
-			.catch(() => {});
+			.catch(() => {})
+			.finally(() => {
+				if (generation === channelLiveStatusGeneration) {
+					channelLiveStatusPending = false;
+				}
+			});
+	}
+
+	function stopChannelLiveStatus() {
+		channelLiveStatusGeneration++;
+		channelLiveStatusPending = false;
+		openChannelLiveStatus = null;
+		if (channelLiveStatusTimer !== null) {
+			clearInterval(channelLiveStatusTimer);
+			channelLiveStatusTimer = null;
+		}
 	}
 
 	function fillChannelModal(channelName, animate = true) {
@@ -4084,7 +4330,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
 		channelModalMonogram.textContent = channelName.charAt(0).toUpperCase();
 		channelModalName.textContent = channelName;
+		shrinkTextToFit(channelModalName, MIN_FITTED_VALUE_FONT_PX);
 		channelModalName.title = channelName;
+		shrinkTextsToFit(
+			Array.from(
+				channelModalOverlay.querySelectorAll<HTMLElement>(
+					".channel-modal-tile-label",
+				),
+			),
+			MIN_FITTED_LABEL_FONT_PX,
+		);
 		channelModalRank.textContent = formatTemplate(
 			String(t.channelModalRank ?? "#{rank} of {total}"),
 			{
@@ -4093,20 +4348,23 @@ document.addEventListener("DOMContentLoaded", () => {
 			},
 		);
 
-		animateStatValue(channelModalAds, entry.measuredAds, formatNumber, animate);
-		animateStatValue(
-			channelModalWatch,
-			entry.watchSeconds,
-			formatWatchTime,
-			animate,
+		const tileValues: Array<[HTMLElement, number, (value: number) => string]> =
+			[
+				[channelModalAds, entry.measuredAds, formatNumber],
+				[channelModalWatch, entry.watchSeconds, formatWatchTime],
+				[channelModalSaved, entry.adMilliseconds, formatTimeSaved],
+				[channelModalBreaks, entry.ads, formatNumber],
+			];
+		for (const [element, value, formatter] of tileValues) {
+			element.textContent = formatter(normalizeCount(value));
+		}
+		shrinkTextsToFit(
+			tileValues.map(([element]) => element),
+			MIN_FITTED_VALUE_FONT_PX,
 		);
-		animateStatValue(
-			channelModalSaved,
-			entry.adMilliseconds,
-			formatTimeSaved,
-			animate,
-		);
-		animateStatValue(channelModalBreaks, entry.ads, formatNumber, animate);
+		for (const [element, value, formatter] of tileValues) {
+			animateStatValue(element, value, formatter, animate);
+		}
 
 		const sharePercent =
 			latestAdsTotal > 0
@@ -4128,23 +4386,30 @@ document.addEventListener("DOMContentLoaded", () => {
 
 		channelModalSince.textContent = formatChannelDate(entry.firstSeen);
 		channelModalLast.textContent = formatRelativeTime(entry.lastSeen);
+		renderChannelLiveStatus();
 	}
 
 	function openChannelModal(channelName) {
 		const safeChannel = normalizeChannelName(channelName);
 		if (!safeChannel) return;
+		stopChannelLiveStatus();
 		openChannelModalName = safeChannel;
+		channelModalOverlay.hidden = false;
 		fillChannelModal(safeChannel);
 		applyChannelAvatar(safeChannel);
-		applyChannelLiveStatus(safeChannel);
-		channelModalOverlay.hidden = false;
+		refreshChannelLiveStatus();
+		channelLiveStatusTimer = setInterval(
+			refreshChannelLiveStatus,
+			CHANNEL_LIVE_STATUS_REFRESH_MS,
+		);
 		channelModalClose.focus();
 	}
 
 	function hideChannelModal() {
 		openChannelModalName = null;
 		channelModalOverlay.hidden = true;
-		setChannelPulseState("loading");
+		stopChannelLiveStatus();
+		renderChannelLiveStatus();
 	}
 
 	function refreshOpenChannelModal() {
