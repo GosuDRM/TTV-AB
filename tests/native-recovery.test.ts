@@ -2837,6 +2837,90 @@ describe("bounded native session preservation", () => {
 		},
 	);
 
+	it.each([
+		"success",
+		"ad",
+		"http",
+		"loader",
+		"abort",
+		"new break",
+		"slow master",
+	])(
+		"overlaps a confirmed rebuild's quality checks with the live master but waits for both (%s)",
+		async (outcome) => {
+			const { context, info, state, fetch, serve, restored } = setup();
+			state.PreferredQualityGroup = "1080p60";
+			for (let i = 0; i < 30 && !restored(); i++) await serve();
+			const pending = info._PendingPostAdNativeMaster;
+			const start = Date.now();
+			context._updatePostAdNativeMasterReload(info, {
+				reloadAt: start,
+				mediaKey: info.MediaKey,
+				cycleStartedAt: pending.cycleStartedAt,
+				reason: "post-ad-native-restore",
+				preserveNativeSession: true,
+			});
+			vi.useFakeTimers();
+			vi.setSystemTime(start);
+			Object.assign(context, { Date, setTimeout, clearTimeout });
+			const controller = new AbortController();
+			const checks: number[] = [];
+			const masterDelay = outcome === "slow master" ? 3100 : 900;
+			context.fetch = async (url: string) => {
+				if (String(url).includes("usher.ttvnw.net")) {
+					await new Promise((resolve) => setTimeout(resolve, masterDelay));
+					if (outcome === "http") return new Response("busy", { status: 503 });
+					return fetch(url);
+				}
+				expect(url).toBe(enhancedUrl);
+				checks.push(Date.now() - start);
+				await new Promise((resolve) => setTimeout(resolve, 350));
+				return new Response(
+					playlist(
+						2000 + checks.length,
+						"other",
+						(outcome === "ad" && checks.length === 2) ||
+							(outcome === "slow master" && Date.now() - start > 2500),
+					),
+				);
+			};
+			context._hookWorkerFetch();
+			const request = context.fetch(masterUrl.replaceAll("owned", "fresh"), {
+				signal: controller.signal,
+			});
+			const stale = ["abort", "loader", "new break"].includes(outcome);
+			const refusal = stale
+				? expect(request).rejects.toMatchObject({ name: "AbortError" })
+				: null;
+			await vi.advanceTimersByTimeAsync(750);
+			expect(pending.masterServedAt).toBe(0);
+			expect(checks).toEqual([0]);
+			if (outcome === "loader") info.NativeRecoveryLoaderEpoch++;
+			if (outcome === "abort") controller.abort();
+			if (outcome === "new break") state.CurrentAdMediaKey = info.MediaKey;
+			await vi.advanceTimersByTimeAsync(4000);
+			if (refusal) {
+				await refusal;
+				expect(pending.masterServedAt).toBe(0);
+				return;
+			}
+			const response = await request;
+			if (outcome === "http") {
+				expect(response.status).toBe(503);
+				expect(pending.masterServedAt).toBe(0);
+				return;
+			}
+			const text = await response.text();
+			expect(text).toContain(nativeUrl);
+			expect(text).not.toContain("token=fresh");
+			if (outcome === "success") expect(text).toContain(enhancedUrl);
+			else expect(text).not.toContain(enhancedUrl);
+			expect(checks).toEqual([0, masterDelay]);
+			expect(pending.masterServedAt - start).toBe(masterDelay + 350);
+			expect(pending.consumed).toBe(false);
+		},
+	);
+
 	it("verifies the earlier native quality before slow low qualities can exhaust the master budget", async () => {
 		const { context, info, state, fetch, target, serve, restored } = setup();
 		state.PreferredQualityGroup = "1080p60";

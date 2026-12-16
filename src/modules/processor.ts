@@ -12385,6 +12385,45 @@ async function _refreshRecordingBackupPlaylist(
 	);
 }
 
+function _getSelectedBackupPlaylistUrl(
+	info: TTVABStreamInfo,
+	pt: string,
+	compatibleMaster: string,
+	targetRes,
+	encBaseUrl: string,
+) {
+	const selectedMetadata =
+		info.BackupPlaylistMetadata instanceof Map && info.LastCleanBackupM3U8
+			? info.BackupPlaylistMetadata.get(info.LastCleanBackupM3U8) || null
+			: null;
+	const heightOf = (resolution) =>
+		Number(String(resolution || "").split("x")[1]) || 0;
+	const selectedHeight = heightOf(
+		selectedMetadata?.playlistUrl
+			? _getBackupVariantResolution(
+					compatibleMaster,
+					selectedMetadata.playlistUrl,
+					encBaseUrl,
+				)
+			: null,
+	);
+	const targetHeight = heightOf(targetRes?.Resolution);
+	const explicitHeight =
+		Number(
+			String(__TTVAB_STATE__?.PreferredQualityGroup || "").match(
+				/^(\d+)p/i,
+			)?.[1],
+		) || 0;
+	return selectedMetadata?.playerType === pt &&
+		selectedMetadata.ambiguous !== true &&
+		selectedHeight > 0 &&
+		selectedMetadata.sessionUrl === _getExactPlaylistUrlKey(encBaseUrl) &&
+		targetHeight <= selectedHeight &&
+		!(explicitHeight > 0 && explicitHeight < selectedHeight)
+		? selectedMetadata.playlistUrl
+		: null;
+}
+
 async function _refreshActiveBackupMediaPlaylist(
 	info: TTVABStreamInfo,
 	realFetch,
@@ -12451,40 +12490,14 @@ async function _refreshActiveBackupMediaPlaylist(
 		codecOverride,
 	);
 	if (!compatibleMaster) return null;
-	const selectedMetadata =
-		info.BackupPlaylistMetadata instanceof Map && info.LastCleanBackupM3U8
-			? info.BackupPlaylistMetadata.get(info.LastCleanBackupM3U8) || null
-			: null;
-	const heightOf = (resolution) =>
-		Number(String(resolution || "").split("x")[1]) || 0;
-	const selectedHeight = heightOf(
-		selectedMetadata?.playlistUrl
-			? _getBackupVariantResolution(
-					compatibleMaster,
-					selectedMetadata.playlistUrl,
-					encBaseUrl,
-				)
-			: null,
-	);
-	const targetHeight = heightOf(targetRes?.Resolution);
-	const explicitHeight =
-		Number(
-			String(__TTVAB_STATE__?.PreferredQualityGroup || "").match(
-				/^(\d+)p/i,
-			)?.[1],
-		) || 0;
-	const selectedPlaylistUrl =
-		selectedMetadata?.playerType === pt &&
-		selectedMetadata.ambiguous !== true &&
-		selectedHeight > 0 &&
-		selectedMetadata.sessionUrl === _getExactPlaylistUrlKey(encBaseUrl) &&
-		targetHeight <= selectedHeight &&
-		!(explicitHeight > 0 && explicitHeight < selectedHeight)
-			? selectedMetadata.playlistUrl
-			: null;
 	const streamUrl =
-		selectedPlaylistUrl ||
-		_getStreamUrl(compatibleMaster, targetRes, encBaseUrl);
+		_getSelectedBackupPlaylistUrl(
+			info,
+			pt,
+			compatibleMaster,
+			targetRes,
+			encBaseUrl,
+		) || _getStreamUrl(compatibleMaster, targetRes, encBaseUrl);
 	if (!streamUrl) return null;
 	const selectedCodecFamily = _getBackupVariantCodecFamily(
 		compatibleMaster,
@@ -12742,6 +12755,54 @@ const _HoldSessionRechecks = new WeakMap<
 	AbortController
 >();
 
+function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
+	let pending: Promise<string | null> | null = null;
+	let refreshed: string | null = null;
+	const failure: { reason?: string } = {};
+	const refresh = (codec, deadlineAt = 0) => {
+		const fetchBridge = () =>
+			_refreshHeldAutoplayBackupPlaylist(
+				info,
+				realFetch,
+				target,
+				codec,
+				deadlineAt,
+				failure,
+			);
+		if (
+			deadlineAt ||
+			_getVideoCodecFamily(
+				codec || info.LastCleanBackupCodec || info.LastCleanBackupCodecFamily,
+			) !== "avc"
+		) {
+			delete failure.reason;
+			return fetchBridge();
+		}
+		if (pending) return pending;
+		const age = Date.now() - Number(info.LastCleanBackupAt);
+		if (
+			refreshed &&
+			refreshed === info.LastCleanBackupM3U8 &&
+			age >= 0 &&
+			age < 900 &&
+			_shouldBridgeHeldAutoplayDuringSearch(info)
+		)
+			return Promise.resolve(refreshed);
+		delete failure.reason;
+		refreshed = null;
+		pending = fetchBridge()
+			.then((playlist) => {
+				refreshed = playlist;
+				return playlist;
+			})
+			.finally(() => {
+				pending = null;
+			});
+		return pending;
+	};
+	return { refresh, failure };
+}
+
 async function _findBackupStream(
 	info: TTVABStreamInfo,
 	realFetch,
@@ -12883,6 +12944,7 @@ async function _findBackupStream(
 			Math.max(1, earlyRetry.deadlineAt - Date.now()),
 		);
 	}
+	const bridge = _createBackupSearchBridge(info, realFetch, searchResolution);
 	const searchPromise = (async () => {
 		try {
 			for (const candidate of earlyRetry ? earlyRetry.candidates : [null]) {
@@ -12929,6 +12991,7 @@ async function _findBackupStream(
 						codecOverride,
 						searchDeadlineAt,
 						retry,
+						bridge,
 					);
 				let result = await check();
 				if (retry?.mappedRequest) {
@@ -12996,16 +13059,17 @@ async function _findBackupStream(
 			const raced = await Promise.race([
 				searchPromise,
 				new Promise<null>((resolve) => {
-					bridgeWaitTimeoutId = setTimeout(() => resolve(null), 1000);
+					bridgeWaitTimeoutId = setTimeout(() => resolve(null), 250);
 				}),
 			]).finally(() => clearTimeout(bridgeWaitTimeoutId));
 			if (raced?.m3u8) return raced;
-			const bridged = await _refreshHeldAutoplayBackupPlaylist(
-				info,
-				realFetch,
-				searchResolution,
-				codecOverride,
-			);
+			const refresh = bridge.refresh(codecOverride, searchDeadlineAt);
+			const first = await Promise.race([
+				searchPromise.catch(() => null),
+				refresh,
+			]);
+			if (typeof first !== "string" && first?.m3u8) return first;
+			const bridged = await refresh;
 			if (bridged) {
 				_log(
 					"[Trace] Serving live-refreshed autoplay while HQ probe continues in background",
@@ -13026,6 +13090,7 @@ async function _searchBackupStream(
 	codecOverride = null,
 	searchDeadlineAt = 0,
 	earlyRetry = null,
+	bridge = _createBackupSearchBridge(info, realFetch, currentResolution),
 ): Promise<TTVABBackupSearchResult> {
 	let backupType = null;
 	let backupSourceLabel = null;
@@ -13240,6 +13305,7 @@ async function _searchBackupStream(
 		const probeDeadlineAt =
 			probeDeadlines.length > 0 ? Math.min(...probeDeadlines) : 0;
 		let passPlayerTypes = [...playerTypes];
+		let recoveringServedHd = false;
 		const heldBackupCodecFamily = _getVideoCodecFamily(
 			info?.LastCleanBackupCodecFamily,
 		);
@@ -13492,6 +13558,7 @@ async function _searchBackupStream(
 			let nextTokenVariant: string | null = null;
 			let attemptLimit = 2;
 			let pictureByPicturePlayerChecked = false;
+			let retryAutoplayAfterVariant = false;
 
 			for (
 				let j = 0;
@@ -13900,11 +13967,27 @@ async function _searchBackupStream(
 							codecSelection,
 						);
 						if (!compatibleMaster) break;
-						const streamUrl = _getStreamUrl(
-							compatibleMaster,
-							targetRes,
-							encBaseUrl,
-						);
+						const selectedUrl =
+							!earlyRetry &&
+							!isFreshM3u8 &&
+							!keptSession &&
+							!isExactEnhancedPass &&
+							pt !== "autoplay" &&
+							info.IsUsingBackupStream &&
+							pt === info.ActiveBackupPlayerType &&
+							pt === info.LastCleanBackupPlayerType &&
+							Number(info.LastCleanBackupAt) >= cycleStartedAt
+								? _getSelectedBackupPlaylistUrl(
+										info,
+										pt,
+										compatibleMaster,
+										targetRes,
+										encBaseUrl,
+									)
+								: null;
+						const streamUrl =
+							selectedUrl ||
+							_getStreamUrl(compatibleMaster, targetRes, encBaseUrl);
 						if (streamUrl) {
 							const selectedCodecFamily = _getBackupVariantCodecFamily(
 								compatibleMaster,
@@ -14266,17 +14349,9 @@ async function _searchBackupStream(
 											!earlyRetry &&
 											(needsSecondLook || needsStableBridgeLook)
 										) {
-											const bridgeRefreshFailure: { reason?: string } = {};
 											const bridgedProbe =
 												await _awaitBackupProbeBeforeDeadline(
-													_refreshHeldAutoplayBackupPlaylist(
-														info,
-														realFetch,
-														currentResolution,
-														codecSelection,
-														probeDeadlineAt,
-														bridgeRefreshFailure,
-													),
+													bridge.refresh(codecSelection, probeDeadlineAt),
 													probeDeadlineAt,
 												);
 											if (!searchIsCurrent()) {
@@ -14302,9 +14377,9 @@ async function _searchBackupStream(
 												backupM3u8 = bridged;
 												break;
 											}
-											if (bridgeRefreshFailure.reason)
+											if (bridge.failure.reason)
 												_log(
-													`[Trace] Clean autoplay bridge could not be refreshed (${bridgeRefreshFailure.reason}); ${sourceLabel} cannot wait behind it for its clean check`,
+													`[Trace] Clean autoplay bridge could not be refreshed (${bridge.failure.reason}); ${sourceLabel} cannot wait behind it for its clean check`,
 													"info",
 												);
 											if (needsSecondLook && isSessionNeutralCandidate) {
@@ -14452,14 +14527,16 @@ async function _searchBackupStream(
 										if (wasServedCandidate) {
 											info._BackupPinFlipCount =
 												(Number(info._BackupPinFlipCount) || 0) + 1;
-											if (
+											recoveringServedHd =
 												!earlyRetry &&
 												!keptSession &&
 												!isExactEnhancedPass &&
 												foregroundQualityProbeAt <= 0 &&
 												__TTVAB_STATE__.DisableAutoplayBackup !== true &&
-												passPlayerTypes.indexOf("autoplay", pi + 1) > pi + 1 &&
-												!_isBackupPlayerRetryCoolingDown(info, "autoplay")
+												!_isBackupPlayerRetryCoolingDown(info, "autoplay");
+											if (
+												recoveringServedHd &&
+												passPlayerTypes.indexOf("autoplay", pi + 1) > pi + 1
 											) {
 												passPlayerTypes = [
 													...passPlayerTypes.slice(0, pi + 1),
@@ -14510,9 +14587,17 @@ async function _searchBackupStream(
 												) || 0,
 											) !== cycleStartedAt,
 									);
+									const retryMarkedBridge =
+										recoveringServedHd &&
+										pt === "autoplay" &&
+										!isFreshM3u8 &&
+										activeCacheEntry?.tokenVariant ===
+											_SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
+										_getIdentifiedLiveAdRollType(info) &&
+										!_getPictureByPicturePlayerMaster(info, cycleStartedAt);
 									nextTokenVariant =
 										!omitViewerHeaders &&
-										isFreshM3u8 &&
+										(isFreshM3u8 || retryMarkedBridge) &&
 										!isExactEnhancedPass &&
 										promotionPolicy.reason === "ad-marked"
 											? _getNextBackupTokenVariant(
@@ -14522,6 +14607,10 @@ async function _searchBackupStream(
 													cycleStartedAt,
 												)
 											: null;
+									if (retryMarkedBridge && nextTokenVariant) {
+										retryAutoplayAfterVariant = true;
+										attemptLimit++;
+									}
 									if (canRetryWithoutViewerHeaders) {
 										retryWithoutViewerHeaders = true;
 										_log(
@@ -14621,6 +14710,7 @@ async function _searchBackupStream(
 					earlyRetry ||
 					rejectedActiveAdSession ||
 					(isFreshM3u8 &&
+						!(retryAutoplayAfterVariant && tokenVariant) &&
 						!retryWithoutViewerHeaders &&
 						!retrySignedIn &&
 						!nextTokenVariant)
