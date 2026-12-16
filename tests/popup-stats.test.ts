@@ -344,6 +344,33 @@ describe("popup statistics", () => {
 		expect(translations.en.channelOffline).toBe("Offline");
 	});
 
+	it("gives the channel modal separate default and retro colors", () => {
+		const html = readFileSync(
+			resolve(__dirname, "../src/popup/popup.html"),
+			"utf8",
+		);
+		const retroStart = html.indexOf("Retro Synthwave Theme");
+		expect(retroStart).toBeGreaterThan(0);
+		const baseModalRules =
+			html.slice(0, retroStart).match(/\.channel-modal[^{]*\{[^}]*\}/g) || [];
+		expect(baseModalRules.length).toBeGreaterThan(10);
+		for (const rule of baseModalRules) {
+			expect(rule).not.toMatch(
+				/#ff3db4|#2ff0e6|#7df3ec|#9d8cc9|#d9ccff|#1d0d3d|rgba\(47, 240, 230|rgba\(255, 61, 180/i,
+			);
+		}
+		const retro = html.slice(retroStart);
+		for (const selector of [
+			".channel-modal",
+			".channel-modal-monogram",
+			".channel-modal-rank",
+			".channel-modal-share-bar",
+			".channel-modal-visit",
+		]) {
+			expect(retro).toContain(`html[data-theme="retro"] ${selector} {`);
+		}
+	});
+
 	it("shows real ads and ad breaks separately in the channel modal", async () => {
 		storageData = {
 			ttvAdsBlocked: 9,
