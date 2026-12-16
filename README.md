@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.0 - 2026-12-17
+
+- **Live Status in Channel Details** - Live channels show how long they have been live. Offline channels show when they were last live. Both update every minute while the details are open, and a channel that goes live turns green without reopening.
+- **Next Stream in Channel Details** - Offline channels show the streamer's own Twitch schedule when one is set, otherwise a prediction based on their streams from the past 7 days, with a countdown. Channels without a regular schedule say so.
+- **Channel Details Theme** - The channel details now follow the default theme instead of always using the retro colors. The retro theme keeps its own look.
+- **Channel Details in Other Languages** - The live status no longer overlaps the channel name or rank, and labels, numbers and long channel names shrink to fit instead of wrapping or spilling out of their tiles in all 12 languages.
+
 ### v43.0.0 - 2026-12-17
 
 - **Black Screens During Ad Breaks** - If the player cannot use the silent placeholder during an ad break, it now rechecks earlier streams. It can confirm that ad-free video is advancing and resume playback without waiting for another player request.
@@ -89,16 +96,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v42.0.1 - 2026-12-15
 
 - **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it within about 2 seconds instead of freezing for 3 seconds or more, also when Twitch's player has paused at the gap.
-
-### v42.0.0 - 2026-12-14
-
-- **Channel Recordings During Ad Breaks** - When every replacement stream has ads, the player can switch to a public recording of the current stream and return to live video after the break. If the recording is missing or restricted to subscribers, playback waits for an ad-free live stream.
-- **Resuming Video During Midrolls** - The player waits for new footage so you do not see the same video twice. The screen may stay black while the recording catches up.
-- **Recording Checks** - The player checks the recording between searches for an ad-free live stream, even on slow connections. It skips recordings with ad markers or an incompatible video format.
-- **Recording Links** - The player follows redirects when loading recorded video. If a link expires during a break, the player can request a new one after a minute.
-- **Black Screen Explanations** - Debug logs now say whether the channel's recording was found, why it could not be used, and when the player is waiting for it to catch up.
-- **Returning From Ad Breaks** - After a break, the player no longer goes back to the ad-free replacement stream and reloads a second time when Twitch's stream still lists ads that already finished. Playback returns to full quality about 30 seconds sooner, and every quality option stays available.
-- **Signed-Out Stream Requests** - Replacement streams requested signed out during an ad break no longer send a device ID.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
