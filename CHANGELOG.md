@@ -8,6 +8,7 @@ Added
 
 - **Live Status in Channel Details** - Live channels show how long they have been live. Offline channels show when they were last live. Both update every minute while the details are open, and a channel that goes live turns green without reopening.
 - **Next Stream in Channel Details** - Offline channels show the streamer's own Twitch schedule when one is set, otherwise a prediction based on their streams from the past 7 days, with a countdown. Channels without a regular schedule say so.
+- **All Channels in Statistics** - Top Channels can now expand into a scrollable list of every channel, with a filter to find one quickly. Each channel keeps its rank, and clicking one opens its details.
 
 Fixed
 
