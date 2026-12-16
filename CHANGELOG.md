@@ -2,6 +2,18 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.0] - 2026-12-17
+
+Added
+
+- **Live Status in Channel Details** - Live channels show how long they have been live. Offline channels show when they were last live. Both update every minute while the details are open, and a channel that goes live turns green without reopening.
+- **Next Stream in Channel Details** - Offline channels show the streamer's own Twitch schedule when one is set, otherwise a prediction based on their streams from the past 7 days, with a countdown. Channels without a regular schedule say so.
+
+Fixed
+
+- **Channel Details Theme** - The channel details now follow the default theme instead of always using the retro colors. The retro theme keeps its own look.
+- **Channel Details in Other Languages** - The live status no longer overlaps the channel name or rank, and labels, numbers and long channel names shrink to fit instead of wrapping or spilling out of their tiles in all 12 languages.
+
 ## [43.0.0] - 2026-12-17
 
 Fixed
