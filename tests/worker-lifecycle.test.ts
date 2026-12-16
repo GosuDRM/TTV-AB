@@ -12718,6 +12718,134 @@ describe("injected worker ad playlist validation", () => {
 		},
 	);
 
+	it.each(["hev1.1.6.L153.B0", "av01.0.13M.08"])(
+		"recovers a mapped preroll on the first sparse retry with %s in the catalog",
+		async (enhanced) => {
+			vi.useFakeTimers();
+			const begin = streamStart + 1_000_000;
+			vi.setSystemTime(begin);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+			const mediaUrl = "https://edge.example/native.m3u8";
+			const tokens: string[] = [];
+			const elapsed = () => Date.now() - begin;
+			const reloadedUrl = `${masterUrl}?token=reloaded`;
+			const master = (session: string) =>
+				[
+					"#EXTM3U",
+					...(/^(autoplay|picture-by-picture)/.test(session)
+						? []
+						: [
+								`#EXT-X-STREAM-INF:RESOLUTION=2560x1440,CODECS="mp4a.40.2,${enhanced}"`,
+								`https://edge.example/${session}/1440.m3u8`,
+								'#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="mp4a.40.2,avc1.64002a"',
+								`https://edge.example/${session}/1080.m3u8`,
+							]),
+					'#EXT-X-STREAM-INF:RESOLUTION=640x360,CODECS="mp4a.40.2,avc1.64002a"',
+					session === "native"
+						? mediaUrl
+						: `https://edge.example/${session}/360.m3u8`,
+				].join("\n");
+			const raw = vi.fn(
+				async (input: RequestInfo | URL, options?: RequestInit) => {
+					const url = new URL(String(input));
+					if (url.href === masterUrl || url.href === reloadedUrl)
+						return new Response(master("native"));
+					if (url.href !== mediaUrl)
+						await new Promise((resolve) => setTimeout(resolve, 167));
+					if (url.hostname === "gql.twitch.tv") {
+						const type = JSON.parse(String(options?.body)).variables.playerType;
+						tokens.push(type);
+						return Response.json({
+							data: {
+								streamPlaybackAccessToken: {
+									signature: "test",
+									value: `${type}-${tokens.length}`,
+								},
+							},
+						});
+					}
+					if (url.hostname === "usher.ttvnw.net")
+						return new Response(master(String(url.searchParams.get("token"))));
+					const ad =
+						elapsed() < 9000 || url.pathname !== "/autoplay-1/360.m3u8";
+					const body = nativePlaylist(
+						988000 + Math.floor(elapsed() / 2000) * 2000,
+						6,
+						ad ? "stitched-ad" : "live",
+						true,
+					);
+					return new Response(
+						ad
+							? body.replace(
+									"#EXTINF:",
+									'#EXT-X-DATERANGE:ID="stitched-ad-test",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="PREROLL"\n#EXTINF:',
+								)
+							: body,
+					);
+				},
+			);
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, raw);
+				runtime.scope.Date = Date;
+				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+				runtime.deliverBootstrap();
+				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+				Object.assign(state, {
+					PageMediaKey: "live:testchannel",
+					PreferredQualityGroup: "1440p60",
+					DisableAutoplayBackup: false,
+					DisableAdSpoofing: true,
+					AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				});
+				const workerFetch = runtime.scope.fetch as typeof fetch;
+				await workerFetch(masterUrl);
+				const first = expect(workerFetch(mediaUrl)).rejects.toThrow(
+					/initialization map/,
+				);
+				await vi.advanceTimersByTimeAsync(19100);
+				await first;
+				expect(tokens).toHaveLength(13);
+				expect(tokens).toContain("picture-by-picture");
+				await workerFetch(reloadedUrl);
+				const start = Date.now();
+				const pending = workerFetch(mediaUrl).then(async (response) => ({
+					output: await response.text(),
+					latency: Date.now() - start,
+				}));
+				await vi.advanceTimersByTimeAsync(3000);
+				const { output, latency } = await pending;
+				expect(latency).toBeLessThanOrEqual(2200);
+				expect(output).toContain("#EXT-X-MAP:");
+				expect(output).toContain("live-");
+				expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold/);
+				expect(state.PinnedBackupPlayerType).toBe("autoplay");
+				const info = (
+					state.StreamInfos as Record<string, Record<string, unknown>>
+				)["live:testchannel"];
+				expect(info.HevcReloadPendingAfterHold).toBe(true);
+				expect(info._LastServedPlaylistKind).toBe("backup");
+				expect(info.ActiveBackupResolution).toBe("640x360");
+				expect(tokens).toHaveLength(13);
+				const messages = (runtime.scope.postMessage as Mock).mock.calls.map(
+					([v]) => v.message.key,
+				);
+				expect(messages.filter((key) => key === "AdDetected")).toHaveLength(1);
+				expect(
+					messages.filter((key) => key === "BackupPlayerTypeSelected"),
+				).toHaveLength(1);
+				expect(messages).not.toContain("ReloadPlayer");
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it.each(["preroll", "midroll"])(
 		"asks signed out first and serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
 		async (roll) => {

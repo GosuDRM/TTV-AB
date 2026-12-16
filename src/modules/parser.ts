@@ -683,13 +683,13 @@ function _hasAvcOnlyLiveCatalog(info: Partial<TTVABStreamInfo>) {
 	);
 }
 
+const _INCOMPATIBLE_MAPPED_HOLD_MESSAGE =
+	"Transport hold cannot replace media with an initialization map";
+
 function _createEmptyAdHoldPlaylist(text, info: Partial<TTVABStreamInfo>) {
 	const mappedMedia = /(?:^|\n)\s*#EXT-X-MAP:/.test(text);
 	if (mappedMedia && !_hasAvcOnlyLiveCatalog(info)) {
-		throw new DOMException(
-			"Transport hold cannot replace media with an initialization map",
-			"AbortError",
-		);
+		throw new DOMException(_INCOMPATIBLE_MAPPED_HOLD_MESSAGE, "AbortError");
 	}
 	const headerLines = (_extractPlaylistHeaders(text) || "#EXTM3U")
 		.split("\n")

@@ -455,6 +455,256 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		return { ...f, native, playlist, poll };
 	}
 
+	function setupMappedRetry(disabled = false, roll = "preroll") {
+		const f = setupMidroll(disabled, true);
+		f.info.Urls[nativeUrl(1440)].Codecs = "hev1.1.6.L153.B0";
+		f.control.roll = roll;
+		const poll = (signal?: AbortSignal) =>
+			f.context._processM3U8(nativeUrl(1080), f.native(), f.fetch, signal);
+		const miss = async () => {
+			await expect(settlePoll(poll())).rejects.toThrow(/initialization map/);
+			expect(f.info._LastServedPlaylistKind).toBeNull();
+			expect(f.info._NoBackupRecoveryCandidates.size).toBeGreaterThan(0);
+			await vi.advanceTimersByTimeAsync(3000);
+		};
+		const clean = (sequence: number) =>
+			media("recovered", 1080, sequence)
+				.replace("#EXTINF:", '#EXT-X-MAP:URI="init.mp4"\n#EXTINF:')
+				.replace(".ts", ".mp4");
+		return { ...f, poll, miss, clean };
+	}
+
+	it.each([true, false])(
+		"confirms mapped HD within one sparse poll when no hold fits, fallback disabled=%s",
+		async (disabled) => {
+			const f = setupMappedRetry(disabled);
+			await f.miss();
+			const tokens = [...f.tokens];
+			let sequence = 500;
+			f.playlist.mockImplementation(() => f.clean(sequence++));
+			const start = Date.now();
+			const output = await settlePoll<string>(f.poll());
+			expect(Date.now() - start).toBeLessThanOrEqual(2500);
+			expect(output).toContain("/recovered/1080/segment-501.mp4");
+			expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold/);
+			expect(f.info.ActiveBackupPlayerType).toBe("embed");
+			expect(f.state.PinnedBackupPlayerType).toBe("embed");
+			expect(f.info._LastServedPlaylistKind).toBe("backup");
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(await settlePoll(f.poll())).toContain("segment-502.mp4");
+			expect(f.tokens).toEqual(tokens);
+			expect(f.maxInFlight()).toBe(1);
+		},
+	);
+
+	it.each(["growing", "shrinking"])(
+		"checks the newest complete segment of a %s mapped window",
+		async (change) => {
+			const f = setupMappedRetry();
+			await f.miss();
+			const next = f.clean(501);
+			const both = f.clean(500) + next.slice(next.indexOf("\n#EXTINF:"));
+			f.playlist
+				.mockReturnValueOnce(change === "growing" ? f.clean(500) : both)
+				.mockReturnValue(change === "growing" ? both : next);
+			if (change === "growing") {
+				expect(await settlePoll(f.poll())).toContain("segment-501.mp4");
+				expect(f.state.PinnedBackupPlayerType).toBe("embed");
+			} else {
+				await expect(settlePoll(f.poll())).rejects.toThrow(
+					/initialization map/,
+				);
+				expect(f.info.LastCleanBackupM3U8).toBeNull();
+			}
+		},
+	);
+
+	it("ends mapped confirmation before the next regular search is due", async () => {
+		const f = setupMappedRetry();
+		await f.miss();
+		const tokens = [...f.tokens];
+		const due = f.info._LastBackupSearchCompletedAt + 15000;
+		await vi.advanceTimersByTimeAsync(due - 1400 - Date.now());
+		let sequence = 500;
+		f.playlist.mockImplementation(() => f.clean(sequence++));
+		const pending = f
+			.poll()
+			.catch((error: Error) => ({ message: error.message, at: Date.now() }));
+		await vi.advanceTimersByTimeAsync(1400);
+		const failure = await pending;
+		expect(failure.message).toMatch(/initialization map/);
+		expect(failure.at).toBeLessThanOrEqual(due - 250);
+		expect(f.info._BackupSearchPromises.size).toBe(0);
+		expect(f.tokens).toEqual(tokens);
+		expect(sequence).toBe(501);
+		f.playlist.mockReturnValue(null);
+		await expect(settlePoll(f.poll())).rejects.toThrow(/initialization map/);
+		expect(f.tokens.length).toBeGreaterThan(tokens.length);
+	});
+
+	it.each(["current", "behind", "undated"])(
+		"checks a mapped midroll against the last served native segment when the backup is %s",
+		async (window) => {
+			const f = setupMappedRetry(false, "midroll");
+			const dated = (sequence: number, time: number) =>
+				f
+					.clean(sequence)
+					.replace(
+						"#EXTINF:",
+						`#EXT-X-PROGRAM-DATE-TIME:${new Date(time).toISOString()}\n#EXTINF:`,
+					);
+			await f.context._processM3U8(
+				nativeUrl(1080),
+				dated(400, 998000),
+				f.fetch,
+			);
+			expect(f.info._LivePlaylistTimeline.lastEndTime).toBe(1000000);
+			await vi.advanceTimersByTimeAsync(3000);
+			await expect(settlePoll(f.poll())).rejects.toThrow(/initialization map/);
+			await vi.advanceTimersByTimeAsync(3000);
+			let sequence = 500;
+			f.playlist.mockImplementation(() => {
+				const time =
+					(window === "behind" ? 990000 : 998000) + (sequence - 500) * 2000;
+				return window === "undated"
+					? f.clean(sequence++)
+					: dated(sequence++, time);
+			});
+			if (window === "current") {
+				const result = await settlePoll<string>(f.poll());
+				expect(result).toContain("segment-501.mp4");
+				expect(result).toContain("#EXT-X-MEDIA-SEQUENCE:401");
+				expect(f.info._LivePlaylistTimeline.lastEndTime).toBe(1002000);
+				expect(f.state.PinnedBackupPlayerType).toBe("embed");
+			} else {
+				await expect(settlePoll(f.poll())).rejects.toThrow(
+					/initialization map/,
+				);
+				expect(f.info._LivePlaylistTimeline.lastEndTime).toBe(1000000);
+				expect(f.info.LastCleanBackupM3U8).toBeNull();
+				expect(f.state.PinnedBackupPlayerType).toBeFalsy();
+			}
+		},
+	);
+
+	it("rotates past a frozen mapped session and catches a two-second segment before the deadline", async () => {
+		const f = setupMappedRetry();
+		await f.miss();
+		const tokens = [...f.tokens];
+		f.control.delayMs = 80;
+		f.playlist.mockImplementation(() => f.clean(500));
+		await expect(settlePoll(f.poll())).rejects.toThrow(/initialization map/);
+		await vi.advanceTimersByTimeAsync(2000);
+		const fetch = f.fetch.getMockImplementation();
+		f.control.delayMs = 140;
+		const start = Date.now();
+		f.fetch.mockImplementation(async (address, init) => {
+			const reply = await fetch(address, init);
+			if (!new URL(address).pathname.startsWith("/popout/")) return reply;
+			return new Response(
+				f.clean(600 + Math.floor((Date.now() - start) / 2000)),
+			);
+		});
+		const result = await settlePoll<string>(f.poll());
+		expect(result).toContain("segment-601.mp4");
+		expect(Date.now() - start).toBeLessThanOrEqual(2500);
+		expect(f.state.PinnedBackupPlayerType).toBe("popout");
+		expect(f.tokens).toEqual(tokens);
+		expect(f.maxInFlight()).toBe(1);
+	});
+
+	it.each([
+		"abort",
+		"loader",
+		"generation",
+		"cycle",
+		"handoff",
+		"decoder",
+		"setting",
+		"catalog",
+	])("discards a mapped confirmation on a change of %s", async (reason) => {
+		const f = setupMappedRetry();
+		await f.miss();
+		let sequence = 500;
+		f.playlist.mockImplementation(() => f.clean(sequence++));
+		const controller = new AbortController();
+		const pending = expect(f.poll(controller.signal)).rejects.toMatchObject({
+			name: "AbortError",
+		});
+		await vi.advanceTimersByTimeAsync(600);
+		expect(sequence).toBe(501);
+		if (reason === "abort") controller.abort();
+		if (reason === "loader") f.info.NativeRecoveryLoaderEpoch++;
+		if (reason === "generation") f.state.PagePlaybackContextGeneration++;
+		if (reason === "cycle") f.context._resetStreamAdState(f.info);
+		if (reason === "handoff") f.info._CodecHandoffPendingId = "pending";
+		if (reason === "decoder") f.info.EnhancedDecoderCodecFamily = "hevc";
+		if (reason === "setting") f.state.DisableAutoplayBackup = true;
+		if (reason === "catalog") delete f.info.Urls[nativeUrl(1080)];
+		await vi.advanceTimersByTimeAsync(3000);
+		await pending;
+		expect(sequence).toBe(501);
+		expect(f.info.LastCleanBackupM3U8).toBeNull();
+		expect(f.state.PinnedBackupPlayerType).toBeFalsy();
+		expect(f.info._BackupSearchPromises.size).toBe(0);
+	});
+
+	it.each([
+		"ads",
+		"frozen",
+		"transport",
+		"missing init",
+		"gap",
+		"stale",
+		"cached ad",
+		"slow",
+	])(
+		"keeps a mapped request closed on %s during confirmation",
+		async (reason) => {
+			const f = setupMappedRetry(false, "midroll");
+			await f.miss();
+			const tokens = [...f.tokens];
+			let sequence = 500;
+			f.playlist.mockImplementation(() => {
+				if (sequence++ === 500) return f.clean(500);
+				if (reason === "ads") return null;
+				if (reason === "frozen") return f.clean(500);
+				if (reason === "transport") return media("recovered", 1080, 501);
+				if (reason === "missing init")
+					return f.clean(501).replace("URI=", "X-URI=");
+				if (reason === "gap")
+					return f.clean(501).replace("#EXTINF:", "#EXT-X-GAP\n#EXTINF:");
+				if (reason === "stale") return f.clean(499);
+				if (reason === "cached ad")
+					f.state.AdSegmentCache.set(
+						"https://cdn.example/recovered/1080/segment-501.mp4",
+						Date.now(),
+					);
+				return f.clean(501);
+			});
+			const start = Date.now();
+			const pending = f.poll().then(
+				() => ({ elapsed: Date.now() - start, message: "unexpected playlist" }),
+				(error: Error) => ({
+					elapsed: Date.now() - start,
+					message: error.message,
+				}),
+			);
+			await vi.advanceTimersByTimeAsync(600);
+			expect(sequence).toBe(501);
+			if (reason === "slow") f.control.delayMs = 3000;
+			await vi.advanceTimersByTimeAsync(3000);
+			const { elapsed, message } = await pending;
+			expect(message).toMatch(/initialization map/);
+			expect(elapsed).toBeLessThanOrEqual(2500);
+			if (reason === "slow") expect(elapsed).toBe(2500);
+			expect(f.info._BackupSearchPromises.size).toBe(0);
+			expect(f.info.LastCleanBackupM3U8).toBeNull();
+			expect(f.tokens).toEqual(tokens);
+			expect(f.state.PinnedBackupPlayerType).toBeFalsy();
+		},
+	);
+
 	const tail = (liveSegments: number, length = 1, mapped = false) =>
 		makeHeldAdPlaylist({
 			adStartedAt: 993000,
