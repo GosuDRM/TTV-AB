@@ -1690,6 +1690,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const statsPanel = document.getElementById("statsPanel");
     const weeklyChart = document.getElementById("weeklyChart");
     const chartAvg = document.getElementById("chartAvg");
+    const channelFilterInput = document.getElementById("channelFilterInput");
+    const channelMoreButton = document.getElementById("channelMoreButton");
     const channelList = document.getElementById("channelList");
     const achievementsGrid = document.getElementById("achievementsGrid");
     const achievementsProgress = document.getElementById("achievementsProgress");
@@ -1807,6 +1809,8 @@ document.addEventListener("DOMContentLoaded", () => {
         weeklyChart,
         chartAvg,
         channelList,
+        channelFilterInput,
+        channelMoreButton,
         achievementsGrid,
         achievementsProgress,
         nextAchievement,
@@ -2580,6 +2584,8 @@ document.addEventListener("DOMContentLoaded", () => {
         descriptionText.textContent = String(t.descriptionText ?? "");
         allowedAddInput.placeholder = String(t.allowedInputPlaceholder ?? "");
         allowedAddInput.setAttribute("aria-label", String(t.allowedInputPlaceholder ?? ""));
+        channelFilterInput.placeholder = String(t.allowedFilterPlaceholder ?? "");
+        channelFilterInput.setAttribute("aria-label", String(t.allowedFilterPlaceholder ?? ""));
         allowedFilterInput.placeholder = String(t.allowedFilterPlaceholder ?? "");
         allowedFilterInput.setAttribute("aria-label", String(t.allowedFilterPlaceholder ?? ""));
         allowedChannelsClose.setAttribute("aria-label", String(t.allowedChannelsClose ?? ""));
@@ -2961,6 +2967,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
     let latestChannelStats = Object.create(null);
+    let channelListExpanded = false;
     let latestAdsTotal = 0;
     let latestMeasuredMilliseconds = 0;
     let openChannelModalName = null;
@@ -3926,7 +3933,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const item = document.createElement("div");
         item.className = "channel-item";
         item.setAttribute("role", "listitem");
-        item.setAttribute("aria-label", `${rank} ${name}: ${countText}`.trim());
+        item.setAttribute("aria-label", `${[rank, name].filter(Boolean).join(" ")}${countText ? `: ${countText}` : ""}`);
         const left = document.createElement("span");
         const rankSpan = document.createElement("span");
         rankSpan.className = "channel-rank";
@@ -3960,6 +3967,25 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function renderChannels(channelsData) {
         const entries = Object.entries(channelsData || {}).filter(([, entry]) => normalizeCount(entry?.ads) > 0);
+        const t = TRANSLATIONS[getLang()] || TRANSLATIONS.en;
+        const canExpand = entries.length > TOP_CHANNEL_COUNT;
+        if (!canExpand && channelListExpanded) {
+            channelListExpanded = false;
+            channelFilterInput.value = "";
+        }
+        channelMoreButton.hidden = !canExpand;
+        channelMoreButton.setAttribute("aria-expanded", String(channelListExpanded));
+        channelMoreButton.textContent = formatTemplate(String(channelListExpanded
+            ? (t.channelsShowTop ?? "Show top {count}")
+            : (t.channelsShowAll ?? "Show all {count} channels")), {
+            count: formatNumber(channelListExpanded ? TOP_CHANNEL_COUNT : entries.length),
+        });
+        channelFilterInput.hidden = !channelListExpanded;
+        channelList.classList.toggle("is-expanded", channelListExpanded);
+        channelList.style.setProperty("--channel-rank-width", `${String(channelListExpanded ? entries.length : TOP_CHANNEL_COUNT).length + 1}ch`);
+        const filter = channelListExpanded
+            ? channelFilterInput.value.trim().toLowerCase()
+            : "";
         const focusedItem = document.activeElement;
         const focusedChannel = focusedItem instanceof HTMLElement && channelList.contains(focusedItem)
             ? focusedItem.dataset.channel || ""
@@ -3972,9 +3998,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 items[0];
             (nextItem || statsToggle).focus({ preventScroll: true });
         };
+        const scrollTop = channelList.scrollTop;
         channelList.replaceChildren();
         if (entries.length === 0) {
-            const t = TRANSLATIONS[getLang()] || TRANSLATIONS.en;
             channelList.append(createChannelItem("-", String(t.noDataYet ?? ""), "-"));
             restoreFocus();
             return;
@@ -3983,13 +4009,30 @@ document.addEventListener("DOMContentLoaded", () => {
             const countDiff = normalizeCount(b[1].ads) - normalizeCount(a[1].ads);
             return countDiff !== 0 ? countDiff : a[0].localeCompare(b[0]);
         });
-        for (const [index, entry] of entries
-            .slice(0, TOP_CHANNEL_COUNT)
-            .entries()) {
+        const shown = Array.from(entries.entries())
+            .filter(([, [channelName]]) => channelName.includes(filter))
+            .slice(0, channelListExpanded ? entries.length : TOP_CHANNEL_COUNT);
+        if (shown.length === 0) {
+            channelList.append(createChannelItem("", String(t.allowedNoMatch ?? ""), ""));
+        }
+        for (const [index, entry] of shown) {
             channelList.append(createChannelItem(`${index + 1}.`, entry[0], formatNumber(normalizeCount(entry[1].ads)), entry[0]));
         }
+        channelList.scrollTop = scrollTop;
         restoreFocus();
     }
+    channelMoreButton.addEventListener("click", () => {
+        channelListExpanded = !channelListExpanded;
+        channelFilterInput.value = "";
+        channelList.scrollTop = 0;
+        renderChannels(latestChannelStats);
+        syncExpandedStatsPanelHeight();
+    });
+    channelFilterInput.addEventListener("input", () => {
+        channelList.scrollTop = 0;
+        renderChannels(latestChannelStats);
+        syncExpandedStatsPanelHeight();
+    });
     function renderAchievements(unlocked, adsBlocked, channelCount) {
         const safeUnlocked = Array.isArray(unlocked)
             ? [

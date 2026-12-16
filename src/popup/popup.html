@@ -1115,6 +1115,85 @@
             font-size: 11px;
         }
 
+        .channel-list.is-expanded {
+            max-height: 190px;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            padding-right: 4px;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(145, 70, 255, 0.55) transparent;
+        }
+
+        .channel-filter {
+            display: block;
+            width: 100%;
+            margin-bottom: 8px;
+            padding: 5px 8px;
+            border-radius: 7px;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(255, 255, 255, 0.06);
+            color: inherit;
+            font: 11px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        .channel-filter::placeholder {
+            color: rgba(255, 255, 255, 0.45);
+        }
+
+        .channel-filter:focus-visible {
+            outline: 2px solid rgba(145, 70, 255, 0.85);
+            outline-offset: 1px;
+        }
+
+        .channel-filter[hidden] {
+            display: none;
+        }
+
+        .channel-more {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            width: 100%;
+            margin-top: 8px;
+            padding: 5px 8px;
+            border-radius: 7px;
+            border: 1px solid rgba(145, 70, 255, 0.3);
+            background: rgba(145, 70, 255, 0.08);
+            color: #bf94ff;
+            font: 600 10px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            cursor: pointer;
+            transition: background 0.18s ease, border-color 0.18s ease;
+        }
+
+        .channel-more::after {
+            content: "";
+            width: 5px;
+            height: 5px;
+            border-right: 1.5px solid currentColor;
+            border-bottom: 1.5px solid currentColor;
+            transform: translateY(-2px) rotate(45deg);
+        }
+
+        .channel-more[aria-expanded="true"]::after {
+            transform: translateY(1px) rotate(-135deg);
+        }
+
+        .channel-more:hover {
+            background: rgba(145, 70, 255, 0.16);
+            border-color: rgba(145, 70, 255, 0.5);
+        }
+
+        .channel-more:focus-visible {
+            outline: 2px solid rgba(145, 70, 255, 0.85);
+            outline-offset: 1px;
+        }
+
+        .channel-more[hidden] {
+            display: none;
+        }
+
         .channel-name {
             color: #aaa;
             overflow: hidden;
@@ -1124,8 +1203,12 @@
         }
 
         .channel-rank {
+            display: inline-block;
+            min-width: var(--channel-rank-width, 0);
             color: #666;
             margin-right: 6px;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
         }
 
         .channel-count {
@@ -2332,6 +2415,31 @@
             box-shadow: 0 6px 20px rgba(255, 61, 180, 0.45);
         }
 
+        html[data-theme="retro"] .channel-filter,
+        html[data-theme="retro"] .channel-more {
+            border-radius: 0;
+        }
+
+        html[data-theme="retro"] .channel-filter {
+            border: 2px solid var(--r-line);
+            background: var(--r-panel);
+        }
+
+        html[data-theme="retro"] .channel-more {
+            border: 2px solid rgba(47, 240, 230, 0.4);
+            background: var(--r-panel);
+            color: var(--r-cyan);
+        }
+
+        html[data-theme="retro"] .channel-more:hover {
+            border-color: var(--r-cyan);
+            background: rgba(47, 240, 230, 0.12);
+        }
+
+        html[data-theme="retro"] .channel-list.is-expanded {
+            scrollbar-color: var(--r-magenta) transparent;
+        }
+
         html[data-theme="retro"] .achievement-badge {
             border-radius: 0;
             border: 2px solid rgba(183, 166, 230, 0.2);
@@ -3504,12 +3612,16 @@
                 <div class="stats-section-title">🏠 <span data-i18n="topChannels">Top Channels</span></div>
                 <div class="stats-desc" data-i18n="topChannelsDesc">Channels where you've blocked the most ads</div>
                 <div class="channel-tap-hint"><span class="hint-icon" aria-hidden="true">👇</span><span data-i18n="topChannelsTapHint">Click a channel for detailed stats</span></div>
+                <input type="search" class="channel-filter" id="channelFilterInput" autocomplete="off"
+                    spellcheck="false" maxlength="25" hidden>
                 <div class="channel-list" id="channelList" role="list" aria-label="Top Channels">
                     <div class="channel-item" role="listitem">
                         <span><span class="channel-rank">-</span><span class="channel-name">No data yet</span></span>
                         <span class="channel-count">-</span>
                     </div>
                 </div>
+                <button type="button" class="channel-more" id="channelMoreButton" aria-expanded="false"
+                    aria-controls="channelList" hidden>Show all channels</button>
             </div>
 
             <!-- Achievements -->
