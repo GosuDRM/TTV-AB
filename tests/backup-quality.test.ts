@@ -3574,6 +3574,49 @@ describe("served full-quality backup that gets its own ads", () => {
 		};
 	}
 
+	it.each(["clean", "ad-marked", "signed out"])(
+		"recovers from a midroll HD flip after the original signed-out 360p session gets ads (%s)",
+		async (fallback) => {
+			const f = setupEmergencyBridge("midroll");
+			f.state.DisableAutoplayBackup = false;
+			f.control.delayMs = 300;
+			if (fallback !== "signed out")
+				f.state.AuthorizationHeader = `OAuth ${"a".repeat(30)}`;
+			expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+			await vi.advanceTimersByTimeAsync(3000);
+			f.control.autoplayClean = false;
+			f.control.normalClean = true;
+			expect(await settlePoll(f.poll())).toContain("/site/1080/");
+			await vi.advanceTimersByTimeAsync(2000);
+			f.control.normalClean = false;
+			f.control.pictureByPictureClean = fallback === "clean";
+			const start = Date.now();
+			const before = f.tokens.length;
+			const output = await settlePoll<string>(f.poll());
+			const tokens = f.tokens.slice(before);
+			if (fallback === "clean") {
+				expect(tokens).toEqual(["picture-by-picture"]);
+				expect(output).toContain("/picture-by-picture/360/");
+				expect(Date.now() - start).toBeLessThan(2000);
+				expect(f.info._BackupPinFlipCount).toBe(1);
+			} else {
+				if (fallback === "signed out")
+					expect(tokens).not.toContain("picture-by-picture");
+				else
+					expect(
+						tokens.filter((token) => token === "picture-by-picture"),
+					).toHaveLength(1);
+				expect(tokens[0]).toBe(
+					fallback === "signed out" ? "autoplay" : "picture-by-picture",
+				);
+				expect(tokens).toContain(
+					fallback === "signed out" ? "autoplay" : "autoplay-signed-out",
+				);
+			}
+			expect(output).not.toContain("stitched-ad");
+		},
+	);
+
 	it("checks the 360p source next with Low Quality Fallback on", async () => {
 		const { f, output, tokens, logs } = await serveSiteUntilItGetsAds(false);
 		expect(output).toContain("/autoplay/360/");
@@ -4614,6 +4657,70 @@ describe("HD backup probation through playlist polling", () => {
 		},
 	);
 
+	it.each([50, 75, 100, 500])(
+		"keeps the active stream moving during HD checks with %i ms requests",
+		async (delay) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			const timerNow = Date.now;
+			const f = setupProbation();
+			vi.mocked(Date.now).mockImplementation(timerNow);
+			const originalFetch = f.fetch.getMockImplementation();
+			const requests: string[] = [];
+			f.fetch.mockImplementation(async (url, options) => {
+				requests.push(String(url));
+				await new Promise((resolve) => setTimeout(resolve, delay));
+				return originalFetch(url, options);
+			});
+			const start = Date.now();
+			const first = f
+				.poll()
+				.then((output: string) => ({ output, elapsed: Date.now() - start }));
+			await vi.advanceTimersByTimeAsync(2200);
+			const { output, elapsed } = await first;
+			expect(output).toContain("/autoplay/360/");
+			expect(elapsed).toBeLessThanOrEqual(delay + 250);
+			expect(f.info._BackupProbation.type).toBe("site");
+			expect(requests.filter((url) => url.includes("/autoplay/"))).toHaveLength(
+				1,
+			);
+			expect(f.info._BackupSearchPromises.size).toBe(0);
+		},
+	);
+
+	it("serves proven HD as soon as it is ready even if a 360p refresh is still pending", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const timerNow = Date.now;
+		const f = setupProbation();
+		vi.mocked(Date.now).mockImplementation(timerNow);
+		expect(await f.poll()).toContain("/autoplay/360/");
+		await vi.advanceTimersByTimeAsync(6500);
+		const originalFetch = f.fetch.getMockImplementation();
+		const pending = deferred();
+		let refreshing = false;
+		f.fetch.mockImplementation(async (address, options) => {
+			if (String(address).includes("/autoplay/")) {
+				refreshing = true;
+				await pending.promise;
+			} else await new Promise((resolve) => setTimeout(resolve, 450));
+			return originalFetch(address, options);
+		});
+		const start = Date.now();
+		const next = f
+			.poll()
+			.then((output: string) => ({ output, elapsed: Date.now() - start }));
+		await vi.advanceTimersByTimeAsync(1000);
+		pending.resolve();
+		expect(refreshing).toBe(true);
+		const { output, elapsed } = await next;
+		expect(output).toContain("/site/1080/");
+		expect(elapsed).toBe(450);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(f.info.LastCleanBackupPlayerType).toBe("site");
+		expect(f.info._BackupSearchPromises.size).toBe(0);
+	});
+
 	it("continues probation after a slow first search returns its bridge in the background", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
@@ -4629,10 +4736,10 @@ describe("HD backup probation through playlist polling", () => {
 			return originalFetch(url, options);
 		});
 		const first = f.poll();
-		await vi.advanceTimersByTimeAsync(1_600);
+		await vi.advanceTimersByTimeAsync(800);
 		expect(await first).toContain("/autoplay/360/");
 		expect(f.info._BackupSearchPromise).not.toBeNull();
-		await vi.advanceTimersByTimeAsync(2_000);
+		await vi.advanceTimersByTimeAsync(2_800);
 		const probationAt = f.info._BackupProbation.at;
 		const second = f.poll();
 		await vi.advanceTimersByTimeAsync(2_000);

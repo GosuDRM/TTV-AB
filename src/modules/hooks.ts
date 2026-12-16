@@ -870,10 +870,11 @@ function _hookWorkerFetch() {
 		requestSignal,
 		assertCurrent,
 		expiresAt,
+		masterReady: Promise<number> | null = null,
 	) => {
 		const masterLines = masterText.split(/\r?\n/);
 		const initialPlaylistUrls = [...selectedVariants.values()];
-		const deadlineAt = Math.min(expiresAt, Date.now() + 2500);
+		let deadlineAt = Math.min(expiresAt, Date.now() + 2500);
 		const recoveryTarget =
 			_getResolutionByQualityGroup(
 				recoveryResolutions,
@@ -908,6 +909,12 @@ function _hookWorkerFetch() {
 		);
 		const qualityResults = new Map();
 		const qualityCandidates = candidates.slice(0, 12);
+		const waitForMaster = async () => {
+			const readyAt = await masterReady;
+			if (!readyAt) return false;
+			deadlineAt = Math.min(expiresAt, readyAt + 2500);
+			return true;
+		};
 		let nextCandidate = 0;
 		const validateQualities = async () => {
 			while (
@@ -957,6 +964,7 @@ function _hookWorkerFetch() {
 							),
 							deadlineAt,
 						);
+						if (masterReady && look === 0 && !(await waitForMaster())) return;
 						assertCurrent();
 						if (
 							!probe.completed ||
@@ -995,6 +1003,7 @@ function _hookWorkerFetch() {
 						previousSequence = sequence;
 					}
 				} catch {
+					if (masterReady && !(await waitForMaster())) return;
 					assertCurrent();
 					result = Date.now() >= deadlineAt ? "deadline" : "fetch-error";
 				}
@@ -1007,6 +1016,7 @@ function _hookWorkerFetch() {
 				validateQualities(),
 			),
 		);
+		if (masterReady && !(await masterReady)) return null;
 		const qualityOutcomes = qualityCandidates
 			.map(({ index }) => qualityResults.get(index))
 			.filter(Boolean);
@@ -1041,11 +1051,12 @@ function _hookWorkerFetch() {
 			],
 		};
 	};
-	const getPendingPostAdNativeMaster = async (
+	const preparePostAdNativeMaster = async (
 		info: TTVABStreamInfo,
 		playbackContext,
 		requestSignal,
 		assertRequestCurrent,
+		masterReady: Promise<number> | null = null,
 	) => {
 		const pending = info?._PendingPostAdNativeMaster;
 		if (!pending) return null;
@@ -1110,17 +1121,21 @@ function _hookWorkerFetch() {
 			0,
 			Number(info.NativeRecoveryLoaderEpoch) || 0,
 		);
+		const reloadAt = pending.reloadAt;
 		const assertPendingCurrent = () => {
 			assertRequestCurrent();
 			if (
 				requestSignal?.aborted ||
+				(masterReady && !__TTVAB_STATE__.IsAdStrippingEnabled) ||
 				info._PendingPostAdNativeMaster !== pending ||
+				pending.reloadAt !== reloadAt ||
 				pending.consumed === true ||
 				__TTVAB_STATE__.StreamInfos[mediaKey] !== info ||
 				Date.now() >= pending.expiresAt ||
 				Math.max(0, Number(info.NativeRecoveryLoaderEpoch) || 0) !==
 					loaderEpoch ||
 				_normalizeMediaKey(__TTVAB_STATE__.CurrentAdMediaKey) ||
+				_normalizeMediaKey(__TTVAB_STATE__.LastAdEndedMediaKey) !== mediaKey ||
 				Number(__TTVAB_STATE__.LastAdEndedCycleStartedAt) !== cycleStartedAt
 			)
 				throw _createCodecHandoffAbortError(requestSignal);
@@ -1139,21 +1154,22 @@ function _hookWorkerFetch() {
 			requestSignal,
 			assertPendingCurrent,
 			pending.expiresAt,
+			masterReady,
 		);
-		if (
-			!validated?.master.includes(selectedVariantLine) ||
-			!validated.master.includes(exactPlaylistUrl)
-		) {
-			return rejectPending();
-		}
-		pending.masterServedAt = Date.now();
-		pending.verifiedPlaylistUrls = validated.playlistUrls;
-		pending.loaderEpoch = Math.max(
-			0,
-			Number(info.NativeRecoveryLoaderEpoch) || 0,
-		);
-		_reportPostAdNativeSession(info, "master-served");
-		return validated.master;
+		return () => {
+			assertPendingCurrent();
+			if (
+				!validated?.master.includes(selectedVariantLine) ||
+				!validated.master.includes(exactPlaylistUrl)
+			) {
+				return rejectPending();
+			}
+			pending.masterServedAt = Date.now();
+			pending.verifiedPlaylistUrls = validated.playlistUrls;
+			pending.loaderEpoch = loaderEpoch;
+			_reportPostAdNativeSession(info, "master-served");
+			return validated.master;
+		};
 	};
 	const getCleanNativeMasterAfterReduction = async (
 		info: TTVABStreamInfo,
@@ -2313,13 +2329,49 @@ function _hookWorkerFetch() {
 					return true;
 				};
 
+				const requestPlayerType = getMasterRequestPlayerType(url);
+				const initialInfo = __TTVAB_STATE__.StreamInfos[requestMediaKey];
+				const initialSession = initialInfo?._PendingPostAdNativeMaster;
+				const prepareMaster = (
+					info: TTVABStreamInfo,
+					masterReady: Promise<number> | null = null,
+				) =>
+					preparePostAdNativeMaster(
+						info,
+						playbackContext,
+						requestSignal,
+						assertMasterRequestCurrent,
+						masterReady,
+					);
+				let prepared: ReturnType<typeof prepareMaster> | null = null;
+				let notifyMasterReady: ((readyAt: number) => void) | undefined;
 				let response: Response;
 				try {
-					response = await realFetch.apply(
+					const masterRequest = realFetch.apply(
 						this,
 						getFetchArgs(resource, opts, args, url),
 					);
+					if (
+						playbackContext.MediaType === "live" &&
+						requestPlayerType !== "picture-by-picture" &&
+						__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+						!__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup &&
+						initialSession?.reloadAt > 0 &&
+						initialSession.countedReloadAt === initialSession.reloadAt &&
+						!initialSession.consumed &&
+						initialSession.loaderEpoch === initialInfo.NativeRecoveryLoaderEpoch
+					) {
+						prepared = prepareMaster(
+							initialInfo,
+							new Promise<number>((resolve) => {
+								notifyMasterReady = resolve;
+							}),
+						);
+						prepared.catch(() => {});
+					}
+					response = await masterRequest;
 				} catch (error) {
+					notifyMasterReady?.(0);
 					assertMasterRequestCurrent();
 					const shouldRetryExactPreviewMaster = Boolean(
 						__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true &&
@@ -2402,17 +2454,22 @@ function _hookWorkerFetch() {
 						throw retryError;
 					}
 				}
-				assertMasterRequestCurrent();
-				if (response.status !== 200) {
-					reportPreviewMasterRecoveryFailure("http-status", response.status);
-					return response;
+				let encodings: string;
+				let masterReadyAt = 0;
+				try {
+					assertMasterRequestCurrent();
+					if (response.status !== 200) {
+						reportPreviewMasterRecoveryFailure("http-status", response.status);
+						return response;
+					}
+					encodings = await response.text();
+					assertMasterRequestCurrent();
+					masterReadyAt = Date.now();
+				} finally {
+					notifyMasterReady?.(masterReadyAt);
 				}
-
-				let encodings = await response.text();
-				assertMasterRequestCurrent();
 				const serverTime = _getServerTime(encodings);
 				let info = __TTVAB_STATE__.StreamInfos[playbackContext.MediaKey];
-				const requestPlayerType = getMasterRequestPlayerType(url);
 				const adsAllowed = isAdsAllowedMaster(info, playbackContext);
 				if (adsAllowed) {
 					_log(
@@ -2474,13 +2531,11 @@ function _hookWorkerFetch() {
 					);
 					return playlistResponse(encodings, response);
 				}
-				const pendingPostAdNativeMaster = await getPendingPostAdNativeMaster(
-					info,
-					playbackContext,
-					requestSignal,
-					assertMasterRequestCurrent,
-				);
+				const serveMaster = await (prepared && info === initialInfo
+					? prepared
+					: prepareMaster(info));
 				assertMasterRequestCurrent();
+				const pendingPostAdNativeMaster = serveMaster?.();
 				if (pendingPostAdNativeMaster) {
 					const pending = info._PendingPostAdNativeMaster;
 					if (

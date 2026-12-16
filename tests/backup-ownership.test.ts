@@ -180,6 +180,27 @@ describe("backup session and fallback ownership through the processor", () => {
 		expect(refreshed).toContain("site-720/clean/segment-101.ts");
 		expect(requested).toEqual(["https://cdn.example/site/clean/720.m3u8"]);
 		expect(info.LastCleanBackupResolution).toBe("1280x720");
+
+		info.IsUsingBackupStream = true;
+		info.ActiveBackupPlayerType = "site";
+		for (const quality of ["auto", "360p30"]) {
+			state.PreferredQualityGroup = quality;
+			requested.length = 0;
+			sequence++;
+			const checked = await context._findBackupStream(
+				info,
+				fetch,
+				0,
+				info.ResolutionList[0],
+			);
+			const height = quality === "auto" ? "720" : "360";
+			expect(requested).toEqual([
+				`https://cdn.example/site/clean/${height}.m3u8`,
+			]);
+			expect(checked.m3u8).toContain(
+				`site-${height}/clean/segment-${sequence}.ts`,
+			);
+		}
 	});
 
 	it.each([
