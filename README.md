@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.3 - 2026-12-18
+
+- **Changing Quality During Ad Breaks** - A quality chosen during an ad break now applies while the break is still underway, so playback no longer stays at the earlier, lower quality.
+
 ### v44.0.2 - 2026-12-17
 
 - **HD at Startup** - Starting playback at 360p no longer cancels an HD check already underway, so an ad-free HD stream can take over sooner.
@@ -95,14 +99,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Black Screens at Startup** - On streams that cannot use the silent placeholder, a later retry can recover an earlier HD stream that has since become ad-free.
 - **Returning to HD** - Overlapping player requests now share one 360p refresh and can both switch to HD as soon as it is ready.
 - **Logs During a Break** - Generate Log now shows the last stream served during a break. When available, it also reports why the silent placeholder could not play and how many checks found ad-free video.
-
-### v44.0.0 - 2026-12-17
-
-- **Live Status in Channel Details** - Live channels show how long they have been live. Offline channels show when they were last live. Both update every minute while the details are open, and a channel that goes live turns green without reopening.
-- **Next Stream in Channel Details** - Offline channels show the streamer's own Twitch schedule when one is set, otherwise a prediction based on their streams from the past 7 days, with a countdown. Channels without a regular schedule say so.
-- **All Channels in Statistics** - Top Channels can now expand into a scrollable list of every channel, with a filter to find one quickly. Each channel keeps its rank, and clicking one opens its details.
-- **Channel Details Theme** - The channel details now follow the default theme instead of always using the retro colors. The retro theme keeps its own look.
-- **Channel Details in Other Languages** - The live status no longer overlaps the channel name or rank, and labels, numbers and long channel names shrink to fit instead of wrapping or spilling out of their tiles in all 12 languages.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
