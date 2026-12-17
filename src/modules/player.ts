@@ -8997,6 +8997,8 @@ function _monitorPlayerBuffering() {
 				_cachedPlayerRef = pinPlayer ? fresh : null;
 				_cachedPlayerRefMediaKey = pinPlayer ? currentMediaKey : null;
 				fatalRecoveryTargetsPage = Boolean(pinPlayer);
+				if (pinPlayer && hasLivePlaybackContext && !isHidden && !isOffline)
+					_syncPreferredQualityGroupThrottled();
 			} else if (
 				targetsPictureInPicture &&
 				pipContext?.element instanceof HTMLMediaElement

@@ -2511,6 +2511,7 @@ describe("_monitorPlayerBuffering active-ad player ownership", () => {
 			replacedGlobals.map((name) => [name, g[name]]),
 		);
 		T<() => void>("_clearCachedPlayerRef")();
+		localStorage.removeItem("video-quality");
 		const video = mountVideo(document.createElement("video"));
 		pagePlayer = { getHTMLVideoElement: () => video };
 		g.__TTVAB_STATE__ = {

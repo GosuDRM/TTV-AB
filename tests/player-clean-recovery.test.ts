@@ -613,6 +613,58 @@ describe("live-edge starvation reload escalation", () => {
 	});
 });
 
+describe("quality choice during an ad break", () => {
+	function startBreakAt360p() {
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		localStorage.setItem(
+			"video-quality",
+			JSON.stringify({ default: "360p30" }),
+		);
+		run("_syncPreferredQualityGroup");
+		Object.assign(state, {
+			CurrentAdMediaKey: "live:testchannel",
+			CurrentAdChannel: "testchannel",
+			PinnedBackupPlayerType: "autoplay",
+			PinnedBackupPlayerMediaKey: "live:testchannel",
+		});
+		g._lastQualityGroupSyncAt = 0;
+		run("_monitorPlayerBuffering");
+		localStorage.setItem(
+			"video-quality",
+			JSON.stringify({ default: "1080p60" }),
+		);
+		return state;
+	}
+
+	it("sends a quality the viewer picks mid-break to the worker", async () => {
+		const state = startBreakAt360p();
+		expect(state.PreferredQualityGroup).toBe("360p30");
+		await vi.advanceTimersByTimeAsync(6000);
+		expect(state.PreferredQualityGroup).toBe("1080p60");
+		expect(g._broadcastWorkers).toHaveBeenLastCalledWith({
+			key: "UpdatePreferredQualityGroup",
+			value: "1080p60",
+		});
+	});
+
+	it.each(["hidden", "offline", "another stream"])(
+		"keeps the earlier quality while the break's page is %s",
+		async (reason) => {
+			const state = startBreakAt360p();
+			if (reason === "hidden")
+				vi.mocked(g._isNativeDocumentHidden).mockReturnValue(true);
+			if (reason === "offline")
+				vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+			if (reason === "another stream")
+				state.CurrentAdMediaKey = "live:otherchannel";
+			await vi.advanceTimersByTimeAsync(6000);
+			expect(state.PreferredQualityGroup).toBe("360p30");
+		},
+	);
+});
+
 describe("Previews for Twitch quality interop", () => {
 	function postPreviewsQuality(
 		selected: unknown,
