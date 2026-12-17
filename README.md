@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.2 - 2026-12-17
+
+- **HD at Startup** - Starting playback at 360p no longer cancels an HD check already underway, so an ad-free HD stream can take over sooner.
+- **HD Retries During Ad Breaks** - Ads on a follow-up check of an alternate session no longer make the player wait longer before trying HD again.
+- **Returning to the Original Stream** - Once the full ad break has ended, checks that confirmed the same Twitch stream was ad-free and advancing now count toward the return.
+- **Short Freezes After Ads** - If playback freezes at the end of the buffer, time already spent frozen now counts toward recovery when video appears across a short gap.
+- **Break History in Generate Log** - The summary now includes up to eight earlier breaks on the same stream, so a later break no longer hides a previous stall or skip.
+- **Playback Diagnostics** - Logs now show when the player first reports advancing video during a break, what the player had buffered at the first stall or skip, and which media stayed muted. They also identify slow requests and distinguish returning to the tab from follow-up quality checks.
+
 ### v44.0.1 - 2026-12-17
 
 - **Partially Marked Ads** - When Twitch identifies only part of an ad, the rest stays blocked even if it is labeled as live video. Verified video from before the break can still play.
@@ -94,14 +103,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **All Channels in Statistics** - Top Channels can now expand into a scrollable list of every channel, with a filter to find one quickly. Each channel keeps its rank, and clicking one opens its details.
 - **Channel Details Theme** - The channel details now follow the default theme instead of always using the retro colors. The retro theme keeps its own look.
 - **Channel Details in Other Languages** - The live status no longer overlaps the channel name or rank, and labels, numbers and long channel names shrink to fit instead of wrapping or spilling out of their tiles in all 12 languages.
-
-### v43.0.0 - 2026-12-17
-
-- **Black Screens During Ad Breaks** - If the player cannot use the silent placeholder during an ad break, it now rechecks earlier streams. It can confirm that ad-free video is advancing and resume playback without waiting for another player request.
-- **HD During Ad Breaks** - A routine check no longer switches a working HD replacement to 360p while Twitch briefly offers fewer qualities. Choosing a lower quality still works.
-- **Smoother Ad Breaks** - While HD replacements are being checked, the 360p replacement now refreshes after a quarter second instead of a full second, so playback is less likely to stall on slow connections.
-- **Replacement Streams With Ads** - When the HD replacement and the earlier 360p replacement both get ads, signed-in viewers now try Twitch's picture-by-picture stream before making another signed-out request, so ad-free video can return sooner.
-- **Returning to Full Quality** - After a break that needs a player reload, quality checks now start while Twitch is still loading the stream's quality list, so full quality comes back sooner.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
