@@ -1053,6 +1053,34 @@ function _isEmptyAdHoldSegmentUrl(url) {
 	}
 }
 
+const _AD_SPLICE_OUT_RE = /SCTE35-OUT|EXT-X-CUE-OUT/;
+
+function _getAdBlockStart(lines: string[]) {
+	let start = Infinity;
+	for (const line of lines) {
+		if (!line.startsWith("#")) continue;
+		if (_AD_SPLICE_OUT_RE.test(line)) return -Infinity;
+		if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
+		const attrs = _parseAttrs(line.slice(17));
+		const adSource =
+			attrs.CLASS === "twitch-stream-source" &&
+			attrs["X-TV-TWITCH-STREAM-SOURCE"] &&
+			attrs["X-TV-TWITCH-STREAM-SOURCE"] !== "live";
+		const adRange =
+			_isStitchedAdDateRange(attrs) ||
+			(_AD_METADATA_RE.test(line) &&
+				(attrs.CLASS ||
+					attrs["START-DATE"] ||
+					attrs.DURATION ||
+					attrs["X-TV-TWITCH-AD-ROLL-TYPE"]));
+		if (!adSource && !adRange) continue;
+		const time = Date.parse(attrs["START-DATE"] || "");
+		if (!Number.isFinite(time)) return -Infinity;
+		start = Math.min(start, time);
+	}
+	return start;
+}
+
 function _stripAds(
 	text,
 	stripAll,
@@ -1068,12 +1096,17 @@ function _stripAds(
 
 	const hasExplicitAdMetadata = _hasExplicitAdMetadata(text);
 	const hasKnownAdSegments = _playlistLinesHaveKnownAdSegments(lines);
-	const forceStripAllSegments =
-		stripAll || (hasExplicitAdMetadata && !hasKnownAdSegments);
+	const blockStart = !hasExplicitAdMetadata
+		? Infinity
+		: hasKnownAdSegments
+			? _getAdBlockStart(lines)
+			: -Infinity;
+	const forceStripAllSegments = stripAll || blockStart !== Infinity;
 	const canPreserveLiveSegments =
-		preserveLiveSegments && !(hasExplicitAdMetadata && !hasKnownAdSegments);
-
-	let adSegmentCount = 0;
+		preserveLiveSegments && blockStart === Infinity;
+	let beforeBreak =
+		Number.isFinite(blockStart) && (!stripAll || preserveLiveSegments);
+	let programDateTime = Number.NaN;
 	let mediaSequence = BigInt(
 		text.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/)?.[1] || "0",
 	);
@@ -1117,37 +1150,16 @@ function _stripAds(
 			);
 		}
 		if (completeSegment) mediaSequence++;
-		if (line?.startsWith("#EXTINF")) {
-			const segmentUrl = lines[_getMediaSegmentUriIndex(lines, i)]?.trim();
-			const isKnownAdSegment = _isKnownAdSegmentUrl(segmentUrl);
-			const isAdSegment =
-				isKnownAdSegment ||
-				(forceStripAllSegments &&
-					(!canPreserveLiveSegments || !line.includes(",live")));
-			if (isAdSegment) adSegmentCount++;
-		}
-		if (
-			_isMediaPartLine(line) ||
-			_isPartPreloadHintLine(line) ||
-			line?.startsWith("#EXT-X-TWITCH-PREFETCH:")
-		) {
-			const partUrl = line.startsWith("#EXT-X-TWITCH-PREFETCH:")
-				? line.substring("#EXT-X-TWITCH-PREFETCH:".length).trim()
-				: _getTaggedPlaylistUri(line);
-			const isAdSegment =
-				forceStripAllSegments || _isKnownAdSegmentUrl(partUrl);
-			if (isAdSegment) adSegmentCount++;
-		}
 	}
 
-	const shouldStrip =
-		(hasExplicitAdMetadata || hasKnownAdSegments || stripAll) &&
-		(adSegmentCount > 0 || forceStripAllSegments);
+	const shouldStrip = hasExplicitAdMetadata || hasKnownAdSegments || stripAll;
 	let previousSegmentEndIndex = -1;
 
 	for (i = 0; i < len; i++) {
 		const line = lines[i];
 
+		if (beforeBreak && line?.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
+			programDateTime = Date.parse(line.slice(25).trim());
 		if (shouldStrip && line?.startsWith("#EXT-X-TWITCH-PREFETCH:")) {
 			const prefetchUrl = line
 				.substring("#EXT-X-TWITCH-PREFETCH:".length)
@@ -1166,11 +1178,21 @@ function _stripAds(
 			previousSegmentEndIndex = uriIndex >= 0 ? uriIndex : i;
 			const segmentUrl = lines[uriIndex]?.trim();
 			const isKnownAdSegment = _isKnownAdSegmentUrl(segmentUrl);
+			if (beforeBreak) {
+				const comma = line.indexOf(",");
+				const duration = Number(line.slice(8, comma));
+				beforeBreak =
+					!isKnownAdSegment &&
+					line.slice(comma + 1).trim() === "live" &&
+					duration > 0 &&
+					programDateTime + duration * 1000 <= blockStart;
+				programDateTime = Number.NaN;
+			}
 			const isAdSegment =
 				isKnownAdSegment ||
 				(forceStripAllSegments &&
+					!beforeBreak &&
 					(!canPreserveLiveSegments || !line.includes(",live")));
-
 			if (isAdSegment) {
 				if (!__TTVAB_STATE__.AdSegmentCache.has(segmentUrl))
 					info.NumStrippedAdSegments++;
@@ -1337,16 +1359,6 @@ function _isStitchedAdDateRange(attrs) {
 	);
 }
 
-function _isFinishedAdBlockTag(line) {
-	return (
-		line.startsWith("#") &&
-		(_AD_METADATA_RE.test(line) ||
-			(line.startsWith("#EXT-X-DATERANGE:") &&
-				/[:,]CLASS="twitch-stream-source"/.test(line) &&
-				!line.includes('X-TV-TWITCH-STREAM-SOURCE="live"')))
-	);
-}
-
 function _adPodOccurrence(attr) {
 	const start = Date.parse(attr["START-DATE"] || "");
 	const duration = Number(attr.DURATION);
@@ -1409,8 +1421,9 @@ function _releaseFinishedAdBlock(
 	const lines = text.split("\n");
 	let adEndsAt = 0;
 	let liveStartsAt = 0;
-	let adSourceStartsAt = 0;
 	const ads = new Map();
+	const finishedTags = new Set<number>();
+	const adMarkers = [];
 	let mediaSequence = -1;
 	let discontinuitySequence = 0;
 	const segments = [];
@@ -1422,6 +1435,7 @@ function _releaseFinishedAdBlock(
 	let hasMap = false;
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index].trim();
+		if (line.startsWith("#") && _AD_SPLICE_OUT_RE.test(line)) return null;
 		if (line.startsWith("#EXT-X-DATERANGE:")) {
 			const attrs = _parseAttrs(line.slice(17));
 			const startsAt = Date.parse(attrs["START-DATE"] || "");
@@ -1441,10 +1455,13 @@ function _releaseFinishedAdBlock(
 					position > length
 				)
 					return null;
-				adEndsAt = Math.max(adEndsAt, startsAt + duration * 1000);
+				const endsAt = startsAt + duration * 1000;
+				adEndsAt = Math.max(adEndsAt, endsAt);
+				finishedTags.add(index);
 				if (!ads.has(attrs.ID))
 					ads.set(attrs.ID, {
 						startsAt,
+						endsAt,
 						roll: String(attrs["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase(),
 						length,
 						position,
@@ -1455,11 +1472,17 @@ function _releaseFinishedAdBlock(
 				attrs.ID?.startsWith("stitched-ad-")
 			) {
 				return null;
+			} else if (attrs.CLASS === "twitch-ad-quartile") {
+				adMarkers.push(startsAt);
+				finishedTags.add(index);
 			} else if (attrs.CLASS === "twitch-stream-source") {
 				if (!Number.isFinite(startsAt)) return null;
 				if (attrs["X-TV-TWITCH-STREAM-SOURCE"] === "live")
 					liveStartsAt = Math.max(liveStartsAt, startsAt);
-				else adSourceStartsAt = Math.max(adSourceStartsAt, startsAt);
+				else {
+					adMarkers.push(startsAt);
+					finishedTags.add(index);
+				}
 			}
 		} else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
 			mediaSequence = Number(line.slice(22));
@@ -1501,15 +1524,20 @@ function _releaseFinishedAdBlock(
 			map = false;
 		}
 	}
+	const listedAds = Array.from(ads.values());
 	if (
 		durationIndex >= 0 ||
 		!Number.isSafeInteger(mediaSequence) ||
 		mediaSequence < 0 ||
 		adEndsAt <= 0 ||
 		liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt ||
-		adSourceStartsAt > liveStartsAt ||
+		adMarkers.some(
+			(time) =>
+				time >= liveStartsAt ||
+				!listedAds.some((ad) => time >= ad.startsAt && time < ad.endsAt),
+		) ||
 		!(
-			_isLatestListedAdPodComplete(Array.from(ads.values())) ||
+			_isLatestListedAdPodComplete(listedAds) ||
 			(completedAdOccurrences &&
 				[...ads].every(
 					([id, ad]) =>
@@ -1571,8 +1599,7 @@ function _releaseFinishedAdBlock(
 		const rawLine = lines[index];
 		const line = rawLine.trim();
 		const lineEnd = rawLine.endsWith("\r") ? "\r" : "";
-		if (_isFinishedAdBlockTag(line) || line.startsWith("#EXT-X-START:"))
-			continue;
+		if (finishedTags.has(index) || line.startsWith("#EXT-X-START:")) continue;
 		if (index < firstKept.tagStart) {
 			if (!line.startsWith("#") || _FINISHED_AD_BLOCK_SEGMENT_TAG_RE.test(line))
 				continue;

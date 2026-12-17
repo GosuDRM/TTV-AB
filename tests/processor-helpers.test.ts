@@ -11313,13 +11313,17 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 	const mixedOpaqueAdNative = [
 		"#EXTM3U",
 		"#EXT-X-TARGETDURATION:2",
-		'#EXT-X-DATERANGE:ID="stitched-ad-101",CLASS="twitch-stitched-ad"',
+		'#EXT-X-DATERANGE:ID="stitched-ad-101",CLASS="twitch-stitched-ad",START-DATE="2026-06-12T00:00:02Z",DURATION=30',
+		"#EXT-X-PROGRAM-DATE-TIME:2026-06-12T00:00:00Z",
+		"#EXTINF:2.000,live",
+		"https://edge.example/native-live-103.ts",
+		"#EXT-X-PROGRAM-DATE-TIME:2026-06-12T00:00:02Z",
 		"#EXTINF:2.000,live",
 		"https://edge.example/stitched-ad-101.ts",
 		"#EXTINF:2.000,",
 		"https://opaque.example/content-102.ts",
 		"#EXTINF:2.000,live",
-		"https://edge.example/native-live-103.ts",
+		"https://opaque.example/content-104.ts",
 	].join("\n");
 	const cleanBackup = [
 		"#EXTM3U",
@@ -11497,7 +11501,30 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		);
 	};
 
-	it("strips recognized and opaque non-live ad segments while preserving the live enhanced segment", async () => {
+	it("rejects an undated enhanced ad block even when every segment claims to be live", async () => {
+		const info = makeEnhancedInfo();
+		const raw = [
+			"#EXTM3U",
+			"#EXT-X-TARGETDURATION:2",
+			'#EXT-X-DATERANGE:ID="stitched-ad-101",CLASS="twitch-stitched-ad"',
+			"#EXTINF:2.000,live",
+			"https://edge.example/stitched-ad-101.ts",
+			"#EXTINF:2.000,live",
+			"https://opaque.example/content-102.ts",
+		].join("\n");
+		g._getStreamInfoForPlaylist = () => info;
+		const realCore = g._processM3U8Core;
+		g._processM3U8Core = async () => raw;
+		try {
+			await expect(process()(bridgeUrl, raw, fetchStub)).rejects.toMatchObject({
+				name: "AbortError",
+			});
+		} finally {
+			g._processM3U8Core = realCore;
+		}
+	});
+
+	it("keeps only dated enhanced video ending before the ad starts", async () => {
 		const info = makeEnhancedInfo();
 		g._getStreamInfoForPlaylist = () => info;
 
@@ -11505,6 +11532,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 
 		expect(out).not.toContain("stitched-ad-101.ts");
 		expect(out).not.toContain("content-102.ts");
+		expect(out).not.toContain("content-104.ts");
 		expect(out).toContain("native-live-103.ts");
 		expect(Number(info.NumStrippedAdSegments)).toBeGreaterThan(0);
 	});
@@ -12133,6 +12161,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 
 			expect(out).not.toContain("stitched-ad-101.ts");
 			expect(out).not.toContain("content-102.ts");
+			expect(out).not.toContain("content-104.ts");
 			expect(out).toContain("native-live-103.ts");
 			expect(Number(info.NumStrippedAdSegments)).toBeGreaterThan(0);
 		} finally {
@@ -12937,6 +12966,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 
 			expect(out).not.toContain("stitched-ad-101.ts");
 			expect(out).not.toContain("content-102.ts");
+			expect(out).not.toContain("content-104.ts");
 			expect(out).toContain("native-live-103.ts");
 		},
 	);
