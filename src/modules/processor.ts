@@ -547,7 +547,13 @@ function _rememberRejectedBackup(
 	const candidates = info._NoBackupRecoveryCandidates;
 	if (!candidates) return;
 	const rollType = _getIdentifiedLiveAdRollType(info);
-	if (rollType === "midroll" || playerType === "autoplay") {
+	if (
+		rollType === "midroll" ||
+		playerType === "autoplay" ||
+		(rollType === "preroll" &&
+			info._LastBackupSearchCompletedAt >= candidate.cycleStartedAt &&
+			!_hasAvcOnlyLiveCatalog(info))
+	) {
 		const previous = candidates.get(playerType);
 		const firstKey = `${playerType}:first`;
 		const first = candidates.get(firstKey);
@@ -640,7 +646,7 @@ function _getEarlyNoBackupRetry(
 					!__TTVAB_STATE__.DisableAutoplayBackup),
 		)
 		.flatMap((playerType) =>
-			(rollType === "midroll" || playerType === "autoplay"
+			(mappedRequest || rollType === "midroll" || playerType === "autoplay"
 				? [playerType, `${playerType}:first`]
 				: [playerType]
 			).map((key) => ({
@@ -10458,8 +10464,19 @@ async function _processM3U8Core(
 			);
 			return _stripAds(text, false, info);
 		}
+		const backupTargetRes = _resolveAdBackupTargetResolution(info, url) || res;
+		const joinBridgeSearch =
+			info._BackupSearchPromises?.size &&
+			Date.now() - Number(info.LastCleanBackupAt) >= 900 &&
+			_shouldBridgeHeldAutoplayDuringSearch(info) &&
+			!_shouldHoldAutoplayBackupDuringAd(info) &&
+			!__TTVAB_STATE__.BackupSearchForceRefreshAt &&
+			info._BackupSearchPromises.has(
+				_getBackupSearchContext(info, startIdx, backupTargetRes).searchKey,
+			);
 		if (
 			info._LastBackupSearchCompletedAt &&
+			!joinBridgeSearch &&
 			!_isRecentPostAdReentry(info) &&
 			((Date.now() - info._LastBackupSearchCompletedAt < 15000 &&
 				!_getPendingForegroundQualityProbeAt(info) &&
@@ -10578,7 +10595,6 @@ async function _processM3U8Core(
 			_deferAdStartHold(info, text, requestAdContext);
 			return _stripAds(text, false, info);
 		}
-		const backupTargetRes = _resolveAdBackupTargetResolution(info, url) || res;
 		if (
 			__TTVAB_STATE__.DisableAutoplayBackup === true &&
 			info.MediaType === "live" &&
@@ -11379,6 +11395,9 @@ async function _refreshHeldAutoplayBackupPlaylist(
 	info._BackupSelectionSequence = selectionSequence;
 	const backupSearchEpoch = Math.max(0, Number(info?.BackupSearchEpoch) || 0);
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	const pageMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey);
+	const pageGeneration =
+		Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0;
 	const canRefresh = () =>
 		_isAutoplayBackupAvailableForSearch() ||
 		Boolean(
@@ -11454,6 +11473,9 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		if (
 			!_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt) ||
 			info._BackupSelection?.sequence !== selectedBackupSequence ||
+			pageMediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
+			pageGeneration !==
+				(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) ||
 			!canRefresh()
 		) {
 			return fail("superseded");
@@ -12760,11 +12782,11 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 	let pending: Promise<string | null> | null = null;
 	let refreshed: string | null = null;
 	const failure: { reason?: string } = {};
-	const refresh = (codec, deadlineAt = 0) => {
+	const refresh = (codec, deadlineAt = 0, fetchPlaylist = realFetch) => {
 		const fetchBridge = () =>
 			_refreshHeldAutoplayBackupPlaylist(
 				info,
-				realFetch,
+				fetchPlaylist,
 				target,
 				codec,
 				deadlineAt,
@@ -12804,15 +12826,32 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 	return { refresh, failure };
 }
 
-async function _findBackupStream(
-	info: TTVABStreamInfo,
-	realFetch,
-	startIdx = 0,
-	currentResolution = null,
-	codecOverride = null,
-	searchDeadlineAt = 0,
-	earlyRetry = null,
+const _BackupSearchBridges = new WeakMap<
+	Promise<TTVABBackupSearchResult>,
+	ReturnType<typeof _createBackupSearchBridge>
+>();
+
+async function _raceBackupSearchBridge(
+	search: Promise<TTVABBackupSearchResult>,
+	refresh: Promise<string | null>,
 ): Promise<TTVABBackupSearchResult> {
+	const first = await Promise.race([search.catch(() => null), refresh]);
+	if (typeof first !== "string" && first?.m3u8) return first;
+	const bridged = await refresh;
+	if (!bridged) return search;
+	_log(
+		"[Trace] Serving live-refreshed autoplay while HQ probe continues in background",
+		"info",
+	);
+	return { type: "autoplay", m3u8: bridged };
+}
+
+function _getBackupSearchContext(
+	info: TTVABStreamInfo,
+	startIdx,
+	currentResolution,
+	codecOverride = null,
+) {
 	const backupSearchEpoch = Math.max(0, Number(info?.BackupSearchEpoch) || 0);
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
 	const searchResolution =
@@ -12829,14 +12868,48 @@ async function _findBackupStream(
 		"auto";
 	const targetKey =
 		searchResolution?.Resolution || searchResolution?.Name || "auto";
+	const pageMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) || "";
+	const pageGeneration =
+		Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0;
 	const searchKey = [
 		_normalizeMediaKey(info?.MediaKey) || "unknown",
 		backupSearchEpoch,
 		cycleStartedAt,
+		pageMediaKey,
+		pageGeneration,
 		Math.max(0, Number(startIdx) || 0),
 		targetCodec,
 		targetKey,
 	].join("|");
+	return {
+		backupSearchEpoch,
+		cycleStartedAt,
+		searchResolution,
+		playbackCodec,
+		pageMediaKey,
+		pageGeneration,
+		searchKey,
+	};
+}
+
+async function _findBackupStream(
+	info: TTVABStreamInfo,
+	realFetch,
+	startIdx = 0,
+	currentResolution = null,
+	codecOverride = null,
+	searchDeadlineAt = 0,
+	earlyRetry = null,
+): Promise<TTVABBackupSearchResult> {
+	const {
+		backupSearchEpoch,
+		cycleStartedAt,
+		searchResolution,
+		playbackCodec,
+		pageMediaKey,
+		pageGeneration,
+		searchKey,
+	} = _getBackupSearchContext(info, startIdx, currentResolution, codecOverride);
 	if (!(info?._BackupSearchPromises instanceof Map)) {
 		info._BackupSearchPromises = new Map();
 	}
@@ -12872,7 +12945,10 @@ async function _findBackupStream(
 			activeSearchKeyParts[0] ===
 				(_normalizeMediaKey(info?.MediaKey) || "unknown") &&
 			Number(activeSearchKeyParts[1]) === backupSearchEpoch &&
-			Number(activeSearchKeyParts[2]) === cycleStartedAt,
+			Number(activeSearchKeyParts[2]) === cycleStartedAt &&
+			(activeSearchKeyParts.length === 6 ||
+				(activeSearchKeyParts[3] === pageMediaKey &&
+					Number(activeSearchKeyParts[4]) === pageGeneration)),
 	);
 	const activeSearchCodec = activeSearchMatchesContext
 		? activeSearchKeyParts[activeSearchKeyParts.length - 2]
@@ -12898,6 +12974,15 @@ async function _findBackupStream(
 			_shouldBridgeHeldAutoplayDuringSearch(info) &&
 			!_shouldHoldAutoplayBackupDuringAd(info)
 		) {
+			const bridge =
+				info._BackupSearchPromises.get(searchKey) === existingSearch
+					? _BackupSearchBridges.get(existingSearch)
+					: null;
+			if (bridge)
+				return _raceBackupSearchBridge(
+					existingSearch,
+					bridge.refresh(codecOverride, searchDeadlineAt, realFetch),
+				);
 			const bridged = await _refreshHeldAutoplayBackupPlaylist(
 				info,
 				realFetch,
@@ -13048,6 +13133,7 @@ async function _findBackupStream(
 	if (earlyRetry?.holdRecheck || earlyRetry?.mappedRequest)
 		_HoldSessionRechecks.set(searchPromise, earlyRetryController);
 	if (info) {
+		_BackupSearchBridges.set(searchPromise, bridge);
 		info._BackupSearchPromises.set(searchKey, searchPromise);
 		info._BackupSearchPromise = searchPromise;
 		info._BackupSearchKey = searchKey;
@@ -13064,20 +13150,18 @@ async function _findBackupStream(
 				}),
 			]).finally(() => clearTimeout(bridgeWaitTimeoutId));
 			if (raced?.m3u8) return raced;
-			const refresh = bridge.refresh(codecOverride, searchDeadlineAt);
-			const first = await Promise.race([
-				searchPromise.catch(() => null),
-				refresh,
-			]);
-			if (typeof first !== "string" && first?.m3u8) return first;
-			const bridged = await refresh;
-			if (bridged) {
-				_log(
-					"[Trace] Serving live-refreshed autoplay while HQ probe continues in background",
-					"info",
-				);
-				return { type: "autoplay", m3u8: bridged };
-			}
+			if (
+				pageMediaKey !==
+					(_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) || "") ||
+				pageGeneration !==
+					(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) ||
+				cycleStartedAt !== Math.max(0, Number(info.VisibleAdStartedAt) || 0)
+			)
+				return searchPromise;
+			return _raceBackupSearchBridge(
+				searchPromise,
+				bridge.refresh(codecOverride, searchDeadlineAt),
+			);
 		}
 	}
 	return searchPromise;
@@ -14056,11 +14140,11 @@ async function _searchBackupStream(
 								);
 								const m3u8 = released?.text ?? raw;
 								if (m3u8) {
+									if (earlyRetry && m3u8.includes("#EXT-X-GAP")) break;
 									if (
 										earlyRetry?.mappedRequest &&
 										(selectedCodecFamily !== "avc" ||
 											!selectedCodecIdentity ||
-											m3u8.includes("#EXT-X-GAP") ||
 											!/^#EXT-X-MAP:(?:.*,\s*)?URI="[^"\s]+"/m.test(
 												m3u8.split("#EXTINF:", 1)[0],
 											) ||
@@ -14169,9 +14253,7 @@ async function _searchBackupStream(
 											? liveWindow.firstSequence +
 												liveWindow.segments.length -
 												1
-											: earlyRetry.mappedRequest
-												? _parsePlaylistNewestMediaSequence(m3u8)
-												: _parsePlaylistFirstMediaSequence(m3u8);
+											: _parsePlaylistNewestMediaSequence(m3u8);
 										if (mediaSequence === null) break;
 										earlyRetry.candidate.releasedWindow = liveWindow;
 										const cleanAge = Date.now() - previousCleanAt;
