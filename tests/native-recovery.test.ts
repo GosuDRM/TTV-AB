@@ -548,6 +548,44 @@ describe("rapid native re-entry", () => {
 
 describe("compatible native playlist return", () => {
 	it.each([false, true])(
+		"carries clean visible checks into the same mapped native hold until ads return=%s",
+		async (adsReturn) => {
+			const f = setupHdNativeReturn(true, true);
+			Object.assign(f.info, {
+				IsShowingAd: true,
+				IsHoldingBackupAfterAd: false,
+				SilentBackupHoldStartedAt: 0,
+			});
+			const log = vi.fn();
+			f.context._log = log;
+			for (let index = 0; index < 8; index++) await f.poll();
+			expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+			expect(f.info.NativeRecoveryCandidateCleanCount).toBe(7);
+			expect(f.restored()).toBeUndefined();
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining("Native visible checks passed after 14000ms"),
+				"info",
+			);
+			if (adsReturn) {
+				await f.serve(true);
+				expect(f.info.NativeRecoveryCandidateCleanCount).toBe(0);
+				expect(f.restored()).toBeUndefined();
+				return;
+			}
+			await f.poll();
+			expect(f.info.NativeRecoveryCandidateCleanCount).toBe(8);
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining("Native hold checks passed after 16000ms"),
+				"info",
+			);
+			expect(f.restored()).toBeUndefined();
+			for (let index = 0; index < 5 && !f.restored(); index++) await f.poll();
+			expect(f.restored()).toBeDefined();
+			expect(f.target.mock.calls.length).toBeGreaterThanOrEqual(3);
+		},
+	);
+
+	it.each([false, true])(
 		"returns from a held backup while Twitch still lists the finished ad, owned native check=%s",
 		async (ownedCheck) => {
 			const f = setupHdNativeReturn();
