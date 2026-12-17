@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.2] - 2026-12-17
+
+Fixed
+
+- **HD at Startup** - Starting playback at 360p no longer cancels an HD check already underway, so an ad-free HD stream can take over sooner.
+- **HD Retries During Ad Breaks** - Ads on a follow-up check of an alternate session no longer make the player wait longer before trying HD again.
+- **Returning to the Original Stream** - Once the full ad break has ended, checks that confirmed the same Twitch stream was ad-free and advancing now count toward the return.
+- **Short Freezes After Ads** - If playback freezes at the end of the buffer, time already spent frozen now counts toward recovery when video appears across a short gap.
+
+Changed
+
+- **Break History in Generate Log** - The summary now includes up to eight earlier breaks on the same stream, so a later break no longer hides a previous stall or skip.
+- **Playback Diagnostics** - Logs now show when the player first reports advancing video during a break, what the player had buffered at the first stall or skip, and which media stayed muted. They also identify slow requests and distinguish returning to the tab from follow-up quality checks.
+
 ## [44.0.1] - 2026-12-17
 
 Fixed
