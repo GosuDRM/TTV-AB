@@ -181,6 +181,7 @@ type TTVABWorkerEventPayloads = {
 			container: string;
 			catalog: string;
 			since: number;
+			holdRechecks?: { cycleStartedAt: number; checks: number; adFree: number };
 		} | null;
 	};
 	PlaybackWorkerBootstrapObserved: { adsAllowed?: boolean };

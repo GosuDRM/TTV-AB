@@ -165,6 +165,7 @@ const _PlaybackServedDiagnostics = new Map<
 		container: string;
 		catalog: string;
 		since: number;
+		holdRechecks?: { cycleStartedAt: number; checks: number; adFree: number };
 	}
 >();
 
@@ -199,7 +200,18 @@ function _getPageLogServedPlayback(state, currentWorker = null) {
 		if (owner && owner !== report.workerGeneration) return null;
 		const { served, source, container, catalog, since, resolution, codec } =
 			report;
-		return { served, source, container, catalog, since, resolution, codec };
+		return {
+			served,
+			source,
+			container,
+			catalog,
+			since,
+			resolution,
+			codec,
+			...(owner && report.holdRechecks
+				? { holdRechecks: report.holdRechecks }
+				: {}),
+		};
 	} catch {
 		return null;
 	}
@@ -228,6 +240,7 @@ function _recordPlaybackServedDiagnostic(data) {
 			return false;
 		const field = (value, maxLength) =>
 			_getSafePageLogString(value, maxLength).replace(/\n/g, " ");
+		const checks = data.served === "hold" && data.holdRechecks;
 		_PlaybackServedDiagnostics.delete(mediaKey);
 		_PlaybackServedDiagnostics.set(mediaKey, {
 			pageGeneration,
@@ -238,6 +251,15 @@ function _recordPlaybackServedDiagnostic(data) {
 			codec: field(data.codec, 64),
 			container: field(data.container, 24),
 			catalog: field(data.catalog, 160),
+			...(checks
+				? {
+						holdRechecks: {
+							cycleStartedAt: _getSafePageLogNumber(checks.cycleStartedAt),
+							checks: _getSafePageLogNumber(checks.checks),
+							adFree: _getSafePageLogNumber(checks.adFree, -1),
+						},
+					}
+				: {}),
 			since,
 		});
 		while (_PlaybackServedDiagnostics.size > 8)

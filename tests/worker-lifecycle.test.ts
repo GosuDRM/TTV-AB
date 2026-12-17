@@ -12970,6 +12970,12 @@ describe("injected worker ad playlist validation", () => {
 				);
 				await vi.advanceTimersByTimeAsync(interval);
 				await first;
+				const mappedLogs = (runtime.scope.postMessage as Mock).mock.calls
+					.map(([event]) => event.message?.value?.m)
+					.filter((message) => message?.startsWith("[Break] mapped hold "));
+				expect(mappedLogs).toEqual([
+					expect.stringContaining(`live:testchannel cycle ${begin}:`),
+				]);
 				expect(tokens).toHaveLength(13);
 				expect(tokens).toContain("picture-by-picture");
 				await workerFetch(reloadedUrl);

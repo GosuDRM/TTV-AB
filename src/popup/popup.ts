@@ -1005,7 +1005,19 @@ function _formatLogIncident(result: LogCollectionResult) {
 	if (!key) return [];
 	const active = Number(context.activeCycleStartedAt) || 0;
 	let cycle = active;
-	let generation = 0;
+	const currentWorker =
+		active && Array.isArray(context.workers)
+			? context.workers.find(
+					(worker) =>
+						worker?.mediaKey === key &&
+						worker.isCurrentPlayerWorker === true &&
+						!worker.crashed &&
+						!worker.terminated,
+				)
+			: null;
+	const activeGeneration = Number(currentWorker?.generation) || 0;
+	let generation = activeGeneration;
+	let mappedHold = false;
 	const returns: string[] = [];
 	let stalls = "unknown";
 	let status = active ? "active" : "unknown";
@@ -1017,6 +1029,16 @@ function _formatLogIncident(result: LogCollectionResult) {
 			(entry.k && entry.k !== key)
 		)
 			continue;
+		if (
+			activeGeneration &&
+			entry.w &&
+			entry.g === activeGeneration &&
+			entry.m ===
+				`[Break] mapped hold ${key} cycle ${active}: no compatible silent hold for mapped media`
+		) {
+			mappedHold = true;
+			continue;
+		}
 		const match =
 			/^\[Break\] (ended|superseded|rebuffering) (\S+) cycle (\d+)(?: \(\w+\))?: (.*)$/.exec(
 				entry.m,
@@ -1065,6 +1087,16 @@ function _formatLogIncident(result: LogCollectionResult) {
 			: "unknown";
 	const media = context.media as PlainObject | null;
 	const serving = context.serving as PlainObject | null;
+	const rechecks = serving?.holdRechecks as PlainObject | undefined;
+	const activeDetails: string[] = [];
+	if (active) {
+		if (mappedHold)
+			activeDetails.push("No compatible silent hold for fragmented MP4");
+		if (serving?.served === "hold" && rechecks?.cycleStartedAt === active)
+			activeDetails.push(
+				`Ad-free replacement checks ${rechecks.adFree} of ${rechecks.checks}`,
+			);
+	}
 	const clean = (value) =>
 		_sanitizeLogExportText(value, 160).replace(/\n/g, " ") || "unknown";
 	const resolution =
@@ -1079,9 +1111,12 @@ function _formatLogIncident(result: LogCollectionResult) {
 						? `Interrupted return: ${attempt}`
 						: `Path: ${attempt}`,
 				)
-			: ["Path: unknown | Native return: unknown"]),
+			: active
+				? []
+				: ["Path: unknown | Native return: unknown"]),
+		...(activeDetails.length ? [activeDetails.join(" | ")] : []),
 		`Rebuffering: ${stalls} | Video advanced after return: ${advanced}`,
-		`At capture: selected ${clean(media?.selectedQuality)} | served ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
+		`At capture: selected ${clean(media?.selectedQuality)} | ${active ? "last served" : "served"} ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
 	];
 }
 
