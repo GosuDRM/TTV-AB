@@ -1390,6 +1390,58 @@ describe("popup log collection lifecycle", () => {
 		expect(summary()).not.toMatch(/unrelated|previous/);
 	});
 
+	it("ties an incompatible hold to the active cycle and current worker", () => {
+		const key = "live:channel";
+		const entry = {
+			w: true,
+			g: 4,
+			k: key,
+			m: "[Break] mapped hold live:channel cycle 100: no compatible silent hold for mapped media",
+		};
+		const context = {
+			currentAdMediaKey: key,
+			activeCycleStartedAt: 100,
+			workers: [{ mediaKey: key, generation: 4, isCurrentPlayerWorker: true }],
+			pinnedBackupPlayerType: "embed",
+		};
+		const summary = () =>
+			T<(value: unknown) => string[]>("_formatLogIncident")({
+				context,
+				entries: [entry],
+			}).join("\n");
+		expect(summary()).toContain("Worker g4 | active");
+		expect(summary()).toContain("No compatible silent hold for fragmented MP4");
+		expect(summary()).toContain("last served unknown");
+		expect(summary()).not.toContain("embed");
+		entry.g = 3;
+		expect(summary()).not.toContain("No compatible");
+		entry.g = 4;
+		context.activeCycleStartedAt++;
+		expect(summary()).not.toContain("No compatible");
+	});
+
+	it("shows the last served hold and matching rechecks before a return", () => {
+		const context = {
+			currentAdMediaKey: "live:channel",
+			activeCycleStartedAt: 100,
+			serving: {
+				served: "hold",
+				source: "hold",
+				holdRechecks: { cycleStartedAt: 100, checks: 6, adFree: 1 },
+			},
+		};
+		const summary = () =>
+			T<(value: unknown) => string[]>("_formatLogIncident")({
+				context,
+				entries: [],
+			}).join("\n");
+		expect(summary()).toContain("Worker unknown | active");
+		expect(summary()).toContain("Ad-free replacement checks 1 of 6");
+		expect(summary()).toContain("last served hold");
+		context.activeCycleStartedAt++;
+		expect(summary()).not.toContain("replacement checks");
+	});
+
 	it("keeps interrupted returns and the final path for one worker and cycle", () => {
 		const key = "live:channel";
 		const ended = (path: string, g = 2) => ({

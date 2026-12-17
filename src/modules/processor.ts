@@ -5051,7 +5051,23 @@ function _getServedPlaylistReport(info: Partial<TTVABStreamInfo>) {
 	const report = info && _ServedPlaylistReports.get(info);
 	if (!report) return null;
 	try {
-		return { ...report, catalog: _describeStreamCatalog(info) };
+		const evidence = _HoldSessionRecheckEvidence.get(info);
+		const holdRechecks =
+			report.served === "hold" &&
+			evidence &&
+			evidence.cycleStartedAt === info.VisibleAdStartedAt &&
+			evidence.checks > 0
+				? {
+						cycleStartedAt: evidence.cycleStartedAt,
+						checks: evidence.checks,
+						adFree: evidence.adFree,
+					}
+				: undefined;
+		return {
+			...report,
+			catalog: _describeStreamCatalog(info),
+			...(holdRechecks ? { holdRechecks } : {}),
+		};
 	} catch {
 		return { ...report, catalog: "" };
 	}
@@ -10381,6 +10397,12 @@ async function _processM3U8Core(
 					!mappedWithoutHold
 				)
 					throw error;
+				_logOncePerAdBreak(
+					info,
+					"mapped-recheck",
+					`[Break] mapped hold ${_normalizeMediaKey(info.MediaKey)} cycle ${info.VisibleAdStartedAt}: no compatible silent hold for mapped media`,
+					"info",
+				);
 				const mappedRequest = {
 					signal: requestSignal,
 					current: () =>
@@ -10407,12 +10429,6 @@ async function _processM3U8Core(
 					mappedRequest,
 				);
 				if (!retry) throw error;
-				_logOncePerAdBreak(
-					info,
-					"mapped-recheck",
-					"[Recovery] No compatible silent hold for mapped media; rechecking earlier streams for advancing ad-free video",
-					"info",
-				);
 				const result = await _awaitM3U8RequestContext(
 					_findBackupStream(
 						info,

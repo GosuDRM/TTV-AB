@@ -587,6 +587,20 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		},
 	);
 
+	it("reports held rechecks only for the cycle that ran them", async () => {
+		const f = setupMidroll();
+		for (let step = 0; step < 4; step++) expect(await f.poll()).toContain(hold);
+		const report = () => f.context._getServedPlaylistReport(f.info);
+		expect(report()?.holdRechecks).toMatchObject({
+			cycleStartedAt: f.info.VisibleAdStartedAt,
+			checks: expect.any(Number),
+			adFree: 0,
+		});
+		expect(report()?.holdRechecks.checks).toBeGreaterThan(0);
+		f.info.VisibleAdStartedAt++;
+		expect(report()?.holdRechecks).toBeUndefined();
+	});
+
 	const heldWindow = (first: number, last: number) => {
 		const lines = [
 			"#EXTM3U",

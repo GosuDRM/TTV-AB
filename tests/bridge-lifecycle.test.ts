@@ -373,6 +373,30 @@ describe("pre-freeze diagnostic forwarding", () => {
 		expect(media.lowLatencySource).toBeNull();
 	});
 
+	it("keeps only bounded hold counts in playback reports", () => {
+		const sanitize = g.sanitizeLogContext as (
+			value: unknown,
+		) => Record<string, Record<string, unknown>>;
+		const report = (checks: unknown, adFree: unknown, served = "hold") =>
+			sanitize({
+				pageUrl: "https://www.twitch.tv/example",
+				serving: {
+					served,
+					holdRechecks: { cycleStartedAt: 100, checks, adFree, url: "secret" },
+				},
+			}).serving.holdRechecks;
+		expect(report(10, 2)).toEqual({
+			cycleStartedAt: 100,
+			checks: 10,
+			adFree: 2,
+		});
+		expect(report(10, 11)).toBeUndefined();
+		expect(report(1000001, 0)).toBeUndefined();
+		expect(report(3, -1)).toBeUndefined();
+		expect(report("10", 0)).toBeUndefined();
+		expect(report(10, 2, "backup")).toBeUndefined();
+	});
+
 	it("sanitizes the served stream summary and the last video error", () => {
 		const sanitize = g.sanitizeLogContext as (
 			value: unknown,

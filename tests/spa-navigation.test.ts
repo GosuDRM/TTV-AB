@@ -685,6 +685,12 @@ describe("_collectPageLogContext", () => {
 			get({ ...state, PagePlaybackContextGeneration: 3 }, worker),
 		).toBeNull();
 		expect(get(state, { __TTVABGeneration: 8 })).toBeNull();
+		const holdRechecks = { cycleStartedAt: 90000, checks: 7, adFree: 1 };
+		expect(
+			record({ ...report, served: "hold", source: "hold", holdRechecks }),
+		).toBe(true);
+		expect(get(state, worker)).toMatchObject({ holdRechecks });
+		expect(get(state, { __TTVABGeneration: 8 })).toBeNull();
 		expect(record({ ...report, workerGeneration: 6 })).toBe(false);
 		expect(record(owner)).toBe(true);
 		expect(get(state, worker)).toBeNull();

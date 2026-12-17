@@ -1967,8 +1967,26 @@ function sanitizePlaybackServedDiagnostics(value) {
 		!["native", "backup", "hold"].includes(value.served)
 	)
 		return null;
+	const rechecks =
+		value.served === "hold" && isPlainObject(value.holdRechecks)
+			? value.holdRechecks
+			: null;
+	const cycleStartedAt = sanitizeLogTimestamp(rechecks?.cycleStartedAt);
+	const checks = rechecks?.checks;
+	const adFree = rechecks?.adFree;
+	const validChecks =
+		cycleStartedAt &&
+		Number.isSafeInteger(checks) &&
+		checks > 0 &&
+		checks <= 1000000 &&
+		Number.isSafeInteger(adFree) &&
+		adFree >= 0 &&
+		adFree <= checks;
 	return {
 		served: value.served,
+		...(validChecks
+			? { holdRechecks: { cycleStartedAt, checks, adFree } }
+			: {}),
 		source: sanitizeLogContextString(value.source, 48),
 		...(typeof value.resolution === "string" &&
 		/^\d{1,5}x\d{1,5}$/.test(value.resolution)

@@ -751,7 +751,15 @@ function _formatLogIncident(result) {
         return [];
     const active = Number(context.activeCycleStartedAt) || 0;
     let cycle = active;
-    let generation = 0;
+    const currentWorker = active && Array.isArray(context.workers)
+        ? context.workers.find((worker) => worker?.mediaKey === key &&
+            worker.isCurrentPlayerWorker === true &&
+            !worker.crashed &&
+            !worker.terminated)
+        : null;
+    const activeGeneration = Number(currentWorker?.generation) || 0;
+    let generation = activeGeneration;
+    let mappedHold = false;
     const returns = [];
     let stalls = "unknown";
     let status = active ? "active" : "unknown";
@@ -761,6 +769,14 @@ function _formatLogIncident(result) {
             !entry.m.startsWith("[Break] ") ||
             (entry.k && entry.k !== key))
             continue;
+        if (activeGeneration &&
+            entry.w &&
+            entry.g === activeGeneration &&
+            entry.m ===
+                `[Break] mapped hold ${key} cycle ${active}: no compatible silent hold for mapped media`) {
+            mappedHold = true;
+            continue;
+        }
         const match = /^\[Break\] (ended|superseded|rebuffering) (\S+) cycle (\d+)(?: \(\w+\))?: (.*)$/.exec(entry.m);
         if (!match || match[2] !== key)
             continue;
@@ -807,6 +823,14 @@ function _formatLogIncident(result) {
         : "unknown";
     const media = context.media;
     const serving = context.serving;
+    const rechecks = serving?.holdRechecks;
+    const activeDetails = [];
+    if (active) {
+        if (mappedHold)
+            activeDetails.push("No compatible silent hold for fragmented MP4");
+        if (serving?.served === "hold" && rechecks?.cycleStartedAt === active)
+            activeDetails.push(`Ad-free replacement checks ${rechecks.adFree} of ${rechecks.checks}`);
+    }
     const clean = (value) => _sanitizeLogExportText(value, 160).replace(/\n/g, " ") || "unknown";
     const resolution = Number(media?.width) > 0 && Number(media?.height) > 0
         ? `${Number(media.width)}x${Number(media.height)}`
@@ -817,9 +841,12 @@ function _formatLogIncident(result) {
             ? returns.map((attempt, index) => active || index < returns.length - 1
                 ? `Interrupted return: ${attempt}`
                 : `Path: ${attempt}`)
-            : ["Path: unknown | Native return: unknown"]),
+            : active
+                ? []
+                : ["Path: unknown | Native return: unknown"]),
+        ...(activeDetails.length ? [activeDetails.join(" | ")] : []),
         `Rebuffering: ${stalls} | Video advanced after return: ${advanced}`,
-        `At capture: selected ${clean(media?.selectedQuality)} | served ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
+        `At capture: selected ${clean(media?.selectedQuality)} | ${active ? "last served" : "served"} ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
     ];
 }
 function _buildTabLogSection(tab, index, result, maxCharacters, beforeReload = false) {
