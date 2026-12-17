@@ -1552,8 +1552,14 @@ describe("_pruneDisconnectedSuppressedMedia", () => {
 		const detached = addSuppressed(false);
 		suppressionState().activeMediaKey = "live:testchannel";
 
+		const log = vi.fn();
+		g._log = log;
 		const pruned = prune()();
 
+		expect(log).toHaveBeenCalledWith(
+			"Kept a detached media element muted after suppression",
+			"info",
+		);
 		expect(pruned).toBe(1);
 		expect(detached.muted).toBe(true);
 		expect(detached.defaultMuted).toBe(true);
@@ -1589,6 +1595,19 @@ describe("_restoreSuppressedMediaAfterAd", () => {
 
 	afterEach(() => {
 		g._getPrimaryMediaElement = realGetPrimary;
+	});
+
+	it("distinguishes connected competitors from detached media at native return", () => {
+		const log = vi.fn();
+		g._log = log;
+		g._getPrimaryMediaElement = () => null;
+		addSuppressed(true);
+		addSuppressed(false);
+		expect(restore()("testchannel", "live:testchannel")).toBe(0);
+		expect(log.mock.calls).toEqual([
+			["Kept a connected competitor muted after suppression", "info"],
+			["Kept a detached media element muted after suppression", "info"],
+		]);
 	});
 
 	it("restores even when the ending key differs but that ad cycle is over", () => {
@@ -1666,7 +1685,10 @@ describe("_restoreSuppressedMediaAfterAd", () => {
 			0,
 		);
 		expect(detachedStale.muted).toBe(true);
-		expect(logs).toEqual(["Restored 1 suppressed media element after ad"]);
+		expect(logs).toEqual([
+			"Kept a detached media element muted after suppression",
+			"Restored 1 suppressed media element after ad",
+		]);
 	});
 
 	it("restores a detached primary that remounts after ad cleanup", () => {

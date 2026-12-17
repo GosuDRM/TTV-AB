@@ -755,6 +755,93 @@ describe("ad break rebuffering summary", () => {
 		run("_resetAdRebufferState");
 	});
 
+	it("times the first visible frame and playhead advance separately from stalls or skips", () => {
+		const { video } = makePlayback();
+		let frames = 20;
+		let dropped = 0;
+		let source = "blob:first";
+		Object.defineProperties(video, {
+			getVideoPlaybackQuality: {
+				value: () => ({
+					totalVideoFrames: frames,
+					droppedVideoFrames: dropped,
+				}),
+			},
+			currentSrc: { get: () => source },
+		});
+		const sample = (afterBreak = false) =>
+			run(
+				"_sampleAdRebuffering",
+				video,
+				"live:testchannel",
+				1000000,
+				afterBreak,
+			);
+		vi.advanceTimersByTime(15000);
+		sample();
+		vi.advanceTimersByTime(500);
+		frames++;
+		dropped++;
+		sample();
+		vi.advanceTimersByTime(500);
+		frames++;
+		source = "blob:second";
+		sample();
+		vi.advanceTimersByTime(500);
+		frames++;
+		sample();
+		vi.advanceTimersByTime(500);
+		frames++;
+		sample();
+		run("_logAdRebufferSummary");
+		sample(true);
+		vi.advanceTimersByTime(500);
+		frames++;
+		sample(true);
+		expect(
+			vi
+				.mocked(g._log)
+				.mock.calls.filter(([line]) =>
+					String(line).startsWith("[Break] advancing"),
+				),
+		).toEqual([
+			[
+				"[Break] advancing live:testchannel cycle 1000000: first video advance observed 16.5s into break",
+				"info",
+			],
+		]);
+		expect(rebufferLogs()[0][0]).toContain("none over 2.0s visible");
+	});
+
+	it("logs the first stall and skip with their own buffered ranges", () => {
+		const { video, sample } = makePlayback();
+		sample.advancing = false;
+		const poll = () =>
+			run("_sampleAdRebuffering", video, "live:testchannel", 1000000, true);
+		poll();
+		for (let index = 0; index < 3; index++) {
+			vi.advanceTimersByTime(500);
+			poll();
+		}
+		sample.advancing = true;
+		vi.advanceTimersByTime(500);
+		poll();
+		expect(
+			vi
+				.mocked(g._log)
+				.mock.calls.filter(([line]) => String(line).startsWith("[Break]")),
+		).toEqual([
+			[
+				"[Break] stall live:testchannel cycle 1000000: after return, time 20.00, ready 4, paused false, buffered 0.00-22.00",
+				"warning",
+			],
+			[
+				"[Break] skip live:testchannel cycle 1000000: after return, time 22.00, ready 4, paused false, buffered 0.00-24.00",
+				"warning",
+			],
+		]);
+	});
+
 	it("measures wall-clock stalls across speed changes and seeks", () => {
 		const { video } = makePlayback();
 		let time = 10;
@@ -1198,6 +1285,72 @@ describe("buffer holes while the player reports paused", () => {
 			lastCheckedAt: Date.now(),
 		});
 	}
+
+	it.each([
+		"playing",
+		"paused",
+		"source",
+		"seek",
+		"wide",
+		"replacement",
+		"hidden",
+		"no range",
+		"late",
+		"edge",
+	])(
+		"counts a stable post-ad freeze before the next buffered range appears (%s)",
+		(condition) => {
+			const p = makeHoleVideo();
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			p.sample.paused = condition === "paused";
+			startPostAdRecovery();
+			let next = 0;
+			let source = "blob:first";
+			let seeking = false;
+			let end = 48;
+			Object.defineProperties(p.video, {
+				currentSrc: { get: () => source },
+				seeking: { get: () => seeking },
+				buffered: {
+					get: () => ({
+						length: next ? 2 : 1,
+						start: (index: number) => (index ? next : 20),
+						end: (index: number) => (index ? 58 : end),
+					}),
+				},
+			});
+			const sample = () =>
+				run(
+					"_handlePendingPostAdRecovery",
+					p.player,
+					p.player.core,
+					p.video,
+					"testchannel",
+					"live:testchannel",
+					"live",
+				);
+			sample();
+			vi.advanceTimersByTime(600);
+			seeking = condition === "seek";
+			sample();
+			seeking = false;
+			expect(p.seeks).toEqual([]);
+			vi.advanceTimersByTime(condition === "late" ? 2200 : 600);
+			if (condition === "source") source = "blob:second";
+			if (condition === "edge") end = 48.05;
+			if (condition === "hidden")
+				vi.mocked(g._isNativeDocumentHidden).mockReturnValue(true);
+			if (condition === "replacement")
+				Object.assign(g._PostAdRecoveryTransactionState as object, {
+					requiresReplacement: true,
+				});
+			if (condition !== "no range") next = condition === "wide" ? 51 : 50;
+			sample();
+			expect(p.seeks).toEqual(
+				["playing", "paused"].includes(condition) ? [50.05] : [],
+			);
+		},
+	);
 
 	it.each([true, false])(
 		"resumes advancing from a paused hidden gap after the seek, post=%s",
