@@ -1360,7 +1360,13 @@ describe("popup log collection lifecycle", () => {
 					w: true,
 					k: key,
 					g: 4,
-					m: "[Break] ended live:channel cycle 90: previous",
+					m: "[Break] ended live:channel cycle 90 (preroll): previous; native return by playlist",
+				},
+				{
+					m: "[Break] rebuffering live:channel cycle 90: 1 stall, 1.6s total over 70.0s visible (at 86.2s for 1.6s); 1 skip ahead, 1.7s of stream skipped",
+				},
+				{
+					m: "[Break] advancing live:channel cycle 90: first video advance observed 17.7s into break",
 				},
 				{
 					w: true,
@@ -1387,7 +1393,48 @@ describe("popup log collection lifecycle", () => {
 		);
 		recovery.workerGeneration = 4;
 		expect(summary()).toContain("Video advanced after return: unknown");
-		expect(summary()).not.toMatch(/unrelated|previous/);
+		expect(summary()).not.toContain("unrelated");
+		expect(summary()).toContain(
+			"Earlier break: live:channel cycle 90 | Worker g4 | ended | previous | Native return: playlist | first video advance observed 17.7s into break | Rebuffering: 1 stall, 1.6s total over 70.0s visible; 1 skip ahead, 1.7s of stream skipped",
+		);
+	});
+
+	it("bounds prior cycles and isolates page evidence from workers and future cycles", () => {
+		const key = "live:channel";
+		const entries = Array.from({ length: 12 }, (_, index) => ({
+			w: true,
+			g: 2,
+			k: key,
+			m: `[Break] ended ${key} cycle ${index + 1}: path-${index + 1}`,
+		}));
+		const summary = T<(value: unknown) => string[]>("_formatLogIncident")({
+			context: { currentAdMediaKey: key, activeCycleStartedAt: 11 },
+			entries: [
+				...entries,
+				{
+					w: true,
+					g: 3,
+					k: key,
+					m: "[Break] ended live:channel cycle 10: replacement",
+				},
+				{
+					w: true,
+					g: 3,
+					k: key,
+					m: "[Break] rebuffering live:channel cycle 10: fake",
+				},
+				{
+					m: "[Break] advancing live:channel cycle 11: first video advance observed 1.5s into break",
+				},
+			],
+		}).join("\n");
+		expect(summary.match(/Earlier break:/g)).toHaveLength(8);
+		expect(summary).toContain("2 older breaks omitted from summary");
+		expect(summary).toContain("cycle 10 | Worker g3 | ended | replacement");
+		expect(summary).toContain(
+			"Playback: first video advance observed 1.5s into break",
+		);
+		expect(summary).not.toMatch(/fake|path-12|path-10|cycle [12] /);
 	});
 
 	it("ties an incompatible hold to the active cycle and current worker", () => {
