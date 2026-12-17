@@ -2646,8 +2646,10 @@ describe.each(["preroll", "midroll"])(
 				expect(await first).not.toContain("stitched-ad");
 				const firstSearchAsks = siteAsks();
 				expect(firstSearchAsks).toBeGreaterThan(0);
-				expect(logs).toContain(
-					`[Trace] site/${platform} did not answer within 8s; checking the next source`,
+				expect(logs).toContainEqual(
+					expect.stringContaining(
+						`site exhausted its 8s budget during site/${platform} token`,
+					),
 				);
 				f.control.slowTokenDelayMs = 0;
 				f.control[cleanControl] = true;
@@ -3825,6 +3827,7 @@ describe("HD backup probation through playlist polling", () => {
 		);
 		expect(searchEndsAt).toBeGreaterThan(rejectedAt);
 		expect(events.slice(rejectedAt + 1, searchEndsAt)).toContain("token site");
+		expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
 		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
 	});
 
@@ -4911,6 +4914,177 @@ describe("HD backup probation through playlist polling", () => {
 		expect(siteRequestTimes.at(-1) - probationAt).toBeGreaterThanOrEqual(6_000);
 		expect(f.tokens).toEqual(["site"]);
 	});
+});
+
+describe("midroll HD rechecks on the autoplay bridge", () => {
+	it("does not escalate the site cooldown for cached variants that fail confirmation", async () => {
+		const f = setupEmergencyBridge("midroll");
+		Object.assign(f.state, {
+			AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+			DisableAutoplayBackup: false,
+			BackupPlayerTypes: ["site", "autoplay"],
+		});
+		Object.assign(f.control, {
+			delayMs: 160,
+			androidClean: true,
+			iosClean: true,
+			ps5Clean: true,
+		});
+		const strikes: number[] = [];
+		f.context._log = (line: string) => {
+			for (const platform of ["android", "ios", "ps5"] as const) {
+				if (line.includes(`site/${platform} held for a second`))
+					f.control[`${platform}Clean`] = false;
+				if (line.includes(`Rejected site/${platform} (ad-marked)`))
+					strikes.push(f.info.BackupAdMarkedCounts.get("site"));
+			}
+		};
+		for (let index = 0; index < 70 && strikes.length < 3; index++) {
+			expect(await settlePoll(f.poll())).not.toContain("stitched-ad");
+			await vi.advanceTimersByTimeAsync(1800);
+		}
+		expect(strikes).toEqual([1, 2, 3]);
+		expect(f.info.BackupAdMarkedCounts.get("site")).toBe(3);
+	});
+
+	it("logs one foreground transition for repeated checks of the same candidate", async () => {
+		const f = setupEmergencyBridge("midroll");
+		Object.assign(f.state, {
+			DisableAutoplayBackup: false,
+			BackupPlayerTypes: ["site", "autoplay"],
+		});
+		Object.assign(f.control, { delayMs: 120, normalClean: true });
+		const log = vi.fn();
+		f.context._log = log;
+		await settlePoll(f.poll());
+		await vi.advanceTimersByTimeAsync(2450);
+		Object.assign(f.info, {
+			IsShowingAd: false,
+			IsHoldingBackupAfterAd: true,
+			SilentBackupHoldStartedAt: Date.now(),
+		});
+		f.state.PagePlaybackVisibleSinceAt = Date.now();
+		for (let index = 0; index < 5; index++) {
+			await settlePoll(f.poll());
+			await vi.advanceTimersByTimeAsync(1800);
+		}
+		expect(
+			log.mock.calls.filter(([message]) =>
+				message.includes("returned to foreground"),
+			),
+		).toHaveLength(1);
+		expect(log).toHaveBeenCalledWith(
+			expect.stringContaining("Continuing the pending clean backup check"),
+			"info",
+		);
+		expect(f.info.LastCleanBackupPlayerType).toBe("site");
+	});
+});
+
+describe("first autoplay refresh during HD confirmation", () => {
+	it.each(["clean", "ads", "replaced", "late cooldown"])(
+		"keeps the initial bridge and rechecks only its own HD candidate (%s)",
+		async (condition) => {
+			const f = setupEmergencyBridge("preroll");
+			Object.assign(f.state, {
+				DisableAutoplayBackup: false,
+				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+			});
+			Object.assign(f.control, {
+				delayMs: 1100,
+				autoplayClean: false,
+				pictureByPictureClean: true,
+				ps4Clean: true,
+			});
+			const original = f.fetch.getMockImplementation();
+			if (!original) throw new Error("Missing network fixture");
+			let attempts = 0;
+			const log = vi.fn();
+			f.context._log = log;
+			f.fetch.mockImplementation(async (input, options) => {
+				const url = String(input);
+				if (url.includes("/picture-by-picture/")) {
+					f.control.delayMs = 400;
+					if (++attempts === 1)
+						return new Promise<Response>((_, reject) =>
+							options?.signal?.addEventListener(
+								"abort",
+								() => reject(new DOMException("aborted", "AbortError")),
+								{ once: true },
+							),
+						);
+					if (attempts === 2 && condition === "replaced")
+						f.info.BackupEncodingsM3U8Cache.site = {
+							...f.info.BackupEncodingsM3U8Cache.site,
+						};
+					if (attempts === 2 && condition === "late cooldown")
+						f.info.FailedBackupPlayerTypes.set("autoplay", Date.now() + 10000);
+				}
+				return original(input, options);
+			});
+			const first = await settlePoll(f.poll());
+			expect(first).toContain("/picture-by-picture/360/");
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining(
+					"autoplay exhausted its 8s budget during autoplay/picture-by-picture media (2500ms on request, 8000ms total, 0ms past deadline)",
+				),
+				"warning",
+			);
+			if (condition === "late cooldown") {
+				expect(f.info.FailedBackupPlayerTypes.get("autoplay")).toBeGreaterThan(
+					Date.now(),
+				);
+				return;
+			}
+			expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
+			if (condition === "replaced") {
+				expect(f.info._BackupProbation).toBeFalsy();
+				expect(log).toHaveBeenCalledWith(
+					expect.stringContaining("site/ps4 changed during confirmation"),
+					"info",
+				);
+				return;
+			}
+			expect(f.info._BackupProbation).toMatchObject({
+				type: "site",
+				cleanChecks: 1,
+				cache: { tokenVariant: "ps4" },
+			});
+			const firstAt = Date.now();
+			const retryAt = f.info.FailedBackupPlayerTypes.get("site");
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(await settlePoll(f.poll())).toContain("/picture-by-picture/360/");
+			expect(Date.now() - firstAt).toBeLessThanOrEqual(2000);
+			expect(f.info._BackupProbation?.type).toBe("site");
+			f.control.ps4Clean = condition === "clean";
+			for (let index = 0; index < 5; index++) {
+				await vi.advanceTimersByTimeAsync(1600);
+				const output = await settlePoll(f.poll());
+				expect(output).not.toContain("stitched-ad");
+				if (condition === "ads") {
+					if (f.info._BackupSearchPromise)
+						await settlePoll(f.info._BackupSearchPromise);
+					expect(output).toContain("/picture-by-picture/360/");
+					expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+					expect(f.info.FailedBackupPlayerTypes.get("site")).toBe(retryAt);
+					expect(f.info._BackupProbation).toBeNull();
+					expect(log).toHaveBeenCalledWith(
+						"[Trace] Rejected site/ps4 (ad-marked)",
+						"warning",
+					);
+					return;
+				}
+				if (output.includes("/site-ps4/1080/")) {
+					expect(Date.now() - firstAt).toBeGreaterThanOrEqual(8000);
+					expect(Date.now()).toBeLessThan(retryAt);
+					expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+					return;
+				}
+				expect(output).toContain("/picture-by-picture/360/");
+			}
+			throw new Error("The HD session never took over");
+		},
+	);
 });
 
 describe("mixed-codec preroll playback", () => {

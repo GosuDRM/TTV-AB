@@ -1830,6 +1830,7 @@ function _isBackupProbationDue(info: TTVABStreamInfo) {
 		_isBackupProbationCurrent(info, probation) &&
 			probation.at >= probation.cycleStartedAt &&
 			Date.now() - probation.at >= 1500 &&
+			!_shouldHoldAutoplayBackupDuringAd(info) &&
 			(info.ActiveBackupPlayerType === "autoplay" ||
 				info.LastCleanBackupPlayerType === "autoplay") &&
 			(!_isBackupPlayerRetryCoolingDown(info, probation.type) ||
@@ -1984,7 +1985,8 @@ function _startPendingBackupQualityProbe(
 	);
 	if (!hdRetriesCapped)
 		_log(
-			foregroundQualityProbeAt
+			foregroundQualityProbeAt >
+				(Number(info._ForegroundQualityProbeAppliedAt) || 0)
 				? "[Trace] Playback returned to foreground; probing normal-quality backup while the clean bridge keeps refreshing"
 				: qualityProbeRetry
 					? "[Trace] Retrying normal-quality backup while the clean bridge keeps refreshing"
@@ -2332,15 +2334,20 @@ function _advanceExactNativeRecoveryCandidate(
 	const requiredCleanPlaylists =
 		_getResolvedAdEndMinCleanPlaylists() + escalation;
 	const requiredCleanMs = _getResolvedAdEndGraceMs() + escalation * 2500;
-	return info.NativeRecoveryCandidateCleanCount >= requiredCleanPlaylists &&
+	const elapsed =
 		Date.now() -
-			Math.max(
-				0,
-				Number(info.NativeRecoveryCandidateStartedAt) || Date.now(),
-			) >=
-			requiredCleanMs
-		? "ready"
-		: "pending";
+		Math.max(0, Number(info.NativeRecoveryCandidateStartedAt) || Date.now());
+	if (
+		info.NativeRecoveryCandidateCleanCount < requiredCleanPlaylists ||
+		elapsed < requiredCleanMs
+	)
+		return "pending";
+	_logOncePerAdBreak(
+		info,
+		`native-ready-${stage}`,
+		`[Recovery] Native ${stage} checks passed after ${elapsed}ms (${info.NativeRecoveryCandidateCleanCount}/${requiredCleanPlaylists} advances, minimum ${requiredCleanMs}ms)`,
+	);
+	return "ready";
 }
 
 function _isNativeRecoveryCodecHandoffReady(
@@ -9510,7 +9517,13 @@ async function _processM3U8Core(
 		heldBackupPlayerType,
 		heldBackupResolution,
 	) => {
-		_resetNativeRecoveryCandidateState(info);
+		if (
+			!requestAdContext?.exactNativeRecoveryReady ||
+			!_getVideoCodecIdentity(directResolution?.Codecs) ||
+			hasAds ||
+			!_isCurrentAdPodComplete(info)
+		)
+			_resetNativeRecoveryCandidateState(info);
 		info.IsShowingAd = false;
 		info.IsHoldingBackupAfterAd = true;
 		info.SilentBackupHoldStartedAt = enteredAt;
@@ -11403,7 +11416,10 @@ async function _refreshHeldAutoplayBackupPlaylist(
 	currentResolution = null,
 	codecOverride = null,
 	commitDeadlineAt = 0,
-	failure: { reason?: string } | null = null,
+	outcome: {
+		reason?: string;
+		initialSelection?: TTVABBackupSelection;
+	} | null = null,
 ): Promise<string | null> {
 	const selectedBackupSequence = info._BackupSelection?.sequence;
 	const selectionSequence =
@@ -11423,6 +11439,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 				_shouldBridgeHeldAutoplayDuringSearch(info),
 		);
 	if (!canRefresh()) return null;
+	const previousCooldown = info.FailedBackupPlayerTypes?.get("autoplay");
 	const encCache = info?.BackupEncodingsM3U8Cache?.autoplay;
 	const enc = typeof encCache === "string" ? encCache : encCache?.m3u8 || null;
 	if (!enc) return null;
@@ -11474,7 +11491,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		encBaseUrl,
 	);
 	const fail = (reason: string) => {
-		if (failure) failure.reason = reason;
+		if (outcome) outcome.reason = reason;
 		return null;
 	};
 	try {
@@ -11517,24 +11534,32 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		if (hasAds) return fail("ad-marked");
 		if (info.BackupEncodingsM3U8Cache?.autoplay !== encCache)
 			return fail("superseded");
-		return (
-			_commitBackupPlaylist(
-				info,
-				m3u8,
-				selectionSequence,
-				{
-					releasedWindow: released?.liveWindow,
-					playlistUrl: streamUrl,
-					sessionUrl: encBaseUrl,
-					playerType: "autoplay",
-					tokenVariant: encCache?.tokenVariant || null,
-					resolution: selectedResolution,
-					codecFamily: selectedCodecFamily,
-					codec: selectedCodecIdentity,
-				},
-				true,
-			) ?? fail("superseded")
+		const committed = _commitBackupPlaylist(
+			info,
+			m3u8,
+			selectionSequence,
+			{
+				releasedWindow: released?.liveWindow,
+				playlistUrl: streamUrl,
+				sessionUrl: encBaseUrl,
+				playerType: "autoplay",
+				tokenVariant: encCache?.tokenVariant || null,
+				resolution: selectedResolution,
+				codecFamily: selectedCodecFamily,
+				codec: selectedCodecIdentity,
+			},
+			true,
 		);
+		if (!committed) return fail("superseded");
+		if (outcome && selectedBackupSequence == null && info._BackupSelection) {
+			outcome.initialSelection = info._BackupSelection;
+			if (
+				previousCooldown &&
+				info.FailedBackupPlayerTypes.get("autoplay") === previousCooldown
+			)
+				_clearBackupPlayerRetryCooldown(info, "autoplay");
+		}
+		return committed;
 	} catch {
 		return fail("request failed");
 	}
@@ -12797,7 +12822,8 @@ const _HoldSessionRechecks = new WeakMap<
 function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 	let pending: Promise<string | null> | null = null;
 	let refreshed: string | null = null;
-	const failure: { reason?: string } = {};
+	const outcome: { reason?: string; initialSelection?: TTVABBackupSelection } =
+		{};
 	const refresh = (codec, deadlineAt = 0, fetchPlaylist = realFetch) => {
 		const fetchBridge = () =>
 			_refreshHeldAutoplayBackupPlaylist(
@@ -12806,7 +12832,7 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 				target,
 				codec,
 				deadlineAt,
-				failure,
+				outcome,
 			);
 		if (
 			deadlineAt ||
@@ -12814,7 +12840,7 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 				codec || info.LastCleanBackupCodec || info.LastCleanBackupCodecFamily,
 			) !== "avc"
 		) {
-			delete failure.reason;
+			delete outcome.reason;
 			return fetchBridge();
 		}
 		if (pending) return pending;
@@ -12827,7 +12853,7 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 			_shouldBridgeHeldAutoplayDuringSearch(info)
 		)
 			return Promise.resolve(refreshed);
-		delete failure.reason;
+		delete outcome.reason;
 		refreshed = null;
 		pending = fetchBridge()
 			.then((playlist) => {
@@ -12839,7 +12865,7 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 			});
 		return pending;
 	};
-	return { refresh, failure };
+	return { refresh, outcome };
 }
 
 const _BackupSearchBridges = new WeakMap<
@@ -13213,7 +13239,8 @@ async function _searchBackupStream(
 	const pageGeneration =
 		Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0;
 	const searchIsCurrent = () =>
-		selectionSequence >= (info._BackupSelection?.sequence || 0) &&
+		(selectionSequence >= (info._BackupSelection?.sequence || 0) ||
+			info._BackupSelection === bridge.outcome.initialSelection) &&
 		pageMediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
 		pageGeneration ===
 			(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) &&
@@ -13643,13 +13670,18 @@ async function _searchBackupStream(
 						? typeController.signal
 						: requestSignal;
 			let typeTimedOut = false;
+			let probeStage = "token";
+			let probeStartedAt = Date.now();
 			let attemptTokenVariant: string | null = null;
 			const onTypeTimeout = () => {
 				typeController?.abort();
 				if (typeTimedOut || typeDeadlineAt !== typeBudgetAt) return;
 				typeTimedOut = true;
+				const now = Date.now();
+				const totalMs =
+					now - typeBudgetAt + _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS;
 				_log(
-					`[Trace] ${attemptTokenVariant ? `${pt}/${attemptTokenVariant}` : pt} did not answer within ${_BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS / 1000}s; checking the next source`,
+					`[Trace] ${pt} exhausted its ${_BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS / 1000}s budget during ${attemptTokenVariant ? `${pt}/${attemptTokenVariant}` : pt} ${probeStage} (${Math.max(0, now - probeStartedAt)}ms on request, ${totalMs}ms total, ${Math.max(0, now - typeBudgetAt)}ms past deadline). Checking the next source`,
 					"warning",
 				);
 			};
@@ -13833,6 +13865,13 @@ async function _searchBackupStream(
 						info.BackupEncodingsM3U8Cache[pt] = null;
 					encCache = null;
 				}
+				if (
+					encCache?.tokenVariant &&
+					info.ActiveBackupPlayerType !== pt &&
+					(encCache.tokenVariant === _PRE_BREAK_SESSION_VARIANT ||
+						_getBackupTokenVariants(info, pt).includes(encCache.tokenVariant))
+				)
+					isTokenVariantRetry = true;
 				const keptInThisBreak =
 					encCache?.tokenVariant === _KEPT_SESSION_VARIANT &&
 					(keptSession ||
@@ -13874,6 +13913,8 @@ async function _searchBackupStream(
 							`${pt}/${_hasSignedInViewerAuthorization() ? "signed-in" : "this-browser"}`,
 						);
 					try {
+						probeStage = "token";
+						probeStartedAt = Date.now();
 						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
 							_getToken(
 								info,
@@ -13932,6 +13973,8 @@ async function _searchBackupStream(
 									invalidateCache = true;
 									continue;
 								}
+								probeStage = "master";
+								probeStartedAt = Date.now();
 								const masterProbe = await _awaitBackupProbeBeforeDeadline(
 									_fetchWithTimeout(realFetch, usherUrl.href, {
 										signal: typeSignal,
@@ -14112,6 +14155,10 @@ async function _searchBackupStream(
 									"info",
 								);
 							}
+							attemptTokenVariant =
+								activeCacheEntry?.tokenVariant || tokenVariant;
+							probeStage = "media";
+							probeStartedAt = Date.now();
 							const streamProbe = await _awaitBackupProbeBeforeDeadline(
 								_fetchWithTimeout(realFetch, streamUrl, {
 									signal: typeSignal,
@@ -14461,8 +14508,18 @@ async function _searchBackupStream(
 											}
 											const bridged = bridgedProbe.value;
 											if (bridged) {
-												info._BackupProbation = nextProbation;
-												if (needsSecondLook)
+												const currentProbation =
+													_isBackupProbationCurrent(info, nextProbation) &&
+													info._BackupProbationByType?.get(pt) ===
+														nextProbation;
+												if (currentProbation)
+													info._BackupProbation = nextProbation;
+												if (!currentProbation)
+													_log(
+														`[Trace] ${sourceLabel} changed during confirmation; continuing clean autoplay bridge`,
+														"info",
+													);
+												else if (needsSecondLook)
 													_log(
 														`[Trace] ${sourceLabel} held for a second clean check; continuing clean autoplay bridge`,
 														"info",
@@ -14476,9 +14533,9 @@ async function _searchBackupStream(
 												backupM3u8 = bridged;
 												break;
 											}
-											if (bridge.failure.reason)
+											if (bridge.outcome.reason)
 												_log(
-													`[Trace] Clean autoplay bridge could not be refreshed (${bridge.failure.reason}); ${sourceLabel} cannot wait behind it for its clean check`,
+													`[Trace] Clean autoplay bridge could not be refreshed (${bridge.outcome.reason}); ${sourceLabel} cannot wait behind it for its clean check`,
 													"info",
 												);
 											if (needsSecondLook && isSessionNeutralCandidate) {

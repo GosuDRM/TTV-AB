@@ -3085,6 +3085,7 @@ describe("_findBackupStream fresh-session probation", () => {
 				);
 				await vi.advanceTimersByTimeAsync(7999);
 				expect(signals.has("embed")).toBe(false);
+				vi.setSystemTime(Date.now() + 6679);
 				await vi.advanceTimersByTimeAsync(1);
 				const result = await pending;
 
@@ -3092,7 +3093,7 @@ describe("_findBackupStream fresh-session probation", () => {
 				expect(signals.get("site")?.aborted).toBe(true);
 				expect(signals.get("embed")?.aborted).toBe(false);
 				expect(logs).toContainEqual([
-					"[Trace] site did not answer within 8s; checking the next source",
+					"[Trace] site exhausted its 8s budget during site token (14679ms on request, 14679ms total, 6679ms past deadline). Checking the next source",
 					"warning",
 				]);
 			} finally {
