@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.3] - 2026-12-18
+
+Fixed
+
+- **Changing Quality During Ad Breaks** - A quality chosen during an ad break now applies while the break is still underway, so playback no longer stays at the earlier, lower quality. ([#137](https://github.com/GosuDRM/TTV-AB/issues/137))
+
 ## [44.0.2] - 2026-12-17
 
 Fixed
