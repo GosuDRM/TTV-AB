@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.1 - 2026-12-17
+
+- **Partially Marked Ads** - When Twitch identifies only part of an ad, the rest stays blocked even if it is labeled as live video. Verified video from before the break can still play.
+- **Back-to-Back Ads** - Removing a finished ad from the playlist no longer clears the warning that another ad has started.
+- **Resuming Playback During a Break** - A replacement stream can take over as soon as two checks confirm new video. Older segments disappearing from the playlist no longer count as progress.
+- **Black Screens at Startup** - On streams that cannot use the silent placeholder, a later retry can recover an earlier HD stream that has since become ad-free.
+- **Returning to HD** - Overlapping player requests now share one 360p refresh and can both switch to HD as soon as it is ready.
+- **Logs During a Break** - Generate Log now shows the last stream served during a break. When available, it also reports why the silent placeholder could not play and how many checks found ad-free video.
+
 ### v44.0.0 - 2026-12-17
 
 - **Live Status in Channel Details** - Live channels show how long they have been live. Offline channels show when they were last live. Both update every minute while the details are open, and a channel that goes live turns green without reopening.
@@ -93,10 +102,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Smoother Ad Breaks** - While HD replacements are being checked, the 360p replacement now refreshes after a quarter second instead of a full second, so playback is less likely to stall on slow connections.
 - **Replacement Streams With Ads** - When the HD replacement and the earlier 360p replacement both get ads, signed-in viewers now try Twitch's picture-by-picture stream before making another signed-out request, so ad-free video can return sooner.
 - **Returning to Full Quality** - After a break that needs a player reload, quality checks now start while Twitch is still loading the stream's quality list, so full quality comes back sooner.
-
-### v42.0.1 - 2026-12-15
-
-- **Short Freezes at the Start of Ad Breaks** - When switching to the replacement stream leaves a gap of up to 2.5 seconds in the video, playback now skips over it within about 2 seconds instead of freezing for 3 seconds or more, also when Twitch's player has paused at the gap.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.1] - 2026-12-17
+
+Fixed
+
+- **Partially Marked Ads** - When Twitch identifies only part of an ad, the rest stays blocked even if it is labeled as live video. Verified video from before the break can still play.
+- **Back-to-Back Ads** - Removing a finished ad from the playlist no longer clears the warning that another ad has started.
+- **Resuming Playback During a Break** - A replacement stream can take over as soon as two checks confirm new video. Older segments disappearing from the playlist no longer count as progress.
+- **Black Screens at Startup** - On streams that cannot use the silent placeholder, a later retry can recover an earlier HD stream that has since become ad-free.
+- **Returning to HD** - Overlapping player requests now share one 360p refresh and can both switch to HD as soon as it is ready.
+
+Changed
+
+- **Logs During a Break** - Generate Log now shows the last stream served during a break. When available, it also reports why the silent placeholder could not play and how many checks found ad-free video.
+
 ## [44.0.0] - 2026-12-17
 
 Added
