@@ -12718,6 +12718,158 @@ describe("injected worker ad playlist validation", () => {
 		},
 	);
 
+	it.each([
+		"known only",
+		"opaque only",
+		"mixed DCM",
+		"mixed live",
+		"finished",
+		"next CUE-OUT",
+		"next SCTE35",
+		"next twitch-ad",
+		"next stitched",
+		"allowed",
+		"disabled",
+	])(
+		"guards the worker response and segment fetch for %s",
+		async (scenario) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(streamStart + 14000);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+			const mediaUrl = "https://edge.example/native.m3u8";
+			const master = [
+				"#EXTM3U",
+				'#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="mp4a.40.2,avc1.64002a"',
+				mediaUrl,
+			].join("\n");
+			const at = (seconds: number) =>
+				new Date(streamStart + seconds * 1000).toISOString();
+			const mixed = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:2",
+				"#EXT-X-MEDIA-SEQUENCE:500",
+				'#EXT-X-DATERANGE:ID="stitched-ad-0",CLASS="twitch-stitched-ad",START-DATE="' +
+					at(0) +
+					'",DURATION=30.000,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+				'#EXT-X-DATERANGE:ID="source-ad-0",CLASS="twitch-stream-source",START-DATE="' +
+					at(0) +
+					'",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="DCM|0"',
+				`#EXT-X-PROGRAM-DATE-TIME:${at(0)}`,
+				"#EXTINF:2.000,DCM|0",
+				scenario === "opaque only"
+					? "https://edge.example/opaque-first.ts"
+					: "https://edge.example/stitched-ad-0.ts",
+				`#EXT-X-PROGRAM-DATE-TIME:${at(2)}`,
+				scenario === "mixed live"
+					? "#EXTINF:2.000,live"
+					: "#EXTINF:2.000,DCM|0",
+				scenario === "known only"
+					? "https://edge.example/stitched-ad-1.ts"
+					: "https://edge.example/opaque.ts",
+			].join("\n");
+			const cues: Record<string, string> = {
+				"next CUE-OUT": "#EXT-X-CUE-OUT:DURATION=30",
+				"next SCTE35": "#EXT-X-SCTE35-OUT:0xFC",
+				"next twitch-ad":
+					'#EXT-X-DATERANGE:ID="next",CLASS="twitch-ad",START-DATE="' +
+					at(8) +
+					'",DURATION=30',
+				"next stitched":
+					'#EXT-X-DATERANGE:ID="next",CLASS="twitch-stitched-ad",START-DATE="' +
+					at(8) +
+					'",DURATION=30,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"',
+			};
+			const marker = `#EXT-X-PROGRAM-DATE-TIME:${at(8)}`;
+			const finished = makeHeldAdPlaylist({ adStartedAt: streamStart });
+			const native =
+				scenario === "finished"
+					? finished
+					: scenario.startsWith("next ")
+						? finished.replace(marker, `${cues[scenario]}\n${marker}`)
+						: mixed;
+			const raw = vi.fn(
+				async (input: RequestInfo | URL, init?: RequestInit) => {
+					if (String(input) === masterUrl) return new Response(master);
+					if (String(input) === mediaUrl) return new Response(native);
+					if (String(input).endsWith(".ts"))
+						return new Response("test-segment-body");
+					if (isRecordingLookup(init)) return notRecordingResponse();
+					const url = new URL(String(input));
+					if (url.hostname === "gql.twitch.tv") {
+						const type = JSON.parse(String(init?.body)).variables.playerType;
+						return Response.json({
+							data: {
+								streamPlaybackAccessToken: { signature: "test", value: type },
+							},
+						});
+					}
+					if (url.hostname === "usher.ttvnw.net") {
+						const type = url.searchParams.get("token");
+						const bridge = type === "autoplay" || type === "picture-by-picture";
+						return new Response(
+							master
+								.replace(mediaUrl, `https://edge.example/${type}/backup.m3u8`)
+								.replace("1920x1080", bridge ? "640x360" : "1920x1080"),
+						);
+					}
+					if (url.pathname.endsWith("/backup.m3u8"))
+						return new Response(nativePlaylist(0, 6, "stitched-ad"));
+					throw new Error("Unexpected request");
+				},
+			);
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, raw);
+				runtime.scope.Date = Date;
+				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+				runtime.deliverBootstrap();
+				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+				Object.assign(state, {
+					PageMediaKey: "live:testchannel",
+					PreferredQualityGroup: "1080p60",
+					DisableAutoplayBackup: false,
+					DisableAdSpoofing: true,
+					IsAdStrippingEnabled: scenario !== "disabled",
+					AdsAllowedChannels: scenario === "allowed" ? ["testchannel"] : [],
+				});
+				const workerFetch = runtime.scope.fetch as typeof fetch;
+				await workerFetch(masterUrl);
+				const output = await (await workerFetch(mediaUrl)).text();
+
+				const detected = (runtime.scope.postMessage as Mock).mock.calls.filter(
+					([v]) => v.message?.key === "AdDetected",
+				).length;
+				const target = scenario.startsWith("next ")
+					? "https://edge.example.ttvnw.net/v1/segment/live-1.ts"
+					: "https://edge.example/opaque.ts";
+				const fetched = output.includes(target)
+					? await (await workerFetch(target)).text()
+					: "";
+				if (scenario === "disabled" || scenario === "allowed") {
+					expect(output).toBe(native);
+					expect(fetched).toBe("test-segment-body");
+					expect(detected).toBe(0);
+				} else if (scenario === "finished") {
+					expect(output).toContain("/live-1.ts");
+					expect(detected).toBe(0);
+				} else {
+					expect.soft(fetched).not.toBe("test-segment-body");
+					expect
+						.soft(output)
+						.not.toMatch(/opaque\.ts|live-1\.ts|stitched-ad-1\.ts/);
+					expect(detected).toBe(1);
+				}
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it.each(["hev1.1.6.L153.B0", "av01.0.13M.08"])(
 		"recovers a mapped preroll on the first sparse retry with %s in the catalog",
 		async (enhanced) => {

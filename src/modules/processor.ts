@@ -8412,16 +8412,17 @@ async function _processM3U8Attempt(
 			!returnedCachedBackupBeforeEnhancedStrip &&
 			!returnedCachedNativeBeforeEnhancedStrip &&
 			!returnedEmptyHoldBeforeEnhancedStrip &&
-			result
-				.replace(/\r/g, "")
-				.split("\n")
-				.some(
-					(line) =>
-						(line.startsWith("#EXTINF") && !line.includes(",live")) ||
-						_isMediaPartLine(line) ||
-						_isPartPreloadHintLine(line) ||
-						line.startsWith("#EXT-X-TWITCH-PREFETCH:"),
-				),
+			(_hasPlaylistAdMarkers(result) ||
+				result
+					.replace(/\r/g, "")
+					.split("\n")
+					.some(
+						(line) =>
+							(line.startsWith("#EXTINF") && !line.includes(",live")) ||
+							_isMediaPartLine(line) ||
+							_isPartPreloadHintLine(line) ||
+							line.startsWith("#EXT-X-TWITCH-PREFETCH:"),
+					)),
 	);
 	if (shouldStripPotentialEnhancedAdMedia) {
 		result = _stripAds(result, true, info, false, true);

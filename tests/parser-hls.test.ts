@@ -929,6 +929,38 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		expect(result).toContain("#EXT-X-MEDIA-SEQUENCE:41");
 	});
 
+	it.each([false, true])(
+		"keeps only the proven pre-break prefix of a mixed window with enhanced preservation=%s",
+		(enhanced) => {
+			const playlist = [
+				"#EXTM3U",
+				"#EXT-X-MEDIA-SEQUENCE:80",
+				'#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",ID="ad",START-DATE="2026-12-17T00:00:03Z",DURATION=30',
+				"#EXT-X-PROGRAM-DATE-TIME:2026-12-17T00:00:00Z",
+				"#EXTINF:2.000,live",
+				"before.ts",
+				"#EXT-X-PROGRAM-DATE-TIME:2026-12-17T00:00:02Z",
+				"#EXTINF:2.000,live",
+				"crossing.ts",
+				"#EXTINF:2.000,live",
+				"stitched-ad-81.ts",
+				"#EXTINF:2.000,live",
+				"opaque.ts",
+				'#EXT-X-PART:DURATION=0.200,URI="part.mp4"',
+				'#EXT-X-PRELOAD-HINT:TYPE=PART,URI="next.mp4"',
+				"#EXT-X-TWITCH-PREFETCH:next.ts",
+			].join("\r\n");
+			const out = fn()(playlist, enhanced, makeInfo(), false, enhanced);
+			expect(out).toContain("before.ts");
+			expect(out).not.toMatch(
+				/crossing|opaque|stitched|part.mp4|next\.|#EXT-X-DATERANGE/,
+			);
+			const cache = getState().AdSegmentCache as Map<string, number>;
+			for (const url of ["crossing.ts", "opaque.ts", "part.mp4", "next.mp4"])
+				expect(cache.has(url)).toBe(false);
+		},
+	);
+
 	it("fails closed on explicit ad metadata even when neutral live URLs were requested to be preserved", () => {
 		const playlist = [
 			"#EXTM3U",
@@ -1183,6 +1215,33 @@ describe("_releaseFinishedAdBlock", () => {
 			lines.findIndex((line) => line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")),
 		);
 		expect(lines[0]).toBe("#EXTM3U");
+	});
+
+	it.each([
+		'#EXT-X-DATERANGE:ID="later",CLASS="twitch-ad-quartile",START-DATE="2026-12-17T00:00:08Z",DURATION=2',
+		'#EXT-X-DATERANGE:ID="undated",CLASS="twitch-ad-quartile"',
+		'#EXT-X-DATERANGE:ID="next",CLASS="twitch-ad"',
+		"#EXT-X-CUE-OUT:30",
+		"#EXT-X-SCTE35-OUT:0xFC",
+	])("declines a marker-only release with an unassigned cue %s", (cue) => {
+		const playlist = makeHeldAdPlaylist({
+			adStartedAt: Date.parse("2026-12-17T00:00:00Z"),
+			adSegmentsRolledOut: true,
+		});
+		expect(
+			release()(playlist.replace("#EXTM3U", `#EXTM3U\n${cue}`)),
+		).toBeNull();
+	});
+
+	it("does not hide a splice cue carried on a completed ad", () => {
+		expect(
+			release()(
+				makeHeldAdPlaylist().replace(
+					'CLASS="twitch-stitched-ad"',
+					'CLASS="twitch-stitched-ad",SCTE35-OUT=0xFC',
+				),
+			),
+		).toBeNull();
 	});
 
 	it("waits until two live segments follow the finished ad", () => {
