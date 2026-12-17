@@ -587,6 +587,68 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		},
 	);
 
+	const heldWindow = (first: number, last: number) => {
+		const lines = [
+			"#EXTM3U",
+			"#EXT-X-TARGETDURATION:2",
+			`#EXT-X-MEDIA-SEQUENCE:${first}`,
+		];
+		for (let i = first; i <= last; i++)
+			lines.push(
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(2000 * i).toISOString()}`,
+				"#EXTINF:2.000,live",
+				`https://cdn.example/embed/1080/segment-${i}.ts`,
+			);
+		return lines.join("\n");
+	};
+
+	it.each([true, false])(
+		"checks the newest complete segment of ordinary held sessions with fallback disabled=%s",
+		async (disabled) => {
+			const f = setupMidroll(disabled);
+			expect(await f.poll()).toContain(hold);
+			f.playlist
+				.mockReturnValueOnce(heldWindow(500, 505))
+				.mockReturnValueOnce(heldWindow(500, 506))
+				.mockReturnValue(heldWindow(500, 507));
+			await f.poll();
+			await f.poll();
+			expect(await f.poll()).toContain("/embed/1080/segment-507.ts");
+		},
+	);
+
+	it.each([true, false])(
+		"requires a new segment before leaving a hold when the playlist shrinks with fallback disabled=%s",
+		async (disabled) => {
+			const f = setupMidroll(disabled);
+			expect(await f.poll()).toContain(hold);
+			f.playlist
+				.mockReturnValueOnce(heldWindow(500, 505))
+				.mockReturnValue(heldWindow(501, 505));
+			await f.poll();
+			await f.poll();
+			expect(await f.poll()).toContain(hold);
+		},
+	);
+
+	it.each(["gap", "prefetch"])(
+		"does not count a trailing %s as new held media",
+		async (kind) => {
+			const f = setupMidroll();
+			expect(await f.poll()).toContain(hold);
+			const tail =
+				kind === "gap"
+					? "#EXT-X-GAP\n#EXTINF:2.000,live\nmissing.ts"
+					: "#EXT-X-TWITCH-PREFETCH:future.ts";
+			f.playlist
+				.mockReturnValueOnce(heldWindow(500, 505))
+				.mockReturnValue(`${heldWindow(501, 505)}\n${tail}`);
+			await f.poll();
+			await f.poll();
+			expect(await f.poll()).toContain(hold);
+		},
+	);
+
 	it("rotates past a frozen mapped session and catches a two-second segment before the deadline", async () => {
 		const f = setupMappedRetry();
 		await f.miss();
@@ -4580,6 +4642,84 @@ describe("HD backup probation through playlist polling", () => {
 			expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
 		},
 	);
+
+	it.each(["complete", "abort follower"])(
+		"shares the 360p request across overlapping polls until HD is ready (%s)",
+		async (action) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			const timerNow = Date.now;
+			const f = setupProbation();
+			vi.mocked(Date.now).mockImplementation(timerNow);
+			expect(await f.poll()).toContain("/autoplay/360/");
+			await vi.advanceTimersByTimeAsync(6500);
+			const originalFetch = f.fetch.getMockImplementation();
+			if (!originalFetch) throw new Error("Missing network fixture");
+			const start = Date.now();
+			const refreshes: number[] = [];
+			f.fetch.mockImplementation(async (address, options) => {
+				const bridge = String(address).includes("/autoplay/");
+				if (bridge) refreshes.push(Date.now() - start);
+				await new Promise((done) => setTimeout(done, bridge ? 2100 : 450));
+				return originalFetch(address, options);
+			});
+			const controller = new AbortController();
+			const poll = (signal?: AbortSignal) =>
+				f.context
+					._processM3U8(
+						nativeUrl(1080),
+						media("native", 1080, 500, true),
+						f.fetch,
+						signal,
+					)
+					.then((output: string) => ({ elapsed: Date.now() - start, output }));
+			const first = poll();
+			await vi.advanceTimersByTimeAsync(300);
+			const other = poll(controller.signal);
+			const cancelled =
+				action === "abort follower"
+					? expect(other).rejects.toMatchObject({ name: "AbortError" })
+					: null;
+			if (cancelled) {
+				await vi.advanceTimersByTimeAsync(50);
+				controller.abort();
+			}
+			await vi.advanceTimersByTimeAsync(3000);
+			const leader = await first;
+			expect(leader.output).toContain("/site/1080/");
+			expect(leader.elapsed).toBe(450);
+			expect(refreshes).toEqual([250]);
+			if (cancelled) await cancelled;
+			else {
+				const follower = await other;
+				expect(follower.output).toContain("/site/1080/");
+				expect(follower.elapsed).toBe(leader.elapsed);
+			}
+		},
+	);
+
+	it("discards a pending bridge refresh after the page generation changes", async () => {
+		const f = setupProbation();
+		await f.poll();
+		f.advance(6500);
+		const previous = f.info.LastCleanBackupAt;
+		const entered = deferred();
+		const release = deferred();
+		const refresh = f.context._refreshHeldAutoplayBackupPlaylist(
+			f.info,
+			async (url, options) => {
+				entered.resolve();
+				await release.promise;
+				return f.fetch(url, options);
+			},
+		);
+		await entered.promise;
+		f.state.PagePlaybackContextGeneration =
+			(f.state.PagePlaybackContextGeneration || 0) + 1;
+		release.resolve();
+		expect(await refresh).toBeNull();
+		expect(f.info.LastCleanBackupAt).toBe(previous);
+	});
 
 	it("coalesces overlapping second checks while refreshing the bridge", async () => {
 		const f = setupProbation();

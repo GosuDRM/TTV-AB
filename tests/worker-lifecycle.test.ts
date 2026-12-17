@@ -12870,9 +12870,16 @@ describe("injected worker ad playlist validation", () => {
 		},
 	);
 
-	it.each(["hev1.1.6.L153.B0", "av01.0.13M.08"])(
-		"recovers a mapped preroll on the first sparse retry with %s in the catalog",
-		async (enhanced) => {
+	it.each([
+		["hev1.1.6.L153.B0", "autoplay", 19100],
+		["av01.0.13M.08", "autoplay", 19100],
+		["hev1.1.6.L153.B0", "embed", 19100],
+		["hev1.1.6.L153.B0", "embed", 25000],
+		["hev1.1.6.L153.B0", "embed", 30000],
+	] as const)(
+		"recovers a mapped preroll with %s in the catalog from the original %s session at %i ms",
+		async (enhanced, source, interval) => {
+			const resolution = source === "autoplay" ? "640x360" : "1920x1080";
 			vi.useFakeTimers();
 			const begin = streamStart + 1_000_000;
 			vi.setSystemTime(begin);
@@ -12924,7 +12931,9 @@ describe("injected worker ad playlist validation", () => {
 					if (url.hostname === "usher.ttvnw.net")
 						return new Response(master(String(url.searchParams.get("token"))));
 					const ad =
-						elapsed() < 9000 || url.pathname !== "/autoplay-1/360.m3u8";
+						elapsed() < 9000 ||
+						url.pathname !==
+							`/${source}-${tokens.indexOf(source) + 1}/${resolution.split("x")[1]}.m3u8`;
 					const body = nativePlaylist(
 						988000 + Math.floor(elapsed() / 2000) * 2000,
 						6,
@@ -12959,7 +12968,7 @@ describe("injected worker ad playlist validation", () => {
 				const first = expect(workerFetch(mediaUrl)).rejects.toThrow(
 					/initialization map/,
 				);
-				await vi.advanceTimersByTimeAsync(19100);
+				await vi.advanceTimersByTimeAsync(interval);
 				await first;
 				expect(tokens).toHaveLength(13);
 				expect(tokens).toContain("picture-by-picture");
@@ -12969,20 +12978,21 @@ describe("injected worker ad playlist validation", () => {
 					output: await response.text(),
 					latency: Date.now() - start,
 				}));
-				await vi.advanceTimersByTimeAsync(3000);
+				await vi.advanceTimersByTimeAsync(8500);
 				const { output, latency } = await pending;
-				expect(latency).toBeLessThanOrEqual(2200);
+				expect(latency).toBeLessThanOrEqual(interval === 19100 ? 2200 : 8500);
 				expect(output).toContain("#EXT-X-MAP:");
 				expect(output).toContain("live-");
 				expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold/);
-				expect(state.PinnedBackupPlayerType).toBe("autoplay");
+				expect(state.PinnedBackupPlayerType).toBe(source);
 				const info = (
 					state.StreamInfos as Record<string, Record<string, unknown>>
 				)["live:testchannel"];
-				expect(info.HevcReloadPendingAfterHold).toBe(true);
+				if (source === "autoplay")
+					expect(info.HevcReloadPendingAfterHold).toBe(true);
 				expect(info._LastServedPlaylistKind).toBe("backup");
-				expect(info.ActiveBackupResolution).toBe("640x360");
-				expect(tokens).toHaveLength(13);
+				expect(info.ActiveBackupResolution).toBe(resolution);
+				expect(tokens).toHaveLength(interval === 19100 ? 13 : 20);
 				const messages = (runtime.scope.postMessage as Mock).mock.calls.map(
 					([v]) => v.message.key,
 				);
