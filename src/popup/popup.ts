@@ -1004,7 +1004,6 @@ function _formatLogIncident(result: LogCollectionResult) {
 	const key = context.currentAdMediaKey || context.pageMediaKey;
 	if (!key) return [];
 	const active = Number(context.activeCycleStartedAt) || 0;
-	let cycle = active;
 	const currentWorker =
 		active && Array.isArray(context.workers)
 			? context.workers.find(
@@ -1016,11 +1015,16 @@ function _formatLogIncident(result: LogCollectionResult) {
 				)
 			: null;
 	const activeGeneration = Number(currentWorker?.generation) || 0;
-	let generation = activeGeneration;
 	let mappedHold = false;
-	const returns: string[] = [];
-	let stalls = "unknown";
-	let status = active ? "active" : "unknown";
+	const createIncident = (started: number) => ({
+		generation: started === active ? activeGeneration : 0,
+		status: started === active ? "active" : "unknown",
+		returns: [] as string[],
+		stalls: "unknown",
+		advance: "",
+	});
+	const incidents = new Map<number, ReturnType<typeof createIncident>>();
+	if (active) incidents.set(active, createIncident(active));
 	for (let i = result.entries.length - 1; i >= 0; i--) {
 		const entry = result.entries[i];
 		if (
@@ -1040,39 +1044,46 @@ function _formatLogIncident(result: LogCollectionResult) {
 			continue;
 		}
 		const match =
-			/^\[Break\] (ended|superseded|rebuffering) (\S+) cycle (\d+)(?: \(\w+\))?: (.*)$/.exec(
+			/^\[Break\] (ended|superseded|rebuffering|advancing) (\S+) cycle (\d+)(?: \(\w+\))?: (.*)$/.exec(
 				entry.m,
 			);
 		if (!match || match[2] !== key) continue;
 		const started = Number(match[3]);
-		if (!started || (active && started !== active) || started < cycle) continue;
-		if (started > cycle) {
-			cycle = started;
-			generation = 0;
-			returns.length = 0;
-			stalls = status = "unknown";
-		}
-		if (match[1] === "rebuffering") {
-			if (stalls === "unknown" && !entry.w)
-				stalls = match[4].replace(/ \(at [^)]*\)/g, "").slice(0, 200);
+		if (
+			!Number.isSafeInteger(started) ||
+			!started ||
+			(active && started > active)
+		)
+			continue;
+		const fromPage = match[1] === "rebuffering" || match[1] === "advancing";
+		if (fromPage ? entry.w : !entry.w || !entry.g) continue;
+		const incident = incidents.get(started) || createIncident(started);
+		incidents.set(started, incident);
+		const detail = _sanitizeLogExportText(match[4]);
+		if (match[1] === "advancing") {
+			incident.advance = detail.slice(0, 100);
+		} else if (match[1] === "rebuffering") {
+			if (incident.stalls === "unknown")
+				incident.stalls = detail.replace(/ \(at [^)]*\)/g, "").slice(0, 200);
 		} else if (
-			entry.w &&
-			entry.g &&
-			returns.length < 4 &&
-			(!generation || (generation === Number(entry.g) && match[1] === "ended"))
+			incident.returns.length < 4 &&
+			(!incident.generation ||
+				(incident.generation === Number(entry.g) && match[1] === "ended"))
 		) {
-			if (!generation) {
-				generation = Number(entry.g);
-				if (!active) status = match[1];
+			if (!incident.generation) {
+				incident.generation = Number(entry.g);
+				if (started !== active) incident.status = match[1];
 			}
-			const path = match[4].split(";")[0].slice(0, 600);
+			const path = detail.split(";")[0].slice(0, 600);
 			const mode =
-				/; native return by ([^;]+)/.exec(match[4])?.[1]?.slice(0, 80) ||
+				/; native return by ([^;]+)/.exec(detail)?.[1]?.slice(0, 80) ||
 				"unknown";
-			returns.unshift(`${path} | Native return: ${mode}`);
+			incident.returns.unshift(`${path} | Native return: ${mode}`);
 		}
 	}
-	if (!cycle) return [];
+	const [latest, ...earlier] = [...incidents].sort(([a], [b]) => b - a);
+	if (!latest) return [];
+	const [cycle, { generation, status, returns, stalls, advance }] = latest;
 	const recovery = context.recovery as PlainObject | null;
 	const advanced =
 		!active &&
@@ -1115,8 +1126,18 @@ function _formatLogIncident(result: LogCollectionResult) {
 				? []
 				: ["Path: unknown | Native return: unknown"]),
 		...(activeDetails.length ? [activeDetails.join(" | ")] : []),
+		...(advance ? [`Playback: ${advance}`] : []),
 		`Rebuffering: ${stalls} | Video advanced after return: ${advanced}`,
 		`At capture: selected ${clean(media?.selectedQuality)} | ${active ? "last served" : "served"} ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
+		...earlier
+			.slice(0, 8)
+			.map(
+				([started, incident]) =>
+					`Earlier break: ${clean(key)} cycle ${started} | Worker ${incident.generation ? `g${incident.generation}` : "unknown"} | ${incident.status} | ${incident.returns.at(-1) || "Path: unknown"}${incident.advance ? ` | ${incident.advance}` : ""} | Rebuffering: ${incident.stalls}`,
+			),
+		...(earlier.length > 8
+			? [`${earlier.length - 8} older breaks omitted from summary`]
+			: []),
 	];
 }
 
