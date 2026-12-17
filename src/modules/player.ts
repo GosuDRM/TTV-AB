@@ -184,6 +184,13 @@ type PlayerTaskOptions = {
 	allowCrashedWorkerReload?: boolean;
 };
 const _PostAdRecoveryTransactionState = {
+	bufferEdge: null as {
+		source: string;
+		position: number;
+		end: number;
+		since: number;
+		checkedAt: number;
+	} | null,
 	channel: null as string | null,
 	mediaKey: null as string | null,
 	cycleStartedAt: 0,
@@ -251,6 +258,8 @@ const _AdRebufferState = {
 	cycleStartedAt: 0,
 	startedAt: 0,
 	observedMs: 0,
+	advanceObserved: false,
+	lastFrames: -1,
 	videoRef: null as WeakRef<HTMLMediaElement> | null,
 	lastSampleAt: 0,
 	lastCurrentTime: -1,
@@ -4554,10 +4563,15 @@ function _silenceSuppressedMediaElement(media) {
 		media.muted = true;
 		media.volume = 0;
 		media.removeAttribute("data-ttvab-audio-suppressed");
-		return true;
 	} catch {
+		_log("Failed to keep a suppressed media element muted", "warning");
 		return false;
 	}
+	_log(
+		`Kept ${media.isConnected ? "a connected competitor" : "a detached media element"} muted after suppression`,
+		"info",
+	);
+	return true;
 }
 
 function _pruneDisconnectedSuppressedMedia() {
@@ -4668,6 +4682,10 @@ function _suppressCompetingMediaDuringAd(channel = null, mediaKey = null) {
 	) {
 		_AdAudioSuppressionState.suppressedMedia.delete(primaryMedia);
 		_AdAudioSuppressionState.detachedMediaStates.delete(primaryMedia);
+		_log(
+			"Restored the suppressed primary media element during ad recovery",
+			"info",
+		);
 	}
 
 	for (const media of document.querySelectorAll("video, audio")) {
@@ -4768,6 +4786,11 @@ function _restoreSuppressedMediaAfterAd(channel = null, mediaKey = null) {
 		if (media.isConnected && (media === primaryMedia || media === pipMedia)) {
 			if (_restoreSuppressedMediaElement(media, state)) {
 				restoredCount += 1;
+			} else {
+				_log(
+					"Failed to restore a suppressed media element after ad",
+					"warning",
+				);
 			}
 		} else {
 			_silenceSuppressedMediaElement(media);
@@ -5133,6 +5156,7 @@ function _trySeekPastFrozenBufferGap(
 	readyState,
 	allowSustainedSkip = true,
 	hidden = false,
+	frozenEdgeSince = 0,
 ) {
 	const now = Date.now();
 	const lastPosition = _PlayerBufferState.gapJumpLastPosition;
@@ -5196,10 +5220,9 @@ function _trySeekPastFrozenBufferGap(
 	}
 	const sustained =
 		allowSustainedSkip && _PlayerBufferState.gapJumpStuckTicks >= 3;
-	const holeDue = Boolean(
-		_PlayerBufferState.gapJumpHoleSinceAt > 0 &&
-			now - _PlayerBufferState.gapJumpHoleSinceAt >= _IN_AD_HOLE_SKIP_MS,
-	);
+	const holeSince = frozenEdgeSince || _PlayerBufferState.gapJumpHoleSinceAt;
+	const holeDue =
+		atBufferedHole && holeSince > 0 && now - holeSince >= _IN_AD_HOLE_SKIP_MS;
 	if ((!sustained && !holeDue) || readyState >= 3 || !hasLaterRange) {
 		return false;
 	}
@@ -5543,6 +5566,7 @@ function _resetPostAdRecoveryTransaction() {
 			},
 		});
 	}
+	_PostAdRecoveryTransactionState.bufferEdge = null;
 	_PostAdRecoveryTransactionState.channel = null;
 	_PostAdRecoveryTransactionState.mediaKey = null;
 	_PostAdRecoveryTransactionState.cycleStartedAt = 0;
@@ -6104,6 +6128,8 @@ function _handlePendingPostAdRecovery(
 	}
 	const now = Date.now();
 	const liveVideo = video || player?.getHTMLVideoElement?.() || null;
+	const previousEdge = _PostAdRecoveryTransactionState.bufferEdge;
+	_PostAdRecoveryTransactionState.bufferEdge = null;
 	const { player: currentPlayer } = _getPlayerAndState();
 	if (
 		!(liveVideo instanceof HTMLVideoElement) ||
@@ -6238,14 +6264,48 @@ function _handlePendingPostAdRecovery(
 		return false;
 	}
 
+	let frozenEdgeSince = 0;
+	if (
+		!hidden &&
+		!liveVideo.ended &&
+		!liveVideo.seeking &&
+		liveVideo.readyState < 3 &&
+		!_PostAdRecoveryTransactionState.requiresReplacement &&
+		!_PostAdRecoveryTransactionState.requiredNativeReloadAt
+	) {
+		const end = _getContiguousBufferedEnd(liveVideo, liveCurrentTime);
+		if (end > 0 && end - liveCurrentTime <= _IN_AD_HOLE_EDGE_SECONDS) {
+			const source = String(liveVideo.currentSrc || liveVideo.src || "");
+			if (
+				!isNewObservation &&
+				previousEdge &&
+				previousEdge.source === source &&
+				previousEdge.end === end &&
+				previousEdge.position === liveCurrentTime &&
+				now >= previousEdge.checkedAt &&
+				now - previousEdge.checkedAt <= 2000
+			)
+				frozenEdgeSince = previousEdge.since;
+			if (liveVideo.buffered.length === 1 || frozenEdgeSince)
+				_PostAdRecoveryTransactionState.bufferEdge = {
+					source,
+					position: liveCurrentTime,
+					end,
+					since: frozenEdgeSince || now,
+					checkedAt: now,
+				};
+		}
+	}
 	if (
 		!liveVideo.ended &&
+		!liveVideo.seeking &&
 		_trySeekPastFrozenBufferGap(
 			liveVideo,
 			liveCurrentTime,
 			Number(liveVideo.readyState) || 0,
 			false,
 			hidden,
+			frozenEdgeSince,
 		)
 	) {
 		_PostAdRecoveryTransactionState.stallTicks = 0;
@@ -7764,6 +7824,8 @@ function _resetAdRebufferState(mediaKey = null, cycleStartedAt = 0) {
 	_AdRebufferState.cycleStartedAt = Math.max(0, Number(cycleStartedAt) || 0);
 	_AdRebufferState.startedAt = _AdRebufferState.mediaKey ? Date.now() : 0;
 	_AdRebufferState.observedMs = 0;
+	_AdRebufferState.advanceObserved = false;
+	_AdRebufferState.lastFrames = -1;
 	_AdRebufferState.videoRef = null;
 	_AdRebufferState.lastSampleAt = 0;
 	_AdRebufferState.lastCurrentTime = -1;
@@ -7842,7 +7904,12 @@ function _logAdRebufferSummary() {
 	_resetAdRebufferState();
 }
 
-function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
+function _sampleAdRebuffering(
+	video,
+	mediaKey,
+	cycleStartedAt = 0,
+	afterBreak = false,
+) {
 	const safeMediaKey = _normalizeMediaKey(mediaKey);
 	if (!safeMediaKey) return;
 	const safeCycleStartedAt = Math.max(0, Number(cycleStartedAt) || 0);
@@ -7879,6 +7946,24 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 	}
 	const currentTime = Number(video.currentTime) || 0;
 	const source = String(video.currentSrc || video.src || "");
+	const previousFrames = _AdRebufferState.lastFrames;
+	_AdRebufferState.lastFrames = -1;
+	if (
+		!afterBreak &&
+		!_AdRebufferState.advanceObserved &&
+		safeCycleStartedAt &&
+		video instanceof HTMLVideoElement &&
+		!video.paused &&
+		video.readyState >= 2 &&
+		video.videoWidth > 0
+	) {
+		try {
+			const quality = video.getVideoPlaybackQuality();
+			const frames =
+				quality.totalVideoFrames - (quality.droppedVideoFrames || 0);
+			if (Number.isFinite(frames)) _AdRebufferState.lastFrames = frames;
+		} catch {}
+	}
 	if (
 		_AdRebufferState.videoRef?.deref() !== video ||
 		_AdRebufferState.lastSampleAt <= 0 ||
@@ -7901,11 +7986,27 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 	const lostMs = elapsedMs - playedMs;
 	const skippedMs = advancedMediaMs - elapsedMs * rate;
 	if (
+		previousFrames >= 0 &&
+		_AdRebufferState.lastFrames > previousFrames &&
+		advancedMediaMs > 0 &&
+		skippedMs < _AD_REBUFFER_MIN_SKIP_MS &&
+		source === _AdRebufferState.lastSource &&
+		_AdRebufferState.lastSampleAt >= safeCycleStartedAt
+	) {
+		_AdRebufferState.advanceObserved = true;
+		_log(
+			`[Break] advancing ${safeMediaKey} cycle ${safeCycleStartedAt}: first video advance observed ${((now - safeCycleStartedAt) / 1000).toFixed(1)}s into break`,
+			"info",
+		);
+	}
+	let bufferEvent = "";
+	if (
 		skippedMs >= _AD_REBUFFER_MIN_SKIP_MS &&
 		source === _AdRebufferState.lastSource &&
 		now - (Number(__TTVAB_STATE__?.LastPlayerReloadAt) || 0) >=
 			_VIDEO_TIMELINE_RESTART_OWN_RELOAD_MS
 	) {
+		if (!_AdRebufferState.skipCount) bufferEvent = "skip";
 		_AdRebufferState.skipCount += 1;
 		_AdRebufferState.totalSkippedMs += skippedMs;
 		if (_AdRebufferState.skips.length < _AD_REBUFFER_MAX_LISTED_STALLS)
@@ -7917,11 +8018,22 @@ function _sampleAdRebuffering(video, mediaKey, cycleStartedAt = 0) {
 			_AdRebufferState.stallStartedAt =
 				_AdRebufferState.lastSampleAt + playedMs;
 		}
+		if (
+			!_AdRebufferState.stallCount &&
+			_AdRebufferState.stallLostMs < _AD_REBUFFER_MIN_STALL_MS &&
+			_AdRebufferState.stallLostMs + lostMs >= _AD_REBUFFER_MIN_STALL_MS
+		)
+			bufferEvent = "stall";
 		_AdRebufferState.stallLostMs += lostMs;
 	} else if (_AdRebufferState.stallStartedAt) {
 		_AdRebufferState.stallLostMs += lostMs;
 		_closeAdRebufferStall();
 	}
+	if (bufferEvent)
+		_log(
+			`[Break] ${bufferEvent} ${safeMediaKey} cycle ${_AdRebufferState.cycleStartedAt}: ${afterBreak ? "after return" : "during break"}, time ${currentTime.toFixed(2)}, ready ${video.readyState}, paused ${video.paused}, buffered ${_describeBufferedRanges(video)}`,
+			"warning",
+		);
 	_AdRebufferState.lastSampleAt = now;
 	_AdRebufferState.lastCurrentTime = currentTime;
 	_AdRebufferState.lastSource = source;
@@ -7955,6 +8067,7 @@ function _sampleAdRebufferingAfterBreak(isHidden, isOffline) {
 			: _getPlaybackMediaElementForContext(transaction.channel, mediaKey),
 		mediaKey,
 		_AdRebufferState.cycleStartedAt,
+		true,
 	);
 }
 
