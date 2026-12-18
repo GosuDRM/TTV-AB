@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.7 - 2026-12-19
+
+- **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
+
 ### v44.0.6 - 2026-12-18
 
 - **Switching to a Backup** - If the first ad-free playlist is behind the stream, the player can check again after half a second to catch the next segment sooner.
@@ -94,14 +98,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Returning to the Original Stream** - After a complete ad break, the first follow-up check can confirm progress against the last clean segment on the same stream. This can save one playlist update before playback returns.
 - **Playback Timing in Generate Log** - Logs now separate segment requests, retries and HTTP response times from observed video progress after each switch. They also show the exact age of a cached playlist in milliseconds.
 - **Clearer Playback Warnings** - Logs distinguish a return to a previously idle quality from a gap in the stream and group repeated copies of the same animation into one entry.
-
-### v44.0.4 - 2026-12-18
-
-- **Keeping HD During Ad Breaks** - Routine checks no longer switch playback back to 360p after the HD quality you chose starts playing.
-- **Choosing a Lower Quality** - Requests for the previous, higher quality no longer override your selection during a break.
-- **Switching Frame Rates** - You can switch between 30 and 60 fps at the same resolution when both options are available.
-- **Waiting for HD to Catch Up** - If the new quality trails the live stream, playback can continue at the current quality while the new one catches up.
-- **Ads on Another Quality** - Ads found while checking a different quality no longer use up HD retries or interrupt a working ad-free stream.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
