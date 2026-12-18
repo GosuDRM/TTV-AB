@@ -1037,7 +1037,12 @@ describe("_resetStreamAdState", () => {
 			_BackupProbationByType: new Map([["embed", { type: "embed", at: 123 }]]),
 			_ForegroundQualityProbeAppliedAt: 456,
 			_BackupSelectionSequence: 7,
-			_BackupSelection: { sequence: 7, identity: "old", refreshedSequence: 7 },
+			_BackupSelection: {
+				sequence: 7,
+				identity: "old",
+				refreshedSequence: 7,
+				served: true,
+			},
 			LastSessionNeutralBackupProbeCycleStartedAt: 100,
 		});
 		fn(info);
@@ -2879,31 +2884,65 @@ describe("_findBackupStream fresh-session probation", () => {
 		}
 	});
 
-	it("counts a pinned backup turning ad-marked as one flip", async () => {
-		const { realFetch, restore } = setupSweep(() => adPlaylist);
-		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-		try {
-			const info = makeHoldInfo();
-			info.ActiveBackupPlayerType = "site";
-			info.LastCleanBackupPlayerType = "site";
-			info.BackupEncodingsM3U8Cache = {
-				site: masterPlaylist("site"),
-				autoplay: masterPlaylist("autoplay"),
-			};
-			const result = await findBackupStream()(
-				info,
-				realFetch,
-				0,
-				currentResolution,
-			);
-			expect(result.type).toBe("autoplay");
-			expect(String(result.m3u8)).not.toContain("stitched-ad");
-			expect(info._BackupPinFlipCount).toBe(1);
-		} finally {
-			nowSpy.mockRestore();
-			restore();
-		}
-	});
+	it.each([false, true])(
+		"counts a pinned backup turning ad-marked only after continuity served it (served=%s)",
+		async (served) => {
+			const { realFetch, restore } = setupSweep(() => adPlaylist);
+			const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			try {
+				const info = makeHoldInfo();
+				const sessionUrl = "https://usher.ttvnw.net/site.m3u8";
+				info.ActiveBackupPlayerType = "site";
+				info.IsUsingBackupStream = true;
+				info.BackupEncodingsM3U8Cache = {
+					site: { m3u8: masterPlaylist("site"), baseUrl: sessionUrl },
+					autoplay: masterPlaylist("autoplay"),
+				};
+				const metadata = {
+					playlistUrl: "https://cdn.example/site/index.m3u8",
+					sessionUrl,
+					playerType: "site",
+					resolution: "1280x720",
+					codecFamily: null,
+					codec: null,
+				};
+				T<
+					(
+						info: object,
+						text: string,
+						sequence: number,
+						metadata: object,
+					) => string
+				>("_commitBackupPlaylist")(info, sitePlaylist, 1, metadata);
+				if (served)
+					T<
+						(
+							info: object,
+							url: string,
+							text: string,
+							metadata: object,
+						) => string
+					>("_applyPlaylistContinuity")(
+						info,
+						"https://cdn.example/native/index.m3u8",
+						sitePlaylist,
+						metadata,
+					);
+				const result = await findBackupStream()(
+					info,
+					realFetch,
+					0,
+					currentResolution,
+				);
+				expect(result.type).toBe("autoplay");
+				expect(String(result.m3u8)).not.toContain("stitched-ad");
+				expect(info._BackupPinFlipCount).toBe(served ? 1 : 0);
+			} finally {
+				nowSpy.mockRestore();
+				restore();
+			}
+		},
+	);
 
 	describe("held autoplay bridge refreshed during an HQ retry", () => {
 		const newerBridgePlaylist = bridgePlaylist.replace(
@@ -10077,6 +10116,20 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		expect(r1.m3u8).toBe("#BACKUP");
 		expect(info._BackupSearchPromise).toBe(null);
 		expect((info._BackupSearchPromises as Map<string, unknown>).size).toBe(0);
+	});
+
+	it("shares identical requests but searches 720p30 and 720p60 separately", async () => {
+		g._searchBackupStream = async () => {
+			searchCalls++;
+			return { type: null, m3u8: null };
+		};
+		const info = makeInfo();
+		await Promise.all(
+			[30, 60, 60].map((FrameRate) =>
+				fn()(info, null, 0, { Resolution: "1280x720", FrameRate }),
+			),
+		);
+		expect(searchCalls).toBe(2);
 	});
 
 	it("keeps a temporary low bridge from replacing the sustained native quality target", async () => {

@@ -204,6 +204,88 @@ describe("backup session and fallback ownership through the processor", () => {
 	});
 
 	it.each([
+		"clean",
+		"ads",
+		"rewind",
+		"session",
+		"generation",
+		"cycle",
+		"abort",
+	])(
+		"rechecks the exact playing quality after a failed switch only while owned (%s)",
+		async (outcome) => {
+			const { context, state, info } = setup();
+			info.IsShowingAd = true;
+			info.VisibleAdStartedAt = Date.now() - 1000;
+			info.IsUsingBackupStream = true;
+			info.ActiveBackupPlayerType = "site";
+			state.CurrentAdMediaKey = info.MediaKey;
+			info._AdCycleRequestController = new AbortController();
+			const siteMaster = [
+				master("site", "720"),
+				'#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,FRAME-RATE=60,CODECS="avc1.4D401F,mp4a.40.2",VIDEO="1080p60"',
+				"https://cdn.example/site/1080/index.m3u8",
+			].join("\n");
+			info.ResolutionList.push({
+				Name: "1080p60",
+				Resolution: "1920x1080",
+				FrameRate: 60,
+				Codecs: "avc1.4D401F,mp4a.40.2",
+			});
+			info.BackupEncodingsM3U8Cache.site = {
+				m3u8: siteMaster,
+				baseUrl: info.UsherBaseUrl,
+			};
+			state.PreferredQualityGroup = "720p";
+			const previous = await context._refreshActiveBackupMediaPlaylist(
+				info,
+				async () => new Response(media("site", "720", 100)),
+			);
+			context._applyPlaylistContinuity(
+				info,
+				nativeUrl,
+				previous,
+				info.BackupPlaylistMetadata.get(previous),
+			);
+			expect(info._BackupSelection.served).toBe(true);
+			state.PreferredQualityGroup = "1080p60";
+			const fetch = vi.fn(async (url: string) => {
+				if (url.includes("/1080/")) {
+					if (outcome === "session")
+						info.BackupEncodingsM3U8Cache.site = {
+							m3u8: siteMaster,
+							baseUrl: `${info.UsherBaseUrl}?token=new`,
+						};
+					if (outcome === "generation") state.PagePlaybackContextGeneration++;
+					if (outcome === "cycle") info.VisibleAdStartedAt++;
+					if (outcome === "abort") info._AdCycleRequestController.abort();
+					return new Response(adMedia);
+				}
+				return new Response(
+					outcome === "ads"
+						? adMedia
+						: media("site", "720", outcome === "rewind" ? 99 : 101),
+				);
+			});
+			const result = await context._refreshActiveBackupMediaPlaylist(
+				info,
+				fetch,
+			);
+			const requests = ["https://cdn.example/site/1080/index.m3u8"];
+			if (["ads", "clean", "rewind"].includes(outcome))
+				requests.push("https://cdn.example/site/720/index.m3u8");
+			expect(fetch.mock.calls.map(([url]) => url)).toEqual(requests);
+			if (outcome === "clean") {
+				expect(result).toContain("/720/segment-101.ts");
+				expect(info.LastCleanBackupM3U8).toBe(result);
+			} else {
+				expect(result).toBeNull();
+				expect(info.LastCleanBackupM3U8).toBe(previous);
+			}
+		},
+	);
+
+	it.each([
 		"#EXTM3U\n#EXTINF:2,live",
 		"#EXTM3U\n#EXT-X-PART:DURATION=0.5",
 		'#EXTM3U\n#EXT-X-PART:DURATION=0.5,URI="missing.ts",GAP=YES',
