@@ -4059,7 +4059,17 @@ function _describeTimelineJoinRefusal(
 const _SEGMENT_SWITCH_WATCH_MS = 6000;
 const _SEGMENT_SWITCH_STALE_MS = 30000;
 const _SegmentSwitchState: {
-	recent: { url: string; at: number; respondedAt: number; result: string }[];
+	recent: {
+		url: string;
+		at: number;
+		respondedAt: number;
+		result: string;
+		timingKey: string;
+		startedAt: number;
+		loadedAfterMs: number;
+		cancelledAfterMs: number;
+		release: (() => void) | null;
+	}[];
 	watch: {
 		mediaKey: string;
 		requestKey: string;
@@ -4070,14 +4080,105 @@ const _SegmentSwitchState: {
 	} | null;
 	logCount: number;
 	cycleStartedAt: number;
-} = { recent: [], watch: null, logCount: 0, cycleStartedAt: 0 };
+	loads: PerformanceObserver | null | undefined;
+	loadsMatched: boolean;
+} = {
+	recent: [],
+	watch: null,
+	logCount: 0,
+	cycleStartedAt: 0,
+	loads: undefined,
+	loadsMatched: false,
+};
 
-function _noteSegmentRequest(url: string) {
+function _noteSegmentLoads(entries: PerformanceEntryList) {
+	for (const entry of entries as PerformanceResourceTiming[]) {
+		if (
+			!entry?.name ||
+			("responseStatus" in entry && entry.responseStatus === 0)
+		)
+			continue;
+		const key = _getExactPlaylistUrlKey(entry.name);
+		let match: (typeof _SegmentSwitchState.recent)[number] | null = null;
+		let matchDistance = 1000;
+		for (const record of _SegmentSwitchState.recent) {
+			const distance = Math.abs(record.startedAt - entry.startTime);
+			if (
+				record.timingKey === key &&
+				record.loadedAfterMs < 0 &&
+				distance <= matchDistance
+			) {
+				match = record;
+				matchDistance = distance;
+			}
+		}
+		if (!match) continue;
+		match.loadedAfterMs = Math.max(
+			0,
+			Math.round(entry.responseEnd - entry.startTime),
+		);
+		match.release?.();
+		match.release = null;
+		_SegmentSwitchState.loadsMatched = true;
+	}
+}
+
+function _observeSegmentLoads() {
+	if (_SegmentSwitchState.loads !== undefined) return _SegmentSwitchState.loads;
+	_SegmentSwitchState.loads = null;
+	try {
+		if (
+			typeof window === "undefined" &&
+			typeof PerformanceObserver === "function" &&
+			PerformanceObserver.supportedEntryTypes?.includes("resource")
+		) {
+			const observer = new PerformanceObserver((list) =>
+				_noteSegmentLoads(list.getEntries()),
+			);
+			observer.observe({ type: "resource" });
+			_SegmentSwitchState.loads = observer;
+		}
+	} catch {}
+	return _SegmentSwitchState.loads;
+}
+
+function _noteSegmentRequest(url: string, signal: AbortSignal | null = null) {
 	if (typeof url !== "string" || /\.m3u8(?:$|[?#])/i.test(url)) return null;
-	const record = { url, at: Date.now(), respondedAt: 0, result: "pending" };
+	const timingKey =
+		_observeSegmentLoads() && /^https?:/i.test(url)
+			? _getExactPlaylistUrlKey(url)
+			: "";
+	const record: (typeof _SegmentSwitchState.recent)[number] = {
+		url,
+		at: Date.now(),
+		respondedAt: 0,
+		result: "pending",
+		timingKey,
+		startedAt: timingKey ? performance.now() : 0,
+		loadedAfterMs: -1,
+		cancelledAfterMs: -1,
+		release: null,
+	};
+	if (
+		timingKey &&
+		signal &&
+		!signal.aborted &&
+		typeof signal.addEventListener === "function"
+	) {
+		const onAbort = () => {
+			record.release = null;
+			if (record.loadedAfterMs < 0)
+				record.cancelledAfterMs = Math.max(
+					0,
+					Math.round(performance.now() - record.startedAt),
+				);
+		};
+		signal.addEventListener("abort", onAbort, { once: true });
+		record.release = () => signal.removeEventListener("abort", onAbort);
+	}
 	_SegmentSwitchState.recent.push(record);
 	if (_SegmentSwitchState.recent.length > 24)
-		_SegmentSwitchState.recent.shift();
+		_SegmentSwitchState.recent.shift()?.release?.();
 	return record;
 }
 
@@ -4129,14 +4230,31 @@ function _flushSegmentSwitchWatch(force = false) {
 		: 20;
 	if (_SegmentSwitchState.logCount >= limit) return;
 	_SegmentSwitchState.logCount++;
+	try {
+		const loads = _SegmentSwitchState.loads;
+		if (loads) _noteSegmentLoads(loads.takeRecords());
+	} catch {}
 	const describe = (slot) => {
 		const requests = _SegmentSwitchState.recent.filter(
 			(entry) => entry.url === slot.url && entry.at >= slot.servedAt,
 		);
-		const attempts = requests.map(({ at, respondedAt, result }) => {
+		const attempts = requests.map((request) => {
+			const { at, respondedAt, result, loadedAfterMs, cancelledAfterMs } =
+				request;
 			const offset = at - watch.startedAt;
 			const elapsed = respondedAt > 0 ? ` after ${respondedAt - at}ms` : "";
-			return `requested ${offset >= 0 ? "+" : ""}${offset}ms ${result}${elapsed}`;
+			const body =
+				!request.timingKey || !result.startsWith("HTTP ")
+					? ""
+					: loadedAfterMs >= 0 &&
+							!(cancelledAfterMs >= 0 && cancelledAfterMs <= loadedAfterMs)
+						? ` and loaded after ${loadedAfterMs}ms`
+						: cancelledAfterMs >= 0
+							? ` and cancelled after ${cancelledAfterMs}ms`
+							: _SegmentSwitchState.loadsMatched
+								? " and had not finished loading"
+								: "";
+			return `requested ${offset >= 0 ? "+" : ""}${offset}ms ${result}${elapsed}${body}`;
 		});
 		return `${slot.sequence} ${slot.source}${slot.prefetch ? " prefetch" : ""} ${attempts.join(" / ") || "not requested"}`;
 	};

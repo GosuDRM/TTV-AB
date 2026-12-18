@@ -1466,6 +1466,144 @@ describe("empty hold playlist continuity", () => {
 			expect(switchLogs()).toHaveLength(2);
 		});
 
+		const installResourceTiming = (context: Record<string, unknown>) => {
+			const observers: {
+				callback: (list: { getEntries: () => unknown[] }) => void;
+				pending: unknown[];
+			}[] = [];
+			context.performance = { now: () => Date.now() };
+			context.PerformanceObserver = class {
+				static supportedEntryTypes = ["resource"];
+				callback: (list: { getEntries: () => unknown[] }) => void;
+				pending: unknown[] = [];
+				constructor(callback: (list: { getEntries: () => unknown[] }) => void) {
+					this.callback = callback;
+					observers.push(this);
+				}
+				observe() {}
+				takeRecords() {
+					const entries = this.pending;
+					this.pending = [];
+					return entries;
+				}
+			};
+			const report = (
+				name: string,
+				startTime: number,
+				durationMs: number,
+				{ delivered = true, responseStatus = 200 } = {},
+			) => {
+				const entry = {
+					name: `https://edge.example/${name}.ts`,
+					startTime,
+					responseEnd: startTime + durationMs,
+					responseStatus,
+				};
+				if (delivered) observers[0].callback({ getEntries: () => [entry] });
+				else observers[0].pending.push(entry);
+			};
+			return { observers, report };
+		};
+
+		it("reports whether each segment around a switch finished loading, was cancelled or was still loading", async () => {
+			const { context, serve } = setup();
+			useFakeClock(context);
+			context._log = vi.fn();
+			const { report } = installResourceTiming(context);
+			const request = (name: string, signal: AbortSignal | null = null) => {
+				const record = context._noteSegmentRequest(
+					`https://edge.example/${name}.ts`,
+					signal,
+				);
+				record.result = "HTTP 200";
+				record.respondedAt = Date.now();
+				return record;
+			};
+			await serve(dated(100, "native"));
+			const native = request("native-102", new AbortController().signal);
+			vi.advanceTimersByTime(1000);
+			report("native-102", native.startedAt, 900, { responseStatus: 0 });
+			await serve(dated(101, "a") + prefetch("a", 104), "site");
+			const first = request("a-103");
+			report("a-103", first.startedAt, 400);
+			const cancelled = new AbortController();
+			const second = request("a-104", cancelled.signal);
+			vi.advanceTimersByTime(700);
+			cancelled.abort();
+			report("a-104", second.startedAt, 700);
+			const third = request("a-105");
+			report("a-105", third.startedAt, 250, { delivered: false });
+			context._flushSegmentSwitchWatch(true);
+			expect(
+				vi
+					.mocked(context._log)
+					.mock.calls.map(([message]) => String(message))
+					.filter((message) =>
+						message.startsWith("[Continuity] segments around the switch"),
+					),
+			).toEqual([
+				`[Continuity] segments around the switch from native to site for live:testchannel: ${[
+					"100 native not requested",
+					"101 native not requested",
+					"102 native requested -1000ms HTTP 200 after 0ms and had not finished loading",
+					"103 site requested +0ms HTTP 200 after 0ms and loaded after 400ms",
+					"104 site prefetch requested +0ms HTTP 200 after 0ms and cancelled after 700ms",
+					"105 site prefetch requested +700ms HTTP 200 after 0ms and loaded after 250ms",
+				].join(", ")}`,
+			]);
+		});
+
+		it("says nothing about loading until the browser has timed a segment request", async () => {
+			const { context, serve } = setup();
+			useFakeClock(context);
+			context._log = vi.fn();
+			installResourceTiming(context);
+			await serve(dated(100, "native"));
+			await serve(dated(101, "a") + prefetch("a", 104), "site");
+			const record = context._noteSegmentRequest(
+				"https://edge.example/a-103.ts",
+				new AbortController().signal,
+			);
+			record.result = "HTTP 200";
+			record.respondedAt = Date.now();
+			context._flushSegmentSwitchWatch(true);
+			const trace = vi
+				.mocked(context._log)
+				.mock.calls.map(([message]) => String(message))
+				.find((message) =>
+					message.startsWith("[Continuity] segments around the switch"),
+				);
+			expect(trace).toContain("103 site requested +0ms HTTP 200 after 0ms, ");
+			expect(trace).not.toMatch(/loaded|loading|cancelled/);
+		});
+
+		it("removes abort listeners once segment requests leave the trace window or finish loading", () => {
+			const { context } = setup();
+			const { report } = installResourceTiming(context);
+			let listeners = 0;
+			const signal = {
+				aborted: false,
+				addEventListener: () => {
+					listeners++;
+				},
+				removeEventListener: () => {
+					listeners--;
+				},
+			};
+			const records = Array.from({ length: 30 }, (_, index) =>
+				context._noteSegmentRequest(
+					`https://edge.example/s-${index}.ts`,
+					signal,
+				),
+			);
+			expect(listeners).toBe(24);
+			report("s-29", records[29].startedAt, 100);
+			expect(listeners).toBe(23);
+			expect(records[29].loadedAfterMs).toBe(100);
+			report("s-0", records[0].startedAt, 100);
+			expect(records[0].loadedAfterMs).toBe(-1);
+		});
+
 		it("keeps monitoring backup promotions and late breaks with a bounded cycle budget", async () => {
 			const { context, info, serve } = setup();
 			useFakeClock(context);
