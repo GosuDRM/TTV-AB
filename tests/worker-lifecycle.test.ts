@@ -20537,6 +20537,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			markersOnly?: boolean;
 			backupAdMarked?: boolean;
 			delayMs?: number;
+			radsToken?: string;
 		} = {},
 	) {
 		const backupDelayMs = options.delayMs ?? 150;
@@ -20579,7 +20580,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 					lines.push(
 						type === "pbp"
 							? `#EXT-X-DATERANGE:ID="stitched-ad-pbp-${sequence}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (sequence - 500) * 2000).toISOString()}",DURATION=30.000,X-TV-TWITCH-AD-POD-LENGTH="3",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-RADS-TOKEN="pbp-token",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`
-							: `#EXT-X-DATERANGE:ID="stitched-ad-${control.adFrom}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (control.adFrom - 500) * 2000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`,
+							: `#EXT-X-DATERANGE:ID="stitched-ad-${control.adFrom}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (control.adFrom - 500) * 2000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"${options.radsToken ? `,X-TV-TWITCH-AD-RADS-TOKEN="${options.radsToken}"` : ""}`,
 					);
 				lines.push(
 					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + (sequence - 500) * 2000).toISOString()}`,
@@ -20928,6 +20929,36 @@ describe("ad break backup joining at the served end in the injected worker", () 
 		expect(adMarked.notice).toEqual([
 			"[Trace] Picture-by-picture player's stream has ads; its playlist request fails so the main stream's ad state stays unchanged (640x360 avc)",
 		]);
+	});
+
+	it("summarizes the break's ad reports after it ends", async () => {
+		const f = setupServedEndJoin("avc1.64002a", 0, { radsToken: "main-token" });
+		try {
+			f.state.DisableAdSpoofing = false;
+			await f.startBreak();
+			const info = (
+				f.state.StreamInfos as Record<string, Record<string, unknown>>
+			)["live:testchannel"];
+			const cycleStartedAt = Number(info.VisibleAdStartedAt);
+			expect(cycleStartedAt).toBeGreaterThan(0);
+			f.control.adFrom = Number.POSITIVE_INFINITY;
+			for (
+				let index = 0;
+				index < 120 && !f.logs("[Break] ended ").length;
+				index++
+			) {
+				await f.poll();
+				if (index % 2 === 1) f.control.offset += 2000;
+			}
+			expect(f.logs("[Break] ended ")).toHaveLength(1);
+			expect(f.logs("[Trace] Sent ad completion")).toHaveLength(1);
+			expect(f.logs("[Break] ad reports ")).toEqual([
+				`[Break] ad reports live:testchannel cycle ${cycleStartedAt}: 1 not sent (1 report)`,
+			]);
+		} finally {
+			f.harness.restore();
+			vi.clearAllTimers();
+		}
 	});
 
 	it.each(["hev1.1.6.L150.90.0.0.0.0.0", "av01.0.13M.08"])(

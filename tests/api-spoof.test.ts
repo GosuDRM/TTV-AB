@@ -904,6 +904,133 @@ describe("_notifyAdComplete", () => {
 		},
 	);
 
+	describe("per-break report summary", () => {
+		const adIdOf = (options: { body: string }) =>
+			JSON.parse(
+				(JSON.parse(options.body) as GqlPacket[])[0].variables?.input
+					?.eventPayload || "{}",
+			).ad_id as string;
+		const summaries = (log: ReturnType<typeof vi.fn>) =>
+			log.mock.calls
+				.map(([message]) => String(message))
+				.filter((message) => message.startsWith("[Break] ad reports"));
+		const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+		const notify = (text: string, info: Record<string, unknown>) =>
+			T<(text: string, info: Record<string, unknown>) => Promise<void>>(
+				"_notifyAdComplete",
+			)(text, info);
+		const summarize = (info: Record<string, unknown>, cycleStartedAt: number) =>
+			T<(info: Record<string, unknown>, cycleStartedAt: number) => void>(
+				"_logAdReportSummary",
+			)(info, cycleStartedAt);
+		const accepted = () =>
+			Response.json([{ data: { recordAdEvent: { error: null } } }]);
+
+		it("counts how Twitch answered each report and which are still unanswered", async () => {
+			const log = vi.fn();
+			g._log = log;
+			const replies: Record<string, Array<() => unknown>> = {
+				"stitched-ad-0": [accepted],
+				"stitched-ad-1": [() => new Response(null, { status: 403 })],
+				"stitched-ad-2": [
+					() =>
+						Response.json([
+							{ errors: [{ message: "failed integrity check" }] },
+						]),
+				],
+				"stitched-ad-3": [
+					() =>
+						Response.json([
+							{ data: { recordAdEvent: { error: { code: "EXAMPLE_CODE" } } } },
+						]),
+				],
+				"stitched-ad-4": [() => new Response("<html>", { status: 200 })],
+				"stitched-ad-5": [
+					() => {
+						throw new Error("fetch relay timeout");
+					},
+					accepted,
+				],
+				"stitched-ad-6": [() => null],
+				"stitched-ad-7": [() => new Promise(() => {})],
+			};
+			g._fetchViaWorkerBridge = async (
+				_url: string,
+				options: { body: string },
+			) => replies[adIdOf(options)].shift()?.();
+			const info = {
+				SpoofedAdIds: new Set<string>(),
+				VisibleAdStartedAt: 5000,
+				ChannelName: "testchannel",
+				MediaKey: "live:testchannel",
+			};
+			const ads: string[] = [];
+			for (let id = 0; id < 8; id++) {
+				ads.push(adRange(id).replace('POD-LENGTH="2"', 'POD-LENGTH="8"'));
+				await notify(["#EXTM3U", ...ads].join("\n"), info);
+				await flush();
+			}
+			expect(summaries(log)).toEqual([]);
+			summarize(info, 5000);
+			summarize(info, 5000);
+			expect(summaries(log)).toEqual([
+				"[Break] ad reports live:testchannel cycle 5000: 2 accepted, 1 HTTP 403, 1 GraphQL error failed integrity check, 1 recordAdEvent error EXAMPLE_CODE, 1 unreadable reply, 1 failed (fetch relay timeout), 1 other, 1 without a reply yet (9 reports, 1 of them a retry)",
+			]);
+		});
+
+		it("keeps each break's reports apart, including replies that arrive after its summary", async () => {
+			const log = vi.fn();
+			g._log = log;
+			let answerFirst: (response: Response) => void = () => {};
+			g._fetchViaWorkerBridge = async (
+				_url: string,
+				options: { body: string },
+			) =>
+				adIdOf(options) === "stitched-ad-0"
+					? new Promise((resolve) => {
+							answerFirst = resolve;
+						})
+					: new Response(null, { status: 403 });
+			const info: Record<string, unknown> = {
+				SpoofedAdIds: new Set<string>(),
+				VisibleAdStartedAt: 5000,
+				ChannelName: "testchannel",
+				MediaKey: "live:testchannel",
+			};
+			await notify(["#EXTM3U", adRange(0)].join("\n"), info);
+			info.VisibleAdStartedAt = 9000;
+			await notify(["#EXTM3U", adRange(1)].join("\n"), info);
+			await flush();
+			summarize(info, 5000);
+			answerFirst(accepted());
+			await flush();
+			summarize(info, 9000);
+			summarize(info, 5000);
+			expect(summaries(log)).toEqual([
+				"[Break] ad reports live:testchannel cycle 5000: 1 without a reply yet (1 report)",
+				"[Break] ad reports live:testchannel cycle 9000: 1 HTTP 403 (1 report)",
+			]);
+		});
+
+		it("logs nothing for a break without reports", async () => {
+			const log = vi.fn();
+			g._log = log;
+			const fetchViaWorkerBridge = vi.fn(async () => accepted());
+			g._fetchViaWorkerBridge = fetchViaWorkerBridge;
+			(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAdSpoofing = true;
+			const info = {
+				SpoofedAdIds: new Set<string>(),
+				VisibleAdStartedAt: 5000,
+				MediaKey: "live:testchannel",
+			};
+			await notify(["#EXTM3U", adRange(0)].join("\n"), info);
+			await flush();
+			summarize(info, 5000);
+			expect(fetchViaWorkerBridge).not.toHaveBeenCalled();
+			expect(summaries(log)).toEqual([]);
+		});
+	});
+
 	it("warns about missing ad metadata once per ad break", async () => {
 		const log = vi.fn();
 		g._log = log;

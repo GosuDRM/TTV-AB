@@ -4697,6 +4697,8 @@ function _logAdBreakSummary(
 			"info",
 		);
 	}
+	if (typeof _logAdReportSummary === "function")
+		_logAdReportSummary(info, timeline.cycleStartedAt);
 	const pods = _ReplacementAdPodEvidence.get(info);
 	if (
 		pods?.cycleStartedAt !== timeline.cycleStartedAt ||
