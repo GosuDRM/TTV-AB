@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.7] - 2026-12-19
+
+Changed
+
+- **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
+
 ## [44.0.6] - 2026-12-18
 
 Fixed
