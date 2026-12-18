@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.6] - 2026-12-18
+
+Fixed
+
+- **Switching to a Backup** - If the first ad-free playlist is behind the stream, the player can check again after half a second to catch the next segment sooner.
+- **Keeping 360p Playing** - When a 360p backup repeats the same last segment for two seconds, the player checks more often until fresh video arrives.
+- **Returning to HD** - Signed-in viewers can get an earlier HD check during a midroll if the first HD option starts showing ads before it plays.
+- **Skipping Buffer Gaps** - Playback recovery checks that the destination is still buffered and steps aside if Twitch has already started seeking or changed the video source.
+- **Returning to the Original Stream** - Repeated copies of the same clean playlist no longer cost an extra check when the original stream resumes advancing.
+
+Changed
+
+- **Playback Diagnostics** - Generate Log keeps recording quality switches during long sessions. It shows when video reaches the requested resolution, when another switch comes first, and what was buffered during the longest later stall.
+
 ## [44.0.5] - 2026-12-18
 
 Fixed

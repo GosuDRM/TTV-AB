@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.6 - 2026-12-18
+
+- **Switching to a Backup** - If the first ad-free playlist is behind the stream, the player can check again after half a second to catch the next segment sooner.
+- **Keeping 360p Playing** - When a 360p backup repeats the same last segment for two seconds, the player checks more often until fresh video arrives.
+- **Returning to HD** - Signed-in viewers can get an earlier HD check during a midroll if the first HD option starts showing ads before it plays.
+- **Skipping Buffer Gaps** - Playback recovery checks that the destination is still buffered and steps aside if Twitch has already started seeking or changed the video source.
+- **Returning to the Original Stream** - Repeated copies of the same clean playlist no longer cost an extra check when the original stream resumes advancing.
+- **Playback Diagnostics** - Generate Log keeps recording quality switches during long sessions. It shows when video reaches the requested resolution, when another switch comes first, and what was buffered during the longest later stall.
+
 ### v44.0.5 - 2026-12-18
 
 - **Returning to HD During Ads** - While 360p is playing, an HD source that showed ads can be checked again as soon as its wait ends. Time spent checking other sources no longer adds a second wait.
@@ -93,10 +102,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Switching Frame Rates** - You can switch between 30 and 60 fps at the same resolution when both options are available.
 - **Waiting for HD to Catch Up** - If the new quality trails the live stream, playback can continue at the current quality while the new one catches up.
 - **Ads on Another Quality** - Ads found while checking a different quality no longer use up HD retries or interrupt a working ad-free stream.
-
-### v44.0.3 - 2026-12-18
-
-- **Changing Quality During Ad Breaks** - A quality chosen during an ad break now applies while the break is still underway, so playback no longer stays at the earlier, lower quality.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
