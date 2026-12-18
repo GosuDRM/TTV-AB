@@ -2,6 +2,19 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.5] - 2026-12-18
+
+Fixed
+
+- **Returning to HD During Ads** - While 360p is playing, an HD source that showed ads can be checked again as soon as its wait ends. Time spent checking other sources no longer adds a second wait.
+- **Switching to a Backup** - When an ad-free backup is just behind the stream, the player checks again sooner for fresh video without replaying earlier segments.
+- **Returning to the Original Stream** - After a complete ad break, the first follow-up check can confirm progress against the last clean segment on the same stream. This can save one playlist update before playback returns.
+
+Changed
+
+- **Playback Timing in Generate Log** - Logs now separate segment requests, retries and HTTP response times from observed video progress after each switch. They also show the exact age of a cached playlist in milliseconds.
+- **Clearer Playback Warnings** - Logs distinguish a return to a previously idle quality from a gap in the stream and group repeated copies of the same animation into one entry.
+
 ## [44.0.4] - 2026-12-18
 
 Fixed

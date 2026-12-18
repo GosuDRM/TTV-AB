@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.5 - 2026-12-18
+
+- **Returning to HD During Ads** - While 360p is playing, an HD source that showed ads can be checked again as soon as its wait ends. Time spent checking other sources no longer adds a second wait.
+- **Switching to a Backup** - When an ad-free backup is just behind the stream, the player checks again sooner for fresh video without replaying earlier segments.
+- **Returning to the Original Stream** - After a complete ad break, the first follow-up check can confirm progress against the last clean segment on the same stream. This can save one playlist update before playback returns.
+- **Playback Timing in Generate Log** - Logs now separate segment requests, retries and HTTP response times from observed video progress after each switch. They also show the exact age of a cached playlist in milliseconds.
+- **Clearer Playback Warnings** - Logs distinguish a return to a previously idle quality from a gap in the stream and group repeated copies of the same animation into one entry.
+
 ### v44.0.4 - 2026-12-18
 
 - **Keeping HD During Ad Breaks** - Routine checks no longer switch playback back to 360p after the HD quality you chose starts playing.
@@ -89,15 +97,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v44.0.3 - 2026-12-18
 
 - **Changing Quality During Ad Breaks** - A quality chosen during an ad break now applies while the break is still underway, so playback no longer stays at the earlier, lower quality.
-
-### v44.0.2 - 2026-12-17
-
-- **HD at Startup** - Starting playback at 360p no longer cancels an HD check already underway, so an ad-free HD stream can take over sooner.
-- **HD Retries During Ad Breaks** - Ads on a follow-up check of an alternate session no longer make the player wait longer before trying HD again.
-- **Returning to the Original Stream** - Once the full ad break has ended, checks that confirmed the same Twitch stream was ad-free and advancing now count toward the return.
-- **Short Freezes After Ads** - If playback freezes at the end of the buffer, time already spent frozen now counts toward recovery when video appears across a short gap.
-- **Break History in Generate Log** - The summary now includes up to eight earlier breaks on the same stream, so a later break no longer hides a previous stall or skip.
-- **Playback Diagnostics** - Logs now show when the player first reports advancing video during a break, what the player had buffered at the first stall or skip, and which media stayed muted. They also identify slow requests and distinguish returning to the tab from follow-up quality checks.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
