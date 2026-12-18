@@ -14,6 +14,23 @@ beforeEach(() => {
 });
 
 describe("main-owned declared ad pod progress", () => {
+	it("keeps the latest ad timing through worker changes and clears it for a new break", () => {
+		const merge = T<
+			(value: Record<string, unknown>) => Record<string, unknown> | null
+		>("_mergeAdPodProgress");
+		const context = { mediaKey: "live:testchannel", cycleStartedAt: 1000 };
+		const final = { startsAt: 1000, podEndsAt: 16200 };
+		const next = { startsAt: 17000, podEndsAt: 0 };
+		merge({ ...context, adTiming: final });
+		expect(merge(context)?.adTiming).toEqual(final);
+		merge({ ...context, adTiming: next });
+		expect(merge({ ...context, adTiming: final })?.adTiming).toEqual(next);
+		expect(merge({ ...context, adTiming: null })?.adTiming).toBeFalsy();
+		merge({ ...context, adTiming: final });
+		expect(merge({ ...context, cycleStartedAt: 30000 })?.adTiming).toBeFalsy();
+		expect(merge({ ...context, adTiming: final })?.adTiming).toBeFalsy();
+	});
+
 	it("merges different workers onto one complete pod and seeds stream info", () => {
 		const merge = T<
 			(value: Record<string, unknown>) => Record<string, unknown> | null

@@ -382,6 +382,64 @@ describe("_notifyAdComplete", () => {
 		};
 	}
 
+	it("reports only the latest pod's declared end for the live timer with spoofing off", async () => {
+		const notify =
+			T<(text: string, info: Record<string, unknown>) => Promise<void>>(
+				"_notifyAdComplete",
+			);
+		const startsAt = Date.parse("2026-12-18T06:26:34.330Z");
+		const info = {
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			VisibleAdStartedAt: startsAt,
+		};
+		const ad = (offset: number, position: number, length: number) =>
+			`#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",ID="ad-${offset}",START-DATE="${new Date(startsAt + offset).toISOString()}",DURATION=15.2,X-TV-TWITCH-AD-POD-POSITION="${position}",X-TV-TWITCH-AD-POD-LENGTH="${length}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`;
+		const first = ad(0, 0, 1);
+		const second = ad(16000, 0, 2);
+		const third = ad(32000, 1, 2);
+		const capture = captureWorkerMessages();
+		(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAdSpoofing = true;
+		try {
+			for (const playlist of [
+				first,
+				[second, first].join("\r\n"),
+				third,
+				ad(48000, 1, 2),
+				ad(64000, 2, 2),
+				ad(80000, 0, 1).replace("DURATION=15.2", "DURATION=0"),
+				ad(96000, 0, 1).replace('POD-LENGTH="1"', 'POD-LENGTH=""'),
+				ad(112000, 0, 1).replace("DURATION=15.2", "DURATION=0.0001"),
+				ad(128000, 0, 1).replace(
+					"DURATION=15.2",
+					'END-DATE="2026-12-18T06:28:57.530Z"',
+				),
+				[
+					ad(144000, 0, 2).replace('X-TV-TWITCH-AD-POD-POSITION="0",', ""),
+					ad(160000, 1, 2),
+				].join("\n"),
+				adRange(9),
+			]) {
+				await notify(playlist, info);
+			}
+		} finally {
+			capture.restore();
+		}
+		expect(capture.messages.map((message) => message.adTiming)).toEqual([
+			{ startsAt, podEndsAt: startsAt + 15200 },
+			{ startsAt: startsAt + 16000, podEndsAt: 0 },
+			{ startsAt: startsAt + 32000, podEndsAt: startsAt + 47200 },
+			{ startsAt: startsAt + 48000, podEndsAt: 0 },
+			{ startsAt: startsAt + 64000, podEndsAt: startsAt + 79200 },
+			{ startsAt: startsAt + 80000, podEndsAt: 0 },
+			{ startsAt: startsAt + 96000, podEndsAt: 0 },
+			{ startsAt: startsAt + 112000, podEndsAt: 0 },
+			{ startsAt: startsAt + 128000, podEndsAt: startsAt + 143200 },
+			{ startsAt: startsAt + 160000, podEndsAt: 0 },
+			null,
+		]);
+	});
+
 	it("records declared pod progress even when spoofing is disabled", async () => {
 		const notify =
 			T<

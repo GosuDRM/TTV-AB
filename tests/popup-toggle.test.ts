@@ -914,6 +914,7 @@ describe("popup setting explanations", () => {
 		const { html, translations } = loadPopupExplanations();
 		const english = translations.en;
 		expect(english.adTimerDetails).toContain("Off by default.");
+		expect(english.adTimerDetails).toContain("Returning to stream");
 		for (const text of [
 			english.adTimerDesc,
 			english.adTimerDetails,

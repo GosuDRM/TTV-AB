@@ -63,6 +63,7 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 				(value.reportedAdIds === undefined ||
 					(Array.isArray(value.reportedAdIds) &&
 						value.reportedAdIds.every((id) => typeof id === "string"))) &&
+				_isAdTiming(value.adTiming) &&
 				_isAdPodSnapshot(value.pod)
 			);
 		case "ClearAdPodProgress":

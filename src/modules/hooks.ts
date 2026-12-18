@@ -6031,14 +6031,14 @@ function _ensurePageSideFallbackAdCycle(url, _codec = null, playlistText = "") {
 		MediaKey: __TTVAB_STATE__?.PageMediaKey,
 	});
 	if (!context.MediaKey) return 0;
-	const observedAdIds = [];
+	const observedAds = [];
 	let expectedPodLength = 0;
 	let maxAdPodPosition = 0;
 	let observedZeroAdPodPosition = false;
 	for (const line of String(playlistText || "").split("\n")) {
 		if (!line.startsWith("#EXT-X-DATERANGE:")) continue;
 		const attrs = _parseAttrs(line.slice("#EXT-X-DATERANGE:".length));
-		if (_isStitchedAdDateRange(attrs)) observedAdIds.push(attrs.ID);
+		if (_isStitchedAdDateRange(attrs)) observedAds.push(attrs);
 		expectedPodLength = Math.max(
 			expectedPodLength,
 			Math.max(0, Number(attrs["X-TV-TWITCH-AD-POD-LENGTH"]) || 0),
@@ -6054,6 +6054,11 @@ function _ensurePageSideFallbackAdCycle(url, _codec = null, playlistText = "") {
 			observedZeroAdPodPosition = true;
 		}
 	}
+	const observedAdIds = observedAds.map((ad) => ad.ID);
+	const adTiming =
+		context.MediaType === "live" && observedAds.length
+			? _getLatestAdTiming(observedAds)
+			: undefined;
 	const now = Date.now();
 	const activeMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.CurrentAdMediaKey);
 	const activeCycleStartedAt = Math.max(
@@ -6080,6 +6085,7 @@ function _ensurePageSideFallbackAdCycle(url, _codec = null, playlistText = "") {
 			vodID: context.VodID,
 			mediaKey: context.MediaKey,
 			adIds: observedAdIds,
+			adTiming,
 			expectedPodLength,
 			maxAdPodPosition,
 			observedZeroAdPodPosition,
@@ -6133,6 +6139,7 @@ function _ensurePageSideFallbackAdCycle(url, _codec = null, playlistText = "") {
 		vodID: context.VodID,
 		mediaKey: context.MediaKey,
 		adIds: observedAdIds,
+		adTiming,
 		expectedPodLength,
 		maxAdPodPosition,
 		observedZeroAdPodPosition,
@@ -7720,6 +7727,7 @@ function _hookWorker() {
 								mediaKey: data.mediaKey || null,
 								adIds: data.adIds,
 								reportedAdIds: data.reportedAdIds,
+								adTiming: data.adTiming,
 								expectedPodLength: data.expectedPodLength,
 								maxAdPodPosition: data.maxAdPodPosition,
 								observedZeroAdPodPosition: data.observedZeroAdPodPosition,

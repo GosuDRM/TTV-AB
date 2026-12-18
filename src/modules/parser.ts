@@ -1407,6 +1407,80 @@ function _isLatestListedAdPodComplete(ads) {
 	);
 }
 
+function _readAdDuration(attr) {
+	const parseSeconds = (value) => {
+		const text = String(value || "");
+		return /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
+	};
+	const parseDate = (value) => {
+		const text = String(value || "");
+		const parsed = text.length <= 64 ? Date.parse(text) : Number.NaN;
+		return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+	};
+	const standardDurationSeconds = parseSeconds(attr.DURATION);
+	const twitchDurationSeconds = parseSeconds(attr["X-TV-TWITCH-AD-DURATION"]);
+	const startDateMilliseconds = parseDate(attr["START-DATE"]);
+	const endDateMilliseconds = parseDate(attr["END-DATE"]);
+	const durationMilliseconds =
+		standardDurationSeconds > 0
+			? Math.round(standardDurationSeconds * 1000)
+			: twitchDurationSeconds > 0
+				? Math.round(twitchDurationSeconds * 1000)
+				: startDateMilliseconds > 0 &&
+						endDateMilliseconds > startDateMilliseconds
+					? endDateMilliseconds - startDateMilliseconds
+					: 0;
+	return {
+		standardDurationSeconds,
+		twitchDurationSeconds,
+		startDateMilliseconds,
+		durationMilliseconds,
+	};
+}
+
+function _getLatestAdTiming(matches, pod: TTVABAdPod | null = null) {
+	const ads = matches.map((attr) => {
+		const { startDateMilliseconds, durationMilliseconds } =
+			_readAdDuration(attr);
+		return {
+			id: attr.ID,
+			startsAt: startDateMilliseconds,
+			durationMilliseconds,
+			roll: attr["X-TV-TWITCH-AD-ROLL-TYPE"]?.toLowerCase(),
+			length: Number(attr["X-TV-TWITCH-AD-POD-LENGTH"]),
+			position: Number(attr["X-TV-TWITCH-AD-POD-POSITION"]?.trim() || NaN),
+		};
+	});
+	if (!ads.length || ads.some((ad) => !ad.startsAt)) return null;
+	const latest = ads.reduce((last, ad) =>
+		ad.startsAt >= last.startsAt ? ad : last,
+	);
+	const { startsAt, durationMilliseconds, position, length } = latest;
+	if (
+		ads.some(
+			(ad) =>
+				!Number.isInteger(ad.position) ||
+				ad.position < 0 ||
+				ad.position > ad.length ||
+				!Number.isInteger(ad.length) ||
+				ad.length < 1 ||
+				ad.length > 50,
+		)
+	)
+		return { startsAt, podEndsAt: 0 };
+	const isLast =
+		_isLatestListedAdPodComplete(ads) ||
+		(pod?.zeroPosition &&
+			pod.length === length &&
+			pod.adIds.has(latest.id) &&
+			position === length - 1);
+	const podEndsAt =
+		isLast && durationMilliseconds > 0 && durationMilliseconds <= 600000
+			? startsAt + durationMilliseconds
+			: 0;
+	return { startsAt, podEndsAt };
+}
+
 function _releaseFinishedAdBlock(
 	text,
 	completedAdOccurrences: Map<string, string> | null = null,

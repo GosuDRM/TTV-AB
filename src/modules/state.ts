@@ -412,6 +412,20 @@ function _createWorkerBridgeMessage(message) {
 	};
 }
 
+function _isAdTiming(value) {
+	return (
+		value == null ||
+		(typeof value === "object" &&
+			!Array.isArray(value) &&
+			Number.isSafeInteger(value.startsAt) &&
+			value.startsAt > 0 &&
+			(value.podEndsAt === 0 ||
+				(Number.isSafeInteger(value.podEndsAt) &&
+					value.podEndsAt > value.startsAt &&
+					value.podEndsAt - value.startsAt <= 600000)))
+	);
+}
+
 function _isAdPodSnapshot(value) {
 	return Boolean(
 		value == null ||
@@ -652,6 +666,7 @@ function _isWorkerEvent(
 				(message.reportedAdIds === undefined ||
 					(Array.isArray(message.reportedAdIds) &&
 						message.reportedAdIds.every((id) => typeof id === "string"))) &&
+				_isAdTiming(message.adTiming) &&
 				_isAdPodSnapshot(message.pod)
 			);
 		case "AdDetected":
@@ -1376,7 +1391,15 @@ function _mergeAdPodProgress(value) {
 			if (typeof adId === "string" && adId) reportedAdIds.add(adId);
 		}
 	}
+	let adTiming = shouldReplace ? null : current.adTiming;
+	if (
+		value.adTiming === null ||
+		(value.adTiming &&
+			(!adTiming || value.adTiming.startsAt >= adTiming.startsAt))
+	)
+		adTiming = value.adTiming;
 	const entry = {
+		...(adTiming ? { adTiming } : {}),
 		pod: _mergeAdPodSnapshot(shouldReplace ? null : current?.pod, value?.pod),
 		adIds: Array.from(adIds).slice(-50),
 		...(reportedAdIds.size
