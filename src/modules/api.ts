@@ -522,15 +522,6 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 			};
 		}
 		const breakMeasurement = info._AdBreakMeasurement;
-		const parseSeconds = (value) => {
-			const text = String(value || "");
-			return /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
-		};
-		const parseDate = (value) => {
-			const text = String(value || "");
-			const parsed = text.length <= 64 ? Date.parse(text) : Number.NaN;
-			return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
-		};
 		const measurements = [];
 		const measurementKeys = new Set<string>();
 		for (const line of textStr.split(/\r?\n/)) {
@@ -539,21 +530,12 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 			if (!_isStitchedAdDateRange(attr)) continue;
 			const stitchedAdId = attr.ID;
 			const measurementKey = `${cycleStartedAt}:${stitchedAdId}`;
-			const standardDurationSeconds = parseSeconds(attr.DURATION);
-			const twitchDurationSeconds = parseSeconds(
-				attr["X-TV-TWITCH-AD-DURATION"],
-			);
-			const startDateMilliseconds = parseDate(attr["START-DATE"]);
-			const endDateMilliseconds = parseDate(attr["END-DATE"]);
-			const durationMilliseconds =
-				standardDurationSeconds > 0
-					? Math.round(standardDurationSeconds * 1000)
-					: twitchDurationSeconds > 0
-						? Math.round(twitchDurationSeconds * 1000)
-						: startDateMilliseconds > 0 &&
-								endDateMilliseconds > startDateMilliseconds
-							? endDateMilliseconds - startDateMilliseconds
-							: 0;
+			const {
+				standardDurationSeconds,
+				twitchDurationSeconds,
+				startDateMilliseconds,
+				durationMilliseconds,
+			} = _readAdDuration(attr);
 			const occurrenceKey = startDateMilliseconds
 				? `${measurementKey}:${startDateMilliseconds}`
 				: measurementKey;
@@ -883,6 +865,9 @@ async function _notifyAdComplete(
 				self,
 				_createPageScopedWorkerEvent({
 					key: "AdPodProgress",
+					...(info.MediaType === "live"
+						? { adTiming: _getLatestAdTiming(matches, info.CurrentAdPod) }
+						: {}),
 					adIds: Array.from<string>(info.ObservedAdPodIds),
 					...(reportedAdIds.length ? { reportedAdIds } : {}),
 					expectedPodLength: Math.max(0, Number(info.ExpectedAdPodLength) || 0),

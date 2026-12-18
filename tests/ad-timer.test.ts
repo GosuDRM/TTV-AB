@@ -33,7 +33,15 @@ const g = globalThis as unknown as {
 		PageMediaKey: string;
 		CurrentAdMediaKey: string | null;
 		LastAdDetectedAt?: number;
-		AdPodProgressByMediaKey: Record<string, { cycleStartedAt: number }>;
+		EndedLiveMediaKey?: string | null;
+		EndedLiveAt?: number;
+		AdPodProgressByMediaKey: Record<
+			string,
+			{
+				cycleStartedAt: number;
+				adTiming?: { startsAt: number; podEndsAt: number };
+			}
+		>;
 	};
 };
 const handlers = new Map<string, (detail: unknown) => void>();
@@ -400,6 +408,43 @@ describe("ad break timer updates", () => {
 			"Ad break · 1:27",
 		]);
 		expect(vi.getTimerCount()).toBe(1);
+	});
+
+	it("hides on the current stream's final playlist and stays off until it goes live again", () => {
+		const state = g.__TTVAB_STATE__;
+		state.EndedLiveMediaKey = "live:other";
+		state.EndedLiveAt = now;
+		toggle(true);
+		expect(overlay()?.textContent).toBe("Ad break · 1:23");
+		state.EndedLiveMediaKey = state.PageMediaKey;
+		vi.advanceTimersToNextTimer();
+		expect(overlay()).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
+		vi.advanceTimersByTime(600000);
+		g._updateAdTimerOverlay();
+		expect(overlay()).toBeNull();
+		state.EndedLiveMediaKey = null;
+		state.EndedLiveAt = 0;
+		g._updateAdTimerOverlay();
+		expect(overlay()?.textContent).toBe("Ad break · 11:24");
+	});
+
+	it("changes only the label after the final ad and switches back for a new pod", () => {
+		const progress = g.__TTVAB_STATE__.AdPodProgressByMediaKey["live:example"];
+		progress.adTiming = { startsAt: now - 14000, podEndsAt: now + 1200 };
+		toggle(true);
+		vi.advanceTimersToNextTimer();
+		expect(overlay()?.textContent).toBe("Ad break · 1:24");
+		vi.advanceTimersToNextTimer();
+		expect(overlay()?.textContent).toBe("Returning to stream · 1:25");
+		g._setPageLanguagePreference("de", "");
+		vi.advanceTimersToNextTimer();
+		expect(overlay()?.textContent).toBe("Zurück zum Stream · 1:26");
+		progress.adTiming = { startsAt: Date.now(), podEndsAt: 0 };
+		vi.advanceTimersToNextTimer();
+		expect(overlay()?.textContent).toBe("Werbepause · 1:27");
+		expect(vi.getTimerCount()).toBe(1);
+		expect(g._broadcastWorkers).not.toHaveBeenCalled();
 	});
 
 	it("keeps counting while the replacement stream is held after the ads, until Twitch's stream returns", () => {

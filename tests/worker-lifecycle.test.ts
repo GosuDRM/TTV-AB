@@ -3498,6 +3498,19 @@ describe("worker recovery lifecycle", () => {
 			expect(state.LastAdDetectedAt).toBe(120000);
 			expect(state.LastAdRecoveryReloadAt).toBe(0);
 			expect(state.LastAdRecoveryResumeAt).toBe(0);
+			const adTiming = { startsAt: 104843, podEndsAt: 120043 };
+			continuationWorker.emitMessage({
+				key: "AdPodProgress",
+				channel: "testchannel",
+				mediaKey: "live:testchannel",
+				pageChannel: "testchannel",
+				pageMediaKey: "live:testchannel",
+				cycleStartedAt: 90000,
+				adTiming,
+			});
+			expect(state.AdPodProgressByMediaKey).toMatchObject({
+				"live:testchannel": { adTiming },
+			});
 			expect(
 				(
 					state.AdPodProgressByMediaKey as Record<
@@ -11193,7 +11206,7 @@ describe("page-side M3U8 fallback", () => {
 				"#EXTM3U",
 				id === 1
 					? `#EXT-X-DATERANGE:ID="stitched-ad-${id}",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}"`
-					: `#EXT-X-DATERANGE:ID="pod-ad-${id}",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}"`,
+					: `#EXT-X-DATERANGE:ID="pod-ad-${id}",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-POD-LENGTH="2",X-TV-TWITCH-AD-POD-POSITION="${id}",START-DATE="1970-01-01T00:01:40Z",DURATION=15`,
 				"#EXTINF:15.000,",
 				`ad-${id}.ts`,
 			].join("\n");
@@ -11214,6 +11227,9 @@ describe("page-side M3U8 fallback", () => {
 
 			expect(secondCycle).toBe(firstCycle);
 			expect(progress.adIds).toEqual(["stitched-ad-1", "pod-ad-2"]);
+			expect(progress).toMatchObject({
+				adTiming: { startsAt: 100000, podEndsAt: 115000 },
+			});
 			expect(progress.expectedPodLength).toBe(2);
 			expect(progress.maxAdPodPosition).toBe(2);
 			expect((g._S as { adsBlocked: number }).adsBlocked).toBe(1);

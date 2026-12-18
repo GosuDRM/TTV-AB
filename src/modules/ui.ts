@@ -101,15 +101,16 @@ function _updateAdTimerOverlay() {
 	try {
 		const state = __TTVAB_STATE__;
 		const mediaKey = _normalizeMediaKey(state?.CurrentAdMediaKey);
-		const cycleStartedAt = Number(
-			state?.AdPodProgressByMediaKey?.[mediaKey]?.cycleStartedAt,
-		);
+		const progress = state?.AdPodProgressByMediaKey?.[mediaKey];
+		const cycleStartedAt = Number(progress?.cycleStartedAt);
 		const now = Date.now();
 		if (
 			!_adTimerEnabled ||
 			state?.IsAdStrippingEnabled !== true ||
 			!mediaKey ||
 			mediaKey !== _normalizeMediaKey(state.PageMediaKey) ||
+			(mediaKey === state.EndedLiveMediaKey &&
+				state.EndedLiveAt >= cycleStartedAt) ||
 			!Number.isFinite(cycleStartedAt) ||
 			cycleStartedAt <= 0 ||
 			cycleStartedAt > now ||
@@ -176,7 +177,13 @@ function _updateAdTimerOverlay() {
 		const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 		const { localeTag } = _getPageLanguage();
 		if (overlay.lang !== localeTag) overlay.lang = localeTag;
-		const text = `${_getPageText().adBreak} · ${elapsed}`;
+		const podEndsAt = progress?.adTiming?.podEndsAt || 0;
+		const labels = _getPageText();
+		const label =
+			podEndsAt > 0 && now >= podEndsAt
+				? labels.returningToStream
+				: labels.adBreak;
+		const text = `${label} · ${elapsed}`;
 		if (overlay.textContent !== text) overlay.textContent = text;
 		if (_adTimerVideo?.deref() !== video) _adTimerVideo = new WeakRef(video);
 		_setAdTimerRefreshListening(true);
@@ -326,6 +333,7 @@ const _PAGE_TEXT = {
 		dismiss: "Dismiss",
 		welcomePill: "Active",
 		adBreak: "Ad break",
+		returningToStream: "Returning to stream",
 		welcomeTitle: "You're all set",
 		welcomeBody:
 			"Ads on Twitch streams and VODs are now blocked automatically, with nothing to configure.",
@@ -351,6 +359,7 @@ const _PAGE_TEXT = {
 		dismiss: "Descartar",
 		welcomePill: "Activo",
 		adBreak: "Pausa publicitaria",
+		returningToStream: "Volviendo al directo",
 		welcomeTitle: "Todo listo",
 		welcomeBody:
 			"Los anuncios en directos y VOD de Twitch ahora se bloquean automáticamente, sin necesidad de configurar nada.",
@@ -377,6 +386,7 @@ const _PAGE_TEXT = {
 		dismiss: "Ignorer",
 		welcomePill: "Actif",
 		adBreak: "Coupure pub",
+		returningToStream: "Retour au direct",
 		welcomeTitle: "Tout est prêt",
 		welcomeBody:
 			"Les publicités des streams et des VOD Twitch sont désormais bloquées automatiquement, sans aucun réglage.",
@@ -403,6 +413,7 @@ const _PAGE_TEXT = {
 		dismiss: "Schließen",
 		welcomePill: "Aktiv",
 		adBreak: "Werbepause",
+		returningToStream: "Zurück zum Stream",
 		welcomeTitle: "Alles bereit",
 		welcomeBody:
 			"Werbung in Twitch-Streams und VODs wird jetzt automatisch blockiert, ohne dass du etwas einstellen musst.",
@@ -429,6 +440,7 @@ const _PAGE_TEXT = {
 		dismiss: "Dispensar",
 		welcomePill: "Ativo",
 		adBreak: "Intervalo de anúncios",
+		returningToStream: "Voltando à transmissão",
 		welcomeTitle: "Tudo pronto",
 		welcomeBody:
 			"Os anúncios em transmissões e VODs da Twitch agora são bloqueados automaticamente, sem nada para configurar.",
@@ -455,6 +467,7 @@ const _PAGE_TEXT = {
 		dismiss: "Chiudi",
 		welcomePill: "Attivo",
 		adBreak: "Pausa pubblicitaria",
+		returningToStream: "Ritorno alla diretta",
 		welcomeTitle: "È tutto pronto",
 		welcomeBody:
 			"Le pubblicità nelle dirette e nei VOD di Twitch ora vengono bloccate automaticamente, senza dover configurare nulla.",
@@ -481,6 +494,7 @@ const _PAGE_TEXT = {
 		dismiss: "閉じる",
 		welcomePill: "有効",
 		adBreak: "広告ブレイク",
+		returningToStream: "配信に復帰中",
 		welcomeTitle: "準備完了です",
 		welcomeBody:
 			"Twitch の配信と VOD の広告が自動でブロックされるようになりました。設定は不要です。",
@@ -507,6 +521,7 @@ const _PAGE_TEXT = {
 		dismiss: "닫기",
 		welcomePill: "활성",
 		adBreak: "광고 구간",
+		returningToStream: "방송 복귀 중",
 		welcomeTitle: "준비 완료",
 		welcomeBody:
 			"이제 Twitch 방송과 VOD의 광고가 자동으로 차단됩니다. 따로 설정할 필요가 없습니다.",
@@ -533,6 +548,7 @@ const _PAGE_TEXT = {
 		dismiss: "关闭",
 		welcomePill: "已启用",
 		adBreak: "广告时段",
+		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就绪",
 		welcomeBody: "Twitch 直播和回放中的广告现在会被自动拦截，无需任何设置。",
 		pinTitle: "固定以便快速访问",
@@ -557,6 +573,7 @@ const _PAGE_TEXT = {
 		dismiss: "關閉",
 		welcomePill: "已啟用",
 		adBreak: "廣告時段",
+		returningToStream: "正在返回實況",
 		welcomeTitle: "一切就緒",
 		welcomeBody: "Twitch 實況與重播的廣告現在會自動攔截，不需要任何設定。",
 		pinTitle: "釘選以便快速存取",
@@ -581,6 +598,7 @@ const _PAGE_TEXT = {
 		dismiss: "Закрыть",
 		welcomePill: "Включено",
 		adBreak: "Рекламная пауза",
+		returningToStream: "Возврат к стриму",
 		welcomeTitle: "Всё готово",
 		welcomeBody:
 			"Реклама в трансляциях и записях Twitch теперь блокируется автоматически, ничего настраивать не нужно.",
@@ -607,6 +625,7 @@ const _PAGE_TEXT = {
 		dismiss: "Закрити",
 		welcomePill: "Увімкнено",
 		adBreak: "Рекламна пауза",
+		returningToStream: "Повернення до стріму",
 		welcomeTitle: "Усе готово",
 		welcomeBody:
 			"Реклама в трансляціях і записах Twitch тепер блокується автоматично, нічого налаштовувати не потрібно.",
