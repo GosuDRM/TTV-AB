@@ -74,12 +74,14 @@ TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-s
 
 **Ad Spoofing** sends Twitch progress and completion signals for blocked ads and, outside midrolls, requests the blocked ad's segments in the background. Turning it off stops both and leaves ad blocking active.
 
-The optional **Ad Break Timer** is off by default and can be switched on in the popup. It tracks the current break until it ends; it does not predict when your selected quality will return.
+The optional **Ad Break Timer** is off by default. Turn it on in the popup to see how long it has been since the break started. When Twitch provides an end time for the last ad, the label changes to **Returning to stream** at that time. The timer keeps counting until Twitch's own stream returns and hides if the stream ends.
 
 ## 🔔 What's New
 
 ### v44.0.7 - 2026-12-19
 
+- **Ad Break Timer on Offline Channels** - The timer now disappears if the stream ends during an ad break.
+- **Ad Break Timer After Ads** - When the last ad reaches the end time Twitch provides, the timer switches from “Ad break” to “Returning to stream” and keeps counting until the original stream returns.
 - **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
 - **Ad Spoofing Diagnostics** - Generate Log shows how Twitch answered each ad break's Ad Spoofing reports: accepted, rejected, failed or still unanswered. This shows whether the reports go through.
 

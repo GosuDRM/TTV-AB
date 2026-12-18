@@ -4,8 +4,13 @@ All notable changes to TTV AB will be documented in this file.
 
 ## [44.0.7] - 2026-12-19
 
+Fixed
+
+- **Ad Break Timer on Offline Channels** - The timer now disappears if the stream ends during an ad break.
+
 Changed
 
+- **Ad Break Timer After Ads** - When the last ad reaches the end time Twitch provides, the timer switches from “Ad break” to “Returning to stream” and keeps counting until the original stream returns.
 - **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
 - **Ad Spoofing Diagnostics** - Generate Log shows how Twitch answered each ad break's Ad Spoofing reports: accepted, rejected, failed or still unanswered. This shows whether the reports go through.
 
