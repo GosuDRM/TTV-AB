@@ -3626,6 +3626,73 @@ function setupProbation() {
 	};
 }
 
+it.each([true, false])(
+	"checks Android immediately after unserved signed-out site probation fails during a midroll, signed in=%s",
+	async (signedIn) => {
+		const f = setupEmergencyBridge("midroll");
+		f.state.DisableAutoplayBackup = false;
+		f.state.AuthorizationHeader = signedIn
+			? "OAuth 0123456789abcdefghijklmnopqrst"
+			: "";
+		f.control.delayMs = 50;
+		f.control.normalClean = true;
+		f.control.normalPlayerType = "site";
+		f.control.androidClean = true;
+		expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+		await vi.advanceTimersByTimeAsync(500);
+		expect(f.info._BackupProbation?.type).toBe("site");
+		expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe(
+			"signed-out",
+		);
+		f.control.normalClean = false;
+		await vi.advanceTimersByTimeAsync(1700);
+		expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(
+			signedIn ? 1 : 0,
+		);
+		expect(f.info._BackupPinFlipCount || 0).toBe(0);
+		if (!signedIn) return;
+		expect(f.info._BackupProbation?.cleanChecks).toBe(1);
+		expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe("android");
+		expect(f.context._isBackupPlayerRetryCoolingDown(f.info, "site")).toBe(
+			true,
+		);
+		for (let i = 0; i < 2; i++) {
+			await vi.advanceTimersByTimeAsync(1700);
+			expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+		}
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(await settlePoll(f.poll())).toContain("/site-android/1080/");
+		expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(1);
+	},
+);
+
+it("rechecks a served 360p window that stopped advancing, then restores normal caching", async () => {
+	const f = setupProbation();
+	f.info._LastBackupSearchCompletedAt = Date.now();
+	f.info.FailedBackupPlayerTypes.set("site", Date.now() + 15000);
+	f.context._log = vi.fn();
+	expect(await f.poll()).toContain("segment-400.ts");
+	f.advance(2100);
+	expect(await f.poll()).toContain("segment-400.ts");
+	f.fetch.mockResolvedValueOnce(new Response(media("autoplay", 360, 401)));
+	f.advance(450);
+	expect(await f.poll()).toContain("segment-400.ts");
+	f.advance(100);
+	expect(await f.poll()).toContain("segment-401.ts");
+	f.advance(550);
+	expect(await f.poll()).toContain("segment-401.ts");
+	expect(f.fetch).toHaveBeenCalledTimes(3);
+	expect(f.tokens).toEqual([]);
+	expect(f.context._log).toHaveBeenCalledWith(
+		expect.stringContaining("no newer complete segment for 2100ms"),
+		"info",
+	);
+});
+
 describe("served full-quality backup that gets its own ads", () => {
 	async function serveSiteUntilItGetsAds(fallbackDisabled: boolean) {
 		const f = setupEmergencyBridge("midroll");

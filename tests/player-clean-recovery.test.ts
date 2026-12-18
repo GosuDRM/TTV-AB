@@ -141,7 +141,7 @@ function makePlayback() {
 		paused: { get: () => sample.paused, configurable: true },
 		ended: { value: false, configurable: true },
 		error: { get: () => (sample.error ? { code: sample.error } : null) },
-		videoWidth: { get: () => (sample.empty ? 0 : 1920) },
+		videoWidth: { get: () => (sample.empty ? 0 : 1920), configurable: true },
 		getVideoPlaybackQuality: {
 			value: () => ({ totalVideoFrames: Math.floor(time() * 60) }),
 			configurable: true,
@@ -917,6 +917,89 @@ describe("ad break rebuffering summary", () => {
 		} finally {
 			g._getPageLogServedPlayback = previous;
 		}
+	});
+
+	it.each([true, false])(
+		"records a delayed resolution match or an intervening switch, matched=%s",
+		(matched) => {
+			const { video } = makePlayback();
+			let width = 640;
+			Object.defineProperties(video, {
+				videoWidth: { get: () => width },
+				videoHeight: { get: () => (width === 640 ? 360 : 1080) },
+			});
+			const previous = g._getPageLogServedPlayback;
+			const report = {
+				served: "backup",
+				source: "site/android 1920x1080",
+				resolution: "1920x1080",
+				since: Date.now(),
+			};
+			g._getPageLogServedPlayback = () => report;
+			const poll = () => {
+				vi.advanceTimersByTime(500);
+				run(
+					"_sampleAdRebuffering",
+					video,
+					"live:testchannel",
+					1000000,
+					report.served === "native",
+				);
+			};
+			try {
+				poll();
+				poll();
+				poll();
+				if (!matched)
+					Object.assign(report, {
+						served: "native",
+						source: "native",
+						since: Date.now(),
+					});
+				width = 1920;
+				poll();
+				poll();
+				poll();
+				const lines = vi
+					.mocked(g._log)
+					.mock.calls.map(([line]) => String(line))
+					.filter((line) => line.startsWith("[Break] resolution "));
+				expect(lines).toEqual([
+					expect.stringContaining(
+						matched
+							? "1920x1080 observed after 2000ms"
+							: "1920x1080 unconfirmed before switch",
+					),
+				]);
+			} finally {
+				g._getPageLogServedPlayback = previous;
+			}
+		},
+	);
+
+	it("keeps details of the longest later stall even after a shorter stall", () => {
+		const { video } = makePlayback();
+		let position = 20;
+		Object.defineProperty(video, "currentTime", { get: () => position });
+		const poll = (delta: number) => {
+			vi.advanceTimersByTime(delta);
+			run("_sampleAdRebuffering", video, "live:testchannel", 1000000);
+		};
+		poll(0);
+		for (const samples of [2, 3, 6, 2]) {
+			for (let i = 0; i < samples; i++) poll(500);
+			position += 0.5;
+			poll(500);
+		}
+		run("_logAdRebufferSummary");
+		const lines = vi
+			.mocked(g._log)
+			.mock.calls.map(([line]) => String(line))
+			.filter((line) => line.startsWith("[Break] longest later stall"));
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toContain("3.0s");
+		expect(lines[0]).toContain("time 21.00");
+		expect(lines[0]).toContain("buffered");
 	});
 
 	it("logs the first stall and skip with their own buffered ranges", () => {

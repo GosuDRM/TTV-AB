@@ -1023,7 +1023,7 @@ describe("empty hold playlist continuity", () => {
 			expect(numberOf(backup, "a-104")).toBe(numberOf(native, "native-104"));
 		});
 
-		it.each([903, 356])(
+		it.each([903, 356, 1216, 1651, 1551, 768, 84])(
 			"joins an autoplay window trailing by %dms only after it clears the newly confirmed prefetch",
 			async (lag) => {
 				const { context, info, serve } = setup();
@@ -1464,6 +1464,54 @@ describe("empty hold playlist continuity", () => {
 			]);
 			await serve(dated(104, "native") + prefetch("native", 107));
 			expect(switchLogs()).toHaveLength(2);
+		});
+
+		it("keeps monitoring backup promotions and late breaks with a bounded cycle budget", async () => {
+			const { context, info, serve } = setup();
+			useFakeClock(context);
+			context._log = vi.fn();
+			await serve(dated(100, "native"));
+			for (let i = 0; i < 12; i++) {
+				info.VisibleAdStartedAt = Date.now();
+				await serve(dated(101 + i * 2, "a"), "autoplay");
+				await serve(dated(102 + i * 2, "b"), "site");
+				vi.advanceTimersByTime(7000);
+			}
+			context._flushSegmentSwitchWatch();
+			const logs = vi
+				.mocked(context._log)
+				.mock.calls.map(([line]) => String(line))
+				.filter((line) =>
+					line.startsWith("[Continuity] segments around the switch"),
+				);
+			expect(
+				logs.filter((line) => line.includes("from autoplay to site")),
+			).toHaveLength(12);
+			expect(logs.at(-1)).toContain("site");
+			expect(logs.join(" ")).not.toMatch(/https:|token=/);
+		});
+
+		it("reserves room for the native return when backup switches exhaust the cycle budget", async () => {
+			const { context, info, serve } = setup();
+			useFakeClock(context);
+			info.VisibleAdStartedAt = Date.now();
+			context._log = vi.fn();
+			await serve(dated(100, "native"));
+			for (let i = 0; i < 8; i++) {
+				const type = i % 2 ? "site" : "autoplay";
+				await serve(dated(101 + i, type), type);
+			}
+			context._resetStreamAdState(info, true);
+			await serve(dated(109, "native"));
+			context._flushSegmentSwitchWatch(true);
+			const traces = vi
+				.mocked(context._log)
+				.mock.calls.map(([line]) => String(line))
+				.filter((line) =>
+					line.startsWith("[Continuity] segments around the switch"),
+				);
+			expect(traces).toHaveLength(5);
+			expect(traces.at(-1)).toContain("from site to native");
 		});
 
 		it("ignores segment requests made before the slot was served to the player", async () => {

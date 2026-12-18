@@ -547,7 +547,44 @@ describe("rapid native re-entry", () => {
 });
 
 describe("compatible native playlist return", () => {
-	it.each(["matches", "behind", "ahead", "ad-marked", "escalated"])(
+	it.each([1, 2])(
+		"keeps the visible baseline through %i duplicate hold polls without crediting them",
+		async (repeats) => {
+			const f = setupHdNativeReturn();
+			Object.assign(f.info, {
+				IsShowingAd: true,
+				IsHoldingBackupAfterAd: false,
+				SilentBackupHoldStartedAt: 0,
+			});
+			for (let index = 0; index < 8; index++) await f.poll();
+			const duplicate = f.dated(playlist(508, "native"));
+			for (let index = 0; index < repeats; index++) {
+				f.advance(300);
+				await f.context._processM3U8(nativeUrl, duplicate, f.fetch);
+				expect(f.info.NativeRecoveryCandidateCleanCount).toBe(7);
+				expect(f.target).not.toHaveBeenCalled();
+			}
+			let sequence = 508;
+			f.target.mockImplementation(
+				async () => new Response(playlist(++sequence, "avc")),
+			);
+			await f.poll();
+			await f.poll();
+			expect(f.restored()).toBeUndefined();
+			await f.poll();
+			expect(f.target).toHaveBeenCalledTimes(3);
+			expect(f.restored()).toBeDefined();
+		},
+	);
+
+	it.each([
+		"matches",
+		"behind",
+		"ahead",
+		"ad-marked",
+		"escalated",
+		"pending backup",
+	])(
 		"uses the last visible sequence only when the first owned probe confirms the exact next window (%s)",
 		async (condition) => {
 			const f = setupHdNativeReturn();
@@ -560,6 +597,16 @@ describe("compatible native playlist return", () => {
 			expect(f.info.NativeRecoveryCandidateCleanCount).toBe(7);
 			expect(f.info.IsHoldingBackupAfterAd).toBe(true);
 			expect(f.target).not.toHaveBeenCalled();
+			if (condition === "pending backup") {
+				f.info._BackupSearchPromise = Promise.resolve(null);
+				await f.context._processM3U8(
+					nativeUrl,
+					f.dated(playlist(508, "native")),
+					f.fetch,
+				);
+				f.info._BackupSearchPromise = null;
+				expect(f.info.NativeRecoveryCandidateStage).toBe("hold");
+			}
 			if (condition === "escalated") f.info.AdEndConfirmEscalation = 1;
 			let sequence =
 				condition === "behind" ? 507 : condition === "ahead" ? 509 : 508;

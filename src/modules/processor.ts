@@ -2263,6 +2263,7 @@ function _advanceExactNativeRecoveryCandidate(
 	candidateIsNative,
 	requestStartMediaKey,
 	requestStartCycleStartedAt,
+	visibleSequence: number | null = null,
 ) {
 	const mediaKey = _normalizeMediaKey(info?.MediaKey);
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
@@ -2311,14 +2312,11 @@ function _advanceExactNativeRecoveryCandidate(
 				cycleStartedAt &&
 			(info.NativeRecoveryCandidateStage === stage || continuesVisibleProof),
 	);
-	if (sameCandidate) {
-		info.NativeRecoveryCandidateStage = stage;
-	} else {
+	if (!sameCandidate) {
 		_resetNativeRecoveryCandidateState(info);
 		info.NativeRecoveryCandidateUrl = exactCandidateUrl;
 		info.NativeRecoveryCandidateMediaKey = mediaKey;
 		info.NativeRecoveryCandidateCycleStartedAt = cycleStartedAt;
-		info.NativeRecoveryCandidateStage = stage;
 		info.NativeRecoveryCandidateStartedAt = Date.now();
 	}
 
@@ -2332,6 +2330,14 @@ function _advanceExactNativeRecoveryCandidate(
 		Number.isFinite(Number(info.NativeRecoveryCandidateLastMediaSequence))
 			? Number(info.NativeRecoveryCandidateLastMediaSequence)
 			: null;
+	if (
+		continuesVisibleProof &&
+		sameCandidate &&
+		visibleSequence === mediaSequence &&
+		previousMediaSequence === mediaSequence
+	)
+		return "pending";
+	info.NativeRecoveryCandidateStage = stage;
 	if (previousMediaSequence == null) {
 		info.NativeRecoveryCandidateLastMediaSequence = mediaSequence;
 		return "pending";
@@ -2558,6 +2564,22 @@ async function _isAdEndStable(
 			info.LastCleanBackupM3U8 &&
 			(info.LastCleanBackupPlayerType || info.ActiveBackupPlayerType),
 	);
+	const pendingBackup =
+		info._BackupSearchPromise || _isBackupProbationCurrent(info);
+	if (
+		info.IsHoldingBackupAfterAd &&
+		info.NativeRecoveryCandidateStage === "visible" &&
+		pendingBackup &&
+		declaredPodComplete &&
+		ownedNativeRecoveryTarget
+	) {
+		_logOncePerAdBreak(
+			info,
+			"native-probe-backup-pending",
+			"[Trace] Native checks need a new baseline while a backup check is pending",
+			"info",
+		);
+	}
 	const visibleSequence =
 		info.IsHoldingBackupAfterAd &&
 		info.NativeRecoveryCandidateStage === "visible" &&
@@ -2569,8 +2591,7 @@ async function _isAdEndStable(
 		!info.EnhancedDecoderCodec &&
 		!escalation &&
 		!info.ConsecutiveFailedNativeProbes &&
-		!info._BackupSearchPromise &&
-		!_isBackupProbationCurrent(info) &&
+		!pendingBackup &&
 		ownedNativeRecoveryTarget?.playlistUrl ===
 			info.NativeRecoveryCandidateUrl &&
 		ownedNativeRecoveryTarget?.requestUrl === info.NativeRecoveryCandidateUrl &&
@@ -2586,6 +2607,7 @@ async function _isAdEndStable(
 			candidateIsNative,
 			requestAdContext?.requestStartMediaKey,
 			requestAdContext?.requestStartCycleStartedAt,
+			visibleSequence,
 		);
 		if (exactNativeCandidateState === "ready" && !ownedNativeRecoveryTarget) {
 			if (requestAdContext && typeof requestAdContext === "object") {
@@ -4047,7 +4069,8 @@ const _SegmentSwitchState: {
 		slots: (TTVABServedSegmentSlots["slots"][number] & { source: string })[];
 	} | null;
 	logCount: number;
-} = { recent: [], watch: null, logCount: 0 };
+	cycleStartedAt: number;
+} = { recent: [], watch: null, logCount: 0, cycleStartedAt: 0 };
 
 function _noteSegmentRequest(url: string) {
 	if (typeof url !== "string" || /\.m3u8(?:$|[?#])/i.test(url)) return null;
@@ -4099,7 +4122,12 @@ function _flushSegmentSwitchWatch(force = false) {
 	)
 		return;
 	_SegmentSwitchState.watch = null;
-	if (_SegmentSwitchState.logCount >= 20) return;
+	const limit = _SegmentSwitchState.cycleStartedAt
+		? watch.toSource === "native"
+			? 6
+			: 4
+		: 20;
+	if (_SegmentSwitchState.logCount >= limit) return;
 	_SegmentSwitchState.logCount++;
 	const describe = (slot) => {
 		const requests = _SegmentSwitchState.recent.filter(
@@ -4143,10 +4171,18 @@ function _watchSegmentSwitch(
 		!previous ||
 		!(Date.now() - previous.servedAt <= _SEGMENT_SWITCH_STALE_MS) ||
 		previous.source === current.source ||
-		(previous.source !== "native" && current.source !== "native")
+		(previous.source !== "native" &&
+			current.source !== "native" &&
+			(previous.source === "hold" || current.source === "hold"))
 	)
 		return;
 	_flushSegmentSwitchWatch(true);
+	const cycleStartedAt =
+		Number(info.VisibleAdStartedAt || info._PageFallbackCycleStartedAt) || 0;
+	if (cycleStartedAt > _SegmentSwitchState.cycleStartedAt) {
+		_SegmentSwitchState.cycleStartedAt = cycleStartedAt;
+		_SegmentSwitchState.logCount = 0;
+	}
 	_SegmentSwitchState.watch = {
 		mediaKey: _normalizeMediaKey(info.MediaKey) || "unknown media",
 		requestKey,
@@ -4314,6 +4350,28 @@ function _logPlaylistContinuity(
 				})),
 				servedAt,
 			};
+			if (
+				metadata?.playerType === "autoplay" &&
+				_getActiveBackupRefreshMs(info) === _BACKUP_CATCH_UP_REFRESH_MS
+			) {
+				const recent = _SegmentSwitchState.recent
+					.filter((entry) =>
+						servedSlots.slots.some(
+							(slot) => slot.url === entry.url && entry.at >= slot.servedAt,
+						),
+					)
+					.slice(-3);
+				const attempts = recent.map(
+					(entry) =>
+						`${servedAt - entry.at}ms ago ${entry.result}${entry.respondedAt ? ` after ${entry.respondedAt - entry.at}ms` : ""}`,
+				);
+				_logOncePerAdBreak(
+					info,
+					"backup-window-stationary",
+					`[Continuity] ${servedSource} has no newer complete segment for ${servedAt - info._BackupSelection.advancedAt}ms, playlist age ${servedAt - info.LastCleanBackupAt}ms, recent segment requests: ${attempts.join(", ") || "none observed"}`,
+					"info",
+				);
+			}
 			_watchSegmentSwitch(info, requestKey, request.servedSlots, servedSlots);
 			request.servedSlots = servedSlots;
 			request.lastServedSourceId = source.id;
@@ -4356,7 +4414,9 @@ function _logPlaylistContinuity(
 		}
 		const codec = _getVideoCodecIdentity(metadata?.codec || native?.Codecs);
 		const boundary =
-			event !== "rendition-resumed" && diagnostic.minimumTime > 0
+			diagnostic.changedSource &&
+			event !== "rendition-resumed" &&
+			diagnostic.minimumTime > 0
 				? diagnostic.retainedTime - diagnostic.minimumTime
 				: Number.NaN;
 		const rounded = (value) =>
@@ -7417,7 +7477,23 @@ function _commitBackupPlaylist(
 	const previousDescription = info.LastCleanBackupM3U8
 		? `${info.LastCleanBackupPlayerType || "none"}@${info.LastCleanBackupResolution || "unknown"}`
 		: "none@unknown";
+	const committedAt = Date.now();
+	const newestSequence =
+		metadata.playerType === "autoplay" && info.MediaType === "live"
+			? _parsePlaylistNewestMediaSequence(m3u8)
+			: null;
+	const advancedAt =
+		newestSequence === null
+			? 0
+			: previous?.identity === identity &&
+					previous.newestSequence === newestSequence &&
+					previous.advancedAt &&
+					previous.advancedAt <= committedAt
+				? previous.advancedAt
+				: committedAt;
 	info._BackupSelection = {
+		newestSequence,
+		advancedAt,
 		identity,
 		served: identity === previous?.identity && previous.served,
 		sequence:
@@ -7430,7 +7506,6 @@ function _commitBackupPlaylist(
 					: sequence,
 		refreshedSequence: sequence,
 	};
-	const committedAt = Date.now();
 	if (metadata.playerType !== "autoplay") {
 		info._LqHoldStartAt = 0;
 	} else if (
@@ -7644,6 +7719,18 @@ function _getSameRequestCleanNative(
 		return null;
 	}
 	return info.LastCleanNativeM3U8;
+}
+
+const _BACKUP_CATCH_UP_REFRESH_MS = 500;
+
+function _getActiveBackupRefreshMs(info: Partial<TTVABStreamInfo>) {
+	const selection = info._BackupSelection;
+	return selection?.served &&
+		selection.advancedAt >= info.VisibleAdStartedAt &&
+		selection.advancedAt > 0 &&
+		info.LastCleanBackupAt - selection.advancedAt >= 2000
+		? _BACKUP_CATCH_UP_REFRESH_MS
+		: 900;
 }
 
 const _AD_START_BACKUP_WAIT_MESSAGE = "Ad start is waiting for a live backup";
@@ -8057,14 +8144,16 @@ async function _processM3U8(
 							!adStartHoldDeferred &&
 							info.LastCleanBackupAt >= info.VisibleAdStartedAt &&
 							backupAge >= 0 &&
-							backupAge < 900
+							info.LastCleanBackupM3U8
 								? Math.max(
 										250,
-										900 - backupAge,
-										Math.ceil(
-											(adStartDeadlineAt - now) /
-												(maxAdStartWaitAttempts - adStartWaitAttempts),
-										),
+										_BACKUP_CATCH_UP_REFRESH_MS - backupAge,
+										adStartWaitAttempts <= 2
+											? 0
+											: Math.ceil(
+													(adStartDeadlineAt - now) /
+														(maxAdStartWaitAttempts - adStartWaitAttempts),
+												),
 									)
 								: 1000;
 						const delay = _waitForAbortableDelay(
@@ -10055,7 +10144,7 @@ async function _processM3U8Core(
 			if (
 				!stalledDuringHold &&
 				backupAgeMs >= 0 &&
-				backupAgeMs < 900 &&
+				backupAgeMs < _getActiveBackupRefreshMs(info) &&
 				Number(info.LastCleanBackupAt) >=
 					Math.max(0, Number(info.VisibleAdStartedAt) || 0)
 			) {
@@ -10073,7 +10162,7 @@ async function _processM3U8Core(
 				info.IsUsingBackupStream = true;
 				return info.LastCleanBackupM3U8;
 			}
-			if (stalledDuringHold || backupAgeMs >= 900) {
+			if (stalledDuringHold || backupAgeMs >= _getActiveBackupRefreshMs(info)) {
 				const refreshed = stalledDuringHold
 					? null
 					: await _awaitM3U8RequestContext(
@@ -10621,7 +10710,8 @@ async function _processM3U8Core(
 		const backupTargetRes = _resolveAdBackupTargetResolution(info, url) || res;
 		const joinBridgeSearch =
 			info._BackupSearchPromises?.size &&
-			Date.now() - Number(info.LastCleanBackupAt) >= 900 &&
+			Date.now() - Number(info.LastCleanBackupAt) >=
+				_getActiveBackupRefreshMs(info) &&
 			_shouldBridgeHeldAutoplayDuringSearch(info) &&
 			!_shouldHoldAutoplayBackupDuringAd(info) &&
 			!__TTVAB_STATE__.BackupSearchForceRefreshAt &&
@@ -10667,7 +10757,12 @@ async function _processM3U8Core(
 				const backupIsFromCurrentCycle =
 					Number(info.LastCleanBackupAt) >=
 					Math.max(0, Number(info.VisibleAdStartedAt) || 0);
-				if (backupAgeMs >= 900 || !backupIsFromCurrentCycle) {
+				const refreshAfterMs =
+					requestAdContext?.awaitAdStartBackup &&
+					_getAdStartBackupWaitDeadline(info, text) > Date.now()
+						? _BACKUP_CATCH_UP_REFRESH_MS
+						: _getActiveBackupRefreshMs(info);
+				if (backupAgeMs >= refreshAfterMs || !backupIsFromCurrentCycle) {
 					const refreshed = await _awaitM3U8RequestContext(
 						_refreshActiveBackupMediaPlaylist(info, realFetch),
 						info,
@@ -11031,7 +11126,7 @@ async function _processM3U8Core(
 				_getPendingForegroundQualityProbeAt(info);
 			if (
 				info.LastCleanBackupM3U8 &&
-				(stalledDuringWait || backupAgeMs >= 900)
+				(stalledDuringWait || backupAgeMs >= _getActiveBackupRefreshMs(info))
 			) {
 				const refreshed = stalledDuringWait
 					? null
@@ -13052,7 +13147,7 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 			refreshed &&
 			refreshed === info.LastCleanBackupM3U8 &&
 			age >= 0 &&
-			age < 900 &&
+			age < _getActiveBackupRefreshMs(info) &&
 			_shouldBridgeHeldAutoplayDuringSearch(info)
 		)
 			return Promise.resolve(refreshed);
@@ -14837,6 +14932,29 @@ async function _searchBackupStream(
 									if (isExactEnhancedPass) {
 										failedExactCodecPlayerTypes.add(pt);
 									}
+									const retrySiteProbation =
+										pt === "site" &&
+										!isFreshM3u8 &&
+										!isExactEnhancedPass &&
+										!earlyRetry &&
+										foregroundQualityProbeAt <= 0 &&
+										promotionPolicy.reason === "ad-marked" &&
+										info._BackupSelection?.served &&
+										_shouldBridgeHeldAutoplayDuringSearch(info) &&
+										currentProbation &&
+										info._BackupProbation === currentProbation &&
+										currentProbation.cache === activeCacheEntry &&
+										currentProbation.playlistUrl === streamUrl &&
+										activeCacheEntry?.tokenVariant ===
+											_SIGNED_OUT_BACKUP_TOKEN_VARIANT &&
+										_getIdentifiedLiveAdRollType(info) === "midroll" &&
+										_hasSignedInViewerAuthorization() &&
+										_getNextBackupTokenVariant(
+											info,
+											pt,
+											null,
+											cycleStartedAt,
+										) === "android";
 									const wasCleanCandidate =
 										pt !== "autoplay" &&
 										!isFreshM3u8 &&
@@ -14849,6 +14967,7 @@ async function _searchBackupStream(
 									if (promotionPolicy.reason === "ad-marked") {
 										if (
 											wasCleanCandidate &&
+											!retrySiteProbation &&
 											activeCacheEntry?.tokenVariant !==
 												_PRE_BREAK_SESSION_VARIANT &&
 											activeCacheEntry?.tokenVariant !== _KEPT_SESSION_VARIANT
@@ -14927,7 +15046,7 @@ async function _searchBackupStream(
 										!_getPictureByPicturePlayerMaster(info, cycleStartedAt);
 									nextTokenVariant =
 										!omitViewerHeaders &&
-										(isFreshM3u8 || retryMarkedBridge) &&
+										(isFreshM3u8 || retryMarkedBridge || retrySiteProbation) &&
 										!isExactEnhancedPass &&
 										promotionPolicy.reason === "ad-marked"
 											? _getNextBackupTokenVariant(

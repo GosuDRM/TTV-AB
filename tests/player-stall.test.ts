@@ -1304,10 +1304,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("skips a single missing segment 1.2 seconds after the playhead reaches the hole", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[2278.04, 2308.01],
-			[2310.04, 2312.66],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[2278.04, 2308.01],
+				[2310.04, 2312.66],
+			],
+			2307.94,
+		);
 		const results = tickAt([100000, 100900, 101500], () =>
 			fn()(video, 2307.94, 2),
 		);
@@ -1318,10 +1321,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("waits for the sustained freeze before skipping a hole wider than one segment", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[37, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[37, 50],
+			],
+			33.9,
+		);
 		expect(
 			tickAt([100000, 100900, 101500], () => fn()(video, 33.9, 2)),
 		).toEqual([false, false, false]);
@@ -1332,10 +1338,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("does not skip early while the playhead still has buffered video ahead", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[36, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[36, 50],
+			],
+			33,
+		);
 		expect(tickAt([100000, 100900, 101500], () => fn()(video, 33, 2))).toEqual([
 			false,
 			false,
@@ -1346,10 +1355,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("restarts the hole timer when monitor samples are not continuous", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[36, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[36, 50],
+			],
+			33.9,
+		);
 		expect(
 			tickAt([100000, 105000, 105600], () => fn()(video, 33.9, 2)),
 		).toEqual([false, false, false]);
@@ -1357,35 +1369,15 @@ describe("_trySeekPastFrozenBufferGap", () => {
 		expect(bufferState().gapJumpHoleSinceAt).toBe(105000);
 	});
 
-	function makeGapVideo(ranges: Array<[number, number]>) {
-		const seeks: number[] = [];
-		const video = document.createElement("video");
-		Object.defineProperty(video, "buffered", {
-			get: () => ({
-				length: ranges.length,
-				start: (i: number) => ranges[i][0],
-				end: (i: number) => ranges[i][1],
-			}),
-			configurable: true,
-		});
-		let ct = 0;
-		Object.defineProperty(video, "currentTime", {
-			get: () => ct,
-			set: (v: number) => {
-				ct = v;
-				seeks.push(v);
-			},
-			configurable: true,
-		});
-		return { video: video as HTMLVideoElement, seeks };
-	}
-
 	it("does not act until the playhead has been stuck for three ticks", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[36, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[36, 50],
+			],
+			34,
+		);
 		expect(fn()(video, 34, 1)).toBe(false);
 		expect(fn()(video, 34, 1)).toBe(false);
 		expect(fn()(video, 34, 1)).toBe(false);
@@ -1394,10 +1386,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("seeks past the buffered gap once frozen with low readyState", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[36, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[36, 50],
+			],
+			34,
+		);
 		fn()(video, 34, 1);
 		fn()(video, 34, 1);
 		fn()(video, 34, 1);
@@ -1412,10 +1407,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("resets the stuck counter when the playhead advances", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[36, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[36, 50],
+			],
+			34,
+		);
 		fn()(video, 34, 1);
 		fn()(video, 34, 1);
 		fn()(video, 35, 1);
@@ -1426,10 +1424,13 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("does not seek when readyState shows data is flowing", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([
-			[0, 34],
-			[36, 50],
-		]);
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 34],
+				[36, 50],
+			],
+			34,
+		);
 		for (let i = 0; i < 5; i++) {
 			expect(fn()(video, 34, 4)).toBe(false);
 		}
@@ -1438,7 +1439,7 @@ describe("_trySeekPastFrozenBufferGap", () => {
 
 	it("does not seek with a single contiguous buffer range", () => {
 		resetGapState();
-		const { video, seeks } = makeGapVideo([[0, 50]]);
+		const { video, seeks } = makeRangesVideo([[0, 50]], 34);
 		for (let i = 0; i < 5; i++) {
 			expect(fn()(video, 34, 1)).toBe(false);
 		}
@@ -1539,6 +1540,30 @@ describe("_seekPastBufferedGap", () => {
 		expect(seeks[0]).toBeCloseTo(1464.45, 2);
 	});
 
+	it("does not seek back over a correction already made by the player", () => {
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 20],
+				[22, 25],
+			],
+			22.7,
+		);
+		expect(fn()(video, 19.96)).toBe(0);
+		expect(seeks).toEqual([]);
+	});
+
+	it("leaves a target that is not buffered yet alone", () => {
+		const { video, seeks } = makeRangesVideo(
+			[
+				[0, 20],
+				[22, 22.03],
+			],
+			19.96,
+		);
+		expect(fn()(video, 19.96)).toBe(0);
+		expect(seeks).toEqual([]);
+	});
+
 	it("does nothing with a single contiguous range", () => {
 		const { video, seeks } = makeRangesVideo([[0, 50]], 34);
 		expect(fn()(video, 34)).toBe(0);
@@ -1630,6 +1655,71 @@ describe("_checkInAdPlayheadFreeze", () => {
 			"In-ad playhead frozen 1.3s at 1463.93s; seeking 0.47s past buffered gap (buffered 1400.00-1463.97, 1464.40-1466.01; backup autoplay)",
 			"warning",
 		);
+	});
+
+	it.each(["seeking", "replacing the source"])(
+		"discards frozen samples when Twitch is %s",
+		(reason) => {
+			const { video, seeks } = makeRangesVideo(
+				[
+					[3977.09, 4006.41],
+					[4008.41, 4009.43],
+				],
+				4006.37,
+			);
+			const player = { getHTMLVideoElement: () => video };
+			const now = vi.spyOn(Date, "now").mockReturnValue(100000);
+			check()(player);
+			now.mockReturnValue(101300);
+			if (reason === "seeking")
+				Object.defineProperty(video, "seeking", { value: true });
+			else
+				Object.defineProperty(video, "currentSrc", { value: "blob:changed" });
+			check()(player);
+			expect(seeks).toEqual([]);
+			expect(playerTaskCalls).toEqual([]);
+		},
+	);
+
+	it("reports the extension seek target separately when playback jumps farther", () => {
+		const { video, seeks } = makeRangesVideo(
+			[
+				[3977.09, 4006.41],
+				[4008.41, 4009.43],
+			],
+			4006.37,
+		);
+		const player = { getHTMLVideoElement: () => video };
+		const now = vi.spyOn(Date, "now").mockReturnValue(100000);
+		const sample = () =>
+			T<(v: HTMLVideoElement, m: string, c: number) => void>(
+				"_sampleAdRebuffering",
+			)(video, "live:testchannel", 100000);
+		const reset = T<() => void>("_resetAdRebufferState");
+		const previous = g._log;
+		const log = vi.fn();
+		g._log = log;
+		reset();
+		try {
+			sample();
+			check()(player, "testchannel", "live:testchannel");
+			now.mockReturnValue(101300);
+			sample();
+			check()(player, "testchannel", "live:testchannel");
+			expect(seeks).toEqual([expect.closeTo(4008.46, 2)]);
+			video.currentTime = 4009.6;
+			now.mockReturnValue(101900);
+			sample();
+			expect(log).toHaveBeenCalledWith(
+				expect.stringMatching(
+					/skip .*time 4009\.60.*extension seek target 4008\.46/,
+				),
+				"warning",
+			);
+		} finally {
+			reset();
+			g._log = previous;
+		}
 	});
 
 	it("crosses the one-segment hole a break-start join left after a short freeze", () => {
