@@ -143,7 +143,10 @@ function makeInfo(overrides: Record<string, unknown> = {}) {
 		_IncompletePodLastMediaSequence: null,
 		_IncompletePodCandidateUrl: null,
 		FailedBackupPlayerTypes: new Map<string, number>(),
-		BackupAdMarkedCounts: new Map<string, number>(),
+		BackupAdMarkedRetries: new Map<
+			string,
+			{ count: number; retryAt: number }
+		>(),
 		_ReportedLiveStreamEnded: null,
 		LastSessionNeutralBackupProbeCycleStartedAt: 0,
 		ActiveBackupPlayerType: null,
@@ -1033,6 +1036,7 @@ describe("_resetStreamAdState", () => {
 			_NativeSpliceBoundaries: new Map([
 				["https://edge.example/native.m3u8", 400],
 			]),
+			BackupAdMarkedRetries: new Map([["site", { count: 2, retryAt: 15000 }]]),
 			_BackupProbation: { type: "site", at: 123 },
 			_BackupProbationByType: new Map([["embed", { type: "embed", at: 123 }]]),
 			_ForegroundQualityProbeAppliedAt: 456,
@@ -1125,6 +1129,7 @@ describe("_resetStreamAdState", () => {
 		expect(info._NativeSpliceBoundaries.size).toBe(0);
 		expect(info._BackupProbation).toBe(null);
 		expect(info._BackupProbationByType.size).toBe(0);
+		expect(info.BackupAdMarkedRetries.size).toBe(0);
 		expect(info._ForegroundQualityProbeAppliedAt).toBe(0);
 		expect(info.LastSessionNeutralBackupProbeCycleStartedAt).toBe(100);
 	});
@@ -2135,7 +2140,7 @@ describe("_findBackupStream fresh-session probation", () => {
 				expect(result).toEqual({ type: null, m3u8: null });
 				expect(sweep.tokenCalls).toEqual(expectedTokens);
 				expect(info.FailedBackupPlayerTypes.get("site")).toBe(1_015_000);
-				expect(info.BackupAdMarkedCounts.get("site")).toBe(1);
+				expect(info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 			} finally {
 				sweep.restore();
 				state.PageMediaKey = previousPageMediaKey;
@@ -10583,10 +10588,11 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 	});
 
 	it("logs a failed CSAI backup search and lets the next request search again", async () => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		const info = makeInfo({
 			LastCleanNativeM3U8: cleanNative,
 			LastCleanNativeUrl: bridgeUrl,
-			LastCleanNativePlaylistAt: Date.now(),
+			LastCleanNativePlaylistAt: Date.now() - 2000,
 		});
 		declareAvcPlaybackUrl(info, bridgeUrl);
 		g._getStreamInfoForPlaylist = () => info;
@@ -10609,10 +10615,11 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 				"warning",
 			);
 			expect(log).toHaveBeenCalledWith(
-				"[CSAI] Ad markers before any non-live segment (live 1, other 0, prefetch 0, known ad 1, classes twitch-stitched-ad): bridging with the last clean playlist (0.0s old)",
+				"[CSAI] Ad markers before any non-live segment (live 1, other 0, prefetch 0, known ad 1, classes twitch-stitched-ad): bridging with the last clean playlist (2000ms old)",
 				"info",
 			);
 		} finally {
+			clock.mockRestore();
 			g._log = previousLog;
 		}
 	});
@@ -10886,10 +10893,11 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 	});
 
 	it("keeps cold-start CSAI fail-closed when the exact native cache is stale", async () => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		const info = makeInfo({
 			LastCleanNativeM3U8: cleanNative,
 			LastCleanNativeUrl: bridgeUrl,
-			LastCleanNativePlaylistAt: Date.now() - 3000,
+			LastCleanNativePlaylistAt: Date.now() - 2001,
 		});
 		declareAvcPlaybackUrl(info, bridgeUrl);
 		g._getStreamInfoForPlaylist = () => info;
@@ -10903,8 +10911,20 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			T<(url: string, text: string, realFetch: unknown) => Promise<string>>(
 				"_processM3U8Core",
 			);
-		const output = await core(bridgeUrl, csaiOnlyAdNative, fetchStub);
-
+		const log = vi.fn();
+		const previousLog = g._log;
+		g._log = log;
+		let output: string;
+		try {
+			output = await core(bridgeUrl, csaiOnlyAdNative, fetchStub);
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining("last clean playlist 2001ms old"),
+				"info",
+			);
+		} finally {
+			clock.mockRestore();
+			g._log = previousLog;
+		}
 		expect(output).not.toBe(cleanNative);
 		expect(output).toContain("__ttvab_empty_hold_segment.ts");
 		expect(output).not.toContain("stitched-ad-99.ts");

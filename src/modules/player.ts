@@ -259,6 +259,7 @@ const _AdRebufferState = {
 	startedAt: 0,
 	observedMs: 0,
 	advanceObserved: false,
+	lastAdvancedServingSince: 0,
 	lastFrames: -1,
 	videoRef: null as WeakRef<HTMLMediaElement> | null,
 	lastSampleAt: 0,
@@ -3930,7 +3931,7 @@ function _setIndependentVideoAdGuardEnabled(enabled) {
 
 const _UnrecognizedPlayingVideoLogState = {
 	logged: new WeakSet<HTMLVideoElement>(),
-	count: 0,
+	descriptions: new Set<string>(),
 };
 
 function _handleIndependentVideoAdMediaEvent(event) {
@@ -3943,7 +3944,7 @@ function _logUnrecognizedPlayingVideo(media) {
 		if (
 			!(media instanceof HTMLVideoElement) ||
 			!_isIndependentVideoAdGuardEnabled() ||
-			_UnrecognizedPlayingVideoLogState.count >= 20 ||
+			_UnrecognizedPlayingVideoLogState.descriptions.size >= 20 ||
 			_UnrecognizedPlayingVideoLogState.logged.has(media) ||
 			!(media.currentSrc || media.getAttribute("src")) ||
 			_hasBlobMediaSource(media) ||
@@ -3952,9 +3953,12 @@ function _logUnrecognizedPlayingVideo(media) {
 		)
 			return false;
 		_UnrecognizedPlayingVideoLogState.logged.add(media);
-		_UnrecognizedPlayingVideoLogState.count += 1;
+		const description = _serializeIndependentVideoAdElement(media);
+		if (_UnrecognizedPlayingVideoLogState.descriptions.has(description))
+			return false;
+		_UnrecognizedPlayingVideoLogState.descriptions.add(description);
 		_log(
-			`Unrecognized video playing beside the stream, left visible: ${_serializeIndependentVideoAdElement(media)}`,
+			`Unrecognized video playing beside the stream, left visible: ${description}`,
 			"info",
 		);
 		return true;
@@ -7825,6 +7829,7 @@ function _resetAdRebufferState(mediaKey = null, cycleStartedAt = 0) {
 	_AdRebufferState.startedAt = _AdRebufferState.mediaKey ? Date.now() : 0;
 	_AdRebufferState.observedMs = 0;
 	_AdRebufferState.advanceObserved = false;
+	_AdRebufferState.lastAdvancedServingSince = 0;
 	_AdRebufferState.lastFrames = -1;
 	_AdRebufferState.videoRef = null;
 	_AdRebufferState.lastSampleAt = 0;
@@ -7948,9 +7953,25 @@ function _sampleAdRebuffering(
 	const source = String(video.currentSrc || video.src || "");
 	const previousFrames = _AdRebufferState.lastFrames;
 	_AdRebufferState.lastFrames = -1;
+	const firstAdvance = !afterBreak && !_AdRebufferState.advanceObserved;
+	const report =
+		safeCycleStartedAt &&
+		typeof _getPageLogServedPlayback === "function" &&
+		_normalizeMediaKey(
+			__TTVAB_STATE__.CurrentAdMediaKey || __TTVAB_STATE__.PageMediaKey,
+		) === safeMediaKey
+			? _getPageLogServedPlayback(__TTVAB_STATE__)
+			: null;
+	const awaitingAdvance =
+		report &&
+		report.since >= safeCycleStartedAt &&
+		report.since <= now &&
+		report.since > _AdRebufferState.lastAdvancedServingSince &&
+		(afterBreak
+			? report.served === "native"
+			: report.served === "backup" || report.served === "hold");
 	if (
-		!afterBreak &&
-		!_AdRebufferState.advanceObserved &&
+		(firstAdvance || awaitingAdvance) &&
 		safeCycleStartedAt &&
 		video instanceof HTMLVideoElement &&
 		!video.paused &&
@@ -7993,11 +8014,29 @@ function _sampleAdRebuffering(
 		source === _AdRebufferState.lastSource &&
 		_AdRebufferState.lastSampleAt >= safeCycleStartedAt
 	) {
-		_AdRebufferState.advanceObserved = true;
-		_log(
-			`[Break] advancing ${safeMediaKey} cycle ${safeCycleStartedAt}: first video advance observed ${((now - safeCycleStartedAt) / 1000).toFixed(1)}s into break`,
-			"info",
-		);
+		if (firstAdvance) {
+			_AdRebufferState.advanceObserved = true;
+			_log(
+				`[Break] advancing ${safeMediaKey} cycle ${safeCycleStartedAt}: first video advance observed ${((now - safeCycleStartedAt) / 1000).toFixed(1)}s into break`,
+				"info",
+			);
+		}
+		if (
+			awaitingAdvance &&
+			video instanceof HTMLVideoElement &&
+			_AdRebufferState.lastSampleAt >= report.since
+		) {
+			_AdRebufferState.lastAdvancedServingSince = report.since;
+			const label = /^[a-z0-9_-]+(?:\/[a-z0-9_-]+)?(?: \d+x\d+)?$/i.test(
+				report.source,
+			)
+				? report.source
+				: report.served;
+			_log(
+				`[Break] video advanced ${safeMediaKey} cycle ${safeCycleStartedAt}: observed ${now - report.since}ms after serving ${label}, video ${video.videoWidth}x${video.videoHeight}`,
+				"info",
+			);
+		}
 	}
 	let bufferEvent = "";
 	if (

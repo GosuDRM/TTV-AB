@@ -2433,7 +2433,7 @@ describe.each(["preroll", "midroll"])(
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 			expect(preBreakRequests(f)).toHaveLength(1);
 			expect(f.tokens[0]).toBe("site-signed-out");
-			expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+			expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 		});
 
 		it.each([
@@ -2516,7 +2516,7 @@ describe.each(["preroll", "midroll"])(
 			expect(logs).toContain(
 				"[Trace] Twitch refused signed-out embed too; asking signed in for the rest of this break",
 			);
-			expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+			expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 			expect(f.maxInFlight()).toBe(1);
 			await vi.advanceTimersByTimeAsync(16000);
 			f.state.BackupSearchForceRefreshAt = Date.now();
@@ -2576,7 +2576,7 @@ describe.each(["preroll", "midroll"])(
 				...signedInOtherTokens,
 				"autoplay-signed-out",
 			]);
-			expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+			expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 			expect(f.maxInFlight()).toBe(1);
 			f.control.autoplayClean = false;
 			for (let index = 0; index < 4; index++) {
@@ -3196,7 +3196,7 @@ describe.each(["preroll", "midroll"])(
 				expect(f.info.FailedBackupPlayerTypes.get("site")).toBe(
 					1_000_000 + 1500 + 15000,
 				);
-				expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+				expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 			},
 		);
 
@@ -3827,7 +3827,7 @@ describe("HD backup probation through playlist polling", () => {
 		);
 		expect(searchEndsAt).toBeGreaterThan(rejectedAt);
 		expect(events.slice(rejectedAt + 1, searchEndsAt)).toContain("token site");
-		expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+		expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
 	});
 
@@ -4138,6 +4138,78 @@ describe("HD backup probation through playlist polling", () => {
 			expect(probe).toHaveBeenCalledOnce();
 		},
 	);
+
+	it.each([false, true])(
+		"retries an eligible HD source even when the rest of the search took ten seconds, silent hold=%s",
+		async (holding) => {
+			const f = setupProbation();
+			f.info.IsShowingAd = !holding;
+			f.info.IsHoldingBackupAfterAd = holding;
+			f.info.SilentBackupHoldStartedAt = Date.now();
+			f.info._LqHoldStartAt = 992_000;
+			f.state.PreferredQualityGroup = "1080p60";
+			f.info.ExpectedAdPodLength = 1;
+			f.info.MaxObservedAdPodPosition = 1;
+			const retryAt = f.context._markBackupPlayerRetryCooldown(
+				f.info,
+				"site",
+				"ad-marked",
+			);
+			f.advance(10_000);
+			f.info._LastBackupSearchCompletedAt = Date.now();
+			f.advance(4999);
+			expect(await f.poll(!holding)).toContain("/autoplay/360/");
+			await f.info._BackupSearchPromise;
+			expect(f.siteRequests()).toHaveLength(0);
+			f.advance(1);
+			expect(Date.now()).toBe(retryAt);
+			expect(await f.poll(!holding)).toContain("/autoplay/360/");
+			await f.info._BackupSearchPromise;
+			expect(f.siteRequests()).toHaveLength(1);
+			expect(f.info._BackupProbation).toMatchObject({
+				type: "site",
+				cleanChecks: 1,
+			});
+			for (let look = 0; look < 3; look++) {
+				f.advance(1500);
+				expect(await f.poll(!holding)).toContain("/autoplay/360/");
+				await f.info._BackupSearchPromise;
+			}
+			f.advance(1500);
+			await f.poll(!holding);
+			await f.info._BackupSearchPromise;
+			f.advance(1000);
+			expect(await f.poll(!holding)).toContain("/site/1080/");
+		},
+	);
+
+	it.each([
+		"360p",
+		"flip cap",
+		"network failure",
+		"stale cycle",
+		"extended cooldown",
+	])("keeps the normal retry schedule on a 360p bridge with %s", (reason) => {
+		const f = setupProbation();
+		f.info._LqHoldStartAt = 992_000;
+		f.state.PreferredQualityGroup = reason === "360p" ? "360p" : "1080p60";
+		if (reason === "flip cap") f.info._BackupPinFlipCount = 2;
+		if (reason === "extended cooldown") {
+			f.context._markBackupPlayerRetryCooldown(f.info, "site", "ad-marked");
+			f.context._markBackupPlayerRetryCooldown(f.info, "site", "ad-marked");
+		}
+		f.context._markBackupPlayerRetryCooldown(f.info, "site", "ad-marked");
+		if (reason === "network failure") {
+			f.advance(15_000);
+			f.context._markBackupPlayerRetryCooldown(f.info, "site", "stream-error");
+			expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
+		}
+		f.advance(1000);
+		f.info._LastBackupSearchCompletedAt = Date.now();
+		if (reason === "stale cycle") f.info.VisibleAdStartedAt = Date.now();
+		f.advance(14000);
+		expect(f.context._isBackupQualityProbeDue(f.info)).toBe(false);
+	});
 
 	it.each([false, true])(
 		"retries HD after an ad-marked check instead of settling on the 360p bridge, silent hold=%s",
@@ -4936,7 +5008,7 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 				if (line.includes(`site/${platform} held for a second`))
 					f.control[`${platform}Clean`] = false;
 				if (line.includes(`Rejected site/${platform} (ad-marked)`))
-					strikes.push(f.info.BackupAdMarkedCounts.get("site"));
+					strikes.push(f.info.BackupAdMarkedRetries.get("site")?.count);
 			}
 		};
 		for (let index = 0; index < 70 && strikes.length < 3; index++) {
@@ -4944,7 +5016,7 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 			await vi.advanceTimersByTimeAsync(1800);
 		}
 		expect(strikes).toEqual([1, 2, 3]);
-		expect(f.info.BackupAdMarkedCounts.get("site")).toBe(3);
+		expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(3);
 	});
 
 	it("logs one foreground transition for repeated checks of the same candidate", async () => {
@@ -5065,7 +5137,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 					if (f.info._BackupSearchPromise)
 						await settlePoll(f.info._BackupSearchPromise);
 					expect(output).toContain("/picture-by-picture/360/");
-					expect(f.info.BackupAdMarkedCounts.get("site")).toBe(1);
+					expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
 					expect(f.info.FailedBackupPlayerTypes.get("site")).toBe(retryAt);
 					expect(f.info._BackupProbation).toBeNull();
 					expect(log).toHaveBeenCalledWith(

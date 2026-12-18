@@ -865,6 +865,60 @@ describe("ad break rebuffering summary", () => {
 		expect(rebufferLogs()[0][0]).toContain("none over 2.0s visible");
 	});
 
+	it("measures frame and playhead progress again after each served switch, including native return", () => {
+		const { video } = makePlayback();
+		Object.defineProperty(video, "videoHeight", { value: 1080 });
+		const previous = g._getPageLogServedPlayback;
+		const report = {
+			served: "backup",
+			source: "autoplay/pbyp-player 640x360",
+			since: 999_999,
+		};
+		g._getPageLogServedPlayback = () => report;
+		const tick = (after = false) => {
+			vi.advanceTimersByTime(500);
+			run("_sampleAdRebuffering", video, "live:testchannel", 1000000, after);
+		};
+		try {
+			tick();
+			tick();
+			for (const source of [
+				"autoplay/pbyp-player 640x360",
+				"site/android 1920x1080",
+				"native",
+			]) {
+				const after = source === "native";
+				Object.assign(report, {
+					since: Date.now() + 100,
+					source,
+					served: after ? "native" : "backup",
+				});
+				tick(after);
+				tick(after);
+				tick(after);
+			}
+			const logs = vi
+				.mocked(g._log)
+				.mock.calls.map(([message]) => String(message));
+			expect(
+				logs.filter((line) => line.startsWith("[Break] advancing ")),
+			).toHaveLength(1);
+			expect(
+				logs.filter((line) => line.startsWith("[Break] video advanced ")),
+			).toEqual([
+				expect.stringContaining(
+					"observed 900ms after serving autoplay/pbyp-player 640x360, video 1920x1080",
+				),
+				expect.stringContaining(
+					"observed 900ms after serving site/android 1920x1080",
+				),
+				expect.stringContaining("observed 900ms after serving native"),
+			]);
+		} finally {
+			g._getPageLogServedPlayback = previous;
+		}
+	});
+
 	it("logs the first stall and skip with their own buffered ranges", () => {
 		const { video, sample } = makePlayback();
 		sample.advancing = false;

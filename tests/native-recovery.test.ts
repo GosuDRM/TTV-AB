@@ -547,6 +547,46 @@ describe("rapid native re-entry", () => {
 });
 
 describe("compatible native playlist return", () => {
+	it.each(["matches", "behind", "ahead", "ad-marked", "escalated"])(
+		"uses the last visible sequence only when the first owned probe confirms the exact next window (%s)",
+		async (condition) => {
+			const f = setupHdNativeReturn();
+			Object.assign(f.info, {
+				IsShowingAd: true,
+				IsHoldingBackupAfterAd: false,
+				SilentBackupHoldStartedAt: 0,
+			});
+			for (let index = 0; index < 8; index++) await f.poll();
+			expect(f.info.NativeRecoveryCandidateCleanCount).toBe(7);
+			expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+			expect(f.target).not.toHaveBeenCalled();
+			if (condition === "escalated") f.info.AdEndConfirmEscalation = 1;
+			let sequence =
+				condition === "behind" ? 507 : condition === "ahead" ? 509 : 508;
+			f.target.mockImplementation(
+				async () =>
+					new Response(
+						playlist(
+							++sequence,
+							"avc",
+							condition === "ad-marked" && sequence === 509,
+						),
+					),
+			);
+			await f.poll();
+			await f.poll();
+			expect(f.restored()).toBeUndefined();
+			await f.poll();
+			expect(f.target).toHaveBeenCalledTimes(3);
+			if (condition !== "matches") {
+				expect(f.restored()).toBeUndefined();
+				await f.poll();
+				expect(f.target).toHaveBeenCalledTimes(4);
+			}
+			expect(f.restored()).toBeDefined();
+		},
+	);
+
 	it.each([false, true])(
 		"carries clean visible checks into the same mapped native hold until ads return=%s",
 		async (adsReturn) => {
