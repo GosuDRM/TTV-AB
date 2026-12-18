@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.4] - 2026-12-18
+
+Fixed
+
+- **Keeping HD During Ad Breaks** - Routine checks no longer switch playback back to 360p after the HD quality you chose starts playing.
+- **Choosing a Lower Quality** - Requests for the previous, higher quality no longer override your selection during a break.
+- **Switching Frame Rates** - You can switch between 30 and 60 fps at the same resolution when both options are available.
+- **Waiting for HD to Catch Up** - If the new quality trails the live stream, playback can continue at the current quality while the new one catches up.
+- **Ads on Another Quality** - Ads found while checking a different quality no longer use up HD retries or interrupt a working ad-free stream.
+
 ## [44.0.3] - 2026-12-18
 
 Fixed
