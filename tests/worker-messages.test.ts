@@ -606,7 +606,7 @@ _streamContract.ResolutionList.push(_streamVariant);
 _streamContract.Urls[_streamVariant.Url] = _streamVariant;
 _streamContract.SustainedNativeResolution = _streamVariant;
 _streamContract.RequestedAds.add("https://example.invalid/ad.ts");
-_streamContract._BackupSelection = { identity: "site-session", sequence: 1, refreshedSequence: 2 };
+_streamContract._BackupSelection = { identity: "site-session", sequence: 1, refreshedSequence: 2, served: true };
 _streamContract.BackupEncodingsM3U8Cache.site = { m3u8: "#EXTM3U", baseUrl: "https://example.invalid/master.m3u8", viewerHeadersOmitted: false, cycleStartedAt: 1000 };
 _streamContract._BackupProbation = { type: "site", at: 1100, cleanChecks: 1, cache: _streamContract.BackupEncodingsM3U8Cache.site, playlistUrl: "https://example.invalid/backup.m3u8", codec: "avc1", resolution: "1920x1080", mediaKey: "live:buildtest", pageMediaKey: "live:buildtest", pageGeneration: 1, cycleStartedAt: 1000, backupSearchEpoch: 1 };
 _streamContract._NativePlaybackMaster = { master: "#EXTM3U", masterUrl: "https://example.invalid/master.m3u8", resolutionList: [_streamVariant], mediaKey: "live:buildtest", pageGeneration: 1, observedAt: 1000 };

@@ -53,6 +53,7 @@ type TTVABBackupPlaylistMetadata = Partial<TTVABBackupVariant> & {
 };
 
 type TTVABBackupSelection = {
+	served: boolean;
 	identity: string;
 	sequence: number;
 	refreshedSequence: number;
