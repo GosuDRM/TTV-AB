@@ -3047,7 +3047,10 @@ function _hookWorkerFetch() {
 				return response;
 			}
 
-			const segmentRequest = _noteSegmentRequest(url);
+			const segmentRequest = _noteSegmentRequest(
+				url,
+				playbackRequestOwner.signal,
+			);
 			let response: Response;
 			try {
 				response = await realFetch.apply(this, args);
