@@ -13465,7 +13465,7 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	function setupAdStartBackupWait() {
+	function setupAdStartBackupWait(tokenDelay = 1500) {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
 		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
@@ -13495,7 +13495,7 @@ describe("injected worker ad playlist validation", () => {
 				const url = new URL(String(input));
 				if (url.hostname === "gql.twitch.tv") {
 					const type = JSON.parse(String(options?.body)).variables.playerType;
-					await new Promise((resolve) => setTimeout(resolve, 1500));
+					await new Promise((resolve) => setTimeout(resolve, tokenDelay));
 					return Response.json({
 						data: {
 							streamPlaybackAccessToken: { signature: "test", value: type },
@@ -13563,6 +13563,37 @@ describe("injected worker ad playlist validation", () => {
 			info,
 		};
 	}
+
+	it("refreshes a rejected first backup before the normal playing cache expires", async () => {
+		const f = setupAdStartBackupWait(100);
+		try {
+			await f.workerFetch(f.masterUrl);
+			await f.workerFetch(f.nativeUrl);
+			await vi.advanceTimersByTimeAsync(2500);
+			f.control.ad = true;
+			const done = vi.fn();
+			const pending = f
+				.workerFetch(f.nativeUrl)
+				.then((r) => r.text())
+				.then(done);
+			await vi.advanceTimersByTimeAsync(500);
+			expect(done).not.toHaveBeenCalled();
+			expect(f.state.PinnedBackupPlayerType).toBeNull();
+			f.control.fresh = true;
+			await vi.advanceTimersByTimeAsync(150);
+			expect(done).toHaveBeenCalledWith(
+				expect.stringContaining("backup-697.ts"),
+			);
+			expect(done.mock.calls[0][0]).not.toMatch(
+				/stitched-ad|__ttvab_empty_hold|backup-696/,
+			);
+			expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+			await pending;
+		} finally {
+			f.harness.restore();
+			vi.clearAllTimers();
+		}
+	});
 
 	it("serves a catching-up backup at the served end instead of starting a silent hold", async () => {
 		const f = setupAdStartBackupWait();
