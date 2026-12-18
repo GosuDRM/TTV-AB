@@ -647,6 +647,84 @@ function _reportAdCompletionFailure(reason: string) {
 
 const _AdReportRetryIds = new WeakMap<TTVABStreamInfo, Set<string>>();
 
+const _AdReportEvidence = new WeakMap<
+	object,
+	Map<
+		number,
+		{
+			reports: number;
+			retried: number;
+			pending: number;
+			outcomes: Map<string, number>;
+		}
+	>
+>();
+
+function _sanitizeAdReportReason(value) {
+	return (
+		String(value)
+			.replace(/[^\w .:-]/g, "")
+			.slice(0, 80) || "unknown"
+	);
+}
+
+function _noteAdReport(
+	info: object,
+	cycleStartedAt: number,
+	retrying: boolean,
+) {
+	if (!(cycleStartedAt > 0)) return;
+	let cycles = _AdReportEvidence.get(info);
+	if (!cycles) {
+		cycles = new Map();
+		_AdReportEvidence.set(info, cycles);
+	}
+	let evidence = cycles.get(cycleStartedAt);
+	if (!evidence) {
+		if (cycles.size >= 3) cycles.delete(cycles.keys().next().value);
+		evidence = { reports: 0, retried: 0, pending: 0, outcomes: new Map() };
+		cycles.set(cycleStartedAt, evidence);
+	}
+	evidence.reports++;
+	if (retrying) evidence.retried++;
+	evidence.pending++;
+}
+
+function _noteAdReportOutcome(
+	info: object,
+	cycleStartedAt: number,
+	outcome: string,
+) {
+	const evidence = _AdReportEvidence.get(info)?.get(cycleStartedAt);
+	if (!evidence) return;
+	evidence.pending = Math.max(0, evidence.pending - 1);
+	const key =
+		evidence.outcomes.has(outcome) || evidence.outcomes.size < 6
+			? outcome
+			: "other";
+	evidence.outcomes.set(key, (evidence.outcomes.get(key) || 0) + 1);
+}
+
+function _logAdReportSummary(
+	info: Partial<TTVABStreamInfo>,
+	cycleStartedAt: number,
+) {
+	const cycles = _AdReportEvidence.get(info);
+	const evidence = cycles?.get(cycleStartedAt);
+	if (!evidence) return;
+	cycles.delete(cycleStartedAt);
+	const outcomes = Array.from(
+		evidence.outcomes,
+		([outcome, count]) => `${count} ${outcome}`,
+	);
+	if (evidence.pending > 0)
+		outcomes.push(`${evidence.pending} without a reply yet`);
+	_log(
+		`[Break] ad reports ${_normalizeMediaKey(info.MediaKey)} cycle ${cycleStartedAt}: ${outcomes.join(", ")} (${evidence.reports} report${evidence.reports === 1 ? "" : "s"}${evidence.retried > 0 ? `, ${evidence.retried} of them ${evidence.retried === 1 ? "a retry" : "retries"}` : ""})`,
+		"info",
+	);
+}
+
 function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 	const pods = new Map<string, TTVABAdPod | null>();
 	const seenBefore =
@@ -848,6 +926,10 @@ async function _notifyAdComplete(
 				]?.reportedAdIds || [],
 			);
 
+			const reportCycleStartedAt = Math.max(
+				0,
+				Number(info.VisibleAdStartedAt) || 0,
+			);
 			const spoofedSet = info.SpoofedAdIds;
 			const recentSpoofedSet = info.RecentSpoofedAdIds || null;
 			const podLength = hasExplicitPodLength ? parsedPodLength : matches.length;
@@ -992,6 +1074,9 @@ async function _notifyAdComplete(
 					headers["Client-Session-Id"] = __TTVAB_STATE__.ClientSession;
 				}
 
+				_noteAdReport(info, reportCycleStartedAt, retrying);
+				const noteOutcome = (outcome: string) =>
+					_noteAdReportOutcome(info, reportCycleStartedAt, outcome);
 				_fetchViaWorkerBridge(
 					_GQL_URL,
 					{
@@ -1002,9 +1087,13 @@ async function _notifyAdComplete(
 					5000,
 				)
 					.then(async (response: Response | null) => {
-						if (!response) return;
+						if (!response) {
+							noteOutcome("not sent");
+							return;
+						}
 						if (response.status !== 200) {
 							if (response.status >= 500) retryLater();
+							noteOutcome(`HTTP ${response.status}`);
 							_reportAdCompletionFailure(
 								`GQL response status ${response.status}`,
 							);
@@ -1014,27 +1103,43 @@ async function _notifyAdComplete(
 						try {
 							payload = JSON.parse(await response.text());
 						} catch {
+							noteOutcome("unreadable reply");
 							return;
 						}
-						const error = (Array.isArray(payload) ? payload : [payload])
+						const entries = Array.isArray(payload) ? payload : [payload];
+						const error = entries
 							.flatMap((entry) =>
 								Array.isArray(entry?.errors) ? entry.errors : [],
 							)
 							.at(0);
-						if (error)
-							_reportAdCompletionFailure(
-								`GQL error ${
-									String(error?.message || error?.extensions?.code || "unknown")
-										.replace(/[^\w .:-]/g, "")
-										.slice(0, 80) || "unknown"
-								}`,
+						if (error) {
+							const message = _sanitizeAdReportReason(
+								error?.message || error?.extensions?.code || "unknown",
 							);
+							noteOutcome(`GraphQL error ${message}`);
+							_reportAdCompletionFailure(`GQL error ${message}`);
+							return;
+						}
+						const eventError = entries
+							.map((entry) => entry?.data?.recordAdEvent?.error)
+							.find(Boolean);
+						noteOutcome(
+							eventError
+								? `recordAdEvent error ${_sanitizeAdReportReason(
+										typeof eventError === "string"
+											? eventError
+											: eventError?.code || eventError?.message || "unknown",
+									)}`
+								: "accepted",
+						);
 					})
 					.catch((error) => {
 						retryLater();
-						_reportAdCompletionFailure(
-							error?.message ? String(error.message) : "request failed",
-						);
+						const reason = error?.message
+							? String(error.message)
+							: "request failed";
+						noteOutcome(`failed (${_sanitizeAdReportReason(reason)})`);
+						_reportAdCompletionFailure(reason);
 					});
 
 				if (retrying) {
