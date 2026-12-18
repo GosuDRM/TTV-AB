@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 
 ## 🔔 What's New
 
+### v44.0.4 - 2026-12-18
+
+- **Keeping HD During Ad Breaks** - Routine checks no longer switch playback back to 360p after the HD quality you chose starts playing.
+- **Choosing a Lower Quality** - Requests for the previous, higher quality no longer override your selection during a break.
+- **Switching Frame Rates** - You can switch between 30 and 60 fps at the same resolution when both options are available.
+- **Waiting for HD to Catch Up** - If the new quality trails the live stream, playback can continue at the current quality while the new one catches up.
+- **Ads on Another Quality** - Ads found while checking a different quality no longer use up HD retries or interrupt a working ad-free stream.
+
 ### v44.0.3 - 2026-12-18
 
 - **Changing Quality During Ad Breaks** - A quality chosen during an ad break now applies while the break is still underway, so playback no longer stays at the earlier, lower quality.
@@ -90,15 +98,6 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 - **Short Freezes After Ads** - If playback freezes at the end of the buffer, time already spent frozen now counts toward recovery when video appears across a short gap.
 - **Break History in Generate Log** - The summary now includes up to eight earlier breaks on the same stream, so a later break no longer hides a previous stall or skip.
 - **Playback Diagnostics** - Logs now show when the player first reports advancing video during a break, what the player had buffered at the first stall or skip, and which media stayed muted. They also identify slow requests and distinguish returning to the tab from follow-up quality checks.
-
-### v44.0.1 - 2026-12-17
-
-- **Partially Marked Ads** - When Twitch identifies only part of an ad, the rest stays blocked even if it is labeled as live video. Verified video from before the break can still play.
-- **Back-to-Back Ads** - Removing a finished ad from the playlist no longer clears the warning that another ad has started.
-- **Resuming Playback During a Break** - A replacement stream can take over as soon as two checks confirm new video. Older segments disappearing from the playlist no longer count as progress.
-- **Black Screens at Startup** - On streams that cannot use the silent placeholder, a later retry can recover an earlier HD stream that has since become ad-free.
-- **Returning to HD** - Overlapping player requests now share one 360p refresh and can both switch to HD as soon as it is ready.
-- **Logs During a Break** - Generate Log now shows the last stream served during a break. When available, it also reports why the silent placeholder could not play and how many checks found ad-free video.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
