@@ -81,6 +81,7 @@ The optional **Ad Break Timer** is off by default and can be switched on in the 
 ### v44.0.7 - 2026-12-19
 
 - **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
+- **Ad Spoofing Diagnostics** - Generate Log shows how Twitch answered each ad break's Ad Spoofing reports: accepted, rejected, failed or still unanswered. This shows whether the reports go through.
 
 ### v44.0.6 - 2026-12-18
 

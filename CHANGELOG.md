@@ -7,6 +7,7 @@ All notable changes to TTV AB will be documented in this file.
 Changed
 
 - **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
+- **Ad Spoofing Diagnostics** - Generate Log shows how Twitch answered each ad break's Ad Spoofing reports: accepted, rejected, failed or still unanswered. This shows whether the reports go through.
 
 ## [44.0.6] - 2026-12-18
 
