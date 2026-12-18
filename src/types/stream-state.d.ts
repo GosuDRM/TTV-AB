@@ -360,7 +360,7 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 		unmeasuredAdIds: Set<string>;
 	} | null;
 	FailedBackupPlayerTypes: Map<string, number>;
-	BackupAdMarkedCounts?: Map<string, number>;
+	BackupAdMarkedRetries?: Map<string, { count: number; retryAt: number }>;
 	_ReportedLiveStreamEnded?: boolean | null;
 	LastSessionNeutralBackupProbeCycleStartedAt: number;
 	Urls: Record<string, TTVABStreamVariant>;

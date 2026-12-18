@@ -12547,7 +12547,7 @@ describe("injected worker ad playlist validation", () => {
 						);
 					expect(switchLogs).toEqual([
 						expect.stringMatching(
-							/^\[Continuity\] segments around the switch from native to site for live:testchannel: 400 native not requested, .*\d+ site loaded at \+\d\.\ds, /,
+							/^\[Continuity\] segments around the switch from native to site for live:testchannel: 400 native not requested, .*\d+ site requested \+\d+ms HTTP 200 after 500ms, /,
 						),
 					]);
 					expect(switchLogs[0]).not.toContain("edge.example");
@@ -13592,13 +13592,23 @@ describe("injected worker ad playlist validation", () => {
 					.filter((message) => message.key === "BackupPlayerTypeSelected"),
 			).toHaveLength(0);
 			f.control.fresh = true;
-			await vi.advanceTimersByTimeAsync(1100);
+			await vi.advanceTimersByTimeAsync(450);
 			expect(settled).toBe(true);
 			const output = await pending;
 			expect(output).not.toMatch(
 				/__ttvab_empty_hold|stitched-ad|native-|backup-69[0-6]\.ts/,
 			);
 			expect(output).toContain("backup-697.ts");
+			expect(
+				f
+					.messages()
+					.filter(
+						(message) =>
+							message.key === "PlaybackWorkerObserved" &&
+							message.playlistUrl === f.nativeUrl,
+					)
+					.map((message) => message.serving?.served),
+			).toEqual(["native", "backup"]);
 			expect(output).toContain("#EXT-X-MEDIA-SEQUENCE:697");
 			expect(output.split("\n")).toContain("#EXT-X-DISCONTINUITY");
 			expect(f.info()._LastServedPlaylistKind).toBe("backup");

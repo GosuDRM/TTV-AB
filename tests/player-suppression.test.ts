@@ -961,10 +961,10 @@ describe("_suppressIndependentVideoAdsInDocument", () => {
 			});
 			const logState = g._UnrecognizedPlayingVideoLogState as {
 				logged: WeakSet<HTMLVideoElement>;
-				count: number;
+				descriptions: Set<string>;
 			};
 			logState.logged = new WeakSet();
-			logState.count = 0;
+			logState.descriptions.clear();
 		});
 
 		it("logs a new direct-source video once, without its query string, and leaves it alone", () => {
@@ -1025,6 +1025,21 @@ describe("_suppressIndependentVideoAdsInDocument", () => {
 			g._getPlayerAndState = () => ({ player: null });
 			handle(unknown);
 			expect(logs).toEqual([]);
+		});
+
+		it("counts remounted animations only once per redacted description", () => {
+			for (let index = 0; index < 25; index++) {
+				const video = makeVideo(null).video;
+				video.src = `https://static-cdn.jtvnw.net/pinata-hit-marker-${63 + (index % 3)}.webm?token=secret${index}`;
+				handle(video);
+				expect(video.style.getPropertyValue("display")).toBe("");
+			}
+			const next = makeVideo(null).video;
+			next.src = "https://ads.example.net/creative.mp4";
+			handle(next);
+			expect(logs).toHaveLength(4);
+			expect(logs.join(" ")).not.toContain("secret");
+			expect(logs[3]).toContain("creative.mp4");
 		});
 
 		it("stops after 20 videos on a page", () => {

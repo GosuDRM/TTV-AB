@@ -1023,6 +1023,60 @@ describe("empty hold playlist continuity", () => {
 			expect(numberOf(backup, "a-104")).toBe(numberOf(native, "native-104"));
 		});
 
+		it.each([903, 356])(
+			"joins an autoplay window trailing by %dms only after it clears the newly confirmed prefetch",
+			async (lag) => {
+				const { context, info, serve } = setup();
+				useFakeClock(context);
+				context._log = vi.fn();
+				const native = await serve(
+					dated(100, "native") + prefetch("native", 103),
+				);
+				for (let offset = 0; offset < 2; offset++) {
+					vi.advanceTimersByTime(2000);
+					context._observeServedPrefetchTimeline(
+						info,
+						nativeUrl,
+						dated(101 + offset, "native"),
+					);
+					const behind =
+						dated(101 + offset, "a", 101 + offset, -lag) +
+						prefetch("a", 104 + offset);
+					expect(() =>
+						context._alignLivePlaylist(
+							info,
+							behind,
+							{ playerType: "autoplay" },
+							false,
+						),
+					).toThrow("behind the served broadcast time");
+					expect(info._LivePlaylistTimeline.lastEndSequence).toBe(
+						numberOf(native, `native-${103 + offset}`),
+					);
+				}
+				vi.advanceTimersByTime(2000);
+				const backup = await serve(
+					dated(103, "a", 103, -lag) + prefetch("a", 106),
+					"autoplay",
+				);
+				const next = numberOf(native, "native-104") + 1;
+				expect(numberOf(backup, lag > 500 ? "a-106" : "a-105")).toBe(next);
+				expect(backup).not.toContain("a-104.ts");
+				const handoff = vi
+					.mocked(context._log)
+					.mock.calls.find(([line]) =>
+						String(line).startsWith("[Continuity] handoff "),
+					);
+				expect(
+					JSON.parse(handoff[0].slice("[Continuity] handoff ".length)),
+				).toMatchObject({
+					clockShiftMs: 0,
+					gapMs: lag > 500 ? 2000 - lag : 0,
+					overlapMs: lag > 500 ? 0 : lag,
+				});
+			},
+		);
+
 		it("keeps numbering after served prefetch when the backup starts a full segment after the served end", async () => {
 			const { serve } = setup();
 			const native = await serve(
@@ -1368,21 +1422,28 @@ describe("empty hold playlist continuity", () => {
 					`https://edge.example/${name}.ts`,
 				);
 				record.result = result;
+				record.respondedAt = Date.now();
 			};
 			await serve(dated(100, "native"));
 			await serve(dated(101, "a") + prefetch("a", 104), "site");
-			request("a-103", "loaded");
+			request("a-103", "HTTP 200");
 			request("a-104", "cancelled");
 			vi.advanceTimersByTime(500);
 			context._resetStreamAdState(info, true);
 			await serve(dated(101, "native") + prefetch("native", 104));
 			vi.advanceTimersByTime(300);
 			request("native-104", "HTTP 404");
+			const retry = context._noteSegmentRequest(
+				"https://edge.example/native-104.ts",
+			);
+			vi.advanceTimersByTime(230);
+			retry.result = "HTTP 200";
+			retry.respondedAt = Date.now();
 			expect(context._noteSegmentRequest("https://edge.example/x.m3u8")).toBe(
 				null,
 			);
 			const breakStart =
-				"[Continuity] segments around the switch from native to site for live:testchannel: 100 native not requested, 101 native not requested, 102 native not requested, 103 site loaded at +0.0s, 104 site prefetch cancelled at +0.0s, 105 site prefetch not requested";
+				"[Continuity] segments around the switch from native to site for live:testchannel: 100 native not requested, 101 native not requested, 102 native not requested, 103 site requested +0ms HTTP 200 after 0ms, 104 site prefetch requested +0ms cancelled after 0ms, 105 site prefetch not requested";
 			expect(switchLogs()).toEqual([breakStart]);
 			vi.advanceTimersByTime(5000);
 			await serve(dated(102, "native") + prefetch("native", 105));
@@ -1392,11 +1453,11 @@ describe("empty hold playlist continuity", () => {
 			expect(switchLogs()).toEqual([
 				breakStart,
 				`[Continuity] segments around the switch from site to native for live:testchannel: ${[
-					"103 site loaded at -0.5s",
-					"104 site prefetch cancelled at -0.5s",
+					"103 site requested -500ms HTTP 200 after 0ms",
+					"104 site prefetch requested -500ms cancelled after 0ms",
 					"105 site prefetch not requested",
 					"103 native not requested",
-					"104 native prefetch HTTP 404 at +0.3s",
+					"104 native prefetch requested +300ms HTTP 404 after 0ms / requested +300ms HTTP 200 after 230ms",
 					"105 native prefetch not requested",
 					"106 native prefetch not requested",
 				].join(", ")}`,
@@ -1410,8 +1471,7 @@ describe("empty hold playlist continuity", () => {
 			useFakeClock(context);
 			context._log = vi.fn();
 			const request = (name: string) => {
-				context._noteSegmentRequest(`https://edge.example/${name}.ts`).result =
-					"loaded";
+				context._noteSegmentRequest(`https://edge.example/${name}.ts`);
 			};
 			await serve(dated(100, "native"));
 			request("a-103");
@@ -1432,7 +1492,7 @@ describe("empty hold playlist continuity", () => {
 					)
 					.map(([message]) => message),
 			).toEqual([
-				"[Continuity] segments around the switch from native to site for live:testchannel: 100 native not requested, 101 native not requested, 102 native not requested, 103 site not requested, 104 site prefetch not requested, 105 site prefetch loaded at +2.0s",
+				"[Continuity] segments around the switch from native to site for live:testchannel: 100 native not requested, 101 native not requested, 102 native not requested, 103 site not requested, 104 site prefetch not requested, 105 site prefetch requested +2000ms pending",
 			]);
 		});
 
@@ -3077,6 +3137,52 @@ describe("empty hold playlist continuity", () => {
 				windowEndDeltaMs: Number(offset),
 				windowGapMs: Math.max(0, Number(offset) - 6000),
 			});
+		},
+	);
+
+	it.each(["overlapping", "missing", "behind", "different master"])(
+		"distinguishes a dormant rendition from a gap with another native playlist that is %s",
+		async (otherWindow) => {
+			const active = otherWindow === "overlapping";
+			const { context, info, serve } = setup();
+			useFakeClock(context);
+			const log = vi.fn();
+			context._log = log;
+			const dated = (sequence: number) =>
+				playlist(sequence).replace(
+					"#EXTINF:",
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date().toISOString()}\n#EXTINF:`,
+				);
+			await serve(dated(100));
+			vi.advanceTimersByTime(70_000);
+			if (otherWindow !== "missing") {
+				const other = "https://edge.example/other.m3u8";
+				info.Urls[other] = { Resolution: "1280x720", Codecs: codec };
+				const master = info.UsherBaseUrl;
+				if (otherWindow === "different master")
+					info.UsherBaseUrl = `${master}?session=other`;
+				const media =
+					otherWindow === "behind"
+						? dated(135).replace(
+								new Date().toISOString(),
+								new Date(Date.now() - 10_000).toISOString(),
+							)
+						: dated(135);
+				context._applyPlaylistContinuity(info, other, media);
+				info.UsherBaseUrl = master;
+			}
+			vi.advanceTimersByTime(2000);
+			const text = dated(136);
+			expect(await serve(text)).toBe(text);
+			const event = active ? "rendition-resumed" : "timestamp-gap";
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining(`[Continuity] ${event} `),
+				active ? "info" : "warning",
+			);
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining('"idleMs":72000'),
+				expect.any(String),
+			);
 		},
 	);
 

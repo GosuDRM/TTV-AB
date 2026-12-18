@@ -1507,7 +1507,11 @@ function _hookWorkerFetch() {
 			_getVideoCodecFamily(context?.EnhancedDecoderCodecFamily) ||
 			null;
 		const observedHandoffId = _getActiveCodecHandoffIdForInfo(context);
-		const observationKey = `${requestOwner.pageMediaKey}|${requestOwner.pageContextGeneration}|${observedContext.MediaKey}|${observedPlaylistUrl || "context"}|${observedCodec || "unknown"}|${observedDecoderCodec || "native"}|${observedHandoffId || "settled"}`;
+		const servingSince =
+			observedPlaylistUrl && typeof _ServedPlaylistReports !== "undefined"
+				? _ServedPlaylistReports.get(context)?.since
+				: 0;
+		const observationKey = `${servingSince || 0}|${requestOwner.pageMediaKey}|${requestOwner.pageContextGeneration}|${observedContext.MediaKey}|${observedPlaylistUrl || "context"}|${observedCodec || "unknown"}|${observedDecoderCodec || "native"}|${observedHandoffId || "settled"}`;
 		const now = Date.now();
 		const lastObservedAt = Math.max(
 			0,
@@ -3048,15 +3052,17 @@ function _hookWorkerFetch() {
 			try {
 				response = await realFetch.apply(this, args);
 			} catch (error) {
-				if (segmentRequest)
+				if (segmentRequest) {
+					segmentRequest.respondedAt = Date.now();
 					segmentRequest.result =
 						error?.name === "AbortError" ? "cancelled" : "failed";
+				}
 				throw error;
 			}
-			if (segmentRequest)
-				segmentRequest.result = response?.ok
-					? "loaded"
-					: `HTTP ${response?.status}`;
+			if (segmentRequest) {
+				segmentRequest.respondedAt = Date.now();
+				segmentRequest.result = `HTTP ${response?.status}`;
+			}
 			if (response?.ok && segmentInfo?.MediaKey) {
 				reportPlaybackWorkerObserved(
 					segmentInfo,
