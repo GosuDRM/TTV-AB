@@ -514,6 +514,30 @@ async function _getLiveRecordingVideoId(
 	}
 }
 
+function _mergeAdOccurrence(
+	occurrences: TTVABAdOccurrence[],
+	current: TTVABAdOccurrence,
+) {
+	const prior = occurrences.find(
+		(entry) =>
+			entry.id === current.id &&
+			(!entry.position ||
+				!current.position ||
+				entry.position === current.position) &&
+			(!entry.roll || !current.roll || entry.roll === current.roll) &&
+			(!entry.start ||
+				!current.start ||
+				entry.start === current.start ||
+				Math.abs(entry.start - current.start) <
+					Math.min(entry.duration, current.duration) / 2),
+	);
+	if (!prior) return false;
+	prior.start ||= current.start;
+	prior.position ||= current.position;
+	prior.roll ||= current.roll;
+	return true;
+}
+
 function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 	try {
 		if (!textStr || typeof textStr !== "string" || !info) return;
@@ -582,42 +606,31 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				continue;
 			const position = attr["X-TV-TWITCH-AD-POD-POSITION"] || "";
 			const roll = (attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
-			const sameOccurrence = (prior: (typeof pending)[number]) =>
-				prior.id === stitchedAdId &&
-				(!prior.position || !position || prior.position === position) &&
-				(!prior.roll || !roll || prior.roll === roll) &&
-				(!prior.start ||
-					!startDateMilliseconds ||
-					prior.start === startDateMilliseconds ||
-					(usableDuration &&
-						Math.abs(prior.start - startDateMilliseconds) <
-							Math.min(prior.duration, durationMilliseconds) / 2));
-			const prior =
-				pending.find(sameOccurrence) ||
-				breakMeasurement.occurrences.find(sameOccurrence);
-			if (prior) {
-				prior.start ||= startDateMilliseconds;
-				prior.position ||= position;
-				prior.roll ||= roll;
+			const occurrence = {
+				id: stitchedAdId,
+				position,
+				roll,
+				start: startDateMilliseconds,
+				duration: usableDuration ? durationMilliseconds : 0,
+			};
+			if (
+				_mergeAdOccurrence(pending, occurrence) ||
+				_mergeAdOccurrence(breakMeasurement.occurrences, occurrence)
+			)
 				continue;
-			}
 			if (!usableDuration) {
 				if (breakMeasurement.unmeasuredAdIds.size < 50)
 					breakMeasurement.unmeasuredAdIds.add(occurrenceKey);
 				continue;
 			}
-			pending.push({
-				id: stitchedAdId,
-				position,
-				roll,
-				start: startDateMilliseconds,
-				duration: durationMilliseconds,
-			});
+			pending.push(occurrence);
 			measurementKeys.add(occurrenceKey);
 			measurements.push({
 				id: stitchedAdId,
 				durationMilliseconds,
 				...(startDateMilliseconds ? { startDateMilliseconds } : {}),
+				...(position ? { position } : {}),
+				...(roll ? { roll } : {}),
 			});
 			if (measurements.length >= 50) break;
 		}

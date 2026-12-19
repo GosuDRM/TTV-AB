@@ -210,6 +210,8 @@ type TTVABWorkerEventPayloads = {
 			id: string;
 			durationMilliseconds: number;
 			startDateMilliseconds?: number;
+			position?: string;
+			roll?: string;
 		}[];
 	};
 	AdPodProgress: Partial<TTVABAdPodProgress>;

@@ -166,6 +166,14 @@ type TTVABNativeTimelineAnchor = {
 
 type TTVABPlaylistKind = "hold" | "backup" | "native";
 
+type TTVABAdOccurrence = {
+	id: string;
+	position: string;
+	roll: string;
+	start: number;
+	duration: number;
+};
+
 type TTVABAdPod = {
 	key: string;
 	length: number;
@@ -363,13 +371,7 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 		ads: number;
 		milliseconds: number;
 		unmeasuredAdIds: Set<string>;
-		occurrences: {
-			id: string;
-			position: string;
-			roll: string;
-			start: number;
-			duration: number;
-		}[];
+		occurrences: TTVABAdOccurrence[];
 	} | null;
 	FailedBackupPlayerTypes: Map<string, number>;
 	BackupAdMarkedRetries?: Map<string, { count: number; retryAt: number }>;
