@@ -2,6 +2,17 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.1.0] - 2026-12-20
+
+Fixed
+
+- **Playback After Ads** - On some AVC streams, the player can request the next video segment one playlist update sooner. This helps prevent a short freeze when switching back from the backup.
+- **Ad Break Timer** - “Returning to stream” now stays visible until playback advances steadily. A few buffered frames from the backup no longer hide the timer too soon.
+
+Added
+
+- **Playback Diagnostics** - When the browser provides download timings, Generate Log shows how long the first new video segment took to load after the switch back to Twitch’s stream.
+
 ## [44.0.9] - 2026-12-19
 
 Fixed
