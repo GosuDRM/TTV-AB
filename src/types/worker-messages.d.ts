@@ -19,8 +19,17 @@ type TTVABReloadContext = TTVABPlaybackContextInput & {
 	preserveNativeSession?: boolean;
 };
 
+type TTVABAdReportRequest = {
+	mediaKey: string;
+	cycleStartedAt: number;
+	adId: string;
+	startsAt: number;
+	retry: boolean;
+};
+
 type TTVABFetchResponse = {
 	id: string;
+	adReportSkipped?: boolean;
 	status?: number;
 	statusText?: string | null;
 	ok?: boolean;
@@ -153,6 +162,7 @@ type TTVABWorkerEventPayloads = {
 	Pong: { value?: null };
 	CancelFetchRequest: { value: { id: string } };
 	FetchRequest: {
+		adReport?: TTVABAdReportRequest;
 		value: {
 			id: string;
 			url: string;

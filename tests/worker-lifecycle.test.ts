@@ -1687,6 +1687,91 @@ describe("worker log ingestion", () => {
 });
 
 describe("worker fetch relay ownership", () => {
+	it("relays one report across workers and reserves the single retry for its owner", async () => {
+		vi.useFakeTimers();
+		const scopedWindow = window as unknown as Record<string, unknown>;
+		const previous = scopedWindow.__TTVAB_REAL_FETCH__;
+		const relay = vi.fn(async () => new Response(null, { status: 503 }));
+		scopedWindow.__TTVAB_REAL_FETCH__ = relay;
+		const { worker, createWorker, restore } = installWorkerMessageHarness();
+		const second = createWorker();
+		const mediaKey = "live:testchannel";
+		const progress = { cycleStartedAt: 5000 };
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		Object.assign(state, {
+			DisableAdSpoofing: false,
+			CurrentAdMediaKey: mediaKey,
+			AdPodProgressByMediaKey: { [mediaKey]: progress },
+		});
+		const report = (id: string, retry = false, startsAt = 1000) => ({
+			key: "FetchRequest",
+			pageMediaKey: mediaKey,
+			pageContextGeneration: 0,
+			adReport: {
+				mediaKey,
+				cycleStartedAt: progress.cycleStartedAt,
+				adId: "ad-1",
+				startsAt,
+				retry,
+			},
+			value: {
+				id,
+				url: "https://gql.twitch.tv/gql",
+				options: { method: "POST" },
+			},
+		});
+		try {
+			worker.emitMessage(report("first"));
+			second.emitMessage(report("duplicate"));
+			expect(relay).toHaveBeenCalledOnce();
+			expect(second.messages).toContainEqual({
+				__ttvabWorkerBridge: true,
+				message: {
+					key: "FetchResponse",
+					value: { id: "duplicate", adReportSkipped: true },
+				},
+			});
+			await vi.advanceTimersByTimeAsync(0);
+			second.emitMessage(report("foreign", true));
+			expect(relay).toHaveBeenCalledOnce();
+			worker.emitMessage(report("owner", true));
+			worker.emitMessage(report("again", true));
+			expect(relay).toHaveBeenCalledTimes(2);
+			const stale = report("stale", false, 5000);
+			progress.cycleStartedAt += 35;
+			second.emitMessage(stale);
+			second.emitMessage(report("skew"));
+			expect(relay).toHaveBeenCalledTimes(2);
+			progress.cycleStartedAt += 60000;
+			state.DisableAdSpoofing = true;
+			second.emitMessage(report("disabled", false, 61000));
+			expect(relay).toHaveBeenCalledTimes(2);
+			state.DisableAdSpoofing = false;
+			second.emitMessage({
+				...report("old-page", false, 61000),
+				pageContextGeneration: 1,
+			});
+			expect(relay).toHaveBeenCalledTimes(2);
+			second.emitMessage(report("next", false, 61000));
+			expect(relay).toHaveBeenCalledTimes(3);
+			progress.cycleStartedAt += 60000;
+			worker.emitMessage(report("undated", false, 0));
+			progress.cycleStartedAt += 35;
+			second.emitMessage(report("undated-duplicate", false, 0));
+			expect(relay).toHaveBeenCalledTimes(4);
+			expect(relay).toHaveBeenLastCalledWith("https://gql.twitch.tv/gql", {
+				method: "POST",
+				signal: expect.anything(),
+			});
+		} finally {
+			worker.terminate();
+			second.terminate();
+			await vi.advanceTimersByTimeAsync(0);
+			restore();
+			scopedWindow.__TTVAB_REAL_FETCH__ = previous;
+		}
+	});
+
 	it.each(["retired generation", "stale page"])(
 		"cleans up only the requesting worker's fetch after %s",
 		async (retirement) => {
@@ -20923,7 +21008,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				return {
 					pictureByPictureResults,
 					ended: f.logs("[Break] ended "),
-					reports: f.logs("[Trace] Sent ad completion"),
+					reports: f.logs("[Trace] Queued ad completion"),
 					notice: f.logs("[Trace] Picture-by-picture player's stream has ads"),
 					messages: JSON.stringify(f.messages()),
 				};
@@ -20967,7 +21052,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				if (index % 2 === 1) f.control.offset += 2000;
 			}
 			expect(f.logs("[Break] ended ")).toHaveLength(1);
-			expect(f.logs("[Trace] Sent ad completion")).toHaveLength(1);
+			expect(f.logs("[Trace] Queued ad completion")).toHaveLength(1);
 			expect(f.logs("[Break] ad reports ")).toEqual([
 				`[Break] ad reports live:testchannel cycle ${cycleStartedAt}: 1 not sent (1 report)`,
 			]);
@@ -21657,6 +21742,13 @@ describe("allowed channels in the injected worker", () => {
 				toggleSpoofing(true);
 				expect(state.DisableAdSpoofing).toBe(false);
 				await workerFetch(usher("testchannel", "first"));
+				const info = (
+					state.StreamInfos as Record<string, Record<string, unknown>>
+				)["live:testchannel"];
+				const download = new AbortController();
+				const playback = new AbortController();
+				info._AdRequestController = download;
+				info._AdCycleRequestController = playback;
 				if (error) {
 					worker.dispatchEvent(
 						Object.assign(new Event("error"), { message: "runtime error" }),
@@ -21664,6 +21756,9 @@ describe("allowed channels in the injected worker", () => {
 					expect((worker as Worker).__TTVABCrashed).toBe(true);
 				}
 				toggleSpoofing(false);
+				expect(download.signal.aborted).toBe(true);
+				expect(info._AdRequestController).toBeNull();
+				expect(playback.signal.aborted).toBe(false);
 				expect(
 					(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAdSpoofing,
 				).toBe(true);

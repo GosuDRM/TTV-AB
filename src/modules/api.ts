@@ -187,6 +187,7 @@ async function _fetchViaWorkerBridge(
 	options: TTVABWorkerFetchOptions & { signal?: AbortSignal },
 	timeoutMs = 5000,
 	requestSignal = null,
+	adReport: TTVABAdReportRequest | null = null,
 ) {
 	if (!_isWorkerContext() || typeof self?.postMessage !== "function") {
 		return null;
@@ -241,7 +242,12 @@ async function _fetchViaWorkerBridge(
 		pendingRequests.set(requestId, {
 			resolve: (payload) => {
 				try {
-					finish(resolve, _createFetchRelayResponse(payload, url));
+					finish(
+						resolve,
+						adReport && payload?.adReportSkipped
+							? null
+							: _createFetchRelayResponse(payload, url),
+					);
 				} catch (error) {
 					finish(reject, error);
 				}
@@ -265,6 +271,9 @@ async function _fetchViaWorkerBridge(
 		try {
 			const dispatched = _postWorkerBridgeMessage(self, {
 				key: "FetchRequest",
+				...(adReport
+					? { ..._getPageScopedPlaybackEventContext(), adReport }
+					: {}),
 				value: {
 					id: requestId,
 					url,
@@ -627,28 +636,18 @@ function _reportAdCompletionFailure(reason: string) {
 	);
 }
 
-const _AdReportRetryIds = new WeakMap<TTVABStreamInfo, Set<string>>();
+type TTVABAdReportEvidence = {
+	reports: number;
+	retried: number;
+	pending: number;
+	outcomes: Map<string, number>;
+	retryIds: Set<string>;
+};
 
 const _AdReportEvidence = new WeakMap<
 	object,
-	Map<
-		number,
-		{
-			reports: number;
-			retried: number;
-			pending: number;
-			outcomes: Map<string, number>;
-		}
-	>
+	Map<number, TTVABAdReportEvidence>
 >();
-
-function _sanitizeAdReportReason(value) {
-	return (
-		String(value)
-			.replace(/[^\w .:-]/g, "")
-			.slice(0, 80) || "unknown"
-	);
-}
 
 function _noteAdReport(
 	info: object,
@@ -664,20 +663,25 @@ function _noteAdReport(
 	let evidence = cycles.get(cycleStartedAt);
 	if (!evidence) {
 		if (cycles.size >= 3) cycles.delete(cycles.keys().next().value);
-		evidence = { reports: 0, retried: 0, pending: 0, outcomes: new Map() };
+		evidence = {
+			reports: 0,
+			retried: 0,
+			pending: 0,
+			outcomes: new Map(),
+			retryIds: new Set(),
+		};
 		cycles.set(cycleStartedAt, evidence);
 	}
 	evidence.reports++;
 	if (retrying) evidence.retried++;
 	evidence.pending++;
+	return evidence;
 }
 
 function _noteAdReportOutcome(
-	info: object,
-	cycleStartedAt: number,
+	evidence: TTVABAdReportEvidence | undefined,
 	outcome: string,
 ) {
-	const evidence = _AdReportEvidence.get(info)?.get(cycleStartedAt);
 	if (!evidence) return;
 	evidence.pending = Math.max(0, evidence.pending - 1);
 	const key =
@@ -897,9 +901,8 @@ async function _notifyAdComplete(
 			if (__TTVAB_STATE__.DisableAdSpoofing) return;
 			if (matches.length === 0) {
 				if (warnOncePerBreak("LoggedAdSpoofNoMatch")) {
-					const dateRangeLine = textStr.match(/#EXT-X-DATERANGE:[^\n]{0,200}/);
 					_log(
-						`notifyAdComplete: no stitched-ad DATERANGE match in this ad break; no completion reports sent. Sample DATERANGE: ${dateRangeLine ? dateRangeLine[0] : "none found"}`,
+						"notifyAdComplete: no stitched-ad DATERANGE match in this ad break; no completion reports sent.",
 						"warning",
 					);
 				}
@@ -928,7 +931,11 @@ async function _notifyAdComplete(
 				const attr = matches[i];
 				const stitchedAdId = attr.ID;
 				const retrying =
-					_AdReportRetryIds.get(info)?.delete(stitchedAdId) === true;
+					spoofedSet.has(stitchedAdId) &&
+					_AdReportEvidence
+						.get(info)
+						?.get(reportCycleStartedAt)
+						?.retryIds.delete(stitchedAdId) === true;
 				if (
 					!retrying &&
 					(recentSpoofedSet?.has?.(stitchedAdId) ||
@@ -948,14 +955,17 @@ async function _notifyAdComplete(
 				if (!radToken) {
 					if (warnOncePerBreak("LoggedAdSpoofNoToken")) {
 						_log(
-							`notifyAdComplete: matched DATERANGE but no RADS token in this ad break; no completion report sent. Attributes: ${Object.keys(attr).join(", ")}`,
+							"notifyAdComplete: matched DATERANGE but no RADS token in this ad break; no completion report sent.",
 							"warning",
 						);
 					}
 					continue;
 				}
 				const rollType = (attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
-				if (!firstRollType) firstRollType = rollType;
+				if (!firstRollType)
+					firstRollType = ["preroll", "midroll", "postroll"].includes(rollType)
+						? rollType
+						: "unknown";
 				const declaredPosition = Number.parseInt(
 					attr["X-TV-TWITCH-AD-POD-POSITION"],
 					10,
@@ -1030,15 +1040,20 @@ async function _notifyAdComplete(
 					podCompleteSent = true;
 					pod.completeSent = true;
 				}
+				const evidence = _noteAdReport(info, reportCycleStartedAt, retrying);
 				const retryLater = () => {
-					if (retrying) return;
-					let retryIds = _AdReportRetryIds.get(info);
-					if (!retryIds) {
-						retryIds = new Set();
-						_AdReportRetryIds.set(info, retryIds);
-					}
-					if (retryIds.size >= 50) return;
-					retryIds.add(stitchedAdId);
+					if (
+						retrying ||
+						!evidence ||
+						__TTVAB_STATE__.DisableAdSpoofing ||
+						info.VisibleAdStartedAt !== reportCycleStartedAt ||
+						!info.SpoofedAdIds?.has(stitchedAdId) ||
+						_AdReportEvidence.get(info)?.get(reportCycleStartedAt) !==
+							evidence ||
+						evidence.retryIds.size >= 50
+					)
+						return;
+					evidence.retryIds.add(stitchedAdId);
 					if (includesPodComplete && pod) pod.completeSent = false;
 				};
 
@@ -1059,9 +1074,8 @@ async function _notifyAdComplete(
 					headers["Client-Session-Id"] = __TTVAB_STATE__.ClientSession;
 				}
 
-				_noteAdReport(info, reportCycleStartedAt, retrying);
 				const noteOutcome = (outcome: string) =>
-					_noteAdReportOutcome(info, reportCycleStartedAt, outcome);
+					_noteAdReportOutcome(evidence, outcome);
 				_fetchViaWorkerBridge(
 					_GQL_URL,
 					{
@@ -1070,6 +1084,14 @@ async function _notifyAdComplete(
 						body: JSON.stringify(batch),
 					},
 					5000,
+					null,
+					{
+						mediaKey: info.MediaKey,
+						cycleStartedAt: reportCycleStartedAt,
+						adId: stitchedAdId,
+						startsAt: Math.max(0, Date.parse(attr["START-DATE"] || "") || 0),
+						retry: retrying,
+					},
 				)
 					.then(async (response: Response | null) => {
 						if (!response) {
@@ -1092,38 +1114,41 @@ async function _notifyAdComplete(
 							return;
 						}
 						const entries = Array.isArray(payload) ? payload : [payload];
-						const error = entries
-							.flatMap((entry) =>
-								Array.isArray(entry?.errors) ? entry.errors : [],
+						if (
+							entries.some(
+								(entry) =>
+									Array.isArray(entry?.errors) && entry.errors.length > 0,
 							)
-							.at(0);
-						if (error) {
-							const message = _sanitizeAdReportReason(
-								error?.message || error?.extensions?.code || "unknown",
-							);
-							noteOutcome(`GraphQL error ${message}`);
-							_reportAdCompletionFailure(`GQL error ${message}`);
+						) {
+							noteOutcome("GraphQL error");
+							_reportAdCompletionFailure("GraphQL error");
 							return;
 						}
-						const eventError = entries
-							.map((entry) => entry?.data?.recordAdEvent?.error)
-							.find(Boolean);
-						noteOutcome(
-							eventError
-								? `recordAdEvent error ${_sanitizeAdReportReason(
-										typeof eventError === "string"
-											? eventError
-											: eventError?.code || eventError?.message || "unknown",
-									)}`
-								: "accepted",
-						);
+						if (entries.some((entry) => entry?.data?.recordAdEvent?.error)) {
+							noteOutcome("recordAdEvent error");
+							_reportAdCompletionFailure("recordAdEvent error");
+							return;
+						}
+						const confirmed =
+							Array.isArray(payload) &&
+							entries.length === batch.length &&
+							entries.every(
+								(entry) =>
+									(entry?.errors === undefined ||
+										(Array.isArray(entry.errors) &&
+											entry.errors.length === 0)) &&
+									entry?.data?.recordAdEvent?.error === null,
+							);
+						noteOutcome(confirmed ? "accepted" : "unconfirmed");
 					})
 					.catch((error) => {
 						retryLater();
-						const reason = error?.message
-							? String(error.message)
-							: "request failed";
-						noteOutcome(`failed (${_sanitizeAdReportReason(reason)})`);
+						const reason =
+							error?.message === "fetch relay timeout" ||
+							error?.message === "fetch relay unavailable"
+								? error.message
+								: "request failed";
+						noteOutcome(`failed (${reason})`);
 						_reportAdCompletionFailure(reason);
 					});
 
@@ -1145,15 +1170,14 @@ async function _notifyAdComplete(
 						? info.ActiveBackupPlayerType || "backup"
 						: served || "nothing yet";
 				_log(
-					`[Trace] Sent ad completion for ${newSpoofed} new ad(s)${retried > 0 ? ` and retried ${retried} failed report(s)` : ""} (${total}/${lastSpoofedPod?.length || (hasExplicitPodLength ? podLength : "?")} pod) — roll: ${firstRollType}, serving: ${serving}, pod-complete: ${podCompleteSent ? "yes" : "no"}`,
+					`[Trace] Queued ad completion for ${newSpoofed} new ad(s)${retried > 0 ? ` and ${retried} retry attempt(s)` : ""} (${total}/${lastSpoofedPod?.length || (hasExplicitPodLength ? podLength : "?")} pod) — roll: ${firstRollType}, serving: ${serving}, pod-complete: ${podCompleteSent ? "yes" : "no"}`,
 					"info",
 				);
 			}
 		} finally {
 			postProgress();
 		}
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		_log(`notifyAdComplete failed: ${message}`, "warning");
+	} catch {
+		_log("notifyAdComplete failed", "warning");
 	}
 }

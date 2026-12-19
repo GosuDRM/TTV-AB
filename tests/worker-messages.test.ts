@@ -265,6 +265,28 @@ describe("worker event boundary", () => {
 		{ key: "CancelFetchRequest", value: { id: {} } },
 		{ key: "FetchRequest", value: {} },
 		{ key: "FetchRequest", value: { id: "fetch-1", url: {} } },
+		{
+			key: "FetchRequest",
+			...eventPayloads.FetchRequest,
+			adReport: {
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 2,
+				adId: "bad\nvalue",
+				startsAt: 0,
+				retry: false,
+			},
+		},
+		{
+			key: "FetchRequest",
+			...eventPayloads.FetchRequest,
+			adReport: {
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 0,
+				adId: "ad-1",
+				startsAt: 0,
+				retry: false,
+			},
+		},
 		...[
 			[],
 			{ headers: { token: 1 } },
@@ -472,6 +494,7 @@ describe("worker command boundary", () => {
 		{ key: "FetchResponse", value: { id: "fetch-1", headers: { test: 1 } } },
 		{ key: "FetchResponse", value: { id: "fetch-1", status: "200" } },
 		{ key: "FetchResponse", value: { id: "fetch-1", body: {} } },
+		{ key: "FetchResponse", value: { id: "fetch-1", adReportSkipped: "true" } },
 		{ key: "UpdateToggleState", value: true, targetMediaKey: {} },
 		{ key: "UpdateToggleState", value: true, mediaKey: {} },
 		{ key: "UpdateToggleState", value: true, channel: [] },

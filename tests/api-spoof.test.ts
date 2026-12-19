@@ -828,7 +828,7 @@ describe("_notifyAdComplete", () => {
 				.map(([message]) => String(message))
 				.filter((message) => message.startsWith("notifyAdComplete:")),
 		).toEqual([
-			"notifyAdComplete: GQL error PersistedQueryNotFound tokensecret (1 failed report so far); Twitch may be rejecting or rate-limiting ad completion reports",
+			"notifyAdComplete: GraphQL error (1 failed report so far); Twitch may be rejecting or rate-limiting ad completion reports",
 		]);
 	});
 
@@ -852,7 +852,7 @@ describe("_notifyAdComplete", () => {
 			messages.filter((message) => message.startsWith("notifyAdComplete:")),
 		).toEqual([]);
 		expect(messages).toContain(
-			"[Trace] Sent ad completion for 1 new ad(s) (1/2 pod) — roll: preroll, serving: autoplay, pod-complete: no",
+			"[Trace] Queued ad completion for 1 new ad(s) (1/2 pod) — roll: preroll, serving: autoplay, pod-complete: no",
 		);
 	});
 
@@ -916,10 +916,12 @@ describe("_notifyAdComplete", () => {
 		expect(
 			log.mock.calls
 				.map(([message]) => String(message))
-				.filter((message) => message.startsWith("[Trace] Sent ad completion")),
+				.filter((message) =>
+					message.startsWith("[Trace] Queued ad completion"),
+				),
 		).toEqual([
-			"[Trace] Sent ad completion for 2 new ad(s) (2/2 pod) — roll: preroll, serving: hold, pod-complete: yes",
-			"[Trace] Sent ad completion for 0 new ad(s) and retried 2 failed report(s) (2/2 pod) — roll: preroll, serving: hold, pod-complete: yes",
+			"[Trace] Queued ad completion for 2 new ad(s) (2/2 pod) — roll: preroll, serving: hold, pod-complete: yes",
+			"[Trace] Queued ad completion for 0 new ad(s) and 2 retry attempt(s) (2/2 pod) — roll: preroll, serving: hold, pod-complete: yes",
 		]);
 	});
 
@@ -951,7 +953,10 @@ describe("_notifyAdComplete", () => {
 				T<(text: string, info: Record<string, unknown>) => Promise<void>>(
 					"_notifyAdComplete",
 				);
-			const info = { SpoofedAdIds: new Set<string>() };
+			const info = {
+				SpoofedAdIds: new Set<string>(),
+				VisibleAdStartedAt: 5000,
+			};
 			for (let poll = 0; poll < 3; poll++) {
 				await notify(["#EXTM3U", adRange(1)].join("\n"), info);
 				await new Promise((resolve) => setTimeout(resolve, 0));
@@ -981,8 +986,177 @@ describe("_notifyAdComplete", () => {
 			T<(info: Record<string, unknown>, cycleStartedAt: number) => void>(
 				"_logAdReportSummary",
 			)(info, cycleStartedAt);
-		const accepted = () =>
-			Response.json([{ data: { recordAdEvent: { error: null } } }]);
+		const success = { data: { recordAdEvent: { error: null } } };
+		const accepted = () => Response.json(Array(5).fill(success));
+
+		it("sends ownership only to the page and closes a skipped report without retrying", async () => {
+			const log = vi.fn();
+			const post = vi.fn(() => true);
+			const mediaKey = "live:testchannel";
+			const info = { VisibleAdStartedAt: 5000, MediaKey: mediaKey };
+			const pending = new Map<string, { resolve: (reply: object) => void }>();
+			g._log = log;
+			g._postWorkerBridgeMessage = post;
+			g._fetchViaWorkerBridge = realFetchViaWorkerBridge;
+			(g.__TTVAB_STATE__ as Record<string, unknown>).PendingFetchRequests =
+				pending;
+			vi.stubGlobal("_isWorkerContext", () => true);
+			vi.stubGlobal("_getPageScopedPlaybackEventContext", () => ({
+				pageMediaKey: mediaKey,
+				pageContextGeneration: 3,
+			}));
+			try {
+				const ad = `${adRange(1)},START-DATE="2026-12-01T00:00:00Z"`;
+				await notify(ad, info);
+				const request = post.mock.calls[0][1];
+				expect(request).toMatchObject({
+					key: "FetchRequest",
+					pageMediaKey: mediaKey,
+					pageContextGeneration: 3,
+					adReport: {
+						mediaKey,
+						cycleStartedAt: 5000,
+						adId: "stitched-ad-1",
+						startsAt: Date.parse("2026-12-01T00:00:00Z"),
+						retry: false,
+					},
+				});
+				expect(JSON.stringify(request.value)).not.toContain("cycleStartedAt");
+				pending.get(request.value.id)?.resolve({ adReportSkipped: true });
+				await flush();
+				expect(pending.size).toBe(0);
+				await notify(ad, info);
+				summarize(info, 5000);
+				expect(summaries(log)[0]).toContain("1 not sent (1 report)");
+				expect(g.__TTVAB_STATE__).toMatchObject({ AdSpoofFailureCount: 0 });
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it.each([
+			["empty", []],
+			["null", null],
+			["unrelated", {}],
+			["short", [success]],
+			["missing result", Array(5).fill({ data: null })],
+			["missing error field", Array(5).fill({ data: { recordAdEvent: {} } })],
+			["invalid errors", Array(5).fill({ ...success, errors: "unknown" })],
+		])(
+			"does not confirm or retry a response classified as %s",
+			async (_name, body) => {
+				const log = vi.fn();
+				g._log = log;
+				const fetch = vi.fn(async () => Response.json(body));
+				g._fetchViaWorkerBridge = fetch;
+				const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+				await notify(adRange(1), info);
+				await flush();
+				await notify(adRange(1), info);
+				summarize(info, 5000);
+				expect(fetch).toHaveBeenCalledOnce();
+				expect(summaries(log)[0]).toContain("1 unconfirmed (1 report)");
+			},
+		);
+
+		it("requires the pod completion result as well as the five other results", async () => {
+			const log = vi.fn();
+			g._log = log;
+			const ad = adRange(1).replace('POD-LENGTH="2"', 'POD-LENGTH="1"');
+			for (const count of [5, 6]) {
+				g._fetchViaWorkerBridge = async () =>
+					Response.json(Array(count).fill(success));
+				const info = {
+					VisibleAdStartedAt: count,
+					MediaKey: "live:testchannel",
+				};
+				await notify(ad, info);
+				await flush();
+				summarize(info, count);
+			}
+			expect(summaries(log)[0]).toContain("1 unconfirmed");
+			expect(summaries(log)[1]).toContain("1 accepted");
+		});
+
+		it("keeps untrusted report details out of warnings and summaries", async () => {
+			const secret = "privateCanary123";
+			const log = vi.fn();
+			g._log = log;
+			const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+			const reason = `rejected token=${secret}`;
+			const fetch = vi
+				.fn()
+				.mockResolvedValueOnce(
+					Response.json([
+						{ data: { recordAdEvent: { error: { code: reason } } } },
+					]),
+				)
+				.mockResolvedValueOnce(
+					Response.json([{ errors: [{ message: reason }] }]),
+				)
+				.mockRejectedValueOnce(new Error(reason));
+			g._fetchViaWorkerBridge = fetch;
+			await notify(`#EXT-X-DATERANGE:ID="csai",X-PRIVATE="${secret}"`, info);
+			for (const id of [1, 2, 3]) {
+				await notify(adRangeNoPodLength(id), info);
+				await flush();
+			}
+			summarize(info, 5000);
+			expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+			expect(summaries(log)[0]).toContain(
+				"1 recordAdEvent error, 1 GraphQL error, 1 failed (request failed)",
+			);
+			expect(g.__TTVAB_STATE__).toMatchObject({ AdSpoofFailureCount: 3 });
+		});
+
+		it.each([true, false])(
+			"does not carry an old failure into a new break (late reply: %s)",
+			async (late) => {
+				let fail: (response: Response) => void;
+				const fetch = vi.fn(
+					() =>
+						new Promise<Response>((resolve) => {
+							fail = resolve;
+						}),
+				);
+				g._fetchViaWorkerBridge = fetch;
+				const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+				await notify(adRange(1), info);
+				if (late) info.VisibleAdStartedAt = 9000;
+				fail(new Response(null, { status: 503 }));
+				await flush();
+				info.VisibleAdStartedAt = 9000;
+				await notify(adRange(1), info);
+				expect(fetch).toHaveBeenCalledOnce();
+			},
+		);
+
+		it("does not credit a late reply to a reopened summary for the same cycle", async () => {
+			const log = vi.fn();
+			g._log = log;
+			let answer: (response: Response) => void;
+			const fetch = vi
+				.fn()
+				.mockImplementationOnce(
+					() =>
+						new Promise<Response>((resolve) => {
+							answer = resolve;
+						}),
+				)
+				.mockResolvedValueOnce(Response.json(Array(6).fill(success)));
+			g._fetchViaWorkerBridge = fetch;
+			const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+			await notify(adRange(1), info);
+			summarize(info, 5000);
+			await notify(adRange(2), info);
+			answer(new Response(null, { status: 503 }));
+			await flush();
+			await notify(adRange(1), info);
+			summarize(info, 5000);
+			expect(summaries(log)[0]).toContain("1 without a reply yet");
+			expect(summaries(log)[1]).toContain("cycle 5000: 1 accepted (1 report)");
+			expect(fetch).toHaveBeenCalledTimes(2);
+		});
 
 		it("counts how Twitch answered each report and which are still unanswered", async () => {
 			const log = vi.fn();
@@ -1032,7 +1206,7 @@ describe("_notifyAdComplete", () => {
 			summarize(info, 5000);
 			summarize(info, 5000);
 			expect(summaries(log)).toEqual([
-				"[Break] ad reports live:testchannel cycle 5000: 2 accepted, 1 HTTP 403, 1 GraphQL error failed integrity check, 1 recordAdEvent error EXAMPLE_CODE, 1 unreadable reply, 1 failed (fetch relay timeout), 1 other, 1 without a reply yet (9 reports, 1 of them a retry)",
+				"[Break] ad reports live:testchannel cycle 5000: 2 accepted, 1 HTTP 403, 1 GraphQL error, 1 recordAdEvent error, 1 unreadable reply, 1 failed (fetch relay timeout), 1 other, 1 without a reply yet (9 reports, 1 of them a retry)",
 			]);
 		});
 

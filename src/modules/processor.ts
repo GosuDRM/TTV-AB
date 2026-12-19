@@ -136,6 +136,11 @@ function _updatePostAdNativeMasterReload(
 	}
 }
 
+function _cancelAdSegmentDownload(info: TTVABStreamInfo) {
+	info._AdRequestController?.abort();
+	info._AdRequestController = null;
+}
+
 function _resetStreamAdState(
 	info: TTVABStreamInfo,
 	preserveEmptyHoldTimelines = false,
@@ -281,10 +286,7 @@ function _resetStreamAdState(
 		__TTVAB_STATE__.ActiveCodecHandoffChannel = null;
 		__TTVAB_STATE__.ActiveCodecHandoffMediaKey = null;
 	}
-	if (info._AdRequestController) {
-		info._AdRequestController.abort();
-		info._AdRequestController = null;
-	}
+	_cancelAdSegmentDownload(info);
 	if (info._AdCycleRequestController) {
 		info._AdCycleRequestController.abort();
 		info._AdCycleRequestController = null;
@@ -9221,6 +9223,20 @@ function _reportLiveStreamStatus(info: TTVABStreamInfo, text) {
 	return true;
 }
 
+function _isDownloadableAdSegment(mediaUrl: string) {
+	if (!mediaUrl || !_isExplicitKnownAdSegmentUrl(mediaUrl)) return false;
+	try {
+		const { protocol, pathname } = new URL(mediaUrl);
+		return (
+			protocol === "https:" &&
+			!pathname.includes("/_404/") &&
+			(pathname.includes("/adsquared/") || pathname.includes("/stitched-ad-"))
+		);
+	} catch {
+		return false;
+	}
+}
+
 async function _processM3U8Core(
 	url,
 	text,
@@ -9889,10 +9905,7 @@ async function _processM3U8Core(
 				);
 			}
 		}
-		if (info._AdRequestController) {
-			info._AdRequestController.abort();
-			info._AdRequestController = null;
-		}
+		_cancelAdSegmentDownload(info);
 		_rememberLastAdEnd(info, enteredAt, info.VisibleAdStartedAt);
 	};
 
@@ -10470,17 +10483,16 @@ async function _processM3U8Core(
 			for (let j = 0; j < lines.length; j++) {
 				const line = lines[j];
 				let mediaUrl = "";
-				if (line.startsWith("#EXTINF") && lines.length > j + 1) {
+				if (line.startsWith("#EXTINF:") && lines.length > j + 1) {
 					if (line.includes(",live")) {
 						continue;
 					}
 					mediaUrl = lines[j + 1] || "";
-				} else if (_isMediaPartLine(line) || _isPartPreloadHintLine(line)) {
+				} else if (_isMediaPartLine(line)) {
 					mediaUrl = _getTaggedPlaylistUri(line);
 				}
 				if (
-					mediaUrl &&
-					!mediaUrl.startsWith("#") &&
+					_isDownloadableAdSegment(mediaUrl) &&
 					!info.RequestedAds.has(mediaUrl)
 				) {
 					info.RequestedAds.add(mediaUrl);
