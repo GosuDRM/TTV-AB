@@ -74,9 +74,15 @@ TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-s
 
 **Ad Spoofing** sends Twitch progress and completion signals for blocked ads and, outside midrolls, requests the blocked ad's segments in the background. Turning it off stops both and leaves ad blocking active.
 
-The optional **Ad Break Timer** is off by default. Turn it on in the popup to see how long the break has lasted. **Checking stream** means the backup is still playing while the extension checks Twitch's stream. If ads return, the label switches back to **Ad break**. **Returning to stream** means the player is switching back. The timer disappears when playback resumes or the stream ends.
+The optional **Ad Break Timer** is off by default. Turn it on in the popup to see how long the break has lasted. **Checking stream** means the backup is still playing while the extension checks Twitch's stream. If ads return, the label switches back to **Ad break**. **Returning to stream** means the player is switching back. The timer disappears when playback advances steadily or the stream ends.
 
 ## 🔔 What's New
+
+### v44.1.0 - 2026-12-20
+
+- **Playback After Ads** - On some AVC streams, the player can request the next video segment one playlist update sooner. This helps prevent a short freeze when switching back from the backup.
+- **Ad Break Timer** - “Returning to stream” now stays visible until playback advances steadily. A few buffered frames from the backup no longer hide the timer too soon.
+- **Playback Diagnostics** - When the browser provides download timings, Generate Log shows how long the first new video segment took to load after the switch back to Twitch’s stream.
 
 ### v44.0.9 - 2026-12-19
 
@@ -91,19 +97,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Streams Ending During Ads** - Ad Spoofing cancels pending reports when Twitch marks a stream as finished and ignores ads still listed in the final playlist.
 - **Background Ad Downloads** - A stalled download now frees up the next request after 10 seconds, even if the first request never responds.
 - **Ad Spoofing Diagnostics** - Generate Log lists completed, failed, cancelled, timed-out and pending background downloads separately from Twitch’s replies to ad reports.
-
-### v44.0.7 - 2026-12-19
-
-- **Ad Break Timer on Offline Channels** - The timer now disappears if the stream ends during an ad break.
-- **Ad Spoofing Reports** - Overlapping requests for the same ad in one tab no longer send duplicate reports. Retries stop when the break ends.
-- **Ad Spoofing Downloads** - Turning Ad Spoofing off immediately cancels its background download. While enabled, it skips unconfirmed segments and preload hints.
-- **Ad Spoofing Log Privacy** - Ad report logs omit error text and playlist details that could contain private tokens.
-- **Returning to the Stream** - When Twitch's elapsed times line up across a switch back from a backup, the player can request the next segment without waiting for another playlist update.
-- **Playback After a Gap** - If Twitch pauses at a short gap after ads, playback can resume as soon as the player skips the gap. The extension checks for fresh video frames before deciding to reload.
-- **Streams Ending During Ads** - When Twitch marks the stream as finished, the extension stops looking for backups and trying to restart playback.
-- **Ad Break Timer After Ads** - When the last ad reaches the end time Twitch provides, the timer switches from “Ad break” to “Returning to stream” and keeps counting until the original stream returns.
-- **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
-- **Ad Spoofing Diagnostics** - Generate Log marks an ad report as accepted only when the reply includes a successful result for every event. Incomplete replies appear as unconfirmed, and late replies no longer change the results for another report.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
