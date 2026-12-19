@@ -1,4 +1,12 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { loadModule, T } from "./helpers/runtime";
 
 const g = globalThis as Record<string, unknown>;
@@ -9,8 +17,16 @@ beforeAll(() => {
 	loadModule("../dist/src/modules/ui.js");
 });
 
+const listeners = vi.spyOn(window, "addEventListener");
+
 beforeEach(() => {
+	listeners.mockClear();
+});
+
+afterEach(() => {
 	window.dispatchEvent(new Event("pagehide"));
+	for (const [type, handler, options] of listeners.mock.calls)
+		window.removeEventListener(type, handler, options);
 });
 
 describe("_hookSpaNavigation resilience", () => {
@@ -91,3 +107,33 @@ describe("_hookSpaNavigation resilience", () => {
 		}
 	});
 });
+
+it.each([true, false])(
+	"preserves a later wrapper on BFCache restore (cached hook=%s)",
+	(cached) => {
+		const original = history.pushState;
+		const sync = vi.fn();
+		g._syncPagePlaybackContext = sync;
+		T<() => void>("_hookSpaNavigation")();
+		const beforeHide = history.pushState;
+		window.dispatchEvent(new Event("pagehide"));
+		const atHide = cached ? beforeHide : history.pushState;
+		const later = vi.fn(function (
+			this: History,
+			...args: Parameters<History["pushState"]>
+		) {
+			return atHide.apply(this, args);
+		});
+		history.pushState = later;
+		try {
+			window.dispatchEvent(new Event("pageshow"));
+			sync.mockClear();
+			history.pushState(null, "", "/restoredchannel");
+			expect(sync).toHaveBeenCalledOnce();
+			expect(later).toHaveBeenCalledOnce();
+		} finally {
+			window.dispatchEvent(new Event("pagehide"));
+			history.pushState = original;
+		}
+	},
+);

@@ -2922,3 +2922,76 @@ describe("_hookVisibilityState (focus and page lifecycle)", () => {
 		}
 	});
 });
+
+it.each(["nested", "same", "removed"])(
+	"keeps a late primary visible after hiding an independent ad (%s)",
+	async (mode) => {
+		const root = document.createElement("main");
+		root.innerHTML =
+			'<aside></aside><div id="slot"><div id="adbox"><video src="https://m.media-amazon.com/creative.mp4"></video></div></div>';
+		document.body.append(root);
+		const slot = root.querySelector("#slot") as HTMLElement;
+		const ad = root.querySelector("video") as HTMLVideoElement;
+		const guard = T<(enabled: boolean) => boolean>(
+			"_setIndependentVideoAdGuardEnabled",
+		);
+		try {
+			guard(true);
+			await Promise.resolve();
+			expect(ad.muted).toBe(true);
+			expect(slot.style.display).toBe("none");
+			if (mode === "removed") ad.remove();
+			const primary = document.createElement("video");
+			primary.src = "blob:https://www.twitch.tv/stream";
+			g._getPlayerAndState = () => ({
+				player: { getHTMLVideoElement: () => primary },
+			});
+			const parent = mode === "same" ? root.querySelector("#adbox") : slot;
+			if (!parent) throw new Error("Missing player parent");
+			parent.append(primary);
+			await Promise.resolve();
+			expect(slot.style.display).toBe("");
+			T<(event: { target: HTMLVideoElement; type: string }) => void>(
+				"_handleIndependentVideoAdMediaEvent",
+			)({
+				target: primary,
+				type: "playing",
+			});
+			T<() => number>("_suppressIndependentVideoAdsInDocument")();
+			expect(ad.muted).toBe(true);
+			expect(primary.muted).toBe(false);
+			expect(
+				primary.closest("[data-ttvab-independent-ad-container]"),
+			).toBeNull();
+		} finally {
+			guard(false);
+			root.remove();
+		}
+	},
+);
+it.each([
+	"https://m.media-amazon.com/creative.mp4",
+	"blob:https://www.twitch.tv/live",
+])("honors the actual playing source of a reused video (%s)", (src) => {
+	const primary = document.createElement("video");
+	const child = document.createElement("source");
+	child.src = "https://m.media-amazon.com/creative.mp4";
+	primary.append(child);
+	document.body.append(primary);
+	g._getPlayerAndState = () => ({
+		player: { getHTMLVideoElement: () => primary },
+	});
+	const handle = T<(event: { target: HTMLVideoElement; type: string }) => void>(
+		"_handleIndependentVideoAdMediaEvent",
+	);
+	handle({ type: "playing", target: primary });
+	expect(primary.muted).toBe(true);
+	primary.src = src;
+	Object.defineProperty(primary, "currentSrc", {
+		value: src,
+		configurable: true,
+	});
+	handle({ type: "playing", target: primary });
+	expect(primary.muted).toBe(!src.startsWith("blob:"));
+	expect(primary.style.display).toBe(src.startsWith("blob:") ? "" : "none");
+});

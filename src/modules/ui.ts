@@ -72,7 +72,10 @@ function _getAdTimerVisibleSpan(
 		element = element.parentElement
 	) {
 		const style = window.getComputedStyle(element);
-		if (element !== video && /^(?:auto|scroll)$/.test(style.overflowY)) {
+		if (
+			element !== video &&
+			/^(?:auto|scroll|hidden|clip)$/.test(style.overflowY)
+		) {
 			const box = element.getBoundingClientRect();
 			top = Math.max(top, box.top);
 			bottom = Math.min(bottom, box.bottom);

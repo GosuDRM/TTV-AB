@@ -757,3 +757,20 @@ describe("ad blocking master toggle", () => {
 		]);
 	});
 });
+
+it.each(["auto", "hidden", "clip"])(
+	"hides the timer when an ancestor clips the player entirely (%s)",
+	(overflow) => {
+		const clip = document.createElement("div");
+		clip.style.overflowY = overflow;
+		document.body.append(clip);
+		clip.append(video);
+		vi.spyOn(clip, "getBoundingClientRect").mockReturnValue({
+			...video.getBoundingClientRect(),
+			top: 530,
+			bottom: 680,
+		});
+		toggle(true);
+		expect(overlay()).toBeNull();
+	},
+);

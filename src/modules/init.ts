@@ -1215,41 +1215,35 @@ function _hookSpaNavigation() {
 			);
 		}
 	};
-	const originalPushState = history.pushState;
-	const hookedPushState = function (...args) {
-		const result = originalPushState.apply(this, args);
-		sync();
-		return result;
-	};
-	const originalReplaceState = history.replaceState;
-	const hookedReplaceState = function (...args) {
-		const result = originalReplaceState.apply(this, args);
-		sync();
-		return result;
-	};
-	let isHooked = false;
+	let uninstall: (() => void) | null = null;
 	const install = () => {
-		if (isHooked) return;
-		history.pushState = hookedPushState;
-		history.replaceState = hookedReplaceState;
+		if (uninstall) return;
+		const wrap = (original: History["pushState"]) =>
+			function (this: History, ...args: Parameters<History["pushState"]>) {
+				const result = original.apply(this, args);
+				if (uninstall === remove) sync();
+				return result;
+			};
+		const originalPush = history.pushState;
+		const originalReplace = history.replaceState;
+		const push = wrap(originalPush);
+		const replace = wrap(originalReplace);
+		const remove = () => {
+			_clearAdTimerOverlay();
+			if (history.pushState !== push || history.replaceState !== replace)
+				return;
+			window.removeEventListener("popstate", sync);
+			history.pushState = originalPush;
+			history.replaceState = originalReplace;
+			uninstall = null;
+		};
+		history.pushState = push;
+		history.replaceState = replace;
 		window.addEventListener("popstate", sync);
-		isHooked = true;
-	};
-	const uninstall = () => {
-		if (!isHooked) return;
-		_clearAdTimerOverlay();
-		if (
-			history.pushState !== hookedPushState ||
-			history.replaceState !== hookedReplaceState
-		)
-			return;
-		window.removeEventListener("popstate", sync);
-		history.pushState = originalPushState;
-		history.replaceState = originalReplaceState;
-		isHooked = false;
+		uninstall = remove;
 	};
 	install();
-	window.addEventListener("pagehide", uninstall);
+	window.addEventListener("pagehide", () => uninstall?.());
 	window.addEventListener("pageshow", () => {
 		install();
 		sync();
