@@ -10695,6 +10695,56 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 		}
 	});
 
+	it("counts only nonempty successful background downloads and never logs their URLs", async () => {
+		const info = makeInfo({
+			LastCleanNativeM3U8: cleanNative,
+			LastCleanNativeUrl: bridgeUrl,
+			LastCleanNativePlaylistAt: Date.now(),
+		});
+		declareAvcPlaybackUrl(info, bridgeUrl);
+		g._getStreamInfoForPlaylist = () => info;
+		g._findBackupStream = () => new Promise(() => {});
+		const core =
+			T<(url: string, text: string, fetch: unknown) => Promise<string>>(
+				"_processM3U8Core",
+			);
+		const log = vi.fn();
+		g._log = log;
+		const download = vi
+			.fn()
+			.mockResolvedValueOnce(new Response("ad"))
+			.mockResolvedValueOnce(new Response("not found", { status: 404 }))
+			.mockResolvedValueOnce(new Response(""))
+			.mockRejectedValueOnce(new Error("private-token"))
+			.mockImplementation(() => new Promise(() => {}));
+		for (let i = 0; i < 5; i++) {
+			await core(
+				bridgeUrl,
+				adLadenNative.replace("99.ts", `${i}.ts?token=private-token`),
+				download,
+			);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		}
+		expect(download).toHaveBeenCalledTimes(5);
+		T<(info: object) => void>("_cancelAdSegmentDownload")(info);
+		T<(info: object, timeline: object, outcome: string) => void>(
+			"_logAdBreakSummary",
+		)(
+			info,
+			{ cycleStartedAt: info.VisibleAdStartedAt, steps: [], dropped: 0 },
+			"ended",
+		);
+		const summaries = log.mock.calls
+			.map(([m]) => String(m))
+			.filter((line) => line.startsWith("[Break] ad downloads "));
+		expect(summaries).toEqual([
+			expect.stringContaining(
+				"1 completed, 3 failed, 1 cancelled, 0 timed out, 0 pending",
+			),
+		]);
+		expect(summaries.join()).not.toContain("private-token");
+	});
+
 	it("gives up on a stalled ad segment after 10 seconds so the next one can start", async () => {
 		const info = makeInfo({
 			LastCleanNativeM3U8: cleanNative,
@@ -10705,13 +10755,12 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 		g._getStreamInfoForPlaylist = () => info;
 		g._findBackupStream = () => new Promise(() => {});
 		const requested: { url: string; signal: AbortSignal }[] = [];
+		const finishes: (() => void)[] = [];
 		const realFetch = vi.fn(
 			(url: string, options: { signal: AbortSignal }) =>
-				new Promise<Response>((_resolve, reject) => {
+				new Promise<Response>((resolve) => {
 					requested.push({ url: String(url), signal: options.signal });
-					options.signal.addEventListener("abort", () =>
-						reject(options.signal.reason),
-					);
+					finishes.push(() => resolve(new Response("late")));
 				}),
 		);
 		const timeouts: (() => void)[] = [];
@@ -10753,6 +10802,25 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 				"https://edge.example/stitched-ad-99.ts",
 				"https://edge.example/stitched-ad-100.ts",
 			]);
+			finishes[0]();
+			await new Promise((resolve) => realSetTimeout(resolve, 0));
+			expect(info._AdRequestController?.signal).toBe(requested[1]?.signal);
+			const log = vi.fn();
+			g._log = log;
+			T<(info: object, timeline: object, outcome: string) => void>(
+				"_logAdBreakSummary",
+			)(
+				info,
+				{ cycleStartedAt: info.VisibleAdStartedAt, steps: [], dropped: 0 },
+				"ended",
+			);
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining(
+					"0 completed, 0 failed, 0 cancelled, 1 timed out, 1 pending",
+				),
+				"info",
+			);
+			T<(info: object) => void>("_cancelAdSegmentDownload")(info);
 		} finally {
 			setTimeoutSpy.mockRestore();
 			state.DisableAdSpoofing = previousSpoofing;

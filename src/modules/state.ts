@@ -1284,6 +1284,7 @@ function _syncPagePlaybackContext(options = {}) {
 
 function _invalidateAdCycleAsyncWork(info: TTVABStreamInfo) {
 	if (!info) return false;
+	if (typeof _cancelAdReports === "function") _cancelAdReports(info);
 	info.BackupSearchEpoch = Math.max(0, Number(info.BackupSearchEpoch) || 0) + 1;
 	info._BackupSearchPromises?.clear?.();
 	info._BackupSearchPromise = null;

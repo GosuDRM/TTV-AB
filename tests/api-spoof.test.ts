@@ -910,7 +910,9 @@ describe("_notifyAdComplete", () => {
 		expect(events(polls[1], "video_ad_impression")).toEqual(
 			events(polls[0], "video_ad_impression"),
 		);
-		expect(events(polls[1], "video_ad_pod_complete")).toHaveLength(1);
+		expect(events(polls[1], "video_ad_pod_complete")).toEqual(
+			events(polls[0], "video_ad_pod_complete"),
+		);
 		await poll();
 		expect(polls[2]).toEqual([]);
 		expect(
@@ -988,6 +990,86 @@ describe("_notifyAdComplete", () => {
 			)(info, cycleStartedAt);
 		const success = { data: { recordAdEvent: { error: null } } };
 		const accepted = () => Response.json(Array(5).fill(success));
+
+		it("preserves one retry through incomplete metadata and a different occurrence of the same ID", async () => {
+			const ad = `${adRange(1)},START-DATE="2026-12-19T04:18:42Z"`;
+			const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+			const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+			g._fetchViaWorkerBridge = fetch;
+			await notify(ad, info);
+			await flush();
+			await notify(ad.replace('TOKEN="rad-1"', 'TOKEN=""'), info);
+			await notify(ad.replace("04:18:42", "04:19:42"), info);
+			expect(fetch).toHaveBeenCalledOnce();
+			await notify(ad, info);
+			await flush();
+			await notify(ad, info);
+			expect(fetch).toHaveBeenCalledTimes(2);
+			expect(fetch.mock.calls[1][4]).toMatchObject({
+				retry: true,
+				startsAt: Date.parse("2026-12-19T04:18:42Z"),
+			});
+		});
+
+		it("does not report ads on a final native playlist but still tracks the pod", async () => {
+			const info = {
+				VisibleAdStartedAt: 5000,
+				MediaKey: "live:testchannel",
+				_ReportedLiveStreamEnded: true,
+			};
+			const fetch = vi.fn(async () => accepted());
+			g._fetchViaWorkerBridge = fetch;
+			await notify(adRange(1), info);
+			expect(fetch).not.toHaveBeenCalled();
+			expect(info).toMatchObject({
+				ExpectedAdPodLength: 2,
+				MaxObservedAdPodPosition: 1,
+			});
+		});
+
+		it("cancels pending reports and clears queued retries without cancelling playback requests", async () => {
+			const log = vi.fn();
+			const post = vi.fn(() => true);
+			const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			const pending = new Map<string, { resolve: (reply: object) => void }>();
+			pending.set("playback", { resolve: vi.fn() });
+			state.PendingFetchRequests = pending;
+			g._log = log;
+			g._postWorkerBridgeMessage = post;
+			g._fetchViaWorkerBridge = realFetchViaWorkerBridge;
+			vi.stubGlobal("_isWorkerContext", () => true);
+			vi.stubGlobal("_getPageScopedPlaybackEventContext", () => ({}));
+			try {
+				const both = [adRange(1), adRange(2)].join("\n");
+				await notify(both, info);
+				const requests = () =>
+					post.mock.calls
+						.map(([, m]) => m)
+						.filter((m) => m.key === "FetchRequest");
+				expect(requests()).toHaveLength(2);
+				pending.get(requests()[0].value.id)?.resolve({ status: 503 });
+				await flush();
+				state.DisableAdSpoofing = true;
+				T<(info: object) => void>("_cancelAdReports")(info);
+				state.DisableAdSpoofing = false;
+				await flush();
+				expect([...pending.keys()]).toEqual(["playback"]);
+				expect(post).toHaveBeenCalledWith(expect.anything(), {
+					key: "CancelFetchRequest",
+					value: { id: requests()[1].value.id },
+				});
+				await notify(both, info);
+				expect(requests()).toHaveLength(2);
+				summarize(info, 5000);
+				expect(summaries(log)[0]).toContain(
+					"1 HTTP 503, 1 cancelled (2 reports)",
+				);
+				expect(state.AdSpoofFailureCount).toBe(1);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
 
 		it("sends ownership only to the page and closes a skipped report without retrying", async () => {
 			const log = vi.fn();
@@ -1156,6 +1238,35 @@ describe("_notifyAdComplete", () => {
 			expect(summaries(log)[0]).toContain("1 without a reply yet");
 			expect(summaries(log)[1]).toContain("cycle 5000: 1 accepted (1 report)");
 			expect(fetch).toHaveBeenCalledTimes(2);
+		});
+
+		it("can still cancel a pending relay after its summary and start a later break independently", async () => {
+			const signals: AbortSignal[] = [];
+			g._fetchViaWorkerBridge = (
+				_url,
+				_options,
+				_timeout,
+				signal: AbortSignal,
+			) => {
+				signals.push(signal);
+				return new Promise((_resolve, reject) =>
+					signal.addEventListener("abort", () => reject(signal.reason), {
+						once: true,
+					}),
+				);
+			};
+			const info = { VisibleAdStartedAt: 5000, MediaKey: "live:testchannel" };
+			const cancel = T<(info: object) => void>("_cancelAdReports");
+			await notify(adRange(1), info);
+			summarize(info, 5000);
+			cancel(info);
+			expect(signals[0].aborted).toBe(true);
+			info.VisibleAdStartedAt = 9000;
+			await notify(adRange(2), info);
+			expect(signals[1].aborted).toBe(false);
+			cancel(info);
+			await flush();
+			expect(g.__TTVAB_STATE__).toMatchObject({ AdSpoofFailureCount: 0 });
 		});
 
 		it("counts how Twitch answered each report and which are still unanswered", async () => {

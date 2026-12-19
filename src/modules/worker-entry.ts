@@ -205,6 +205,7 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 						for (const streamInfo of Object.values(
 							__TTVAB_STATE__.StreamInfos,
 						)) {
+							_cancelAdReports(streamInfo);
 							_resetStreamAdState(streamInfo);
 						}
 						__TTVAB_STATE__.CurrentAdChannel = null;
@@ -233,6 +234,7 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 				__TTVAB_STATE__.DisableAdSpoofing = data.value === true;
 				if (__TTVAB_STATE__.DisableAdSpoofing) {
 					for (const info of Object.values(__TTVAB_STATE__.StreamInfos)) {
+						_cancelAdReports(info);
 						_cancelAdSegmentDownload(info);
 					}
 				}

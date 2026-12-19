@@ -641,13 +641,22 @@ type TTVABAdReportEvidence = {
 	retried: number;
 	pending: number;
 	outcomes: Map<string, number>;
-	retryIds: Set<string>;
+	retries: Map<string, { startsAt: number; includesPodComplete: boolean }>;
 };
 
+const _AdReportControllers = new WeakMap<object, AbortController>();
 const _AdReportEvidence = new WeakMap<
 	object,
 	Map<number, TTVABAdReportEvidence>
 >();
+
+function _cancelAdReports(info: object) {
+	_AdReportControllers.get(info)?.abort();
+	_AdReportControllers.delete(info);
+	const cycles = _AdReportEvidence.get(info);
+	if (!cycles) return;
+	for (const evidence of cycles.values()) evidence.retries.clear();
+}
 
 function _noteAdReport(
 	info: object,
@@ -668,7 +677,7 @@ function _noteAdReport(
 			retried: 0,
 			pending: 0,
 			outcomes: new Map(),
-			retryIds: new Set(),
+			retries: new Map(),
 		};
 		cycles.set(cycleStartedAt, evidence);
 	}
@@ -898,7 +907,8 @@ async function _notifyAdComplete(
 			return true;
 		};
 		try {
-			if (__TTVAB_STATE__.DisableAdSpoofing) return;
+			if (__TTVAB_STATE__.DisableAdSpoofing || info._ReportedLiveStreamEnded)
+				return;
 			if (matches.length === 0) {
 				if (warnOncePerBreak("LoggedAdSpoofNoMatch")) {
 					_log(
@@ -919,6 +929,9 @@ async function _notifyAdComplete(
 				Number(info.VisibleAdStartedAt) || 0,
 			);
 			const spoofedSet = info.SpoofedAdIds;
+			const retries = _AdReportEvidence
+				.get(info)
+				?.get(reportCycleStartedAt)?.retries;
 			const recentSpoofedSet = info.RecentSpoofedAdIds || null;
 			const podLength = hasExplicitPodLength ? parsedPodLength : matches.length;
 			let newSpoofed = 0;
@@ -930,12 +943,10 @@ async function _notifyAdComplete(
 			for (let i = 0; i < matches.length; i++) {
 				const attr = matches[i];
 				const stitchedAdId = attr.ID;
-				const retrying =
-					spoofedSet.has(stitchedAdId) &&
-					_AdReportEvidence
-						.get(info)
-						?.get(reportCycleStartedAt)
-						?.retryIds.delete(stitchedAdId) === true;
+				const retry = spoofedSet.has(stitchedAdId)
+					? retries?.get(stitchedAdId)
+					: undefined;
+				const retrying = retry !== undefined;
 				if (
 					!retrying &&
 					(recentSpoofedSet?.has?.(stitchedAdId) ||
@@ -951,6 +962,8 @@ async function _notifyAdComplete(
 				if (pods.has(stitchedAdId) && pods.get(stitchedAdId) === null) {
 					continue;
 				}
+				const startsAt = Math.max(0, Date.parse(attr["START-DATE"] || "") || 0);
+				if (retry && retry.startsAt !== startsAt) continue;
 				const radToken = attr["X-TV-TWITCH-AD-RADS-TOKEN"];
 				if (!radToken) {
 					if (warnOncePerBreak("LoggedAdSpoofNoToken")) {
@@ -1029,32 +1042,42 @@ async function _notifyAdComplete(
 					makePacket("video_ad_quartile_complete", { quartile: 3 }),
 					makePacket("video_ad_quartile_complete", { quartile: 4 }),
 				];
-				const includesPodComplete = Boolean(
-					pod &&
-						pod.length > 0 &&
-						!pod.completeSent &&
-						pod.spoofedAdIds.size >= pod.length,
-				);
-				if (includesPodComplete && pod) {
+				const includesPodComplete =
+					retry?.includesPodComplete ??
+					Boolean(
+						pod &&
+							pod.length > 0 &&
+							!pod.completeSent &&
+							pod.spoofedAdIds.size >= pod.length,
+					);
+				if (includesPodComplete) {
 					batch.push(makePacket("video_ad_pod_complete"));
 					podCompleteSent = true;
-					pod.completeSent = true;
+					if (pod) pod.completeSent = true;
 				}
 				const evidence = _noteAdReport(info, reportCycleStartedAt, retrying);
+				let controller = _AdReportControllers.get(info);
+				if (!controller) {
+					controller = new AbortController();
+					_AdReportControllers.set(info, controller);
+				}
+				const signal = controller.signal;
+				if (retrying) retries.delete(stitchedAdId);
 				const retryLater = () => {
 					if (
 						retrying ||
 						!evidence ||
+						signal.aborted ||
 						__TTVAB_STATE__.DisableAdSpoofing ||
+						info._ReportedLiveStreamEnded ||
 						info.VisibleAdStartedAt !== reportCycleStartedAt ||
 						!info.SpoofedAdIds?.has(stitchedAdId) ||
 						_AdReportEvidence.get(info)?.get(reportCycleStartedAt) !==
 							evidence ||
-						evidence.retryIds.size >= 50
+						evidence.retries.size >= 50
 					)
 						return;
-					evidence.retryIds.add(stitchedAdId);
-					if (includesPodComplete && pod) pod.completeSent = false;
+					evidence.retries.set(stitchedAdId, { startsAt, includesPodComplete });
 				};
 
 				const headers: Record<string, string> = {
@@ -1084,12 +1107,12 @@ async function _notifyAdComplete(
 						body: JSON.stringify(batch),
 					},
 					5000,
-					null,
+					signal,
 					{
 						mediaKey: info.MediaKey,
 						cycleStartedAt: reportCycleStartedAt,
 						adId: stitchedAdId,
-						startsAt: Math.max(0, Date.parse(attr["START-DATE"] || "") || 0),
+						startsAt,
 						retry: retrying,
 					},
 				)
@@ -1142,6 +1165,10 @@ async function _notifyAdComplete(
 						noteOutcome(confirmed ? "accepted" : "unconfirmed");
 					})
 					.catch((error) => {
+						if (signal.aborted) {
+							noteOutcome("cancelled");
+							return;
+						}
 						retryLater();
 						const reason =
 							error?.message === "fetch relay timeout" ||
