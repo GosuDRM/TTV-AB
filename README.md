@@ -84,6 +84,9 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Spoofing Reports** - Overlapping requests for the same ad in one tab no longer send duplicate reports. Retries stop when the break ends.
 - **Ad Spoofing Downloads** - Turning Ad Spoofing off immediately cancels its background download. While enabled, it skips unconfirmed segments and preload hints.
 - **Ad Spoofing Log Privacy** - Ad report logs omit error text and playlist details that could contain private tokens.
+- **Returning to the Stream** - When Twitch's elapsed times line up across a switch back from a backup, the player can request the next segment without waiting for another playlist update.
+- **Playback After a Gap** - If Twitch pauses at a short gap after ads, playback can resume as soon as the player skips the gap. The extension checks for fresh video frames before deciding to reload.
+- **Streams Ending During Ads** - When Twitch marks the stream as finished, the extension stops looking for backups and trying to restart playback.
 - **Ad Break Timer After Ads** - When the last ad reaches the end time Twitch provides, the timer switches from “Ad break” to “Returning to stream” and keeps counting until the original stream returns.
 - **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
 - **Ad Spoofing Diagnostics** - Generate Log marks an ad report as accepted only when the reply includes a successful result for every event. Incomplete replies appear as unconfirmed, and late replies no longer change the results for another report.
