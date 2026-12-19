@@ -4749,6 +4749,13 @@ function _logAdBreakSummary(
 			`[Break] ad segments ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream had them in ${evidence.nativeWithAdSegments} of ${evidence.markedNative} ad-marked playlists, rejected HD replacements in ${evidence.backupsWithAdSegments} of ${evidence.rejectedBackups}${evidence.markersOnlyStart ? "; the break began with ad markers only" : ""}${evidence.adAttributes ? `; Twitch's ad lists ${evidence.adAttributes}` : ""}`,
 			"info",
 		);
+		const downloads = evidence.downloads;
+		if (downloads) {
+			_log(
+				`[Break] ad downloads ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: ${downloads.completed} completed, ${downloads.failed} failed, ${downloads.cancelled} cancelled, ${downloads.timedOut} timed out, ${downloads.pending} pending`,
+				"info",
+			);
+		}
 	}
 	if (typeof _logAdReportSummary === "function")
 		_logAdReportSummary(info, timeline.cycleStartedAt);
@@ -5062,6 +5069,13 @@ const _AdSegmentEvidence = new WeakMap<
 		rejectedBackups: number;
 		backupsWithAdSegments: number;
 		adAttributes: string;
+		downloads?: {
+			completed: number;
+			failed: number;
+			cancelled: number;
+			timedOut: number;
+			pending: number;
+		};
 	}
 >();
 
@@ -9266,6 +9280,7 @@ function _reportLiveStreamStatus(info: TTVABStreamInfo, text) {
 	if (ended) {
 		info._AdCycleRequestController?.abort();
 		info.BackupSearchEpoch = (Number(info.BackupSearchEpoch) || 0) + 1;
+		if (typeof _cancelAdReports === "function") _cancelAdReports(info);
 		_cancelAdSegmentDownload(info);
 		_log("[Trace] Live stream ended; Twitch's playlist is final", "info");
 	} else if (
@@ -9300,6 +9315,59 @@ function _isDownloadableAdSegment(mediaUrl: string) {
 		);
 	} catch {
 		return false;
+	}
+}
+
+async function _downloadAdSegment(
+	info: TTVABStreamInfo,
+	mediaUrl: string,
+	realFetch,
+) {
+	info.RequestedAds.add(mediaUrl);
+	const controller = new AbortController();
+	info._AdRequestController = controller;
+	const evidence = _AdSegmentEvidence.get(info);
+	const owner =
+		evidence?.cycleStartedAt === info.VisibleAdStartedAt ? evidence : null;
+	if (owner) {
+		owner.downloads ??= {
+			completed: 0,
+			failed: 0,
+			cancelled: 0,
+			timedOut: 0,
+			pending: 0,
+		};
+		owner.downloads.pending++;
+	}
+	const downloads = owner?.downloads;
+	let timedOut = false;
+	const timeout = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, 10000);
+	const finish = (
+		outcome: "completed" | "failed" | "cancelled" | "timedOut",
+	) => {
+		clearTimeout(timeout);
+		if (info._AdRequestController !== controller) return;
+		info._AdRequestController = null;
+		if (downloads) {
+			downloads.pending--;
+			downloads[outcome]++;
+		}
+	};
+	controller.signal.addEventListener(
+		"abort",
+		() => finish(timedOut ? "timedOut" : "cancelled"),
+		{ once: true },
+	);
+	try {
+		const response = await realFetch(mediaUrl, { signal: controller.signal });
+		if (controller.signal.aborted) return;
+		const body = await response.blob();
+		finish(response.ok && body.size > 0 ? "completed" : "failed");
+	} catch {
+		finish("failed");
 	}
 }
 
@@ -9592,7 +9660,6 @@ async function _processM3U8Core(
 		_hasPlaylistAdMarkers(text) ||
 		hasExplicitKnownAdSegments ||
 		__TTVAB_STATE__.SimulatedAdsDepth > 0;
-	if (hasAds && !isBackupUrl) _noteAdSegmentEvidence(info, text);
 	const sustainedNativeCodec = info.SustainedNativeResolution?.Codecs;
 	const previousSustainedNativeCodec =
 		previousSustainedNativeResolution?.Codecs;
@@ -9807,6 +9874,7 @@ async function _processM3U8Core(
 		ensureVisibleAdCycle();
 	}
 	if (hasAds && !isBackupUrl) {
+		_noteAdSegmentEvidence(info, text);
 		const exactAdPlaylistUrl = exactRequestUrl;
 		const adMediaKey = _normalizeMediaKey(info.MediaKey);
 		const adCycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
@@ -10579,22 +10647,7 @@ async function _processM3U8Core(
 					_isDownloadableAdSegment(mediaUrl) &&
 					!info.RequestedAds.has(mediaUrl)
 				) {
-					info.RequestedAds.add(mediaUrl);
-					const controller = new AbortController();
-					info._AdRequestController = controller;
-					const timeout = setTimeout(() => controller.abort(), 10000);
-					const release = () => {
-						clearTimeout(timeout);
-						if (info._AdRequestController === controller)
-							info._AdRequestController = null;
-					};
-					try {
-						realFetch(mediaUrl, { signal: controller.signal })
-							.then((r) => r.blob())
-							.then(release, release);
-					} catch {
-						release();
-					}
+					void _downloadAdSegment(info, mediaUrl, realFetch);
 					break;
 				}
 			}

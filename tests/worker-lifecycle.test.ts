@@ -21557,6 +21557,66 @@ describe("allowed channels in the injected worker", () => {
 		};
 	}
 
+	it.each(["UpdateAdSpoofingState", "UpdateToggleState"])(
+		"cancels the pending ad report on %s and preserves backup work only while blocking stays on",
+		async (key) => {
+			const { harness, runtime, state, rawFetch, workerFetch } =
+				startAllowedRuntime([]);
+			try {
+				runtime.scope.WorkerGlobalScope = { [Symbol.hasInstance]: () => true };
+				state.PageMediaKey = "live:testchannel";
+				state.DisableAdSpoofing = false;
+				await workerFetch(usher("testchannel", "first"));
+				const ad = adPlaylist("testchannel").replace(
+					"DURATION=30",
+					'DURATION=30,X-TV-TWITCH-AD-RADS-TOKEN="test-token"',
+				);
+				rawFetch.mockResolvedValueOnce(new Response(ad));
+				const media = workerFetch(
+					"https://edge.example/testchannel/first/1080.m3u8",
+				).catch(() => null);
+				await vi.advanceTimersByTimeAsync(5);
+				const messages = () =>
+					(runtime.scope.postMessage as Mock).mock.calls.map(
+						([value]) => value.message,
+					);
+				const reports = messages().filter(
+					(m) => m?.key === "FetchRequest" && m.adReport,
+				);
+				expect(reports).toHaveLength(1);
+				const id = reports[0].value.id;
+				const pending = state.PendingFetchRequests as Map<string, unknown>;
+				expect(pending.has(id)).toBe(true);
+				const other = [...pending.keys()].filter((k) => k !== id);
+				expect(other.length).toBeGreaterThan(0);
+				const command = T<(value: object) => unknown>(
+					"_createWorkerBridgeMessage",
+				);
+				runtime.deliver(
+					command({ key, value: key === "UpdateAdSpoofingState" }),
+				);
+				expect([...pending.keys()]).toEqual(
+					key === "UpdateAdSpoofingState" ? other : [],
+				);
+				expect(messages()).toContainEqual({
+					key: "CancelFetchRequest",
+					value: { id },
+				});
+				await vi.advanceTimersByTimeAsync(8000);
+				await media;
+				expect(
+					messages().filter(
+						(m) => m?.key === "CancelFetchRequest" && m.value.id === id,
+					),
+				).toHaveLength(1);
+				expect(state.AdSpoofFailureCount).toBe(0);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it("stops requesting backup streams when a blocked channel ends during a hold", async () => {
 		const { harness, rawFetch, state, workerFetch, logs } = startAllowedRuntime(
 			[],
