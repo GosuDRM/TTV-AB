@@ -74,6 +74,7 @@ beforeEach(() => {
 	(g._extensionlessVariantUrls as Set<string>).clear();
 	(g._pageSidePlaybackOwnerByUrl as Map<string, unknown>).clear();
 	(g._pageAdCycleControlByMediaKey as Map<string, unknown>).clear();
+	(g._pageAdOccurrences as Map<string, unknown>).clear();
 	(g._trackedExtensionBlobUrls as Set<string>).clear();
 	g._workerGeneration = 0;
 	g._workerRecoveryEpoch = 0;
@@ -1537,6 +1538,53 @@ describe("worker resource cleanup", () => {
 });
 
 describe("worker log ingestion", () => {
+	it.each(["retimed", "undated first", "undated second"])(
+		"counts an ad once through worker replacement (%s) and keeps later occurrences",
+		(mode) => {
+			const bridge = vi
+				.spyOn(g, "_sendBridgeMessage")
+				.mockImplementation(() => true);
+			const { worker, createWorker, restore } = installWorkerMessageHarness();
+			let sender = worker;
+			vi.spyOn(g, "_postWorkerBridgeMessage").mockImplementation(
+				(_, message) => {
+					sender.emitMessage(message as Record<string, unknown>);
+					return true;
+				},
+			);
+			const observe = (seconds: string, position = 0, cycle = 123456) => {
+				const date = seconds
+					? `,START-DATE="2026-12-19T17:29:${seconds}Z"`
+					: "";
+				T<(text: string, info: object) => void>("_recordAdDurations")(
+					`#EXT-X-DATERANGE:ID="stitched-ad-repeat",DURATION=30,X-TV-TWITCH-AD-POD-POSITION="${position}"${date}`,
+					{
+						VisibleAdStartedAt: cycle,
+						MediaKey: "live:testchannel",
+						ChannelName: "testchannel",
+					},
+				);
+			};
+			const sent = () =>
+				bridge.mock.calls
+					.filter(([key]) => key === "ttvab-ad-seconds")
+					.map(([, detail]) => detail);
+			try {
+				observe(mode === "undated first" ? "" : "00");
+				expect(sent()).toHaveLength(1);
+				sender = createWorker();
+				observe(mode === "undated second" ? "" : "03.600");
+				expect(sent()).toHaveLength(1);
+				observe("35");
+				observe("38", 1);
+				observe("40", 1, 223456);
+				expect(sent()).toHaveLength(4);
+			} finally {
+				restore();
+			}
+		},
+	);
+
 	it("keeps valid duration measurements in a mixed batch within the existing limit", () => {
 		const bridge = vi
 			.spyOn(g, "_sendBridgeMessage")

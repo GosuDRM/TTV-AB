@@ -33,6 +33,7 @@ const _pageSideVariantCodecByUrl = new Map();
 const _MAX_PAGE_SIDE_VARIANT_CODECS = 200;
 const _pageSidePlaybackOwnerByUrl = new Map();
 const _pageAdCycleControlByMediaKey = new Map();
+const _pageAdOccurrences = new Map<string, TTVABAdOccurrence[]>();
 const _trackedExtensionBlobUrls = new Set<string>();
 const _CRASHED_WORKER_RECOVERY_MESSAGE_KEYS = new Set([
 	"CancelFetchRequest",
@@ -50,6 +51,23 @@ const _CRASHED_WORKER_RECOVERY_MESSAGE_KEYS = new Set([
 	"PauseResumePlayer",
 	"ReloadPlayer",
 ]);
+
+function _getPageAdOccurrences(mediaKey: string, cycleStartedAt: number) {
+	const media = _normalizeMediaKey(mediaKey);
+	if (!media || !Number.isSafeInteger(cycleStartedAt) || cycleStartedAt <= 0)
+		return null;
+	const key = `${media}:${cycleStartedAt}`;
+	let occurrences = _pageAdOccurrences.get(key);
+	if (!occurrences) {
+		occurrences = [];
+		_pageAdOccurrences.set(key, occurrences);
+		if (_pageAdOccurrences.size > 32) {
+			const oldest = _pageAdOccurrences.keys().next().value;
+			if (oldest !== undefined) _pageAdOccurrences.delete(oldest);
+		}
+	}
+	return occurrences;
+}
 
 function _claimPageAdCycleControl(
 	mediaKey,
@@ -7489,6 +7507,14 @@ function _hookWorker() {
 							if (isStalePlaybackEvent(data)) {
 								break;
 							}
+							const cycleStartedAt = Math.max(
+								0,
+								Number(data.cycleStartedAt) || 0,
+							);
+							const occurrences = _getPageAdOccurrences(
+								data.mediaKey,
+								cycleStartedAt,
+							);
 							const measurements = Array.isArray(data.measurements)
 								? data.measurements
 										.slice(0, 50)
@@ -7503,6 +7529,8 @@ function _hookWorker() {
 												id?: unknown;
 												durationMilliseconds?: unknown;
 												startDateMilliseconds?: unknown;
+												position?: unknown;
+												roll?: unknown;
 											};
 											const id =
 												typeof entry.id === "string" &&
@@ -7521,24 +7549,47 @@ function _hookWorker() {
 												Number.isSafeInteger(entry.startDateMilliseconds)
 													? Math.max(0, entry.startDateMilliseconds)
 													: 0;
-											return id &&
-												durationMilliseconds > 0 &&
-												durationMilliseconds <= 600000
-												? {
-														id,
-														durationMilliseconds,
-														...(startDateMilliseconds
-															? { startDateMilliseconds }
-															: {}),
-													}
-												: null;
+											if (
+												!id ||
+												durationMilliseconds <= 0 ||
+												durationMilliseconds > 600000
+											)
+												return null;
+											if (occurrences) {
+												const occurrence = {
+													id,
+													duration: durationMilliseconds,
+													start: startDateMilliseconds,
+													position:
+														typeof entry.position === "string" &&
+														/^\d{1,3}$/.test(entry.position)
+															? entry.position
+															: "",
+													roll:
+														typeof entry.roll === "string" &&
+														/^(?:pre|mid|post)roll$/.test(entry.roll)
+															? entry.roll
+															: "",
+												};
+												if (_mergeAdOccurrence(occurrences, occurrence))
+													return null;
+												occurrences.push(occurrence);
+												if (occurrences.length > 500) occurrences.shift();
+											}
+											return {
+												id,
+												durationMilliseconds,
+												...(startDateMilliseconds
+													? { startDateMilliseconds }
+													: {}),
+											};
 										})
 										.filter(Boolean)
 								: [];
 							if (measurements.length > 0) {
 								_sendBridgeMessage("ttvab-ad-seconds", {
 									measurements,
-									cycleStartedAt: Math.max(0, Number(data.cycleStartedAt) || 0),
+									cycleStartedAt,
 									channel: data.channel || _getAdOwnerChannel(data.mediaKey),
 									mediaKey: data.mediaKey || null,
 									pageChannel: data.pageChannel || null,
