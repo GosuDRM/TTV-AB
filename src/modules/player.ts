@@ -272,6 +272,13 @@ const _AdRebufferState = {
 	advanceObserved: false,
 	lastAdvancedServingSince: 0,
 	pendingResolution: "",
+	switchSample: null as {
+		since: number;
+		target: string;
+		dimensions: string;
+		ahead: number;
+	} | null,
+	stallSwitch: "",
 	gapSeekTarget: 0,
 	stallDetail: "",
 	longestLaterStall: null as { lostMs: number; detail: string } | null,
@@ -6919,6 +6926,14 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 			options.refreshAccessToken === false &&
 			options.newMediaPlayerInstance === false,
 	);
+	const isTerminalPostAdReload =
+		isExactNativePostAdSoftReload ||
+		(reason === "post-ad" &&
+			isReload &&
+			options.newMediaPlayerInstance === true &&
+			options.refreshAccessToken === true &&
+			Number(options.cycleStartedAt) > 0 &&
+			taskMediaKey?.startsWith("live:"));
 	const requestedCycleStartedAt = Math.max(
 		0,
 		Number(options.cycleStartedAt) ||
@@ -6929,7 +6944,7 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 				: 0),
 	);
 	const isTerminalPostAdTask = Boolean(
-		isExactNativePostAdSoftReload ||
+		isTerminalPostAdReload ||
 			reason === "post-ad-native-restore" ||
 			(reason === "ad-recovery" &&
 				!__TTVAB_STATE__?.CurrentAdMediaKey &&
@@ -6949,7 +6964,7 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 		return false;
 	}
 	if (
-		isExactNativePostAdSoftReload &&
+		isTerminalPostAdReload &&
 		_PostAdRecoveryTransactionState.acceptedReloadCount > 0
 	) {
 		return true;
@@ -7477,7 +7492,7 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 		}
 		if (
 			isTerminalPostAdTask &&
-			(isExactNativePostAdSoftReload ||
+			(isTerminalPostAdReload ||
 				(reason === "post-ad-native-restore" &&
 					!_PostAdRecoveryTransactionState.initialOperationCompleted))
 		) {
@@ -7993,6 +8008,8 @@ function _resetAdRebufferState(mediaKey = null, cycleStartedAt = 0) {
 	_AdRebufferState.lastAdvancedServingSince = 0;
 	_AdRebufferState.gapSeekTarget = 0;
 	_AdRebufferState.pendingResolution = "";
+	_AdRebufferState.switchSample = null;
+	_AdRebufferState.stallSwitch = "";
 	_AdRebufferState.stallDetail = "";
 	_AdRebufferState.longestLaterStall = null;
 	_AdRebufferState.lastFrames = -1;
@@ -8040,6 +8057,7 @@ function _closeAdRebufferStall() {
 	_AdRebufferState.stallStartedAt = 0;
 	_AdRebufferState.stallLostMs = 0;
 	_AdRebufferState.stallDetail = "";
+	_AdRebufferState.stallSwitch = "";
 }
 
 function _logAdRebufferSummary() {
@@ -8168,6 +8186,27 @@ function _sampleAdRebuffering(
 		(afterBreak
 			? report.served === "native"
 			: report.served === "backup" || report.served === "hold");
+	const previousSwitch = _AdRebufferState.switchSample;
+	_AdRebufferState.switchSample = null;
+	if (
+		awaitingAdvance &&
+		video instanceof HTMLVideoElement &&
+		video.videoWidth > 0 &&
+		video.videoHeight > 0 &&
+		/^\d{1,5}x\d{1,5}$/.test(report.resolution)
+	) {
+		const dimensions = `${video.videoWidth}x${video.videoHeight}`;
+		if (dimensions !== report.resolution)
+			_AdRebufferState.switchSample = {
+				since: report.since,
+				target: report.resolution,
+				dimensions,
+				ahead: Math.max(
+					0,
+					_getContiguousBufferedEnd(video, currentTime) - currentTime,
+				),
+			};
+	}
 	if (
 		(firstAdvance || awaitingAdvance) &&
 		safeCycleStartedAt &&
@@ -8270,6 +8309,13 @@ function _sampleAdRebuffering(
 		if (!_AdRebufferState.stallStartedAt) {
 			_AdRebufferState.stallStartedAt =
 				_AdRebufferState.lastSampleAt + playedMs;
+			if (
+				previousSwitch &&
+				previousSwitch.since === report?.since &&
+				previousSwitch.target === report.resolution &&
+				source === _AdRebufferState.lastSource
+			)
+				_AdRebufferState.stallSwitch = `, switching ${previousSwitch.dimensions} to ${report.resolution}, ${previousSwitch.ahead.toFixed(2)}s buffered at the previous sample`;
 		}
 		if (
 			_AdRebufferState.stallLostMs < _AD_REBUFFER_MIN_STALL_MS &&
@@ -8286,7 +8332,7 @@ function _sampleAdRebuffering(
 			bufferEvent === "skip" && seekTarget > 0
 				? `, extension seek target ${seekTarget.toFixed(2)}`
 				: "";
-		const detail = `${afterBreak ? "after return" : "during break"}, time ${currentTime.toFixed(2)}, ready ${video.readyState}, paused ${video.paused}, buffered ${_describeBufferedRanges(video)}${seek}`;
+		const detail = `${afterBreak ? "after return" : "during break"}, time ${currentTime.toFixed(2)}, ready ${video.readyState}, paused ${video.paused}, buffered ${_describeBufferedRanges(video)}${seek}${bufferEvent === "stall" ? _AdRebufferState.stallSwitch : ""}`;
 		if (bufferEvent === "stall" && _AdRebufferState.stallCount) {
 			const { deliveredAt } = _getPlayerWorkerDelivery(safeMediaKey);
 			const delivery =

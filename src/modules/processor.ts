@@ -2879,8 +2879,8 @@ async function _isAdEndStable(
 			) {
 				_log(
 					failedProbeCapHit && visibleAdElapsed < backupHoldMaxMs
-						? "[Trace] Native recovery still ad-marked after failed-probe cap; ending visible ad cycle and keeping clean backup stream"
-						: "[Trace] Native recovery still ad-marked after extended backup hold; ending visible ad cycle and keeping clean backup stream",
+						? "[Trace] Native recovery pending after failed-probe cap; ending visible ad cycle and keeping clean backup stream"
+						: "[Trace] Native recovery pending after extended backup hold; ending visible ad cycle and keeping clean backup stream",
 					"warning",
 				);
 				return "ended-with-backup-hold";
@@ -2897,8 +2897,8 @@ async function _isAdEndStable(
 				_log(
 					recoveryProgressing
 						? "[Trace] Native recovery verifying clean; holding clean backup stream"
-						: "[Trace] Native recovery still ad-marked after max wait; holding clean backup stream",
-					"warning",
+						: "[Trace] Native recovery pending after max wait; holding clean backup stream",
+					"info",
 				);
 			}
 			return "wait";
@@ -2906,8 +2906,8 @@ async function _isAdEndStable(
 
 		_log(
 			failedProbeCapHit
-				? "[Trace] Native recovery still ad-marked after failed-probe cap; forcing ad end to prevent offline state"
-				: "[Trace] Native recovery still ad-marked after max wait; forcing ad end to prevent offline state",
+				? "[Trace] Native recovery pending after failed-probe cap; forcing ad end to prevent offline state"
+				: "[Trace] Native recovery pending after max wait; forcing ad end to prevent offline state",
 			"warning",
 		);
 		return "ended";

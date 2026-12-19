@@ -1027,6 +1027,63 @@ describe("ad break rebuffering summary", () => {
 		expect(lines[0]).toContain("buffered");
 	});
 
+	it.each([0.04, 1.95])(
+		"captures the %ss buffer before a 360p to HD stall even if it refills",
+		(ahead) => {
+			const { video } = makePlayback();
+			const previous = g._getPageLogServedPlayback;
+			const report = {
+				served: "backup",
+				source: "site/ps4 1920x1080",
+				resolution: "1920x1080",
+				since: Date.now(),
+			};
+			g._getPageLogServedPlayback = () => report;
+			let time = 13;
+			let end = 14;
+			Object.defineProperties(video, {
+				videoWidth: { value: 640 },
+				videoHeight: { value: 360 },
+				currentTime: { get: () => time },
+				buffered: {
+					get: () => ({ length: 1, start: () => 0, end: () => end }),
+				},
+				getVideoPlaybackQuality: {
+					value: () => ({ totalVideoFrames: Math.floor(time * 60) }),
+				},
+			});
+			const poll = (elapsed: number) => {
+				vi.advanceTimersByTime(elapsed);
+				run("_sampleAdRebuffering", video, "live:testchannel", 1000000);
+			};
+			try {
+				poll(0);
+				time = 14.05;
+				end = time + ahead;
+				poll(1050);
+				end = 16;
+				poll(300);
+				poll(600);
+				const stalls = vi
+					.mocked(g._log)
+					.mock.calls.filter(([line]) =>
+						String(line).startsWith("[Break] stall "),
+					);
+				expect(stalls).toEqual([
+					[
+						expect.stringContaining(
+							`buffered 0.00-16.00, switching 640x360 to 1920x1080, ${ahead.toFixed(2)}s buffered at the previous sample`,
+						),
+						"warning",
+					],
+				]);
+				expect(video.currentTime).toBe(14.05);
+			} finally {
+				g._getPageLogServedPlayback = previous;
+			}
+		},
+	);
+
 	it("logs the first stall and skip with their own buffered ranges", () => {
 		const { video, sample } = makePlayback();
 		sample.advancing = false;

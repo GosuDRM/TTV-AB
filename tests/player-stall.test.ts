@@ -5095,6 +5095,56 @@ describe("_doPlayerTask (pip reload policy)", () => {
 		},
 	);
 
+	it("tracks a fresh-token post-ad rebuild without reusing the old session or repeating the reload", () => {
+		pipElement = null;
+		T<() => unknown>("_clearActivePictureInPicturePlaybackContext")();
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.CurrentAdMediaKey = null;
+		state.CurrentAdChannel = null;
+		const options = {
+			reason: "post-ad",
+			refreshAccessToken: true,
+			newMediaPlayerInstance: true,
+			channel: "testchannel",
+			mediaKey: "live:testchannel",
+			cycleStartedAt: 100,
+		};
+		const now = Date.now();
+		expect(task()(false, true, options)).toBe(true);
+		const reloadAt = (workerMessages.at(-1) as { value: { reloadAt: number } })
+			.value.reloadAt;
+		expect(reloadAt).toBeGreaterThanOrEqual(now);
+		expect(g._PostAdRecoveryTransactionState).toMatchObject({
+			mediaKey: "live:testchannel",
+			cycleStartedAt: 100,
+			requiresReplacement: true,
+			requiredNativeReloadAt: reloadAt,
+			acceptedReloadCount: 1,
+			initialOperationCompleted: true,
+			timerPageGeneration: 0,
+		});
+		expect(workerMessages).not.toContainEqual(
+			expect.objectContaining({ key: "PreparePostAdNativeReload" }),
+		);
+		expect(workerMessages.at(-1)).toMatchObject({
+			key: "TriggeredPlayerReload",
+			value: {
+				reason: "post-ad",
+				cycleStartedAt: 100,
+				preserveNativeSession: false,
+			},
+		});
+		const clock = vi.spyOn(Date, "now").mockReturnValue(reloadAt + 2000);
+		try {
+			expect(task()(false, true, options)).toBe(true);
+			expect(setSrcCalls).toEqual([
+				{ isNewMediaPlayerInstance: true, refreshAccessToken: true },
+			]);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("keeps an exact-session post-ad soft reload under bounded ownership", () => {
 		pipElement = null;
 		T<() => unknown>("_clearActivePictureInPicturePlaybackContext")();
@@ -5436,36 +5486,39 @@ describe("_doPlayerTask (pip reload policy)", () => {
 		expect(setSrcCalls).toEqual([]);
 	});
 
-	it("rejects active, stale, no-intent, and user-paused exact-session soft reloads", () => {
-		pipElement = null;
-		T<() => unknown>("_clearActivePictureInPicturePlaybackContext")();
-		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
-		const options = {
-			reason: "post-ad",
-			refreshAccessToken: false,
-			newMediaPlayerInstance: false,
-			channel: "testchannel",
-			mediaKey: "live:testchannel",
-			cycleStartedAt: 100,
-		};
+	it.each([false, true])(
+		"rejects active, stale, no-intent, and user-paused post-ad reloads (rebuild %s)",
+		(rebuild) => {
+			pipElement = null;
+			T<() => unknown>("_clearActivePictureInPicturePlaybackContext")();
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			const options = {
+				reason: "post-ad",
+				refreshAccessToken: rebuild,
+				newMediaPlayerInstance: rebuild,
+				channel: "testchannel",
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 100,
+			};
 
-		expect(task()(false, true, options)).toBe(false);
+			expect(task()(false, true, options)).toBe(false);
 
-		state.CurrentAdMediaKey = null;
-		state.CurrentAdChannel = null;
-		state.LastAdEndedCycleStartedAt = 200;
-		expect(task()(false, true, options)).toBe(false);
+			state.CurrentAdMediaKey = null;
+			state.CurrentAdChannel = null;
+			state.LastAdEndedCycleStartedAt = 200;
+			expect(task()(false, true, options)).toBe(false);
 
-		state.LastAdEndedCycleStartedAt = 100;
-		state.ShouldResumeAfterAd = false;
-		expect(task()(false, true, options)).toBe(false);
+			state.LastAdEndedCycleStartedAt = 100;
+			state.ShouldResumeAfterAd = false;
+			expect(task()(false, true, options)).toBe(false);
 
-		state.ShouldResumeAfterAd = true;
-		(g._PlaybackIntentState as Record<string, unknown>).userPausedMediaKey =
-			"live:testchannel";
-		expect(task()(false, true, options)).toBe(false);
-		expect(setSrcCalls).toEqual([]);
-	});
+			state.ShouldResumeAfterAd = true;
+			(g._PlaybackIntentState as Record<string, unknown>).userPausedMediaKey =
+				"live:testchannel";
+			expect(task()(false, true, options)).toBe(false);
+			expect(setSrcCalls).toEqual([]);
+		},
+	);
 
 	it("bypasses the generic reload debounce for an exact codec handoff", () => {
 		pipElement = null;
@@ -7836,6 +7889,67 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 		replacement.setCurrentTime(37);
 		expect(sample(508000)).toBe(true);
 		expect(transaction().mediaKey).toBeNull();
+	});
+
+	it("holds the return timer through a fresh-token rebuild until native proof and stable video", () => {
+		const playback = makePlayback({
+			currentTime: 10,
+			bufferedEnd: 20,
+			readyState: 4,
+			videoWidth: 2560,
+		});
+		currentPlayback = playback;
+		let frames = 60;
+		Object.defineProperty(playback.video, "getVideoPlaybackQuality", {
+			value: () => ({ totalVideoFrames: frames }),
+		});
+		const setSrc = vi.fn();
+		g._getPlayerAndState = () => ({
+			player: playback.player,
+			state: { props: { content: { type: "live" } }, setSrc },
+		});
+		const task = saved.doPlayerTask as (...args: unknown[]) => boolean;
+		nowSpy.mockReturnValue(500000);
+		const context = {
+			channel: "chan",
+			mediaKey: "live:chan",
+			cycleStartedAt: 440000,
+		};
+		expect(
+			task(false, true, {
+				...context,
+				reason: "post-ad",
+				newMediaPlayerInstance: true,
+				refreshAccessToken: true,
+			}),
+		).toBe(true);
+		const advance = (milliseconds: number) => {
+			playback.setCurrentTime(10 + milliseconds / 1000);
+			frames += 30;
+			sample(500000 + milliseconds);
+		};
+		advance(0);
+		advance(600);
+		advance(2700);
+		expect(transaction().timerPageGeneration).toBe(0);
+		expect(
+			T<(data: object) => boolean>("_confirmPostAdNativeReload")({
+				...context,
+				reloadAt: 500000,
+				confirmedAt: 502700,
+			}),
+		).toBe(true);
+		advance(2800);
+		advance(3300);
+		advance(5100);
+		expect(transaction().timerPageGeneration).toBe(0);
+		advance(5400);
+		expect(transaction().timerPageGeneration).toBe(-1);
+		expect(transaction().mediaKey).toBe("live:chan");
+		advance(9400);
+		expect(transaction().mediaKey).toBeNull();
+		expect(setSrc).toHaveBeenCalledTimes(1);
+		expect(reloads).toEqual([]);
 	});
 
 	it("accepts advancing low-buffer playback on the reused element only after exact native proof", () => {
