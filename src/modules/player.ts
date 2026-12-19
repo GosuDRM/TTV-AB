@@ -3343,8 +3343,8 @@ function _ensureIndependentVideoAdStyle() {
 	style.textContent = [
 		'video[data-ttvab-independent-ad-suppressed="true"]{display:none!important;visibility:hidden!important;pointer-events:none!important}',
 		'[data-ttvab-independent-ad-container="true"]{display:none!important}',
-		'.stream-display-ad__wrapper + div > div[style^="position:"] > div[class^="Layout-sc-"]:has(video[src^="https://m.media-amazon.com"],video[data-ttvab-independent-ad-suppressed="true"]){display:none!important}',
-		'.chat-shell > div[class^="Layout-sc-"] > div[style^="transition:"]:has(video[src^="https://m.media-amazon.com"],video[data-ttvab-independent-ad-suppressed="true"]){display:none!important}',
+		'.stream-display-ad__wrapper + div > div[style^="position:"] > div[class^="Layout-sc-"]:has(video[src^="https://m.media-amazon.com"],video[data-ttvab-independent-ad-suppressed="true"]):not(:has(video:not([data-ttvab-independent-ad-suppressed="true"]):not([src^="https://m.media-amazon.com"]))){display:none!important}',
+		'.chat-shell > div[class^="Layout-sc-"] > div[style^="transition:"]:has(video[src^="https://m.media-amazon.com"],video[data-ttvab-independent-ad-suppressed="true"]):not(:has(video:not([data-ttvab-independent-ad-suppressed="true"]):not([src^="https://m.media-amazon.com"]))){display:none!important}',
 		`${_UPSELL_BOTTOM_BANNER_ROOT_SELECTOR}{display:none!important}`,
 	].join("");
 	document.head.appendChild(style);
@@ -3370,13 +3370,13 @@ function _getPrimaryPlayerVideoMatch(media) {
 
 function _hasKnownIndependentVideoAdSource(media) {
 	if (!(media instanceof HTMLVideoElement)) return false;
-	const sources = [
-		media.currentSrc,
-		media.getAttribute("src"),
-		...Array.from(media.querySelectorAll("source[src]"), (source) =>
-			source.getAttribute("src"),
-		),
-	];
+	const direct = media.getAttribute("src");
+	const sources =
+		media.currentSrc || direct
+			? [media.currentSrc, direct]
+			: Array.from(media.querySelectorAll("source[src]"), (source) =>
+					source.getAttribute("src"),
+				);
 	for (const source of sources) {
 		if (!source) continue;
 		try {
@@ -3791,6 +3791,18 @@ function _restoreIndependentVideoAd(media) {
 function _suppressIndependentVideoAd(media) {
 	if (!_isIndependentVideoAd(media)) {
 		_restoreIndependentVideoAd(media);
+		if (media instanceof HTMLVideoElement && media.isConnected) {
+			for (const [
+				ad,
+				state,
+			] of _IndependentVideoAdSuppressionState.suppressedMedia) {
+				if (!state.container?.contains(media)) continue;
+				const previous = state.container;
+				state.container = null;
+				_releaseIndependentVideoAdContainer(previous, ad);
+				if (ad.isConnected) _syncIndependentVideoAdContainer(ad, state);
+			}
+		}
 		return false;
 	}
 	try {
@@ -6648,13 +6660,23 @@ function _restorePlayerMediaPreferenceSnapshot(
 	}
 
 	try {
-		if (mediaState.videoRef?.deref() === media && mediaState.lastApplied) {
-			if (media.muted !== mediaState.lastApplied.muted) {
-				mediaState.muted = media.muted;
-				mediaState.defaultMuted = media.defaultMuted;
+		const previous = mediaState.videoRef?.deref();
+		if (
+			previous &&
+			mediaState.lastApplied &&
+			(previous === media ||
+				(!previous.isConnected &&
+					!_AdAudioSuppressionState.suppressedMedia.has(previous) &&
+					!_AdAudioSuppressionState.detachedMediaStates.has(previous) &&
+					!previous.hasAttribute("data-ttvab-audio-suppressed") &&
+					!previous.hasAttribute(_INDEPENDENT_VIDEO_AD_SUPPRESSED_ATTRIBUTE)))
+		) {
+			if (previous.muted !== mediaState.lastApplied.muted) {
+				mediaState.muted = previous.muted;
+				mediaState.defaultMuted = previous.defaultMuted;
 			}
-			if (media.volume !== mediaState.lastApplied.volume) {
-				mediaState.volume = media.volume;
+			if (previous.volume !== mediaState.lastApplied.volume) {
+				mediaState.volume = previous.volume;
 			}
 		}
 		media.defaultMuted = Boolean(mediaState.defaultMuted);

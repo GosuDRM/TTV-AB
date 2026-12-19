@@ -20,7 +20,7 @@ const NEXT_KEY = "ttvab_next_reminder";
 const LAST_KEY = "ttvab_last_reminder";
 
 describe("donation reminder", () => {
-	const NOW = 1000000000000;
+	const NOW = new Date(2001, 8, 9, 12).getTime();
 	const STATE_KEY = "ttvab_reminder_state";
 	const CADENCE_KEY = "ttvab_reminder_cadence";
 	let hidden = false;

@@ -174,3 +174,76 @@ describe("reload preference ownership", () => {
 		).toBe(false);
 	});
 });
+
+it.each([119, 499, 1499, 2999])(
+	"preserves a new volume and mute across a remount at %i",
+	(when) => {
+		const { owner, values, capture, schedule } = setup();
+		schedule(capture());
+		vi.advanceTimersByTime(when);
+		owner.video.muted = true;
+		owner.video.volume = 0.15;
+		values.set("volume", "0.15");
+		values.set("video-muted", '{"default":true}');
+		owner.video.remove();
+		owner.video = document.createElement("video");
+		owner.video.muted = true;
+		owner.video.volume = 0.15;
+		document.body.append(owner.video);
+		vi.advanceTimersByTime(3001 - when);
+
+		expect([owner.video.muted, owner.video.volume]).toEqual([true, 0.15]);
+	},
+);
+
+it("does not apply superseded audio to connected replacement", () => {
+	const { owner, capture, schedule } = setup();
+	const snap = capture();
+	snap.__isCurrent = () => false;
+	snap.__mediaState.isCurrent = () => false;
+	schedule(snap);
+	owner.video.remove();
+	owner.video = document.createElement("video");
+	owner.video.muted = true;
+	owner.video.volume = 0.2;
+	document.body.append(owner.video);
+	vi.advanceTimersByTime(3001);
+	expect([owner.video.muted, owner.video.volume]).toEqual([true, 0.2]);
+});
+it("rejects superseded configured quality even when the old value is unchanged", () => {
+	const { context, owner, values, schedule } = setup();
+	values.set("video-quality", '{"default":"1080p60"}');
+	const snap = context._capturePlayerPreferenceSnapshot(
+		{ state: { quality: { group: "360p" } } },
+		owner.video,
+		{
+			channel: "testchannel",
+			mediaKey: "live:testchannel",
+			preserveConfiguredQuality: false,
+		},
+	);
+	expect(snap["video-quality"]).toBe('{"default":"360p"}');
+	snap.__isCurrent = () => false;
+	schedule(snap);
+	vi.advanceTimersByTime(3001);
+	expect(values.get("video-quality")).toBe('{"default":"1080p60"}');
+});
+
+it("does not transfer automatic suppression from a detached player to its replacement", () => {
+	const { owner, context, capture, schedule } = setup();
+	schedule(capture());
+	context.previous = owner.video;
+	owner.video.remove();
+	runInContext(
+		`
+		_AdAudioSuppressionState.suppressedMedia.set(previous, {muted:false,volume:0.8});
+		_pruneDisconnectedSuppressedMedia();
+	`,
+		context,
+	);
+	expect(owner.video.muted).toBe(true);
+	owner.video = document.createElement("video");
+	document.body.append(owner.video);
+	vi.advanceTimersByTime(3001);
+	expect([owner.video.muted, owner.video.volume]).toEqual([false, 0.8]);
+});
