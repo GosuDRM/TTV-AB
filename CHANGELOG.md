@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.1.1] - 2026-12-20
+
+Fixed
+
+- **Ad Filtering** - When a playlist has incomplete ad details, the extension now holds back video that could still belong to the break. It also rejects ad segments that reappear as live video, a preloaded segment, or the start of a new video track.
+- **Returning to the Stream** - Playback can resume after a complete ad break even when Twitch identifies the ads by ID alone.
+- **Backup Playback** - If a playlist refresh fails or times out as a break starts, the player can still switch to a clean backup within the original wait time.
+- **Playback After Ads** - Dropped frames no longer count as progress when checking whether playback has recovered. The check starts over when the player switches video sources.
+- **Ad Counts and Time Saved** - Replacing the playback worker during a break no longer counts the same ad twice when its listed start time shifts slightly or disappears.
+
 ## [44.1.0] - 2026-12-20
 
 Fixed

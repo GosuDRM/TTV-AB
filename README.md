@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v44.1.1 - 2026-12-20
+
+- **Ad Filtering** - When a playlist has incomplete ad details, the extension now holds back video that could still belong to the break. It also rejects ad segments that reappear as live video, a preloaded segment, or the start of a new video track.
+- **Returning to the Stream** - Playback can resume after a complete ad break even when Twitch identifies the ads by ID alone.
+- **Backup Playback** - If a playlist refresh fails or times out as a break starts, the player can still switch to a clean backup within the original wait time.
+- **Playback After Ads** - Dropped frames no longer count as progress when checking whether playback has recovered. The check starts over when the player switches video sources.
+- **Ad Counts and Time Saved** - Replacing the playback worker during a break no longer counts the same ad twice when its listed start time shifts slightly or disappears.
+
 ### v44.1.0 - 2026-12-20
 
 - **Playback After Ads** - On some AVC streams, the player can request the next video segment one playlist update sooner. This helps prevent a short freeze when switching back from the backup.
@@ -93,14 +101,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Break Timer** - The timer shows “Checking stream” while the backup keeps playing and Twitch's stream is checked for ads. “Returning to stream” appears when the player switches back and clears when video starts moving again.
 - **Playback After Ads** - If an AVC stream freezes with video buffered after a compatible switch, the player can try pausing and resuming once before rebuilding. A pause you choose still takes priority.
 - **Player Rebuilds** - When the first playlist after a rebuild falls just short of the last video played, the extension can check for fresh video after half a second. The usual retry stays available if the stream hasn't advanced.
-
-### v44.0.8 - 2026-12-19
-
-- **Ad Report Retries** - If several reports fail at once, the retry keeps the end-of-break event with the correct ad. Missing ad details no longer use up the single retry.
-- **Turning Off Ad Spoofing** - Turning it off cancels pending reports and clears queued retries while ad blocking stays active.
-- **Streams Ending During Ads** - Ad Spoofing cancels pending reports when Twitch marks a stream as finished and ignores ads still listed in the final playlist.
-- **Background Ad Downloads** - A stalled download now frees up the next request after 10 seconds, even if the first request never responds.
-- **Ad Spoofing Diagnostics** - Generate Log lists completed, failed, cancelled, timed-out and pending background downloads separately from Twitch’s replies to ad reports.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
