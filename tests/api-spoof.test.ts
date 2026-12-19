@@ -328,6 +328,52 @@ describe("_recordAdDurations", () => {
 		});
 	});
 
+	it("counts a retimed ad once across playlist updates and keeps a later reuse of the same ID", () => {
+		const info = makeInfo();
+		const post = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+		g._postWorkerBridgeMessage = post;
+		const ad = (seconds: string, position = 1) =>
+			`#EXT-X-DATERANGE:ID="stitched-ad-repeat",START-DATE="2026-12-19T17:29:${seconds}Z",DURATION="15.250",X-TV-TWITCH-AD-POD-POSITION="${position}"`;
+		record()(ad("10"), info);
+		record()([ad("10"), ad("13.600")].join("\n"), info);
+		record()(ad("13.600"), info);
+		record()(ad("25.250"), info);
+		record()(ad("29", 2), info);
+		expect(post).toHaveBeenCalledTimes(4);
+		expect(post.mock.calls[1][1].measurements).toHaveLength(1);
+		expect(info).toMatchObject({
+			_AdBreakMeasurement: { ads: 3, milliseconds: 45750 },
+		});
+		info.VisibleAdStartedAt++;
+		record()(ad("10"), info);
+		expect(post).toHaveBeenCalledTimes(5);
+		expect(info).toMatchObject({
+			_AdBreakMeasurement: { ads: 1, milliseconds: 15250 },
+		});
+	});
+
+	it.each([false, true])(
+		"counts one duration when a start date appears or disappears (dated first %s)",
+		(datedFirst) => {
+			const info = makeInfo();
+			const ad = '#EXT-X-DATERANGE:ID="stitched-ad-time"';
+			const undated = `${ad},DURATION="30"`;
+			const dated = `${undated},START-DATE="2026-12-19T17:29:30Z"`;
+			record()(ad, info);
+			record()(datedFirst ? dated : undated, info);
+			record()(datedFirst ? undated : dated, info);
+			record()(ad, info);
+			record()(`${undated},START-DATE="2026-12-19T17:30:00Z"`, info);
+			expect(info).toMatchObject({
+				_AdBreakMeasurement: {
+					ads: 2,
+					milliseconds: 60000,
+					unmeasuredAdIds: new Set(),
+				},
+			});
+		},
+	);
+
 	it("bounds each worker message and delivers the remaining records on the next poll", () => {
 		const messages: Array<Record<string, unknown>> = [];
 		g._postWorkerBridgeMessage = (

@@ -363,6 +363,13 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 		ads: number;
 		milliseconds: number;
 		unmeasuredAdIds: Set<string>;
+		occurrences: {
+			id: string;
+			position: string;
+			roll: string;
+			start: number;
+			duration: number;
+		}[];
 	} | null;
 	FailedBackupPlayerTypes: Map<string, number>;
 	BackupAdMarkedRetries?: Map<string, { count: number; retryAt: number }>;
