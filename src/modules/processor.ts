@@ -2424,6 +2424,20 @@ function _shouldLogAdEndBounce(info: TTVABStreamInfo) {
 	return bounces <= 2 || bounces % 10 === 0;
 }
 
+function _reportNativeReturnCheck(info: TTVABStreamInfo, checking: boolean) {
+	if (typeof self === "undefined" || !self.postMessage) return;
+	_postWorkerBridgeMessage(
+		self,
+		_createPageScopedWorkerEvent({
+			key: "NativeReturnCheck",
+			channel: info.ChannelName,
+			mediaKey: info.MediaKey,
+			cycleStartedAt: info.VisibleAdStartedAt,
+			checking,
+		}),
+	);
+}
+
 async function _isAdEndStable(
 	info: TTVABStreamInfo,
 	realFetch,
@@ -2455,6 +2469,8 @@ async function _isAdEndStable(
 
 	const now = Date.now();
 	if (!info.PendingAdEndAt) {
+		if (info.IsHoldingBackupAfterAd && candidateIsNative)
+			_reportNativeReturnCheck(info, true);
 		info.PendingAdEndAt = now;
 		info.CleanPlaylistCount = 0;
 		if (_shouldLogAdEndBounce(info)) {
@@ -5742,6 +5758,15 @@ function _applyPlaylistContinuity(
 		);
 		if (holdOutput != null) return holdOutput;
 		if (
+			error?.message === _LIVE_HANDOFF_BEHIND_MESSAGE &&
+			requestContext?.nativeCatchUp &&
+			requestContext.nativeReloadToConfirm?.playlist === text &&
+			!backupMetadata &&
+			Math.abs(diagnostic.minimumTime - diagnostic.lastEndTime) < 1000
+		)
+			requestContext.nativeCatchUp.reloadConfirmation =
+				requestContext.nativeReloadToConfirm.confirmation;
+		if (
 			requestContext?.nativeReturn &&
 			error?.message === _LIVE_HANDOFF_BEHIND_MESSAGE
 		) {
@@ -8225,6 +8250,7 @@ async function _processM3U8(
 	const startedAt = Date.now();
 	const deadlineAt = startedAt + waitMs;
 	const nativeCatchUp = {
+		reloadConfirmation: null as TTVABNativeReloadConfirmation | null,
 		deadlineAt,
 		cycleStartedAt: 0,
 		backupAt: 0,
@@ -8233,6 +8259,7 @@ async function _processM3U8(
 	let playlist = text;
 	let attemptContext = requestStartContext;
 	let refetched = 0;
+	let regularRetryAt = 0;
 	const logCatchUp = (outcome, level) =>
 		refetched > 0 &&
 		_log(
@@ -8393,10 +8420,12 @@ async function _processM3U8(
 					}
 					continue;
 				}
+				const retryAt = regularRetryAt || Date.now() + 1000;
 				if (
 					error?.message !== _LIVE_HANDOFF_BEHIND_MESSAGE ||
 					refetches <= 0 ||
-					Date.now() + 1000 >= deadlineAt ||
+					retryAt >= deadlineAt ||
+					Date.now() >= deadlineAt ||
 					requestSignal?.aborted ||
 					__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
 					info?.MediaType !== "live" ||
@@ -8421,25 +8450,70 @@ async function _processM3U8(
 						? !info.IsHoldingBackupAfterAd ||
 							info.VisibleAdStartedAt !== nativeCatchUp.cycleStartedAt
 						: info.IsHoldingBackupAfterAd);
-				await _waitForAbortableDelay(1000, requestSignal);
-				if (lostNativeOwnership())
-					throw _createCodecHandoffAbortError(requestSignal);
-				refetched++;
-				const response = await _fetchWithTimeout(
-					realFetch,
-					url,
-					{ signal: requestSignal },
-					Math.max(1, deadlineAt - Date.now()),
-				).catch(() => null);
-				if (response?.status !== 200) {
+				const confirmation = nativeCatchUp.reloadConfirmation;
+				const early =
+					!refetched &&
+					confirmation &&
+					confirmation === info._PendingNativeReloadConfirmation &&
+					!confirmation.earlyRetryUsed &&
+					!confirmation.confirmed &&
+					confirmation.loaderEpoch === loaderEpoch &&
+					confirmation.pageGeneration === pageGeneration &&
+					confirmation.mediaKey === pageMediaKey &&
+					confirmation.pageMediaKey === pageMediaKey &&
+					confirmation.cycleStartedAt ===
+						__TTVAB_STATE__.LastAdEndedCycleStartedAt &&
+					_isPageLifecycleCycleCurrent(
+						pageMediaKey,
+						confirmation.cycleStartedAt,
+					);
+				regularRetryAt = 0;
+				if (early) confirmation.earlyRetryUsed = true;
+				const refetch = async (at: number, deadline: number) => {
+					const delay = at - Date.now();
+					if (delay > 0) await _waitForAbortableDelay(delay, requestSignal);
+					if (lostNativeOwnership() || Date.now() >= deadlineAt)
+						throw _createCodecHandoffAbortError(requestSignal);
+					if (
+						Date.now() >= deadline ||
+						(deadline === retryAt &&
+							(confirmation !== info._PendingNativeReloadConfirmation ||
+								confirmation.confirmed))
+					)
+						return null;
+					refetched++;
+					const response = await _fetchWithTimeout(
+						realFetch,
+						url,
+						{ signal: requestSignal },
+						Math.max(1, deadline - Date.now()),
+					).catch(() => null);
+					if (lostNativeOwnership())
+						throw _createCodecHandoffAbortError(requestSignal);
+					if (response?.status !== 200) return null;
+					return _resolveRedirectedPlaylist(
+						await response.text(),
+						url,
+						response.url,
+					);
+				};
+				const earlyPlaylist = early
+					? await refetch(retryAt - 500, retryAt)
+					: null;
+				if (
+					earlyPlaylist &&
+					confirmation === info._PendingNativeReloadConfirmation &&
+					!confirmation.confirmed &&
+					_playlistHasMediaSegments(earlyPlaylist, true)
+				) {
+					regularRetryAt = retryAt;
+					refetches++;
+					playlist = earlyPlaylist;
+				} else playlist = await refetch(retryAt, deadlineAt);
+				if (playlist === null) {
 					logCatchUp("could not refetch; failing the request", "warning");
 					throw error;
 				}
-				playlist = _resolveRedirectedPlaylist(
-					await response.text(),
-					url,
-					response.url,
-				);
 				if (lostNativeOwnership())
 					throw _createCodecHandoffAbortError(requestSignal);
 				attemptContext = requestStartContext
@@ -10247,6 +10321,11 @@ async function _processM3U8Core(
 								restoredAt,
 								requiresReload,
 								continuePlayback,
+								...(continuePlayback &&
+								_getVideoCodecFamily(verifiedNativeRecoveryTarget?.codec) ===
+									"avc"
+									? { bufferedAvcRecovery: true }
+									: {}),
 								refreshAccessToken: !exactNativeRecoveryOwned,
 							}),
 						);
@@ -10360,6 +10439,7 @@ async function _processM3U8Core(
 				Math.max(0, Number(info.CleanPlaylistCount) || 0) > 0 ||
 				Math.max(0, Number(info.NativeRecoveryCleanCount) || 0) > 0;
 			if (hasAds && hadNativeRecoveryEvidence) {
+				_reportNativeReturnCheck(info, false);
 				info.PendingAdEndAt = 0;
 				info.CleanPlaylistCount = 0;
 				info.LastNativeRecoveryHoldLogAt = 0;

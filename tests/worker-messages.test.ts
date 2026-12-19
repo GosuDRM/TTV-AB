@@ -102,6 +102,7 @@ const eventPayloads = {
 		codec: "avc1",
 	},
 	AdEnded: { endedAt: 2000, holdingBackup: true },
+	NativeReturnCheck: { checking: false },
 	BackupPlayerTypeSelected: { value: "site" },
 	LiveStreamStatus: {
 		ended: true,
@@ -221,6 +222,9 @@ describe("worker event boundary", () => {
 		{ key: "AdDetected", detectedAt: Number.NaN },
 		{ key: "AdDetected", codec: {} },
 		{ key: "AdEnded", holdingBackup: "false" },
+		{ key: "NativeReturnCheck" },
+		{ key: "NativeReturnCheck", checking: "false" },
+		{ key: "NativePlaybackRestored", bufferedAvcRecovery: 1 },
 		{ key: "ReloadPlayer", newMediaPlayerInstance: 1 },
 		{ key: "ReloadPlayer", refreshAccessToken: "false" },
 		{ key: "ReloadPlayer", reason: {} },

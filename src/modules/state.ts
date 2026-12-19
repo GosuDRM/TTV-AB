@@ -698,6 +698,8 @@ function _isWorkerEvent(
 				playlistUrl: "string",
 				codec: "string",
 			});
+		case "NativeReturnCheck":
+			return typeof message.checking === "boolean";
 		case "AdEnded":
 			return _hasWorkerMessageFields(message, {
 				endedAt: "number",
@@ -738,6 +740,7 @@ function _isWorkerEvent(
 				restoredAt: "number",
 				requiresReload: "boolean",
 				continuePlayback: "boolean",
+				bufferedAvcRecovery: "boolean",
 				refreshAccessToken: "boolean",
 			});
 		case "ReloadPlayer":

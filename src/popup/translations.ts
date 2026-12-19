@@ -35,7 +35,7 @@ const TRANSLATIONS = {
 			"Shows how long the ad break has been running over the stream.",
 		adTimerInfoLabel: "About Ad Break Timer",
 		adTimerDetails:
-			"Off by default. Counts up in the top right until Twitch’s stream returns. If Twitch gives an end time for the last ad, the label changes to “Returning to stream” when that time passes.",
+			"Off by default. The timer in the top right shows “Checking stream” while Twitch’s stream is being checked for ads, then “Returning to stream” until playback resumes.",
 		adTimerFootnote:
 			"It can't tell when the break will end, and it doesn't affect ad blocking or playback.",
 		adTimerGotIt: "Got it",
@@ -225,7 +225,7 @@ const TRANSLATIONS = {
 			"Muestra el tiempo transcurrido de la pausa publicitaria sobre el directo.",
 		adTimerInfoLabel: "Acerca del temporizador de anuncios",
 		adTimerDetails:
-			"Desactivado por defecto. Cuenta el tiempo arriba a la derecha hasta que vuelve el directo de Twitch. Si Twitch indica cuándo termina el último anuncio, al llegar ese momento muestra «Volviendo al directo».",
+			"Desactivado por defecto. El temporizador de arriba a la derecha muestra «Comprobando directo» mientras se comprueba si hay anuncios y «Volviendo al directo» hasta que se reanuda la reproducción.",
 		adTimerFootnote:
 			"No puede saber cuándo terminará la pausa y no afecta al bloqueo de anuncios ni a la reproducción.",
 		adTimerGotIt: "Entendido",
@@ -429,7 +429,7 @@ const TRANSLATIONS = {
 			"Affiche le temps écoulé de la pause publicitaire sur le stream.",
 		adTimerInfoLabel: "À propos du chronomètre publicitaire",
 		adTimerDetails:
-			"Désactivé par défaut. Le compteur en haut à droite tourne jusqu’au retour du direct Twitch. Si Twitch indique l’heure de fin de la dernière pub, il affiche alors « Retour au direct ».",
+			"Désactivé par défaut. Le chrono en haut à droite affiche « Vérification du direct » pendant la recherche de pubs, puis « Retour au direct » jusqu’à la reprise de la lecture.",
 		adTimerFootnote:
 			"Il ne peut pas savoir quand la pause se terminera et n’a aucun effet sur le blocage des publicités ni sur la lecture.",
 		adTimerGotIt: "Compris",
@@ -639,7 +639,7 @@ const TRANSLATIONS = {
 		adTimerDesc: "Zeigt die verstrichene Werbepausenzeit über dem Stream an.",
 		adTimerInfoLabel: "Über den Werbepausen-Timer",
 		adTimerDetails:
-			"Standardmäßig aus. Der Timer oben rechts läuft, bis der Twitch-Stream zurück ist. Gibt Twitch das Ende des letzten Werbespots an, erscheint ab dann „Zurück zum Stream“.",
+			"Standardmäßig aus. Oben rechts zeigt der Timer „Stream wird geprüft“, während der Stream auf Werbung geprüft wird, und dann „Zurück zum Stream“, bis die Wiedergabe weiterläuft.",
 		adTimerFootnote:
 			"Er weiß nicht, wann die Pause endet, und hat keinen Einfluss auf Werbeblockierung oder Wiedergabe.",
 		adTimerGotIt: "Verstanden",
@@ -858,7 +858,7 @@ const TRANSLATIONS = {
 			"Mostra o tempo decorrido do intervalo de anúncios sobre a transmissão.",
 		adTimerInfoLabel: "Sobre o temporizador de anúncios",
 		adTimerDetails:
-			"Desativado por padrão. Conta o tempo no canto superior direito até a transmissão da Twitch voltar. Se a Twitch informar quando o último anúncio termina, o texto muda para “Voltando à transmissão” nesse momento.",
+			"Desativado por padrão. O cronômetro no canto superior direito mostra “Verificando transmissão” durante a verificação de anúncios e “Voltando à transmissão” até a reprodução ser retomada.",
 		adTimerFootnote:
 			"Ele não sabe quando o intervalo vai acabar e não afeta o bloqueio de anúncios nem a reprodução.",
 		adTimerGotIt: "Entendi",
@@ -1061,7 +1061,7 @@ const TRANSLATIONS = {
 			"Mostra il tempo trascorso della pausa pubblicitaria sullo stream.",
 		adTimerInfoLabel: "Informazioni sul timer pubblicità",
 		adTimerDetails:
-			"Disattivato per impostazione predefinita. Il timer in alto a destra prosegue fino al ritorno della diretta Twitch. Se Twitch indica quando termina l’ultimo annuncio, da quel momento appare «Ritorno alla diretta».",
+			"Disattivato per impostazione predefinita. Il timer in alto a destra mostra «Verifica della diretta» durante il controllo degli annunci e «Ritorno alla diretta» finché la riproduzione non riprende.",
 		adTimerFootnote:
 			"Non può sapere quando finirà la pausa e non influisce sul blocco degli annunci né sulla riproduzione.",
 		adTimerGotIt: "Capito",
@@ -1264,7 +1264,7 @@ const TRANSLATIONS = {
 		adTimerDesc: "広告中の経過時間を配信画面に表示します。",
 		adTimerInfoLabel: "広告タイマーについて",
 		adTimerDetails:
-			"初期設定はオフです。Twitchの配信に戻るまで、右上に経過時間を表示します。最後の広告の終了時刻がTwitchから通知されている場合、その時刻になると「配信に復帰中」に変わります。",
+			"初期設定はオフです。右上のタイマーには、広告の有無を確認している間は「配信を確認中」、その後は再生が再開するまで「配信に復帰中」と表示されます。",
 		adTimerFootnote:
 			"広告がいつ終わるかはわかりません。広告ブロックや再生には影響しません。",
 		adTimerGotIt: "わかりました",
@@ -1480,7 +1480,7 @@ const TRANSLATIONS = {
 		adTimerDesc: "방송 화면에 광고가 시작된 후 지난 시간을 표시합니다.",
 		adTimerInfoLabel: "광고 타이머 안내",
 		adTimerDetails:
-			"기본값은 꺼짐입니다. Twitch 방송으로 돌아올 때까지 오른쪽 위에 경과 시간을 표시합니다. Twitch에서 마지막 광고의 종료 시간을 알려 주면 그 시각에 문구가 ‘방송 복귀 중’으로 바뀝니다.",
+			"기본값은 꺼짐입니다. 오른쪽 위 타이머에 광고 여부를 확인하는 동안 ‘방송 확인 중’이 표시되고, 이후 재생이 다시 시작될 때까지 ‘방송 복귀 중’이 표시됩니다.",
 		adTimerFootnote:
 			"광고가 언제 끝날지는 알 수 없으며, 광고 차단이나 재생에는 영향이 없습니다.",
 		adTimerGotIt: "확인",
@@ -1670,7 +1670,7 @@ const TRANSLATIONS = {
 		adTimerDesc: "在直播画面上显示广告时段已持续的时间。",
 		adTimerInfoLabel: "关于广告计时器",
 		adTimerDetails:
-			"默认关闭。右上角的计时器会一直计时，直到恢复 Twitch 直播。如果 Twitch 提供了最后一条广告的结束时间，到时文字会变为“正在返回直播”。",
+			"默认关闭。右上角的计时器在检查直播中是否还有广告时显示“正在检查直播”，随后显示“正在返回直播”，直到恢复播放。",
 		adTimerFootnote: "它无法得知广告何时结束，也不会影响广告拦截和播放。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低画质备选流",
@@ -1843,7 +1843,7 @@ const TRANSLATIONS = {
 		adTimerDesc: "在實況畫面上顯示廣告時段已持續的時間。",
 		adTimerInfoLabel: "關於廣告計時器",
 		adTimerDetails:
-			"預設關閉。右上角的計時器會持續計時，直到恢復 Twitch 實況。如果 Twitch 提供最後一則廣告的結束時間，屆時文字會變為「正在返回實況」。",
+			"預設關閉。右上角的計時器在檢查實況中是否還有廣告時顯示「正在檢查實況」，接著顯示「正在返回實況」，直到恢復播放。",
 		adTimerFootnote: "它無法得知廣告何時結束，也不會影響廣告攔截和播放。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低畫質備選串流",
@@ -2018,7 +2018,7 @@ const TRANSLATIONS = {
 			"Показывает прошедшее время рекламной паузы поверх трансляции.",
 		adTimerInfoLabel: "О таймере рекламы",
 		adTimerDetails:
-			"По умолчанию выключен. Таймер вверху справа идёт до возврата к трансляции Twitch. Если Twitch указал время окончания последней рекламы, в этот момент появится надпись «Возврат к стриму».",
+			"По умолчанию выключен. Таймер вверху справа показывает «Проверка стрима», пока идёт проверка на рекламу, затем «Возврат к стриму», пока не возобновится воспроизведение.",
 		adTimerFootnote:
 			"Он не знает, когда закончится пауза, и не влияет на блокировку рекламы и воспроизведение.",
 		adTimerGotIt: "Понятно",
@@ -2236,7 +2236,7 @@ const TRANSLATIONS = {
 			"Показує час, що минув від початку рекламної паузи, поверх трансляції.",
 		adTimerInfoLabel: "Про таймер реклами",
 		adTimerDetails:
-			"За замовчуванням вимкнено. Таймер угорі праворуч працює до повернення трансляції Twitch. Якщо Twitch вказує час завершення останньої реклами, у цей момент з’являється напис «Повернення до стріму».",
+			"За замовчуванням вимкнено. Таймер угорі праворуч показує «Перевірка стріму» під час перевірки на рекламу, а потім «Повернення до стріму», доки не відновиться відтворення.",
 		adTimerFootnote:
 			"Він не знає, коли закінчиться пауза, і не впливає на блокування реклами й відтворення.",
 		adTimerGotIt: "Зрозуміло",

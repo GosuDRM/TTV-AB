@@ -220,6 +220,7 @@ type TTVABWorkerEventPayloads = {
 		codec?: string | null;
 	};
 	AdEnded: { endedAt?: number; holdingBackup?: boolean };
+	NativeReturnCheck: { checking: boolean };
 	BackupPlayerTypeSelected: { value: string | null };
 	LiveStreamStatus: { ended: boolean; observedAt?: number; mediaKey: string };
 	FatalMediaRecoveryReady: {
@@ -244,6 +245,7 @@ type TTVABWorkerEventPayloads = {
 		restoredAt?: number;
 		requiresReload?: boolean;
 		continuePlayback?: boolean;
+		bufferedAvcRecovery?: boolean;
 		refreshAccessToken?: boolean;
 	};
 	PauseResumePlayer: Record<never, never>;

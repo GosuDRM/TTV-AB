@@ -6739,6 +6739,7 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 			requiredNativeReloadAt: number;
 			nativeReloadConfirmedAt: number;
 			initialOperationCompleted: boolean;
+			timerPageGeneration: number;
 		};
 	let saved: Record<string, unknown>;
 	let reloads: Array<Record<string, unknown>>;
@@ -6911,6 +6912,108 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 		return reloads.filter((entry) => entry.isReload === true);
 	}
 
+	it.each([
+		"recovers",
+		"stays frozen",
+		"no buffer",
+		"seeking",
+		"hidden",
+		"user pause",
+		"unverified",
+		"replacement",
+		"new source",
+		"new visit",
+	])(
+		"tries pause/play once only for a buffered, compatible AVC freeze (%s)",
+		(outcome) => {
+			const playback = makePlayback({
+				currentTime: 10,
+				bufferedEnd: outcome === "no buffer" ? 10 : 12,
+				readyState: 4,
+				videoWidth: 1920,
+			});
+			currentPlayback = playback;
+			let frames = 100;
+			Object.defineProperties(playback.video, {
+				getVideoPlaybackQuality: {
+					value: () => ({ totalVideoFrames: frames }),
+				},
+				seeking: { value: outcome === "seeking" },
+			});
+			nowSpy.mockReturnValue(500000);
+			const task = saved.doPlayerTask as (...args: unknown[]) => boolean;
+			expect(
+				task(false, false, {
+					reason: "post-ad-native-restore",
+					channel: "chan",
+					mediaKey: "live:chan",
+					cycleStartedAt: 440000,
+					bufferedAvcRecovery: outcome !== "unverified",
+				}),
+			).toBe(true);
+			expect(transaction().timerPageGeneration).toBe(0);
+			if (outcome === "replacement") {
+				currentPlayback = makePlayback({
+					currentTime: 10,
+					bufferedEnd: 12,
+					readyState: 4,
+					videoWidth: 1920,
+				});
+				Object.defineProperty(
+					currentPlayback.video,
+					"getVideoPlaybackQuality",
+					{ value: () => ({ totalVideoFrames: frames }) },
+				);
+			}
+			sample(500000);
+			sample(500600);
+			expect(reloads).toEqual([]);
+			hidden = outcome === "hidden";
+			if (outcome === "new source")
+				Object.defineProperty(playback.video, "currentSrc", {
+					value: "blob:new-source",
+				});
+			if (outcome === "new visit")
+				Object.assign(g.__TTVAB_STATE__, { PagePlaybackContextGeneration: 2 });
+			userPaused = outcome === "user pause";
+			sample(501200);
+			if (outcome !== "recovers" && outcome !== "stays frozen") {
+				expect(reloads).toEqual([]);
+				if (userPaused) expect(transaction().timerPageGeneration).toBe(-1);
+				return;
+			}
+			expect(reloads).toEqual([
+				expect.objectContaining({
+					isPausePlay: true,
+					isReload: false,
+					reason: "ad-recovery",
+					cycleStartedAt: 440000,
+				}),
+			]);
+			expect(transaction().timerPageGeneration).toBe(0);
+			if (outcome === "recovers") {
+				frames += 36;
+				playback.setCurrentTime(10.6);
+			}
+			reloadOutcomes.push(true);
+			sample(501800);
+			if (outcome === "recovers") {
+				expect(reloadCalls()).toHaveLength(0);
+				expect(transaction().timerPageGeneration).toBe(-1);
+				expect(transaction().mediaKey).toBe("live:chan");
+				sample(502400);
+				sample(503000);
+				expect(reloads.filter((call) => call.isPausePlay)).toHaveLength(1);
+				expect(transaction().timerPageGeneration).toBe(-1);
+			}
+			expect(reloadCalls()).toHaveLength(1);
+			expect(reloadCalls()[0]).toMatchObject({
+				newMediaPlayerInstance: true,
+				refreshAccessToken: false,
+			});
+		},
+	);
+
 	it.each([false, true])(
 		"verifies an uninterrupted native return and rebuilds only if frames stall, stalled=%s",
 		(stalled) => {
@@ -6989,9 +7092,11 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 			transaction().requiredNativeReloadAt = 499000;
 			transaction().nativeReloadConfirmedAt = 499000;
 			expect(sample(500000)).toBe(false);
+			expect(transaction().timerPageGeneration).toBe(0);
 			currentPlayback.setCurrentTime(11);
 			frames += 60;
 			sample(501100);
+			expect(transaction().timerPageGeneration).toBe(-1);
 			T<() => void>("_logAdRebufferSummary")();
 			const summary = log.mock.calls.find(([message]) =>
 				String(message).startsWith("[Break] rebuffering"),

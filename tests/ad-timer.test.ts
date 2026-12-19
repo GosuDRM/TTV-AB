@@ -11,6 +11,11 @@ import { loadModule } from "./helpers/runtime";
 
 const g = globalThis as unknown as {
 	_adTimerEnabled: boolean;
+	_pageAdCycleControlByMediaKey: Map<
+		string,
+		{ cycleStartedAt: number; checkingStream?: boolean }
+	>;
+	_PostAdRecoveryTransactionState?: Record<string, unknown>;
 	_onInternalMessage: (
 		type: string,
 		handler: (detail: unknown) => void,
@@ -105,6 +110,8 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	g._pageAdCycleControlByMediaKey.clear();
+	delete g._PostAdRecoveryTransactionState;
 	g._clearAdTimerOverlay();
 	vi.useRealTimers();
 });
@@ -429,23 +436,78 @@ describe("ad break timer updates", () => {
 		expect(overlay()?.textContent).toBe("Ad break · 11:24");
 	});
 
-	it("changes only the label after the final ad and switches back for a new pod", () => {
+	it("ignores an expired pod, follows native checks and falls back on renewed ads", () => {
 		const progress = g.__TTVAB_STATE__.AdPodProgressByMediaKey["live:example"];
 		progress.adTiming = { startsAt: now - 14000, podEndsAt: now + 1200 };
 		toggle(true);
+		vi.advanceTimersByTime(2100);
+		expect(overlay()?.textContent).toBe("Ad break · 1:25");
+		const control = {
+			cycleStartedAt: progress.cycleStartedAt - 1,
+			checkingStream: true,
+		};
+		g._pageAdCycleControlByMediaKey.set("live:example", control);
 		vi.advanceTimersToNextTimer();
-		expect(overlay()?.textContent).toBe("Ad break · 1:24");
+		expect(overlay()?.textContent).toBe("Ad break · 1:26");
+		control.cycleStartedAt++;
+		delete progress.adTiming;
 		vi.advanceTimersToNextTimer();
-		expect(overlay()?.textContent).toBe("Returning to stream · 1:25");
+		expect(overlay()?.textContent).toBe("Checking stream · 1:27");
 		g._setPageLanguagePreference("de", "");
 		vi.advanceTimersToNextTimer();
-		expect(overlay()?.textContent).toBe("Zurück zum Stream · 1:26");
-		progress.adTiming = { startsAt: Date.now(), podEndsAt: 0 };
+		expect(overlay()?.textContent).toBe("Stream wird geprüft · 1:28");
+		control.checkingStream = false;
 		vi.advanceTimersToNextTimer();
-		expect(overlay()?.textContent).toBe("Werbepause · 1:27");
+		expect(overlay()?.textContent).toBe("Werbepause · 1:29");
 		expect(vi.getTimerCount()).toBe(1);
 		expect(g._broadcastWorkers).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		"advancing",
+		"expired",
+		"navigation",
+		"new cycle",
+		"offline",
+		"cancelled",
+	])(
+		"counts through the exact rebuild after the ad state clears, until %s",
+		(reason) => {
+			const state = g.__TTVAB_STATE__;
+			const mediaKey = state.PageMediaKey;
+			const cycleStartedAt = now - 83000;
+			toggle(true);
+			expect(overlay()?.textContent).toBe("Ad break · 1:23");
+			Object.assign(state, {
+				PagePlaybackContextGeneration: 3,
+				CurrentAdMediaKey: null,
+				LastAdEndedMediaKey: mediaKey,
+				LastAdEndedCycleStartedAt: cycleStartedAt,
+				AdPodProgressByMediaKey: {},
+			});
+			const recovery = {
+				mediaKey,
+				cycleStartedAt,
+				timerPageGeneration: 3,
+				expiresAt: now + 30000,
+			};
+			g._PostAdRecoveryTransactionState = recovery;
+			vi.advanceTimersByTime(2200);
+			expect(overlay()?.textContent).toBe("Returning to stream · 1:25");
+			if (reason === "advancing") recovery.timerPageGeneration = -1;
+			if (reason === "expired") recovery.expiresAt = Date.now();
+			if (reason === "navigation")
+				Object.assign(state, { PagePlaybackContextGeneration: 4 });
+			if (reason === "new cycle")
+				Object.assign(state, { LastAdEndedCycleStartedAt: now });
+			if (reason === "offline")
+				Object.assign(state, { EndedLiveMediaKey: mediaKey, EndedLiveAt: now });
+			if (reason === "cancelled") delete g._PostAdRecoveryTransactionState;
+			g._updateAdTimerOverlay();
+			expect(overlay()).toBeNull();
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
 
 	it("keeps counting while the replacement stream is held after the ads, until Twitch's stream returns", () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;

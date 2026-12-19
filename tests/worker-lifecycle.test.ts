@@ -3646,6 +3646,27 @@ describe("worker recovery lifecycle", () => {
 			expect(state.CurrentAdMediaKey).toBe("live:testchannel");
 			expect(state.PinnedBackupPlayerType).toBe("autoplay");
 
+			const controls = g._pageAdCycleControlByMediaKey as Map<
+				string,
+				{ checkingStream?: boolean }
+			>;
+			const checking = () => controls.get("live:testchannel")?.checkingStream;
+			const reset = {
+				key: "NativeReturnCheck",
+				mediaKey: "live:testchannel",
+				pageMediaKey: "live:testchannel",
+				cycleStartedAt: 90000,
+				checking: false,
+			};
+			expect(checking()).toBe(true);
+			harness.worker.emitMessage(reset);
+			continuationWorker.emitMessage({ ...reset, cycleStartedAt: 89999 });
+			expect(checking()).toBe(true);
+			continuationWorker.emitMessage(reset);
+			expect(checking()).toBe(false);
+			continuationWorker.emitMessage({ ...reset, checking: true });
+			expect(checking()).toBe(true);
+			expect(playerTask).not.toHaveBeenCalled();
 			vi.setSystemTime(120002);
 			harness.worker.emitMessage({
 				key: "NativePlaybackRestored",
@@ -3774,6 +3795,7 @@ describe("worker recovery lifecycle", () => {
 					restoredAt: 100001,
 					requiresReload: !continuePlayback,
 					continuePlayback,
+					bufferedAvcRecovery: true,
 					refreshAccessToken: false,
 				});
 
@@ -3782,7 +3804,7 @@ describe("worker recovery lifecycle", () => {
 					reason: "post-ad-native-restore",
 					...(reload
 						? { refreshAccessToken: false, newMediaPlayerInstance: true }
-						: {}),
+						: { bufferedAvcRecovery: true }),
 					channel: "testchannel",
 					mediaKey: "live:testchannel",
 					cycleStartedAt: 90000,
