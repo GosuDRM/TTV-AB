@@ -8475,7 +8475,16 @@ async function _processM3U8(
 					awaitAdStartBackup = false;
 					adStartWaitAttempts++;
 					refetches++;
-					if (adStartWaitLostOwnership(info)) {
+					const cycleStartedAt = info?.VisibleAdStartedAt;
+					const searchEpoch = info?.BackupSearchEpoch;
+					const lostWait = () =>
+						!info ||
+						adStartWaitLostOwnership(info) ||
+						_getStreamInfoForPlaylist(url) !== info ||
+						info.VisibleAdStartedAt !== cycleStartedAt ||
+						info.BackupSearchEpoch !== searchEpoch ||
+						__TTVAB_STATE__.IsAdStrippingEnabled !== true;
+					if (lostWait()) {
 						logAdStartWait(true);
 						throw error;
 					}
@@ -8522,7 +8531,7 @@ async function _processM3U8(
 						await (watchedBackupSearchSettled
 							? delay
 							: Promise.race([delay, watchedBackupSearchDone]));
-						if (adStartWaitLostOwnership(info)) {
+						if (lostWait()) {
 							logAdStartWait(true);
 							throw error;
 						}
@@ -8530,38 +8539,38 @@ async function _processM3U8(
 							realFetch,
 							url,
 							{ signal: requestSignal },
-							Math.max(1, adStartDeadlineAt - Date.now()),
+							Math.max(1, Math.min(1000, adStartDeadlineAt - Date.now())),
 						).catch(() => null);
 						const refreshed =
 							response?.status === 200
 								? await response.text().catch(() => null)
 								: null;
-						if (adStartWaitLostOwnership(info)) {
+						if (lostWait()) {
 							logAdStartWait(true);
 							throw error;
 						}
-						if (typeof refreshed === "string") {
+						if (
+							typeof refreshed === "string" &&
+							(_playlistHasMediaSegments(refreshed) ||
+								_isFinalMediaPlaylist(refreshed) ||
+								_hasPlaylistAdMarkers(refreshed) ||
+								_playlistHasKnownAdSegments(refreshed))
+						) {
 							playlist = _resolveRedirectedPlaylist(
 								refreshed,
 								url,
 								response.url,
 							);
-							awaitAdStartBackup = true;
-							attemptContext = requestStartContext
-								? {
-										...requestStartContext,
-										cycleStartedAt: Math.max(
-											0,
-											Number(info.VisibleAdStartedAt) || 0,
-										),
-										backupSearchEpoch: Math.max(
-											0,
-											Number(info.BackupSearchEpoch) || 0,
-										),
-									}
-								: null;
 						}
+						awaitAdStartBackup = Date.now() < adStartDeadlineAt;
 					}
+					attemptContext = requestStartContext
+						? {
+								...requestStartContext,
+								cycleStartedAt: Math.max(0, Number(cycleStartedAt) || 0),
+								backupSearchEpoch: Math.max(0, Number(searchEpoch) || 0),
+							}
+						: null;
 					continue;
 				}
 				const retryAt = regularRetryAt || Date.now() + 1000;

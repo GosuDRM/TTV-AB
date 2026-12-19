@@ -13661,7 +13661,7 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	function setupAdStartBackupWait(tokenDelay = 1500) {
+	function setupAdStartBackupWait(tokenDelay = 1500, fault = "") {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
 		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
@@ -13707,6 +13707,20 @@ describe("injected worker ad playlist validation", () => {
 				if (url.href === lowUrl) return new Response(media(true));
 				if (url.href === nativeUrl) {
 					control.nativeFetches++;
+					if (control.nativeFetches >= 3 && fault === "persistent")
+						return new Response("", { status: 503 });
+					if (control.nativeFetches === 3) {
+						if (fault === "http") return new Response("", { status: 503 });
+						if (fault === "network") throw new TypeError("network error");
+						if (fault === "empty") return new Response("");
+						if (fault === "header") return new Response("#EXTM3U");
+						if (fault === "timeout")
+							return new Promise<Response>((_, reject) =>
+								options?.signal?.addEventListener("abort", () =>
+									reject(new DOMException("Aborted", "AbortError")),
+								),
+							);
+					}
 					return new Response(
 						control.ad
 							? [
@@ -13759,6 +13773,69 @@ describe("injected worker ad playlist validation", () => {
 			info,
 		};
 	}
+
+	it.each(["http", "network", "empty", "header", "timeout"])(
+		"keeps the backup wait alive through a transient %s refresh",
+		async (fault) => {
+			const f = setupAdStartBackupWait(1500, fault);
+			try {
+				await f.workerFetch(f.masterUrl);
+				await f.workerFetch(f.nativeUrl);
+				await vi.advanceTimersByTimeAsync(2500);
+				f.control.ad = true;
+				const start = Date.now();
+				const result = f
+					.workerFetch(f.nativeUrl)
+					.then(
+						(r) => r.text(),
+						(e) => e.name,
+					)
+					.then((output) => ({ output, elapsed: Date.now() - start }));
+				await vi.advanceTimersByTimeAsync(2000);
+				expect(f.state.PinnedBackupPlayerType).toBeNull();
+				f.control.fresh = true;
+				await vi.advanceTimersByTimeAsync(3000);
+				const { output, elapsed } = await result;
+				expect(output).toContain("backup-697.ts");
+				expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold|native-/);
+				expect(elapsed).toBeLessThanOrEqual(5000);
+				expect(f.control.nativeFetches).toBeLessThanOrEqual(9);
+				expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it("bounds the wait during a persistent native outage and serves only a compatible hold", async () => {
+		const f = setupAdStartBackupWait(1500, "persistent");
+		try {
+			await f.workerFetch(f.masterUrl);
+			await f.workerFetch(f.nativeUrl);
+			await vi.advanceTimersByTimeAsync(2500);
+			f.control.ad = true;
+			const start = Date.now();
+			const result = f
+				.workerFetch(f.nativeUrl)
+				.then(
+					(response) => response.text(),
+					(error) => error.name,
+				)
+				.then((output) => ({ output, elapsed: Date.now() - start }));
+			await vi.advanceTimersByTimeAsync(5100);
+			const { output, elapsed } = await result;
+			expect(output).toContain("__ttvab_empty_hold_segment.ts");
+			expect(output).not.toMatch(/stitched-ad|backup-|native-/);
+			expect(elapsed).toBeGreaterThanOrEqual(4750);
+			expect(elapsed).toBeLessThanOrEqual(5000);
+			expect(f.control.nativeFetches).toBeLessThanOrEqual(9);
+			expect(f.state.PinnedBackupPlayerType).toBeNull();
+		} finally {
+			f.harness.restore();
+			vi.clearAllTimers();
+		}
+	});
 
 	it("refreshes a rejected first backup before the normal playing cache expires", async () => {
 		const f = setupAdStartBackupWait(100);
@@ -13859,10 +13936,19 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	it.each(["abort", "navigation"])(
+	it.each([
+		"abort",
+		"navigation",
+		"NativeRecoveryLoaderEpoch",
+		"BackupSearchEpoch",
+		"VisibleAdStartedAt",
+	])(
 		"stops the ad-start backup wait on %s without serving the backup",
 		async (change) => {
-			const f = setupAdStartBackupWait();
+			const f = setupAdStartBackupWait(
+				1500,
+				change === "abort" || change === "navigation" ? "" : "timeout",
+			);
 			try {
 				await f.workerFetch(f.masterUrl);
 				await f.workerFetch(f.nativeUrl);
@@ -13877,9 +13963,10 @@ describe("injected worker ad playlist validation", () => {
 					);
 				await vi.advanceTimersByTimeAsync(1200);
 				if (change === "abort") controller.abort();
-				else
+				else if (change === "navigation")
 					f.state.PagePlaybackContextGeneration =
 						Number(f.state.PagePlaybackContextGeneration) + 1;
+				else f.info()[change] = Number(f.info()[change] || 0) + 1;
 				f.control.fresh = true;
 				await vi.advanceTimersByTimeAsync(2000);
 				expect(await pending).toMatchObject({ name: "AbortError" });
