@@ -11,6 +11,17 @@ Fixed
 - **Backup Playback** - If a playlist refresh fails or times out as a break starts, the player can still switch to a clean backup within the original wait time.
 - **Playback After Ads** - Dropped frames no longer count as progress when checking whether playback has recovered. The check starts over when the player switches video sources.
 - **Ad Counts and Time Saved** - Replacing the playback worker during a break no longer counts the same ad twice when its listed start time shifts slightly or disappears.
+- **Display Ads** - If Twitch moves the stream into a hidden ad slot or reuses an ad video for playback, the stream can stay visible and audible while separate ads remain hidden and muted.
+- **Returning to the Stream** - An earlier group of ads can no longer make the current group look finished, even if Twitch changes how it numbers the ads.
+- **Backup Playback** - The player skips backups with blocked or missing video initialization files. Recording backups also reject repeated segments and conflicting durations.
+- **Player Audio** - Recovery keeps your mute and volume changes when Twitch replaces the player, without carrying over an automatic mute from ad blocking.
+- **Ad Counts and Time Saved** - Reconnecting now saves large batches of ad durations without dropping earlier entries. Resetting statistics or turning off Turbo no longer adds back ads from before the change.
+- **VOD Statistics** - Switching quickly between videos gives each one time to identify its channel for blocked ad counts.
+- **Allowed Channels** - Delayed updates no longer undo a newer selection in the popup or bring back the reload prompt after a successful reload.
+- **Generate Log** - If a player stops responding, the saved log must match the current channel or video before it can be used.
+- **Ad Break Timer** - The timer hides when the player is fully clipped by a surrounding panel.
+- **Navigation** - Returning to a cached Twitch page preserves navigation changes made by other scripts.
+- **Firefox Updates** - The popup checks the minimum Firefox version correctly on Nightly, Beta and ESR.
 
 ## [44.1.0] - 2026-12-20
 
