@@ -1109,6 +1109,22 @@ function isRetainedDiagnosticSnapshot(value, now) {
 	);
 }
 
+function _matchesPlayerCheckpoint(pageUrl, mediaKey) {
+	try {
+		const url = new URL(pageUrl);
+		if (url.hostname !== "player.twitch.tv") return true;
+		const channel = url.searchParams.get("channel")?.trim().toLowerCase();
+		if (channel && /^[a-z0-9_]{1,25}$/.test(channel))
+			return mediaKey === `live:${channel}`;
+		const video = (
+			url.searchParams.get("video") || url.searchParams.get("vod")
+		)?.replace(/^v/i, "");
+		return Boolean(video && /^\d+$/.test(video) && mediaKey === `vod:${video}`);
+	} catch {
+		return false;
+	}
+}
+
 function diagnosticPageUrl(value) {
 	try {
 		const url = new URL(String(value || ""));
@@ -1244,6 +1260,10 @@ function retainDiagnosticCheckpoint(detail, sender) {
 		!pageUrl ||
 		!isPlainObject(detail) ||
 		diagnosticPageUrl(context?.pageUrl) !== pageUrl ||
+		!_matchesPlayerCheckpoint(
+			sender?.tab?.url || sender?.url,
+			context?.pageMediaKey,
+		) ||
 		typeof capturedAt !== "number" ||
 		!Number.isFinite(capturedAt) ||
 		capturedAt <= 0 ||
@@ -1371,7 +1391,14 @@ chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
 					: null;
 				return loadId && previous?.loadId === loadId ? null : previous;
 			}
-			return record?.pageUrl === pageUrl ? JSON.parse(record.payload) : null;
+			if (record?.pageUrl !== pageUrl) return null;
+			const checkpoint = JSON.parse(record.payload);
+			return _matchesPlayerCheckpoint(
+				detail.pageUrl,
+				checkpoint?.context?.pageMediaKey,
+			)
+				? checkpoint
+				: null;
 		}).then((checkpoint) => {
 			sendResponse({ ok: Boolean(checkpoint), checkpoint });
 		});

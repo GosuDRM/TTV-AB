@@ -1764,3 +1764,30 @@ describe("popup log collection lifecycle", () => {
 		expect(isCancellation(new Error("download failed"))).toBe(false);
 	});
 });
+
+it("excludes a frozen player's checkpoint for a different stream in the same tab", async () => {
+	const c = g.chrome as Record<string, Record<string, unknown>>;
+	c.tabs.sendMessage = (_id, _msg, _opts, cb) =>
+		cb({ ok: false, error: "collection-failed" });
+	c.runtime.sendMessage = (_msg, cb) =>
+		cb({
+			ok: true,
+			checkpoint: {
+				capturedAt: Date.now() - 100,
+				context: {
+					pageUrl: "https://player.twitch.tv/",
+					pageMediaKey: "live:alice",
+				},
+				entries: [{ m: "old stream" }],
+			},
+		});
+	const result = await T<
+		(
+			id: number,
+			timeout: number,
+			url: string,
+		) => Promise<{ entries: unknown[] }>
+	>("_collectTabLogEntries")(7, 100, "https://player.twitch.tv/?channel=bob");
+
+	expect(result.entries).toHaveLength(0);
+});

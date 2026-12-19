@@ -601,6 +601,21 @@ function _queryTwitchTabs(timeoutMs = _LOG_QUERY_TABS_TIMEOUT_MS) {
         }
     });
 }
+function _matchesPlayerCheckpoint(pageUrl, mediaKey) {
+    try {
+        const url = new URL(pageUrl);
+        if (url.hostname !== "player.twitch.tv")
+            return true;
+        const channel = url.searchParams.get("channel")?.trim().toLowerCase();
+        if (channel && /^[a-z0-9_]{1,25}$/.test(channel))
+            return mediaKey === `live:${channel}`;
+        const video = (url.searchParams.get("video") || url.searchParams.get("vod"))?.replace(/^v/i, "");
+        return Boolean(video && /^\d+$/.test(video) && mediaKey === `vod:${video}`);
+    }
+    catch {
+        return false;
+    }
+}
 function _getTabDiagnosticCheckpoint(tabId, pageUrl, previous = false, loadId) {
     return new Promise((resolve) => {
         let settled = false;
@@ -633,8 +648,9 @@ function _getTabDiagnosticCheckpoint(tabId, pageUrl, previous = false, loadId) {
                     checkpoint.capturedAt > Date.now() ||
                     Date.now() - checkpoint.capturedAt > 30 * 60 * 1000 ||
                     (!previous &&
-                        _sanitizeLogExportTabUrl(checkpoint.context?.pageUrl) !==
-                            _sanitizeLogExportTabUrl(pageUrl))) {
+                        (_sanitizeLogExportTabUrl(checkpoint.context?.pageUrl) !==
+                            _sanitizeLogExportTabUrl(pageUrl) ||
+                            !_matchesPlayerCheckpoint(pageUrl, checkpoint.context?.pageMediaKey)))) {
                     finish(null);
                     return;
                 }
@@ -1488,8 +1504,10 @@ function _getFirefoxAddonsRelease(payload, browserVersion) {
     if (!_parseReleaseVersion(release?.version))
         return null;
     const minimum = release.compatibility?.firefox?.min;
-    if (_parseReleaseVersion(browserVersion) &&
-        _isNewerReleaseVersion(minimum, browserVersion))
+    const installed = String(browserVersion ?? "")
+        .trim()
+        .replace(/(?:[ab]\d+|esr)$/i, "");
+    if (_isNewerReleaseVersion(minimum, installed))
         return null;
     return String(release.version);
 }
@@ -1970,6 +1988,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     let allowedChannels = [];
     let allowedChannelsReady = false;
+    let allowedListRevision = 0;
+    let allowedStreamRevision = 0;
     let allowedTab = null;
     let allowedTabInitiallyAllowed = null;
     let allowedTabStreamAllowed = null;
@@ -2091,6 +2111,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
     function applyAllowedChannels(value) {
+        allowedListRevision++;
         allowedChannels = _normalizeAllowedChannels(value);
         allowedChannelsReady = true;
         captureAllowedBaseline();
@@ -2112,8 +2133,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function editAllowedChannel(operation, channel) {
         return new Promise((resolve) => {
+            const revision = allowedListRevision;
             const fail = (response) => {
-                if (Array.isArray(response?.channels)) {
+                if (revision === allowedListRevision &&
+                    Array.isArray(response?.channels)) {
                     applyAllowedChannels(response.channels);
                 }
                 setAllowedError(response?.error === "full" ? "allowedErrorFull" : "allowedErrorSave");
@@ -2125,7 +2148,8 @@ document.addEventListener("DOMContentLoaded", () => {
                         fail(response);
                         return;
                     }
-                    applyAllowedChannels(response.channels);
+                    if (revision === allowedListRevision)
+                        applyAllowedChannels(response.channels);
                     resolve(true);
                 });
             }
@@ -2277,6 +2301,7 @@ document.addEventListener("DOMContentLoaded", () => {
         allowedReloadButton.disabled = true;
         const finish = () => {
             allowedReloadButton.disabled = false;
+            allowedStreamRevision++;
             allowedTabStreamAllowed = null;
             allowedTabInitiallyAllowed = allowedTab?.channel
                 ? isActiveTabAdsAllowed()
@@ -2362,7 +2387,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         try {
             chrome.storage.local.get(["ttvAdsAllowedChannels"], (result) => {
-                if (chrome.runtime.lastError)
+                if (chrome.runtime.lastError || allowedChannelsReady)
                     return;
                 applyAllowedChannels(result?.ttvAdsAllowedChannels);
             });
@@ -2385,12 +2410,14 @@ document.addEventListener("DOMContentLoaded", () => {
         catch { }
     }
     function readActiveTabStreamAdsAllowed(tab) {
+        const revision = ++allowedStreamRevision;
         try {
             chrome.tabs.sendMessage(tab.id, { type: "ttvab-get-ads-allowed-stream" }, { frameId: 0 }, (response) => {
                 if (chrome.runtime.lastError)
                     return;
                 const stream = response?.stream;
-                if (allowedTab !== tab ||
+                if (revision !== allowedStreamRevision ||
+                    allowedTab !== tab ||
                     stream?.channel !== tab.channel ||
                     typeof stream?.allowed !== "boolean")
                     return;
