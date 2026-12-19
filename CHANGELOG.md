@@ -7,11 +7,15 @@ All notable changes to TTV AB will be documented in this file.
 Fixed
 
 - **Playback After Ads** - On some AVC streams, the player can request the next video segment one playlist update sooner. This helps prevent a short freeze when switching back from the backup.
-- **Ad Break Timer** - “Returning to stream” now stays visible until playback advances steadily. A few buffered frames from the backup no longer hide the timer too soon.
+- **Ad Break Timer** - “Returning to stream” now stays visible until playback advances steadily, including after a player rebuild. A few buffered frames from the backup no longer hide the timer too soon.
+- **Player Rebuilds** - Duplicate requests to rebuild the player after an ad break no longer interrupt playback a second time. Generate Log now tracks when video starts moving again after the rebuild.
+- **Ad Counts and Time Saved** - The extension now recognizes repeat listings of the same ad within a break when its start time disappears or shifts slightly. This helps prevent counting the ad and its duration twice.
+- **Recovery Logs** - Generate Log no longer reports that ads are still present just because Twitch’s playlist is slow to update.
 
 Added
 
 - **Playback Diagnostics** - When the browser provides download timings, Generate Log shows how long the first new video segment took to load after the switch back to Twitch’s stream.
+- **Quality Switches** - If playback stalls during a quality switch, Generate Log can show both resolutions and how much video was buffered just before the stall.
 
 ## [44.0.9] - 2026-12-19
 
