@@ -78,7 +78,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
-### v44.1.1 - 2026-12-20
+### v45.0.0 - 2026-12-20
 
 - **Ad Filtering** - When a playlist has incomplete ad details, the extension now holds back video that could still belong to the break. It also rejects ad segments that reappear as live video, a preloaded segment, or the start of a new video track.
 - **Returning to the Stream** - Playback can resume after a complete ad break even when Twitch identifies the ads by ID alone.
