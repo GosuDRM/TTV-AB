@@ -7,12 +7,15 @@ All notable changes to TTV AB will be documented in this file.
 Fixed
 
 - **Ad Break Timer on Offline Channels** - The timer now disappears if the stream ends during an ad break.
+- **Ad Spoofing Reports** - Overlapping requests for the same ad in one tab no longer send duplicate reports. Retries stop when the break ends.
+- **Ad Spoofing Downloads** - Turning Ad Spoofing off immediately cancels its background download. While enabled, it skips unconfirmed segments and preload hints.
+- **Ad Spoofing Log Privacy** - Ad report logs omit error text and playlist details that could contain private tokens.
 
 Changed
 
 - **Ad Break Timer After Ads** - When the last ad reaches the end time Twitch provides, the timer switches from “Ad break” to “Returning to stream” and keeps counting until the original stream returns.
 - **Playback Diagnostics** - Generate Log shows whether each video segment around a stream switch finished loading, was cancelled or was still loading. This helps explain the short gaps some ad breaks start with.
-- **Ad Spoofing Diagnostics** - Generate Log shows how Twitch answered each ad break's Ad Spoofing reports: accepted, rejected, failed or still unanswered. This shows whether the reports go through.
+- **Ad Spoofing Diagnostics** - Generate Log marks an ad report as accepted only when the reply includes a successful result for every event. Incomplete replies appear as unconfirmed, and late replies no longer change the results for another report.
 
 ## [44.0.6] - 2026-12-18
 
