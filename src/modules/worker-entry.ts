@@ -124,6 +124,7 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 					status: "number",
 					statusText: "string",
 					ok: "boolean",
+					adReportSkipped: "boolean",
 					redirected: "boolean",
 					type: "string",
 					url: "string",
@@ -230,6 +231,11 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 				break;
 			case "UpdateAdSpoofingState":
 				__TTVAB_STATE__.DisableAdSpoofing = data.value === true;
+				if (__TTVAB_STATE__.DisableAdSpoofing) {
+					for (const info of Object.values(__TTVAB_STATE__.StreamInfos)) {
+						_cancelAdSegmentDownload(info);
+					}
+				}
 				break;
 			case "UpdateAutoplayBackupState":
 				{

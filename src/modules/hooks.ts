@@ -6585,6 +6585,59 @@ function _hookWorker() {
 		return;
 	}
 	const countedBreaks = new Set<string>();
+	const adReports = new Map<
+		string,
+		{
+			cycleStartedAt: number;
+			startsAt: number;
+			generation: number;
+			retried: boolean;
+		}
+	>();
+	const claimAdReport = (report: TTVABAdReportRequest, generation: number) => {
+		const { mediaKey, cycleStartedAt, adId, startsAt, retry } = report;
+		const progress = __TTVAB_STATE__.AdPodProgressByMediaKey?.[mediaKey];
+		if (
+			__TTVAB_STATE__.DisableAdSpoofing !== false ||
+			__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
+			__TTVAB_STATE__.CurrentAdMediaKey !== mediaKey ||
+			progress?.cycleStartedAt !== cycleStartedAt
+		)
+			return false;
+		const key = `${__TTVAB_STATE__.PagePlaybackContextGeneration || 0}/${mediaKey}/${adId}`;
+		const prior = adReports.get(key);
+		if (retry) {
+			if (
+				!prior ||
+				prior.retried ||
+				prior.generation !== generation ||
+				prior.cycleStartedAt !== cycleStartedAt ||
+				prior.startsAt !== startsAt
+			)
+				return false;
+			prior.retried = true;
+			return true;
+		}
+		if (
+			progress.reportedAdIds?.includes(adId) ||
+			(prior &&
+				(cycleStartedAt === prior.cycleStartedAt ||
+					(startsAt && prior.startsAt
+						? startsAt === prior.startsAt
+						: Math.abs(cycleStartedAt - prior.cycleStartedAt) <=
+							_getPostAdReentryContinuationMs())))
+		)
+			return false;
+		adReports.delete(key);
+		adReports.set(key, {
+			cycleStartedAt,
+			startsAt,
+			generation,
+			retried: false,
+		});
+		if (adReports.size > 50) adReports.delete(adReports.keys().next().value);
+		return true;
+	};
 	const alreadyCountedBreak = (event) => {
 		const mediaKey = _normalizeMediaKey(event.mediaKey);
 		if (!mediaKey || !(event.cycleStartedAt > 0)) return false;
@@ -7003,7 +7056,9 @@ function _hookWorker() {
 						try {
 							_postWorkerBridgeMessage(this, {
 								key: "FetchResponse",
-								value: { id: requestId, error: "fetch relay unavailable" },
+								value: data.adReport
+									? { id: requestId, adReportSkipped: true }
+									: { id: requestId, error: "fetch relay unavailable" },
 							});
 						} catch {}
 					};
@@ -7022,6 +7077,18 @@ function _hookWorker() {
 					) {
 						rejectUnrelayedFetchRequest();
 						_noteRetiredWorkerMessage(this, data);
+						return;
+					}
+					if (
+						data.key === "FetchRequest" &&
+						data.adReport &&
+						(isStalePlaybackEvent({
+							...data,
+							mediaKey: data.adReport.mediaKey,
+						}) ||
+							!claimAdReport(data.adReport, this.__TTVABGeneration))
+					) {
+						rejectUnrelayedFetchRequest();
 						return;
 					}
 					if (isStalePageContextEvent(data)) return;

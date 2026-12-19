@@ -10657,7 +10657,25 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			await core(bridgeUrl, adLadenNative, realFetch);
 			expect(requested).toEqual([]);
 			state.DisableAdSpoofing = false;
-			await core(bridgeUrl, adLadenNative, realFetch);
+			const ambiguous = adLadenNative.replace(
+				"https://edge.example/stitched-ad-99.ts",
+				[
+					"https://stitched.example/opaque.ts?next=/adsquared/",
+					'#EXT-X-PART:DURATION=0.3,URI="https://edge.example/opaque.m4s"',
+					'#EXT-X-PRELOAD-HINT:TYPE=PART,URI="https://edge.example/next.m4s"',
+					"#EXTINF:2.000,",
+					"https://edge.example/_404/placeholder.ts",
+					"#EXTINF:2.000,live",
+					"https://edge.example/adsquared/live.ts",
+				].join("\n"),
+			);
+			await core(bridgeUrl, ambiguous, realFetch);
+			expect(requested).toEqual([]);
+			await core(
+				bridgeUrl,
+				`${ambiguous}\n#EXTINF:2.000,\nhttps://edge.example/stitched-ad-99.ts`,
+				realFetch,
+			);
 			expect(requested.map(({ url }) => url)).toEqual([
 				"https://edge.example/stitched-ad-99.ts",
 			]);

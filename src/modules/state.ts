@@ -573,6 +573,26 @@ function _isWorkerFetchOptions(
 	);
 }
 
+function _isAdReportRequest(value: unknown): value is TTVABAdReportRequest {
+	return (
+		_hasWorkerMessageFields(value) &&
+		typeof value.mediaKey === "string" &&
+		value.mediaKey.length > 0 &&
+		value.mediaKey.length <= 160 &&
+		typeof value.cycleStartedAt === "number" &&
+		Number.isSafeInteger(value.cycleStartedAt) &&
+		value.cycleStartedAt > 0 &&
+		typeof value.startsAt === "number" &&
+		Number.isSafeInteger(value.startsAt) &&
+		value.startsAt >= 0 &&
+		typeof value.adId === "string" &&
+		value.adId.length > 0 &&
+		value.adId.length <= 256 &&
+		!/\p{Cc}/u.test(value.adId) &&
+		typeof value.retry === "boolean"
+	);
+}
+
 function _isWorkerEvent(
 	message: PlainObject,
 ): message is TTVABReceivedWorkerEvent {
@@ -597,6 +617,8 @@ function _isWorkerEvent(
 			);
 		case "FetchRequest":
 			return (
+				(message.adReport === undefined ||
+					_isAdReportRequest(message.adReport)) &&
 				_hasWorkerMessageFields(message.value) &&
 				typeof message.value.id === "string" &&
 				typeof message.value.url === "string" &&
