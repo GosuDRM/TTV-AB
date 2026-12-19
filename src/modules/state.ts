@@ -700,6 +700,12 @@ function _isWorkerEvent(
 			});
 		case "NativeReturnCheck":
 			return typeof message.checking === "boolean";
+		case "NativeSegmentLoaded":
+			return (
+				typeof message.restoredAt === "number" &&
+				Number.isSafeInteger(message.restoredAt) &&
+				message.restoredAt > 0
+			);
 		case "AdEnded":
 			return _hasWorkerMessageFields(message, {
 				endedAt: "number",

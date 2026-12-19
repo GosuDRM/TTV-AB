@@ -3648,7 +3648,7 @@ describe("worker recovery lifecycle", () => {
 
 			const controls = g._pageAdCycleControlByMediaKey as Map<
 				string,
-				{ checkingStream?: boolean }
+				{ checkingStream?: boolean; nativeSegmentLoadedAt?: number }
 			>;
 			const checking = () => controls.get("live:testchannel")?.checkingStream;
 			const reset = {
@@ -3736,6 +3736,31 @@ describe("worker recovery lifecycle", () => {
 					"live:testchannel"
 				],
 			).toBeUndefined();
+			const delivery = {
+				key: "NativeSegmentLoaded",
+				mediaKey: "live:testchannel",
+				pageMediaKey: "live:testchannel",
+				pageContextGeneration: Number(state.PagePlaybackContextGeneration) || 0,
+				cycleStartedAt: 90000,
+				restoredAt: 270000,
+			};
+			const loaded = () =>
+				controls.get(delivery.mediaKey)?.nativeSegmentLoadedAt;
+			vi.setSystemTime(272000);
+			harness.worker.emitMessage(delivery);
+			continuationWorker.emitMessage({ ...delivery, restoredAt: 269999 });
+			continuationWorker.emitMessage({ ...delivery, cycleStartedAt: 89999 });
+			continuationWorker.emitMessage({
+				...delivery,
+				pageContextGeneration: delivery.pageContextGeneration + 1,
+			});
+			expect(loaded()).toBeUndefined();
+			continuationWorker.emitMessage(delivery);
+			expect(loaded()).toBe(272000);
+			vi.setSystemTime(273000);
+			continuationWorker.emitMessage(delivery);
+			expect(loaded()).toBe(272000);
+			expect(playerTask).toHaveBeenCalledOnce();
 		} finally {
 			harness.restore();
 		}

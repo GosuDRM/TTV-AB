@@ -221,6 +221,7 @@ type TTVABWorkerEventPayloads = {
 	};
 	AdEnded: { endedAt?: number; holdingBackup?: boolean };
 	NativeReturnCheck: { checking: boolean };
+	NativeSegmentLoaded: { restoredAt: number };
 	BackupPlayerTypeSelected: { value: string | null };
 	LiveStreamStatus: { ended: boolean; observedAt?: number; mediaKey: string };
 	FatalMediaRecoveryReady: {

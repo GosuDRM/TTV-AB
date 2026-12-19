@@ -3723,9 +3723,10 @@ function _alignLivePlaylist(
 	const trailingEdge = Math.min(previousEdge, candidateEdge);
 	const handoffToleranceMs = 50;
 	const handoffReplayLimitMs = 500;
-	const listsPrefetch = lines
+	const prefetch = lines
 		.slice(blockStart)
-		.some((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
+		.filter((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
+	const listsPrefetch = prefetch.length > 0;
 	const elapsedTags = lines.filter((line) =>
 		line.startsWith("#EXT-X-TWITCH-ELAPSED-SECS:"),
 	);
@@ -3772,7 +3773,22 @@ function _alignLivePlaylist(
 	) {
 		const elapsedBoundaryMs = newest.time - elapsedOffset - previous.elapsedEnd;
 		if (diagnostic) diagnostic.elapsedBoundaryMs = elapsedBoundaryMs;
-		if (Math.abs(elapsedBoundaryMs) <= handoffToleranceMs)
+		const tailMs = newest.end - minimumTime;
+		const joinsLoadedPrefetch =
+			tailMs > minimumTime - newest.time &&
+			Math.abs(elapsedBoundaryMs - tailMs) <= handoffToleranceMs &&
+			elapsedBoundaryMs < newest.duration - handoffReplayLimitMs &&
+			entries.at(-2)?.duration === newest.duration &&
+			prefetch.length === 2 &&
+			prefetch[0] !== prefetch[1] &&
+			_getVideoCodecFamily(
+				info.Urls?.[_getMediaPlaylistSessionKey(url)]?.Codecs,
+			) === "avc" &&
+			_hasDeliveredBackupPrefetch(info, url, newest.duration);
+		if (
+			Math.abs(elapsedBoundaryMs) <= handoffToleranceMs ||
+			joinsLoadedPrefetch
+		)
 			clockShift = previous.elapsedOffset - elapsedOffset;
 	}
 	const previousEndTime = previous ? previous.lastEndTime - clockShift : 0;
@@ -4144,6 +4160,13 @@ const _SegmentSwitchState: {
 		label: string;
 		toSource: string;
 		startedAt: number;
+		nativeDelivery: {
+			sequence: number;
+			cycleStartedAt: number;
+			restoredAt: number;
+			pageGeneration: number;
+			loaderEpoch: number;
+		} | null;
 		slots: (TTVABServedSegmentSlots["slots"][number] & { source: string })[];
 	} | null;
 	logCount: number;
@@ -4158,6 +4181,55 @@ const _SegmentSwitchState: {
 	loads: undefined,
 	loadsMatched: false,
 };
+
+function _hasDeliveredBackupPrefetch(
+	info: Partial<TTVABStreamInfo>,
+	url: string,
+	durationMs: number,
+) {
+	const timeline = info._LivePlaylistTimeline;
+	const served = info._PlaylistContinuityDiagnostics?.requests?.get(
+		_getMediaPlaylistSessionKey(url),
+	)?.servedSlots;
+	if (
+		!served ||
+		served.source === "native" ||
+		served.source === "hold" ||
+		!(info.VisibleAdStartedAt > 0) ||
+		served.servedAt < info.VisibleAdStartedAt
+	)
+		return false;
+	const now = Date.now();
+	for (const offset of [1, 2]) {
+		const sequence = timeline.lastEndSequence + offset;
+		const slot = served.slots.find(
+			(entry) => entry.sequence === sequence && entry.prefetch,
+		);
+		if (
+			!slot ||
+			!timeline.prefetchedSegments.some(
+				(entry) => entry.sequence === sequence && entry.url === slot.url,
+			)
+		)
+			return false;
+		const request = _SegmentSwitchState.recent
+			.filter((entry) => entry.url === slot.url && entry.at >= slot.servedAt)
+			.at(-1);
+		if (
+			!request ||
+			request.at < info.VisibleAdStartedAt ||
+			now - request.at > (offset === 1 ? 2 * durationMs : durationMs) ||
+			request.result !== "HTTP 200" ||
+			request.respondedAt < request.at ||
+			request.respondedAt > now ||
+			request.cancelledAfterMs >= 0 ||
+			(offset === 1 &&
+				(request.loadedAfterMs < 0 || request.at + request.loadedAfterMs > now))
+		)
+			return false;
+	}
+	return true;
+}
 
 function _noteSegmentLoads(entries: PerformanceEntryList) {
 	for (const entry of entries as PerformanceResourceTiming[]) {
@@ -4188,7 +4260,63 @@ function _noteSegmentLoads(entries: PerformanceEntryList) {
 		match.release?.();
 		match.release = null;
 		_SegmentSwitchState.loadsMatched = true;
+		const watch = _SegmentSwitchState.watch;
+		if (
+			watch?.nativeDelivery &&
+			match.result === "HTTP 200" &&
+			match.cancelledAfterMs < 0 &&
+			match.at >= watch.startedAt &&
+			watch.slots.some(
+				(slot) =>
+					slot.source === "native" &&
+					slot.sequence === watch.nativeDelivery.sequence &&
+					slot.url === match.url &&
+					match.at >= slot.servedAt,
+			)
+		)
+			_reportNativeSegmentLoaded(watch, match.loadedAfterMs);
 	}
+}
+
+function _reportNativeSegmentLoaded(
+	watch: NonNullable<typeof _SegmentSwitchState.watch>,
+	loadMs: number,
+) {
+	const delivery = watch.nativeDelivery;
+	watch.nativeDelivery = null;
+	const state = __TTVAB_STATE__;
+	const info = state.StreamInfos?.[watch.mediaKey];
+	const elapsed = Date.now() - watch.startedAt;
+	if (
+		info?._LastServedPlaylistKind !== "native" ||
+		info.LastAdEndReloadAt !== delivery.restoredAt ||
+		(info.NativeRecoveryLoaderEpoch || 0) !== delivery.loaderEpoch ||
+		elapsed < 0 ||
+		elapsed > _SEGMENT_SWITCH_WATCH_MS ||
+		state.IsAdStrippingEnabled !== true ||
+		state.CurrentAdMediaKey ||
+		state.PageMediaKey !== watch.mediaKey ||
+		state.PagePlaybackContextGeneration !== delivery.pageGeneration ||
+		state.LastAdEndedMediaKey !== watch.mediaKey ||
+		state.LastAdEndedAt !== delivery.restoredAt ||
+		state.LastAdEndedCycleStartedAt !== delivery.cycleStartedAt ||
+		typeof self === "undefined" ||
+		!self.postMessage
+	)
+		return;
+	_log(
+		`[Recovery] First new native segment ${delivery.sequence} for ${watch.mediaKey} loaded ${elapsed}ms after the switch (${loadMs}ms download)`,
+		"info",
+	);
+	_postWorkerBridgeMessage(
+		self,
+		_createPageScopedWorkerEvent({
+			key: "NativeSegmentLoaded",
+			mediaKey: watch.mediaKey,
+			cycleStartedAt: delivery.cycleStartedAt,
+			restoredAt: delivery.restoredAt,
+		}),
+	);
 }
 
 function _observeSegmentLoads() {
@@ -4375,6 +4503,22 @@ function _watchSegmentSwitch(
 		label: `from ${previous.source} to ${current.source}`,
 		toSource: current.source,
 		startedAt: Date.now(),
+		nativeDelivery:
+			current.source === "native" &&
+			previous.source !== "hold" &&
+			previous.slots.length &&
+			info.MediaKey === __TTVAB_STATE__.LastAdEndedMediaKey &&
+			__TTVAB_STATE__.LastAdEndedCycleStartedAt > 0 &&
+			info.LastAdEndReloadAt === __TTVAB_STATE__.LastAdEndedAt
+				? {
+						sequence:
+							Math.max(...previous.slots.map((slot) => slot.sequence)) + 1,
+						cycleStartedAt: __TTVAB_STATE__.LastAdEndedCycleStartedAt,
+						restoredAt: __TTVAB_STATE__.LastAdEndedAt,
+						pageGeneration: __TTVAB_STATE__.PagePlaybackContextGeneration,
+						loaderEpoch: info.NativeRecoveryLoaderEpoch || 0,
+					}
+				: null,
 		slots: [
 			...previous.slots.map((slot) => ({ ...slot, source: previous.source })),
 			...current.slots.map((slot) => ({ ...slot, source: current.source })),
@@ -5350,7 +5494,7 @@ function _getNativePlaylistReturnBlocker(
 	const diagnostic: TTVABPlaylistAlignmentDiagnostic = {};
 	try {
 		return _playlistHasMediaSegments(
-			_alignLivePlaylist(info, text, null, false, "", diagnostic, true),
+			_alignLivePlaylist(info, text, null, false, url, diagnostic, true),
 		)
 			? null
 			: "no native media";
