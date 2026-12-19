@@ -92,8 +92,8 @@ function _isPageAdsAllowed() {
 }
 
 function _normalizeVodID(value) {
-	if (typeof value === "number" && Number.isFinite(value)) {
-		value = String(Math.trunc(value));
+	if (typeof value === "number" && Number.isSafeInteger(value)) {
+		value = String(value);
 	}
 	if (typeof value !== "string") return null;
 	const trimmed = value.trim();
@@ -445,7 +445,7 @@ function _isKnownAdSegmentUrl(
 
 function _getTaggedPlaylistUri(line) {
 	if (typeof line !== "string" || !line.includes('URI="')) return "";
-	const match = line.match(/URI="([^"]+)"/);
+	const match = line.match(/[:,]\s*URI="([^"]+)"/);
 	return match?.[1] || "";
 }
 
@@ -476,12 +476,26 @@ function _getMediaSegmentUriIndex(lines, durationIndex) {
 	return -1;
 }
 
+function _isUnusableMediaMap(line: string, includeCached = true) {
+	if (!line.startsWith("#EXT-X-MAP:")) return false;
+	const uri = _getTaggedPlaylistUri(line).trim();
+	return !uri || _isKnownAdSegmentUrl(uri, { includeCached });
+}
+
 function _playlistLinesHaveKnownAdSegments(
 	lines,
-	options: { includeCached?: boolean } = {},
+	options: { includeCached?: boolean; includeCachedMaps?: boolean } = {},
 ) {
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index];
+		if (
+			line &&
+			_isUnusableMediaMap(
+				line,
+				options.includeCachedMaps ?? options.includeCached,
+			)
+		)
+			return true;
 		if (
 			line?.startsWith("#EXTINF") &&
 			_isKnownAdSegmentUrl(
@@ -511,11 +525,12 @@ function _playlistLinesHaveKnownAdSegments(
 
 function _playlistHasKnownAdSegments(
 	text,
-	options: { includeCached?: boolean } = {},
+	options: { includeCached?: boolean; includeCachedMaps?: boolean } = {},
 ) {
 	if (typeof text !== "string" || !text) return false;
 	if (
 		options.includeCached === false &&
+		!text.includes("#EXT-X-MAP:") &&
 		(!__TTVAB_STATE__.AdSignifier ||
 			!text.includes(__TTVAB_STATE__.AdSignifier)) &&
 		!text.includes("/adsquared/") &&
@@ -1097,6 +1112,11 @@ function _stripAds(
 	let strippedMediaEntryCount = 0;
 
 	const hasExplicitAdMetadata = _hasExplicitAdMetadata(text);
+	if (
+		text.includes("#EXT-X-MAP:") &&
+		lines.some((line) => _isUnusableMediaMap(line))
+	)
+		return _createEmptyAdHoldPlaylist(text, info);
 	const hasKnownAdSegments = _playlistLinesHaveKnownAdSegments(lines);
 	let blockStart = hasKnownAdSegments
 		? _getAdBlockStart(lines)

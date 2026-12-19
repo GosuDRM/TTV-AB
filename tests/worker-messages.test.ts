@@ -705,3 +705,18 @@ _updatePostAdNativeMasterReload(_streamContract, { mediaKey: "live:buildtest", c
 		).toBe(true);
 	});
 });
+
+it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+	"guards the worker counter from invalid counts (%s)",
+	(value) => {
+		expect(decode({ key: "UpdateAdsBlocked", value })).toBeNull();
+	},
+);
+it("rejects a page context command that would alias a fractional VOD", () => {
+	expect(
+		decode({
+			key: "UpdatePageContext",
+			value: { mediaType: "vod", vodID: 12.34, playbackContextGeneration: 2 },
+		}),
+	).toBeNull();
+});

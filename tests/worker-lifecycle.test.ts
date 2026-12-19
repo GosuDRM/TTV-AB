@@ -22853,3 +22853,62 @@ describe("1440p ad blocking in the injected worker", () => {
 				});
 			}
 });
+
+it("keeps a later incomplete midroll after delayed progress from the prior worker", () => {
+	const harness = installWorkerMessageHarness();
+	try {
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		state.CurrentAdMediaKey = "live:testchannel";
+		state.CurrentAdChannel = "testchannel";
+		const base = {
+			key: "AdPodProgress",
+			mediaKey: state.CurrentAdMediaKey,
+			channel: state.CurrentAdChannel,
+			pageChannel: state.PageChannel,
+			pageMediaKey: state.PageMediaKey,
+			cycleStartedAt: 1000,
+		};
+		const preroll = {
+			...base,
+			adIds: ["preroll"],
+			adTiming: { startsAt: 1000, podEndsAt: 16000 },
+			expectedPodLength: 1,
+			pod: {
+				key: "preroll|1",
+				length: 1,
+				adIds: ["preroll"],
+				zeroPosition: true,
+				maxPosition: 0,
+			},
+		};
+		const midroll = {
+			...base,
+			adIds: ["preroll", "mid0"],
+			adTiming: { startsAt: 17000, podEndsAt: 0 },
+			expectedPodLength: 8,
+			pod: {
+				key: "midroll|8",
+				length: 8,
+				adIds: ["mid0"],
+				maxPosition: 0,
+				zeroPosition: true,
+			},
+		};
+		harness.worker.emitMessage(preroll);
+		const replacement = harness.createWorker();
+		replacement.emitMessage(midroll);
+		const seed = () =>
+			T<(input: object) => { CurrentAdPod: { key: string } }>(
+				"_createStreamInfo",
+			)({ MediaKey: state.CurrentAdMediaKey });
+		const complete = () =>
+			T<(info: object) => boolean>("_isCurrentAdPodComplete")(seed());
+		expect(seed().CurrentAdPod.key).toBe("midroll|8");
+		expect(complete()).toBe(false);
+		harness.worker.emitMessage(preroll);
+
+		expect(complete()).toBe(false);
+	} finally {
+		harness.restore();
+	}
+});

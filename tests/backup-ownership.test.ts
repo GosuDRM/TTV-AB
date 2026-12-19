@@ -597,3 +597,42 @@ describe("backup session and fallback ownership through the processor", () => {
 		},
 	);
 });
+
+it.each(["selection", "refresh"])(
+	"rejects a known ad initialization URL before backup %s",
+	async (stage) => {
+		const { context, info, state } = setup();
+		state.BackupPlayerTypes = ["site"];
+		info.IsShowingAd = true;
+		info.VisibleAdStartedAt = Date.now() - 1000;
+		state.CurrentAdMediaKey = info.MediaKey;
+		info.BackupEncodingsM3U8Cache.site = {
+			m3u8: master("site", "clean"),
+			baseUrl: info.UsherBaseUrl,
+		};
+		const init = "https://cdn.example/site/clean/init.mp4";
+		let playlist = cleanTwitchPlaylist
+			.replace(
+				"#EXT-X-PROGRAM-DATE-TIME:",
+				'#EXT-X-MAP:URI="init.mp4"\n#EXT-X-PROGRAM-DATE-TIME:',
+			)
+			.replaceAll(".ts", ".m4s");
+		const fetch = vi.fn(
+			async (url) =>
+				new Response(
+					url.includes("usher.ttvnw.net") ? master("site", "clean") : playlist,
+				),
+		);
+		if (stage === "selection") state.AdSegmentCache.set(init, Date.now());
+		const result = await context._findBackupStream(info, fetch);
+		if (stage === "selection") expect(result.m3u8).toBeNull();
+		else {
+			expect(result.m3u8).toContain(init);
+			state.AdSegmentCache.set(init, Date.now());
+			playlist = playlist.replace("MEDIA-SEQUENCE:481", "MEDIA-SEQUENCE:482");
+			expect(
+				await context._refreshActiveBackupMediaPlaylist(info, fetch),
+			).toBeNull();
+		}
+	},
+);

@@ -203,3 +203,12 @@ describe("_getPlaybackContextFromUsherUrl", () => {
 		).toBeNull();
 	});
 });
+
+it.each(["12.34", 12.34])(
+	"rejects fractional VOD identifiers (%j)",
+	(value) => {
+		expect(
+			T<(id: unknown) => string | null>("_normalizeVodID")(value),
+		).toBeNull();
+	},
+);

@@ -949,3 +949,55 @@ describe("recording lookup", () => {
 		expect(await lookup(new TypeError("offline")).result).toBeNull();
 	});
 });
+
+it.each([
+	"valid",
+	"cached init",
+	"explicit init",
+	"empty init",
+	"missing init URI",
+	"dangling duration",
+	"zero duration",
+	"cached segment",
+	"duplicate segment",
+	"repeated duration",
+])("only joins a structurally valid mapped recording (%s)", async (mode) => {
+	const f = setup({ mapped: true });
+	f.info.ResolutionList = [f.info.Urls[nativeUrl]];
+	if (mode === "cached init")
+		f.state.AdSegmentCache.set(
+			`${recordingBase}init-0.mp4`,
+			f.context.Date.now(),
+		);
+	if (mode === "cached segment")
+		f.state.AdSegmentCache.set(`${recordingBase}101.mp4`, f.context.Date.now());
+	if (mode === "explicit init")
+		f.recording.rewrite = (txt) =>
+			txt.replace("init-0.mp4", "_404/blocked.mp4");
+	if (mode === "empty init")
+		f.recording.rewrite = (txt) => txt.replace("init-0.mp4", "");
+	if (mode === "missing init URI")
+		f.recording.rewrite = (txt) =>
+			txt.replace("#EXT-X-MAP:URI=", "#EXT-X-MAP:X-URI=");
+	if (mode === "dangling duration")
+		f.recording.rewrite = (txt) => `${txt}\n#EXTINF:10.000,`;
+	if (mode === "zero duration")
+		f.recording.rewrite = (txt) =>
+			txt.replace("#EXTINF:10.000,\n101.mp4", "#EXTINF:0,\n101.mp4");
+	if (mode === "duplicate segment")
+		f.recording.rewrite = (txt) => txt.replace("101.mp4", "100.mp4");
+	if (mode === "repeated duration")
+		f.recording.rewrite = (txt) =>
+			txt.replace("101.mp4", "#EXTINF:10.000,\n101.mp4");
+	await f.start();
+	f.recording.segments = 103;
+	let output = "";
+	for (let i = 0; i < 6 && !output.includes(recordingBase); i++)
+		output = await f.poll(1000);
+
+	if (mode === "valid") expect(output).toContain(`${recordingBase}init-0.mp4`);
+	else {
+		expect(output).not.toContain(recordingBase);
+		expect(output).toContain("__ttvab_empty_hold_segment");
+	}
+});

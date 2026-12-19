@@ -478,7 +478,9 @@ function _hasWorkerMessageFields(
 			kind === "vod" &&
 			(entry === null ||
 				typeof entry === "string" ||
-				(typeof entry === "number" && Number.isFinite(entry)))
+				(typeof entry === "number" &&
+					Number.isSafeInteger(entry) &&
+					entry >= 0))
 		)
 			continue;
 		if (kind === "boolean" && typeof entry === "boolean") continue;
@@ -1431,15 +1433,14 @@ function _mergeAdPodProgress(value) {
 		}
 	}
 	let adTiming = shouldReplace ? null : current.adTiming;
-	if (
-		value.adTiming === null ||
-		(value.adTiming &&
-			(!adTiming || value.adTiming.startsAt >= adTiming.startsAt))
-	)
-		adTiming = value.adTiming;
+	const olderTiming =
+		adTiming && value.adTiming && value.adTiming.startsAt < adTiming.startsAt;
+	if (!olderTiming && value.adTiming !== undefined) adTiming = value.adTiming;
 	const entry = {
 		...(adTiming ? { adTiming } : {}),
-		pod: _mergeAdPodSnapshot(shouldReplace ? null : current?.pod, value?.pod),
+		pod: olderTiming
+			? current.pod
+			: _mergeAdPodSnapshot(shouldReplace ? null : current?.pod, value?.pod),
 		adIds: Array.from(adIds).slice(-50),
 		...(reportedAdIds.size
 			? { reportedAdIds: Array.from(reportedAdIds).slice(-50) }
@@ -1846,9 +1847,10 @@ function _shouldReplaceKeptBackupSession(
 		return true;
 	if (existing.m3u8 === incoming.m3u8 && existing.baseUrl === incoming.baseUrl)
 		return incoming.readAt >= existing.readAt;
-	return (
-		incoming.clean && (!existing.clean || incoming.readAt >= existing.readAt)
-	);
+	if (existing.clean !== incoming.clean) return incoming.clean;
+	return incoming.clean
+		? incoming.readAt >= existing.readAt
+		: incoming.openedAt < existing.openedAt;
 }
 
 function _getStorableBackupSession(

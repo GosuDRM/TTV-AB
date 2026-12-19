@@ -354,4 +354,22 @@ describe("replacement stream sessions kept across a page reload", () => {
 			(g.__TTVAB_STATE__ as Record<string, unknown>).KeptBackupSessions,
 		).toBeNull();
 	});
+	it.each(["old-first", "new-first", "one-batch"])(
+		"keeps the oldest ad-marked session across worker reports (%s)",
+		(order) => {
+			const now = Date.now();
+			const old = session("site", false, now - 6000, "older");
+			const recent = session("site", false, now - 1000, "recent");
+			if (order === "one-batch") store("live:test", [recent, old]);
+			else {
+				for (const entry of order === "old-first"
+					? [old, recent]
+					: [recent, old])
+					store("live:test", [entry]);
+			}
+			T<() => void>("_loadKeptBackupSessions")();
+			expect(stored().sessions).toHaveLength(1);
+			expect(stored().sessions[0].m3u8).toContain("/older/");
+		},
+	);
 });
