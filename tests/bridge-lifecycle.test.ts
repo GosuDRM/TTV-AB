@@ -91,6 +91,7 @@ beforeEach(() => {
 	(g.clearScheduledRetryFlush as () => boolean)();
 	(g.inFlightPersistRequests as Set<unknown>).clear();
 	g.persistWorkGeneration = 0;
+	g.counterEventsSince = 0;
 	g.extensionContextInvalidated = false;
 	(g.clearPersistedFlushRecovery as () => void)();
 	if (g.flushTimeout) {
@@ -135,6 +136,7 @@ beforeEach(() => {
 		ttvTurboMode: 0,
 		ttvAdsBlocked: 0,
 		ttvLanguage: 0,
+		ttvAdsAllowedChannels: 0,
 	});
 	Object.assign(g.bridgeState as Record<string, unknown>, {
 		enabled: true,
@@ -144,6 +146,7 @@ beforeEach(() => {
 		turboMode: false,
 		storedAdsCount: 0,
 		language: "auto",
+		adsAllowedChannels: [],
 	});
 	(g.pendingPageMessages as unknown[]).length = 0;
 });
@@ -2774,4 +2777,31 @@ describe("VOD ad attribution", () => {
 			).toEqual({ nextchannel: 1 });
 		},
 	);
+});
+
+it("gives the second VOD a full owner window", () => {
+	vi.useFakeTimers();
+	function vod(key: string) {
+		handlePageMessage({
+			type: "ttvab-ad-blocked",
+			detail: { delta: 1, mediaKey: key },
+		});
+	}
+	vod("vod:101");
+	vi.advanceTimersByTime(3800);
+	vod("vod:102");
+	vi.advanceTimersByTime(500);
+	handlePageMessage({
+		type: "ttvab-vod-owner",
+		detail: { mediaKey: "vod:102", channel: "second" },
+	});
+	vi.advanceTimersByTime(4200);
+	const records = runtimeMessages
+		.filter((m) => m.type === "ttvab-persist-counters")
+		.map((m) => m.detail);
+
+	expect(records).toEqual([
+		expect.objectContaining({ adsDelta: 1, channelDeltas: {} }),
+		expect.objectContaining({ adsDelta: 1, channelDeltas: { second: 1 } }),
+	]);
 });

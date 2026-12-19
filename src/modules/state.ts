@@ -160,6 +160,7 @@ function _getPendingBridgeCounterIdentity(message) {
 		safePageChannel,
 		safePageMediaKey,
 		safeCycleStartedAt,
+		message.occurredAt,
 	].join("|");
 }
 
@@ -375,7 +376,13 @@ function _bindBridgePortHandshake() {
 
 function _sendBridgeMessage(type, detail = null) {
 	if (typeof type !== "string" || !type) return false;
-	const message = { type, detail };
+	const message = {
+		type,
+		detail,
+		...(type === "ttvab-ad-blocked" || type === "ttvab-ad-seconds"
+			? { occurredAt: Date.now() }
+			: {}),
+	};
 	if (_bridgePort) {
 		try {
 			_bridgePort.postMessage(message);
