@@ -2,6 +2,19 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.8] - 2026-12-19
+
+Fixed
+
+- **Ad Report Retries** - If several reports fail at once, the retry keeps the end-of-break event with the correct ad. Missing ad details no longer use up the single retry.
+- **Turning Off Ad Spoofing** - Turning it off cancels pending reports and clears queued retries while ad blocking stays active.
+- **Streams Ending During Ads** - Ad Spoofing cancels pending reports when Twitch marks a stream as finished and ignores ads still listed in the final playlist.
+- **Background Ad Downloads** - A stalled download now frees up the next request after 10 seconds, even if the first request never responds.
+
+Added
+
+- **Ad Spoofing Diagnostics** - Generate Log lists completed, failed, cancelled, timed-out and pending background downloads separately from Twitch’s replies to ad reports.
+
 ## [44.0.7] - 2026-12-19
 
 Fixed
