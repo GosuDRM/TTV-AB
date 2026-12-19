@@ -109,6 +109,8 @@ function packagingFixture(
 	write("manifest.json", JSON.stringify(manifest(firefox)));
 	write("dist/manifest.json", JSON.stringify(manifest(firefox)));
 	write("dist/background.js", "");
+	write("dist/src/scripts/bridge.js", "globalThis.bridgeLoaded = true;");
+	write("dist/src/popup/translations.js", "globalThis.translations = {};");
 	write(
 		"dist/src/scripts/background.d.ts",
 		"declare const background: string;",
@@ -177,6 +179,17 @@ function packagingFixture(
 			const script = command === "python3" ? args[0] : null;
 			if (failure === "missing" && script === "tools/package_chrome.py") return;
 			if (
+				(failure === "corrupt-extension" &&
+					script === "tools/package_chrome.py") ||
+				(failure === "corrupt-source" && script === "tools/package_source.py")
+			) {
+				write(
+					archiveNames[failure === "corrupt-extension" ? 0 : 2],
+					"incomplete",
+				);
+				return;
+			}
+			if (
 				(failure === "extension" && script === "tools/package_chrome.py") ||
 				(failure === "source" && script === "tools/package_source.py")
 			) {
@@ -228,6 +241,8 @@ describe("build packaging contract", () => {
 			"manifest.json",
 			"src/popup/popup.html",
 			"src/popup/popup.js",
+			"src/popup/translations.js",
+			"src/scripts/bridge.js",
 			"src/scripts/content.js",
 		]);
 	});
@@ -369,7 +384,37 @@ describe("build packaging contract", () => {
 		]);
 	});
 
+	it.each(["src/scripts/bridge.js", "src/popup/translations.js"])(
+		"rejects an otherwise readable archive missing %s",
+		(file) => {
+			const { root, exit, archiveNames } = packagingFixture(
+				true,
+				"incomplete-runtime",
+				"",
+				(_, fixtureRoot) => rmSync(join(fixtureRoot, "dist", file)),
+			);
+			expect(exit).toHaveBeenCalledWith(1);
+			for (const name of archiveNames)
+				expect(existsSync(join(root, name))).toBe(false);
+		},
+	);
+
+	it.each([true, false])(
+		"rejects an unreadable extension archive even when packaging reports success (Firefox=%s)",
+		(firefox) => {
+			const { root, exit, archiveNames } = packagingFixture(
+				firefox,
+				"damaged-output",
+				"corrupt-extension",
+			);
+			expect(exit).toHaveBeenCalledWith(1);
+			for (const name of archiveNames)
+				expect(existsSync(join(root, name))).toBe(false);
+		},
+	);
+
 	it.each([
+		"corrupt-source",
 		"extension",
 		"source",
 		"missing",
