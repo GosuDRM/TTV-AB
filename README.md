@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v44.0.8 - 2026-12-19
+
+- **Ad Report Retries** - If several reports fail at once, the retry keeps the end-of-break event with the correct ad. Missing ad details no longer use up the single retry.
+- **Turning Off Ad Spoofing** - Turning it off cancels pending reports and clears queued retries while ad blocking stays active.
+- **Streams Ending During Ads** - Ad Spoofing cancels pending reports when Twitch marks a stream as finished and ignores ads still listed in the final playlist.
+- **Background Ad Downloads** - A stalled download now frees up the next request after 10 seconds, even if the first request never responds.
+- **Ad Spoofing Diagnostics** - Generate Log lists completed, failed, cancelled, timed-out and pending background downloads separately from Twitch’s replies to ad reports.
+
 ### v44.0.7 - 2026-12-19
 
 - **Ad Break Timer on Offline Channels** - The timer now disappears if the stream ends during an ad break.
@@ -99,14 +107,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Skipping Buffer Gaps** - Playback recovery checks that the destination is still buffered and steps aside if Twitch has already started seeking or changed the video source.
 - **Returning to the Original Stream** - Repeated copies of the same clean playlist no longer cost an extra check when the original stream resumes advancing.
 - **Playback Diagnostics** - Generate Log keeps recording quality switches during long sessions. It shows when video reaches the requested resolution, when another switch comes first, and what was buffered during the longest later stall.
-
-### v44.0.5 - 2026-12-18
-
-- **Returning to HD During Ads** - While 360p is playing, an HD source that showed ads can be checked again as soon as its wait ends. Time spent checking other sources no longer adds a second wait.
-- **Switching to a Backup** - When an ad-free backup is just behind the stream, the player checks again sooner for fresh video without replaying earlier segments.
-- **Returning to the Original Stream** - After a complete ad break, the first follow-up check can confirm progress against the last clean segment on the same stream. This can save one playlist update before playback returns.
-- **Playback Timing in Generate Log** - Logs now separate segment requests, retries and HTTP response times from observed video progress after each switch. They also show the exact age of a cached playlist in milliseconds.
-- **Clearer Playback Warnings** - Logs distinguish a return to a previously idle quality from a gap in the stream and group repeated copies of the same animation into one entry.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
