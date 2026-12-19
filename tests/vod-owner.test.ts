@@ -72,3 +72,74 @@ it.each(["ready", "pending", "new"])(
 		}
 	},
 );
+
+it("aborts at 4 s and waits 60 s to retry VOD owners", async () => {
+	const orig = window.__TTVAB_REAL_FETCH__;
+	vi.useFakeTimers();
+	vi.setSystemTime(100000);
+	try {
+		T<(scope: object) => void>("_declareState")(g);
+		let signal: AbortSignal;
+		window.__TTVAB_REAL_FETCH__ = vi.fn(
+			async (_, options) =>
+				new Promise((_, reject) => {
+					signal = options.signal;
+					signal.addEventListener("abort", () => reject(Error("aborted")));
+				}),
+		);
+		const lookup = T<(key: string) => string | null>("_getVodOwnerChannel");
+		lookup("vod:333");
+		await vi.advanceTimersByTimeAsync(3999);
+		expect(signal.aborted).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(signal.aborted).toBe(true);
+		await vi.advanceTimersByTimeAsync(59999);
+		lookup("vod:333");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(window.__TTVAB_REAL_FETCH__).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		lookup("vod:333");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(window.__TTVAB_REAL_FETCH__).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.clearAllTimers();
+		vi.useRealTimers();
+		window.__TTVAB_REAL_FETCH__ = orig;
+	}
+});
+it("defers a VOD retry after an immediate lookup error", async () => {
+	const orig = window.__TTVAB_REAL_FETCH__;
+	vi.useFakeTimers();
+	vi.setSystemTime(100000);
+	try {
+		window.__TTVAB_REAL_FETCH__ = vi.fn(
+			async () => new Response(null, { status: 503 }),
+		);
+		const lookup = T<(key: string) => string | null>("_getVodOwnerChannel");
+		lookup("vod:123456789");
+		await vi.advanceTimersByTimeAsync(59999);
+		lookup("vod:123456789");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(window.__TTVAB_REAL_FETCH__).toHaveBeenCalledOnce();
+	} finally {
+		window.__TTVAB_REAL_FETCH__ = orig;
+		vi.useRealTimers();
+	}
+});
+it("bounds concurrent VOD owner records", async () => {
+	const orig = window.__TTVAB_REAL_FETCH__;
+	try {
+		window.__TTVAB_REAL_FETCH__ = vi.fn(async () =>
+			Response.json({ data: { video: null } }),
+		);
+		for (let i = 0; i < 33; i++)
+			T<(key: string) => string | null>("_getVodOwnerChannel")(
+				`vod:${70000 + i}`,
+			);
+		expect(
+			(g._VodOwnerByVodID as Map<string, unknown>).size,
+		).toBeLessThanOrEqual(32);
+	} finally {
+		window.__TTVAB_REAL_FETCH__ = orig;
+	}
+});

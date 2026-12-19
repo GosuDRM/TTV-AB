@@ -16,8 +16,8 @@ function normalizeChannelName(value) {
 }
 
 function normalizeVodID(value) {
-	if (typeof value === "number" && Number.isFinite(value)) {
-		value = String(Math.trunc(value));
+	if (typeof value === "number" && Number.isSafeInteger(value)) {
+		value = String(value);
 	}
 	if (typeof value !== "string") return null;
 	const trimmed = value.trim();
@@ -371,7 +371,10 @@ const INITIAL_STORAGE_KEYS = [
 	"ttvAdsBlocked",
 	"ttvLanguage",
 	"ttvAdsAllowedChannels",
+	"ttvStatsResetAt",
+	"ttvWatchStatsSinceAt",
 ];
+let counterEventsSince = 0;
 let initialStorageReadGeneration = 0;
 let initialStorageReadFastRetries = 0;
 let initialStorageReadInFlight = false;
@@ -391,8 +394,7 @@ const MAX_PENDING_AD_MEASUREMENTS = 50;
 
 let pendingAdsDelta = 0;
 let pendingAdChannels = createChannelsMap();
-const pendingVodAds = new Map<string, number>();
-let vodOwnerDeadline = 0;
+const pendingVodAds = new Map<string, { delta: number; deadline: number }>();
 const VOD_OWNER_WAIT_MS = 4000;
 let pendingWatchSeconds = createChannelsMap();
 let pendingWatchIntervals = createChannelsMap();
@@ -999,9 +1001,8 @@ function clearScheduledFlush() {
 	flushTimeout = null;
 }
 
-function resetPendingCounters() {
-	pendingVodAds.clear();
-	vodOwnerDeadline = 0;
+function resetPendingCounters(keepVodOwners = false) {
+	if (!keepVodOwners) pendingVodAds.clear();
 	pendingAdsDelta = 0;
 	pendingAdChannels = createChannelsMap();
 	pendingWatchSeconds = createChannelsMap();
@@ -1085,12 +1086,6 @@ function sendLanguageToPage() {
 	});
 }
 
-function queueAdsDelta(delta) {
-	const safeDelta = Math.min(normalizeCount(delta), MAX_MESSAGE_DELTA);
-	if (safeDelta > 0) pendingAdsDelta += safeDelta;
-	return safeDelta;
-}
-
 function scheduleFlush(delay = FLUSH_DELAY_MS) {
 	if (bridgeState.turboMode) {
 		discardCounterWorkForTurboMode();
@@ -1107,29 +1102,42 @@ function scheduleFlush(delay = FLUSH_DELAY_MS) {
 	flushDueAt = dueAt;
 	flushTimeout = setTimeout(() => {
 		flushTimeout = null;
-		const remaining = vodOwnerDeadline - Date.now();
-		if (pendingVodAds.size && remaining > 0 && remaining <= VOD_OWNER_WAIT_MS) {
-			scheduleFlush(remaining);
-			return;
-		}
-		flushCounters();
+		flushCounters({ waitForOwners: true });
 	}, flushDelay);
 }
 
-function flushCounters(options: { fireAndForget?: boolean } = {}) {
+function flushCounters(
+	options: { fireAndForget?: boolean; waitForOwners?: boolean } = {},
+) {
 	if (bridgeState.turboMode) {
 		discardCounterWorkForTurboMode();
 		return;
 	}
 	const fireAndForget = options.fireAndForget === true;
 	clearScheduledFlush();
+	const now = Date.now();
+	let ownerWait = VOD_OWNER_WAIT_MS;
+	for (const [key, pending] of pendingVodAds) {
+		const remaining = pending.deadline - now;
+		if (
+			options.waitForOwners &&
+			remaining > 0 &&
+			remaining <= VOD_OWNER_WAIT_MS
+		) {
+			ownerWait = Math.min(ownerWait, remaining);
+			continue;
+		}
+		pendingAdsDelta += pending.delta;
+		pendingVodAds.delete(key);
+	}
+	if (pendingVodAds.size) scheduleFlush(ownerWait);
 	const adsDelta = pendingAdsDelta;
 	const channelDeltas = pendingAdChannels;
 	const watchDeltas = pendingWatchSeconds;
 	const watchIntervals = pendingWatchIntervals;
 	const adMeasurements = Array.from(pendingAdMeasurements.values());
 
-	resetPendingCounters();
+	resetPendingCounters(options.waitForOwners);
 
 	const hasWatchDeltas = Object.keys(watchDeltas).length > 0;
 	if (adsDelta === 0 && !hasWatchDeltas && adMeasurements.length === 0) {
@@ -1161,6 +1169,7 @@ function flushCounters(options: { fireAndForget?: boolean } = {}) {
 function hasPendingCounters() {
 	return (
 		pendingAdsDelta > 0 ||
+		pendingVodAds.size > 0 ||
 		pendingAdMeasurements.size > 0 ||
 		Object.keys(pendingWatchSeconds).length > 0
 	);
@@ -1242,6 +1251,11 @@ function handleStorageChanges(changes, namespace) {
 	if (changes.ttvTurboMode) {
 		storageChangeVersions.ttvTurboMode += 1;
 		const wasTurboMode = bridgeState.turboMode;
+		if (
+			changes.ttvTurboMode.newValue !== true &&
+			(wasTurboMode || changes.ttvTurboMode.oldValue === true)
+		)
+			counterEventsSince = Math.max(counterEventsSince, Date.now());
 		bridgeState.turboMode = changes.ttvTurboMode.newValue === true;
 		if (bridgeStateReady && bridgeState.turboMode !== wasTurboMode) {
 			sendStatsPausedToPage();
@@ -1261,6 +1275,11 @@ function handleStorageChanges(changes, namespace) {
 		);
 		if (bridgeStateReady) sendAdsAllowedChannelsToPage();
 	}
+	counterEventsSince = Math.max(
+		counterEventsSince,
+		normalizeCount(changes.ttvStatsResetAt?.newValue),
+		normalizeCount(changes.ttvWatchStatsSinceAt?.newValue),
+	);
 	if (changes.ttvStatsResetAt) {
 		resetPendingCounters();
 	}
@@ -1398,6 +1417,11 @@ function readInitialStorageState() {
 			if (storageChangeVersions.ttvAdsBlocked === readVersions.ttvAdsBlocked) {
 				bridgeState.storedAdsCount = normalizeCount(result.ttvAdsBlocked);
 			}
+			counterEventsSince = Math.max(
+				counterEventsSince,
+				normalizeCount(result.ttvStatsResetAt),
+				normalizeCount(result.ttvWatchStatsSinceAt),
+			);
 			bridgeStateReady = true;
 
 			broadcastState();
@@ -1495,36 +1519,51 @@ function handlePageBridgeMessage(rawMessage) {
 	}
 	if (message.type === "ttvab-vod-owner") {
 		const mediaKey = normalizeMediaKey(detail?.mediaKey);
-		const delta = pendingVodAds.get(mediaKey);
-		if (!delta) return;
+		const pending = pendingVodAds.get(mediaKey);
+		if (!pending) return;
+		const { delta, deadline } = pending;
 		pendingVodAds.delete(mediaKey);
-		const owner = normalizeChannelName(detail?.channel);
+		pendingAdsDelta += delta;
+		const owner =
+			Date.now() <= deadline && normalizeChannelName(detail?.channel);
 		if (owner)
 			pendingAdChannels[owner] =
 				normalizeCount(pendingAdChannels[owner]) + delta;
-		if (!pendingVodAds.size) scheduleFlush();
+		scheduleFlush();
 		return;
 	}
+	if (
+		(message.type === "ttvab-ad-blocked" ||
+			message.type === "ttvab-ad-seconds") &&
+		typeof message.occurredAt === "number" &&
+		message.occurredAt < counterEventsSince
+	)
+		return;
 	if (message.type === "ttvab-ad-blocked") {
 		if (!detail || !Number.isFinite(detail.delta)) return;
 		const eventPlaybackContext = getMessagePlaybackContext(detail);
 		const blockedChannel =
 			normalizeChannelName(detail.channel) || eventPlaybackContext.channelName;
-		const delta = queueAdsDelta(detail.delta);
-		if (blockedChannel && delta > 0) {
-			pendingAdChannels[blockedChannel] =
-				normalizeCount(pendingAdChannels[blockedChannel]) + delta;
-		} else if (delta > 0 && eventPlaybackContext.mediaKey?.startsWith("vod:")) {
-			const key = eventPlaybackContext.mediaKey;
-			if (pendingVodAds.size === 0)
-				vodOwnerDeadline = Date.now() + VOD_OWNER_WAIT_MS;
-			if (pendingVodAds.has(key) || pendingVodAds.size < 32) {
-				pendingVodAds.set(key, (pendingVodAds.get(key) || 0) + delta);
-			}
+		const delta = Math.min(normalizeCount(detail.delta), MAX_MESSAGE_DELTA);
+		if (!delta) return;
+		const key = eventPlaybackContext.mediaKey;
+		if (
+			!blockedChannel &&
+			key?.startsWith("vod:") &&
+			(pendingVodAds.has(key) || pendingVodAds.size < 32)
+		) {
+			const previous = pendingVodAds.get(key);
+			pendingVodAds.set(key, {
+				delta: (previous?.delta || 0) + delta,
+				deadline: previous?.deadline ?? Date.now() + VOD_OWNER_WAIT_MS,
+			});
+		} else {
+			pendingAdsDelta += delta;
+			if (blockedChannel)
+				pendingAdChannels[blockedChannel] =
+					normalizeCount(pendingAdChannels[blockedChannel]) + delta;
 		}
-		if (delta > 0) {
-			scheduleFlush();
-		}
+		scheduleFlush();
 		return;
 	}
 	if (message.type === "ttvab-ad-seconds") {
@@ -1546,12 +1585,9 @@ function handlePageBridgeMessage(rawMessage) {
 			if (!measurementKey || pendingAdMeasurements.has(measurementKey)) {
 				continue;
 			}
+			if (pendingAdMeasurements.size >= MAX_PENDING_AD_MEASUREMENTS)
+				flushCounters({ waitForOwners: true });
 			pendingAdMeasurements.set(measurementKey, measurement);
-			while (pendingAdMeasurements.size > MAX_PENDING_AD_MEASUREMENTS) {
-				const oldestKey = pendingAdMeasurements.keys().next().value;
-				if (oldestKey === undefined) break;
-				pendingAdMeasurements.delete(oldestKey);
-			}
 		}
 		if (measurements.length > 0) {
 			scheduleFlush();

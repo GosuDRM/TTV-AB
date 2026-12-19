@@ -259,3 +259,76 @@ describe("watch-time delivery across Turbo boundaries", () => {
 		expect(app.journal.size).toBe(0);
 	});
 });
+
+describe("ad counters queued before the bridge connects", () => {
+	function reconnect(app: ReturnType<typeof setup>) {
+		runInContext(
+			"_bridgePort = {postMessage: relay}; _flushBridgeMessageQueue()",
+			app.page,
+		);
+		return app.flush();
+	}
+
+	it("persists both batches when reconnecting with more than 50 measurements", async () => {
+		const app = setup(false);
+		runInContext("_bridgePort = null", app.page);
+		const send = runInContext("_sendBridgeMessage", app.page);
+		for (const [start, size] of [
+			[0, 50],
+			[50, 10],
+		]) {
+			send("ttvab-ad-seconds", {
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 1000,
+				measurements: Array.from({ length: size }, (_, i) => ({
+					id: `stitched-ad-${start + i}`,
+					durationMilliseconds: 1000,
+				})),
+			});
+		}
+		await reconnect(app);
+		expect(app.stored.ttvStats).toMatchObject({
+			measuredAds: 60,
+			adMillisecondsSaved: 60000,
+		});
+	});
+
+	it.each(["reset", "turbo"])(
+		"counts only new ads when the queue spans a %s boundary",
+		async (boundary) => {
+			const app = setup(boundary === "turbo");
+			runInContext("_bridgePort = null", app.page);
+			const send = runInContext("_sendBridgeMessage", app.page);
+			const queue = (id: string, durationMilliseconds: number) => {
+				const context = {
+					mediaKey: "live:testchannel",
+					channel: "testchannel",
+					cycleStartedAt: 1000,
+				};
+				send("ttvab-ad-blocked", { ...context, count: 47, delta: 1 });
+				send("ttvab-ad-seconds", {
+					...context,
+					measurements: [{ id, durationMilliseconds }],
+				});
+			};
+			queue("old", 30000);
+			app.advance(1000);
+			if (boundary === "turbo") app.toggle(false);
+			else {
+				await runInContext("resetStatistics()", app.background);
+				runInContext(
+					"handleStorageChanges({ttvStatsResetAt:{newValue:Date.now()},ttvAdsBlocked:{newValue:0}},'local')",
+					app.bridge,
+				);
+			}
+			app.advance(1000);
+			queue("new", 15000);
+			await reconnect(app);
+			expect(app.stored.ttvAdsBlocked).toBe(boundary === "turbo" ? 47 : 1);
+			expect(app.stored.ttvStats).toMatchObject({
+				measuredAds: 1,
+				adMillisecondsSaved: 15000,
+			});
+		},
+	);
+});
