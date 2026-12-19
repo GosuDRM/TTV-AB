@@ -528,9 +528,11 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				ads: 0,
 				milliseconds: 0,
 				unmeasuredAdIds: new Set(),
+				occurrences: [],
 			};
 		}
 		const breakMeasurement = info._AdBreakMeasurement;
+		const pending: typeof breakMeasurement.occurrences = [];
 		const measurements = [];
 		const measurementKeys = new Set<string>();
 		for (const line of textStr.split(/\r?\n/)) {
@@ -548,20 +550,16 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 			const occurrenceKey = startDateMilliseconds
 				? `${measurementKey}:${startDateMilliseconds}`
 				: measurementKey;
-			if (
-				!Number.isFinite(durationMilliseconds) ||
-				durationMilliseconds <= 0 ||
-				durationMilliseconds > 600000
-			) {
-				if (
-					!info.MeasuredAdIds.has(occurrenceKey) &&
-					breakMeasurement.unmeasuredAdIds.size < 50
-				)
-					breakMeasurement.unmeasuredAdIds.add(occurrenceKey);
-				continue;
+			const usableDuration =
+				Number.isFinite(durationMilliseconds) &&
+				durationMilliseconds > 0 &&
+				durationMilliseconds <= 600000;
+			if (usableDuration) {
+				breakMeasurement.unmeasuredAdIds.delete(occurrenceKey);
+				breakMeasurement.unmeasuredAdIds.delete(measurementKey);
 			}
-			breakMeasurement.unmeasuredAdIds.delete(occurrenceKey);
 			if (
+				usableDuration &&
 				standardDurationSeconds > 0 &&
 				twitchDurationSeconds > 0 &&
 				Math.abs(standardDurationSeconds - twitchDurationSeconds) >= 0.5
@@ -580,9 +578,41 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 			if (
 				info.MeasuredAdIds.has(occurrenceKey) ||
 				measurementKeys.has(occurrenceKey)
-			) {
+			)
+				continue;
+			const position = attr["X-TV-TWITCH-AD-POD-POSITION"] || "";
+			const roll = (attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
+			const sameOccurrence = (prior: (typeof pending)[number]) =>
+				prior.id === stitchedAdId &&
+				(!prior.position || !position || prior.position === position) &&
+				(!prior.roll || !roll || prior.roll === roll) &&
+				(!prior.start ||
+					!startDateMilliseconds ||
+					prior.start === startDateMilliseconds ||
+					(usableDuration &&
+						Math.abs(prior.start - startDateMilliseconds) <
+							Math.min(prior.duration, durationMilliseconds) / 2));
+			const prior =
+				pending.find(sameOccurrence) ||
+				breakMeasurement.occurrences.find(sameOccurrence);
+			if (prior) {
+				prior.start ||= startDateMilliseconds;
+				prior.position ||= position;
+				prior.roll ||= roll;
 				continue;
 			}
+			if (!usableDuration) {
+				if (breakMeasurement.unmeasuredAdIds.size < 50)
+					breakMeasurement.unmeasuredAdIds.add(occurrenceKey);
+				continue;
+			}
+			pending.push({
+				id: stitchedAdId,
+				position,
+				roll,
+				start: startDateMilliseconds,
+				duration: durationMilliseconds,
+			});
 			measurementKeys.add(occurrenceKey);
 			measurements.push({
 				id: stitchedAdId,
@@ -604,6 +634,9 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				}),
 			);
 			if (!didPost) return;
+			breakMeasurement.occurrences = breakMeasurement.occurrences
+				.concat(pending)
+				.slice(-500);
 			breakMeasurement.ads += measurements.length;
 			for (const measurement of measurements) {
 				breakMeasurement.milliseconds += measurement.durationMilliseconds;
