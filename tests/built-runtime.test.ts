@@ -723,3 +723,50 @@ describe("mid-break quality in the shipped script and worker", () => {
 		expect(flips, trace).toBe(0);
 	});
 });
+
+it.each(["cached", "explicit", "ok"])(
+	"serves a fetchable initialization URL from the built worker (%s)",
+	async (mode) => {
+		const { createWorker } = loadBuiltPage();
+		const init =
+			mode === "explicit"
+				? "https://media.example/_404/init.mp4"
+				: "https://media.example/live/init.mp4";
+		const master = `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS="mp4a.40.2,avc1.64002a"\n${mediaUrl}`;
+		const playlist = cleanMedia
+			.replace(
+				"#EXT-X-PROGRAM-DATE-TIME:",
+				`#EXT-X-MAP:URI="${init}"\n#EXT-X-PROGRAM-DATE-TIME:`,
+			)
+			.replaceAll(".ts", ".m4s");
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === masterUrl) return new Response(master);
+			if (url === mediaUrl) return new Response(playlist);
+			if (mode === "ok" && url === init) return new Response("init bytes");
+			if (url.startsWith("data:video/mp4;base64,"))
+				return new Response(Buffer.from(url.split(",")[1], "base64"));
+			return new Response(null, { status: 404 });
+		});
+		const { scope } = startBuiltWorker(createWorker(), rawFetch);
+		await scope.fetch(masterUrl);
+		if (mode === "cached") {
+			scope.__TTVAB_STATE__.CurrentAdMediaKey = "live:buildtest";
+			scope.__TTVAB_STATE__.AdSegmentCache.set(init, Date.now());
+		}
+		const text = await (await scope.fetch(mediaUrl)).text();
+		const uri = text.match(/#EXT-X-MAP:URI="([^"]*)"/)?.[1];
+		expect(uri).toBeTruthy();
+		const response = await scope.fetch(uri);
+		expect(response.ok).toBe(true);
+		if (mode === "ok") {
+			expect(uri).toBe(init);
+			expect(await response.text()).toBe("init bytes");
+		} else {
+			expect(uri).not.toBe(init);
+			const bytes = Buffer.from(await response.arrayBuffer());
+			expect(bytes.toString("ascii", 4, 8)).toBe("ftyp");
+			expect(bytes.includes("moov")).toBe(true);
+		}
+	},
+);

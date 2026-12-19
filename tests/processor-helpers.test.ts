@@ -15508,3 +15508,21 @@ describe("_processM3U8 finished ad block release", () => {
 		expect(releaseNative(info, NATIVE_URL, held)).toBe(held);
 	});
 });
+
+it.each([true, false])(
+	"uses the current pod's numbering after a zero-based preroll (current zero-based=%s)",
+	(zeroPosition) => {
+		const complete = T<(info: object) => boolean>("_isCurrentAdPodComplete");
+		const info = makeInfo({
+			ObservedZeroAdPodPosition: true,
+			CurrentAdPod: {
+				key: "midroll|4",
+				length: 4,
+				adIds: new Set(["mid-3"]),
+				maxPosition: 3,
+				zeroPosition,
+			},
+		});
+		expect(complete(info)).toBe(zeroPosition);
+	},
+);

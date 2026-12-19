@@ -2248,10 +2248,10 @@ function _isCurrentAdPodComplete(info: TTVABStreamInfo) {
 			Number(pod ? pod.maxPosition : info.MaxObservedAdPodPosition) || 0,
 		),
 	);
-	const zeroBased =
-		pod?.zeroPosition === true ||
-		(!info._CompletedAdPod?.superseded &&
-			info.ObservedZeroAdPodPosition === true);
+	const zeroBased = pod
+		? pod.zeroPosition === true
+		: !info._CompletedAdPod?.superseded &&
+			info.ObservedZeroAdPodPosition === true;
 	return (
 		observedAds >= expectedLength ||
 		_matchesCompletedAdPod(info) ||
@@ -12256,7 +12256,10 @@ async function _refreshHeldAutoplayBackupPlaylist(
 			return fail("no segments");
 		const hasAds =
 			_hasPlaylistAdMarkers(m3u8) ||
-			_playlistHasKnownAdSegments(m3u8, { includeCached: false });
+			_playlistHasKnownAdSegments(m3u8, {
+				includeCached: false,
+				includeCachedMaps: true,
+			});
 		if (hasAds) return fail("ad-marked");
 		if (info.BackupEncodingsM3U8Cache?.autoplay !== encCache)
 			return fail("superseded");
@@ -12674,6 +12677,7 @@ function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
 	);
 	let sequence = _parsePlaylistFirstMediaSequence(text) ?? 0;
 	const segments: TTVABRecordingSegment[] = [];
+	const seenUris = new Set<string>();
 	let ownOffset = null;
 	let map = null;
 	let discontinuity = 0;
@@ -12684,7 +12688,8 @@ function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
 	for (const rawLine of text.split("\n")) {
 		const line = rawLine.trimEnd();
 		if (line.startsWith("#EXT-X-MAP:")) {
-			if (segments.length && !map) return null;
+			if ((segments.length && !map) || !_getTaggedPlaylistUri(line).trim())
+				return null;
 			map = line;
 			startsMap = true;
 		} else if (line === "#EXT-X-DISCONTINUITY") {
@@ -12692,10 +12697,13 @@ function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
 			startsDiscontinuity = true;
 		} else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
 			time = Date.parse(line.slice(25));
-		else if (line.startsWith("#EXTINF:"))
-			duration = Math.round(Number.parseFloat(line.slice(8)) * 1000);
-		else if (line && !line.startsWith("#")) {
-			if (!(duration > 0)) return null;
+		else if (line.startsWith("#EXTINF:")) {
+			if (Number.isFinite(duration)) return null;
+			duration = Math.round(Number(line.slice(8).split(",")[0]) * 1000);
+			if (!Number.isSafeInteger(duration) || duration <= 0) return null;
+		} else if (line && !line.startsWith("#")) {
+			if (!(duration > 0) || seenUris.has(line)) return null;
+			seenUris.add(line);
 			if (Number.isFinite(time)) ownOffset = time - elapsed;
 			segments.push({
 				sequence,
@@ -12715,7 +12723,7 @@ function _parseRecordingPlaylist(text: string): TTVABRecordingPlaylist | null {
 			startsMap = false;
 		}
 	}
-	return segments.length
+	return segments.length && !Number.isFinite(duration)
 		? {
 				version: Number(text.match(/#EXT-X-VERSION:(\d+)/)?.[1]) || 3,
 				targetDuration,
@@ -13297,6 +13305,7 @@ async function _fetchBackupVariant(
 				(_hasPlaylistAdMarkers(m3u8) ||
 					_playlistHasKnownAdSegments(m3u8, {
 						includeCached: Boolean(earlyRetry?.mappedRequest),
+						includeCachedMaps: true,
 					})),
 		);
 		return { status: response.status, m3u8, metadata, playable, hasAds };

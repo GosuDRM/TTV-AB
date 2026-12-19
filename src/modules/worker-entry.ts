@@ -22,6 +22,9 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 		case "UpdatePlayerIsPlaying":
 			return typeof value === "boolean";
 		case "UpdateAdsBlocked":
+			return (
+				typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+			);
 		case "UpdatePagePlaybackVisibleSinceAt":
 		case "UpdateBackupSearchForceRefresh":
 			return typeof value === "number" && Number.isFinite(value);
