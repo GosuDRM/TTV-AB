@@ -280,3 +280,12 @@ describe("popup update notice markup", () => {
 		}
 	});
 });
+
+it("rejects a release above the browser's prerelease major version", async () => {
+	const runtime = firefoxRuntime("28.0.0", "163.0a1");
+	const actual = await helpers.check(runtime, async () =>
+		amoResponse("28.0.1", "164.0"),
+	);
+
+	expect(actual?.latest).toBe("28.0.0");
+});

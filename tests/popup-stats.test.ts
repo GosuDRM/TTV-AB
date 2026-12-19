@@ -99,15 +99,15 @@ beforeEach(() => {
 		storage: {
 			local: {
 				get: (
-					keys: string[],
+					keys: string[] | string,
 					callback: (value: Record<string, unknown>) => void,
 				) => {
 					const result: Record<string, unknown> = {};
-					for (const key of keys) {
+					for (const key of Array.isArray(keys) ? keys : [keys]) {
 						if (key in storageData)
 							result[key] = structuredClone(storageData[key]);
 					}
-					callback(result);
+					queueMicrotask(() => callback(result));
 				},
 				set: (value: Record<string, unknown>, callback?: () => void) => {
 					Object.assign(storageData, value);
@@ -447,6 +447,7 @@ describe("popup statistics", () => {
 		await settle();
 
 		element("statsExportButton").click();
+		await settle();
 		expect(downloads).toHaveLength(1);
 		expect(downloads[0].download).toMatch(
 			/^ttv-ab-statistics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.json$/,
@@ -551,6 +552,7 @@ describe("popup statistics", () => {
 		element("channelList").querySelector<HTMLElement>(".channel-item")?.click();
 		expect(element("channelModalShareBar").style.width).toBe("0%");
 		updateStatistics(statsWithChannels({ somestreamer: { ads: 5 } }));
+		await settle();
 
 		expect(element("channelModalBreaks").textContent).toBe("5");
 		expect(element("channelModalShareBar").style.width).toBe("50%");
@@ -1304,4 +1306,68 @@ describe("bug report flow", () => {
 		);
 		expect(element("logDialogGenerate").textContent).toBe("Try again");
 	});
+});
+
+it("ignores stale channel status after switching", async () => {
+	let answer: (response: Response) => void;
+	storageData = {
+		ttvAdsBlocked: 10,
+		ttvStats: {
+			channels: { firststreamer: { ads: 6 }, secondstreamer: { ads: 4 } },
+		},
+	};
+	vi.spyOn(window, "fetch").mockImplementation(async (_url, init) => {
+		const body = JSON.parse(String(init?.body));
+		if (
+			String(body.query).includes("lastBroadcast") &&
+			body.variables.login === "firststreamer"
+		)
+			return new Promise<Response>((resolve) => {
+				answer = resolve;
+			});
+		return Response.json({ data: { user: { stream: null } } });
+	});
+	mountPopup();
+	await settle();
+	element("statsToggle").click();
+	for (const name of ["firststreamer", "secondstreamer"]) {
+		element("channelList").querySelector(`[data-channel="${name}"]`).click();
+		await settle();
+		if (name === "firststreamer") element("channelModalClose").click();
+	}
+	expect(element("channelModalPulse").classList.contains("is-live")).toBe(
+		false,
+	);
+	answer(
+		Response.json({
+			data: {
+				user: {
+					stream: {
+						id: "1",
+						createdAt: new Date(Date.now() - 60000).toISOString(),
+					},
+				},
+			},
+		}),
+	);
+	await settle();
+	const live = element("channelModalPulse").classList.contains("is-live");
+	element("channelModalClose").click();
+	expect(live).toBe(false);
+});
+it("runs update check and renders newer release in mounted popup", async () => {
+	Object.assign(chrome.runtime, {
+		getManifest: () => ({
+			version: "23.0.1",
+			update_url: "https://example.invalid/",
+		}),
+		requestUpdateCheck: vi.fn(async () => ({
+			status: "update_available",
+			version: "23.1.0",
+		})),
+	});
+	mountPopup();
+	await settle();
+	expect(chrome.runtime.requestUpdateCheck).toHaveBeenCalledOnce();
+	expect(element("updateBadge").hidden).toBe(false);
 });

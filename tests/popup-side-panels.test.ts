@@ -250,7 +250,7 @@ describe("popup side panels", () => {
 							if (key in storageData)
 								result[key] = structuredClone(storageData[key]);
 						}
-						callback(result);
+						queueMicrotask(() => callback(result));
 					},
 					set: (value: Record<string, unknown>, callback?: () => void) => {
 						Object.assign(storageData, value);
@@ -272,7 +272,7 @@ describe("popup side panels", () => {
 				query: (
 					_query: unknown,
 					callback?: (tabs: Array<{ id?: number; url?: string }>) => void,
-				) => callback?.(activeTab ? [activeTab] : []),
+				) => queueMicrotask(() => callback?.(activeTab ? [activeTab] : [])),
 			},
 		};
 	});
@@ -514,6 +514,49 @@ describe("popup side panels", () => {
 			document.documentElement.classList.contains("allowed-panel-open"),
 		).toBe(false);
 		expect(document.activeElement).toBe(button);
+	});
+
+	it("ignores the initial allowed list after onChanged", async () => {
+		const loc = chrome.storage.local;
+		const get = loc.get;
+		let reply: (value: Record<string, unknown>) => void;
+		loc.get = (keys, cb) => {
+			if (keys[0] === "ttvAdsAllowedChannels") {
+				reply = cb;
+				return;
+			}
+			get(keys, cb);
+		};
+		mountPopup();
+		await settle();
+		storageData.ttvAdsAllowedChannels = ["supportme"];
+		emitStorageChange({ ttvAdsAllowedChannels: { newValue: ["supportme"] } });
+		const toggle = element<HTMLInputElement>("allowedNowToggle");
+		expect(toggle.checked).toBe(true);
+		reply({ ttvAdsAllowedChannels: [] });
+		await settle();
+
+		expect(toggle.checked).toBe(true);
+	});
+	it("ignores an old stream reply arriving after reload", async () => {
+		let reply: (value: Record<string, unknown>) => void;
+		chrome.tabs.sendMessage = (_, m, _options, cb) => {
+			if (m?.type === "ttvab-get-ads-allowed-stream") reply = cb;
+		};
+		mountPopup();
+		await settle();
+		element("allowedChannelsButton").click();
+		const toggle = element<HTMLInputElement>("allowedNowToggle");
+		toggle.checked = true;
+		toggle.dispatchEvent(new Event("change"));
+		await settle();
+		element("allowedReloadButton").click();
+		await settle();
+		expect(element("allowedPending").hidden).toBe(true);
+		reply({ stream: { channel: "supportme", allowed: false } });
+		await settle();
+
+		expect(element("allowedPending").hidden).toBe(true);
 	});
 
 	it("allows the watched channel through the background and offers a tab reload", async () => {

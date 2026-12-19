@@ -1577,6 +1577,30 @@ describe("diagnostic checkpoints outside Twitch tabs", () => {
 		expect((await read(2)).ok).toBe(false);
 	});
 
+	it.each([
+		["live:alice", "?channel=Alice", "?channel=bob"],
+		["vod:123", "?video=v123", "?video=v456"],
+		["vod:123", "?vod=123", "?channel=alice"],
+	])(
+		"keeps a player checkpoint specific to its media (%s, %s)",
+		async (pageMediaKey, query, other) => {
+			const pageUrl = "https://player.twitch.tv/";
+			const current = `${pageUrl}${query}&parent=example.com`;
+			const source = { ...sender, url: current, tab: { id: 1, url: current } };
+			const entry = { ...checkpoint(), context: { pageUrl, pageMediaKey } };
+			expect(await retain(entry, source)).toEqual({ ok: true });
+			expect((await read(1, `${pageUrl}${query}`)).checkpoint).toEqual(entry);
+			expect((await read(1, `${pageUrl}${other}`)).ok).toBe(false);
+			expect(
+				await retain(entry, {
+					...source,
+					tab: { id: 1, url: `${pageUrl}${other}` },
+				}),
+			).toEqual({ ok: false });
+			expect(JSON.stringify(sessionData)).not.toContain("parent=example.com");
+		},
+	);
+
 	it("keeps the previous page load's last snapshot after the tab reloads", async () => {
 		const readPrevious = (loadId?: string) =>
 			send(
