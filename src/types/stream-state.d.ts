@@ -139,6 +139,7 @@ type TTVABNativeReloadConfirmation = {
 	reloadAt: number;
 	loaderEpoch: number;
 	confirmed?: boolean;
+	earlyRetryUsed?: boolean;
 };
 
 type TTVABAdRollContext = {

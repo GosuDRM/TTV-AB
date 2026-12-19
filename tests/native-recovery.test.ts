@@ -657,6 +657,14 @@ describe("compatible native playlist return", () => {
 				await f.serve(true);
 				expect(f.info.NativeRecoveryCandidateCleanCount).toBe(0);
 				expect(f.restored()).toBeUndefined();
+				const checks = () =>
+					f.report.mock.calls
+						.filter(([, message]) => message.key === "NativeReturnCheck")
+						.map(([, message]) => message.checking);
+				expect(checks()).toEqual([false]);
+				await f.poll();
+				expect(checks()).toEqual([false, true]);
+				expect(f.restored()).toBeUndefined();
 				return;
 			}
 			await f.poll();
@@ -808,6 +816,7 @@ describe("compatible native playlist return", () => {
 				'#EXT-X-MAP:URI="https://edge.example/init.mp4"',
 			);
 			expect(output).not.toMatch(/backup-|stitched-ad/);
+			expect(f.restored()?.bufferedAvcRecovery).toBeUndefined();
 			expect(f.restored()).toMatchObject({
 				requiresReload: false,
 				continuePlayback: true,
@@ -975,6 +984,7 @@ describe("compatible native playlist return", () => {
 				continuePlayback: true,
 				refreshAccessToken: false,
 			});
+			expect(f.restored()?.bufferedAvcRecovery).toBe(true);
 			expect(f.info.IsHoldingBackupAfterAd).toBe(false);
 			expect(f.info._PendingPostAdNativeMaster).toMatchObject({
 				playlistUrl: nativeUrl,
@@ -3155,6 +3165,111 @@ describe("bounded native session preservation", () => {
 		await context._processM3U8(nativeUrl, current, fetch);
 		expect(pending.consumed).toBe(true);
 	});
+
+	it.each([
+		"fresh",
+		"unchanged",
+		"empty",
+		"http",
+		"renewed ads",
+		"already tried",
+		"no reload",
+		"new loader",
+		"new page",
+		"aborted",
+	])(
+		"checks a just-behind native playlist early only during the current player rebuild (%s)",
+		async (outcome) => {
+			const f = setup(false);
+			const { context, info, state, fetch, serve, restored } = f;
+			state.PreferredQualityGroup = "1080p60";
+			for (let index = 0; index < 30 && !restored(); index++) await serve();
+			context.fetch = fetch;
+			context._hookWorkerFetch();
+			await context.fetch(masterUrl.replaceAll("owned", "fresh"));
+			const confirmation = {
+				mediaKey: info.MediaKey,
+				pageMediaKey: state.PageMediaKey,
+				pageGeneration: Number(state.PagePlaybackContextGeneration) || 0,
+				cycleStartedAt: state.LastAdEndedCycleStartedAt,
+				earlyRetryUsed: outcome === "already tried",
+				reloadAt: Date.now(),
+				loaderEpoch: Number(info.NativeRecoveryLoaderEpoch) || 0,
+			};
+			if (outcome !== "no reload")
+				info._PendingNativeReloadConfirmation = confirmation;
+			info._LivePlaylistTimeline = {
+				identity: "backup",
+				backup: true,
+				minimumTime: 0,
+				lastEndTime: Date.parse("2026-09-20T18:10:06.400Z"),
+			};
+			const dated = (sequence: number, time: string) =>
+				playlist(sequence, "native").replace(
+					"#EXTINF:",
+					`#EXT-X-PROGRAM-DATE-TIME:2026-09-20T${time}Z\n#EXTINF:`,
+				);
+			const old = dated(2000, "18:10:00");
+			const next = dated(2001, "18:10:02");
+			const startedAt = Date.now();
+			const signal = new AbortController();
+			context._waitForAbortableDelay = vi.fn(async (ms: number) => {
+				f.advance(ms);
+				if (outcome === "aborted") signal.abort();
+				if (outcome === "new loader") info.NativeRecoveryLoaderEpoch = 2;
+			});
+			const times: number[] = [];
+			const refetch = vi.fn(async (input, options) => {
+				if (String(input) !== nativeUrl) return fetch(input, options);
+				times.push(Date.now() - startedAt);
+				f.advance(100);
+				if (outcome === "new page") state.PagePlaybackContextGeneration = 4;
+				if (times.length === 1) {
+					if (outcome === "renewed ads")
+						return new Response(playlist(2001, "renewed-ad", true));
+					if (outcome === "unchanged") return new Response(old);
+					if (outcome === "http") return new Response("", { status: 503 });
+					if (outcome === "empty") return new Response("#EXTM3U");
+				}
+				return new Response(next);
+			});
+			const result = context._processM3U8(
+				nativeUrl,
+				old,
+				refetch,
+				signal.signal,
+			);
+			if (["new loader", "new page", "aborted"].includes(outcome)) {
+				await expect(result).rejects.toMatchObject({ name: "AbortError" });
+				expect(times).toEqual(outcome === "new page" ? [500] : []);
+				expect(info._PendingPostAdNativeMaster?.consumed).not.toBe(true);
+				return;
+			}
+			if (outcome === "renewed ads") {
+				const output = await result.catch((error) => {
+					expect(error.name).toBe("AbortError");
+					return "";
+				});
+				expect(times[0]).toBe(500);
+				expect(output).not.toMatch(/stitched-ad|renewed-ad/);
+				expect(
+					f.report.mock.calls.some(
+						([, event]) => event.key === "PostAdNativeReloadReady",
+					),
+				).toBe(false);
+				return;
+			}
+			expect(await result).toContain("native-2003.ts");
+			expect(times).toEqual(
+				outcome === "no reload" || outcome === "already tried"
+					? [1000]
+					: outcome === "fresh"
+						? [500]
+						: [500, 1000],
+			);
+			expect(info._PendingPostAdNativeMaster.consumed).toBe(true);
+		},
+	);
 
 	it("waits for the next native window instead of failing a request that is just behind the served backup", async () => {
 		const { context, info, state, fetch, serve, restored } = setup();

@@ -100,10 +100,24 @@ function _clearAdTimerOverlay() {
 function _updateAdTimerOverlay() {
 	try {
 		const state = __TTVAB_STATE__;
-		const mediaKey = _normalizeMediaKey(state?.CurrentAdMediaKey);
-		const progress = state?.AdPodProgressByMediaKey?.[mediaKey];
-		const cycleStartedAt = Number(progress?.cycleStartedAt);
 		const now = Date.now();
+		const recovery =
+			!state?.CurrentAdMediaKey &&
+			!state?.CurrentAdChannel &&
+			typeof _PostAdRecoveryTransactionState !== "undefined" &&
+			_PostAdRecoveryTransactionState.timerPageGeneration ===
+				(Number(state?.PagePlaybackContextGeneration) || 0) &&
+			_PostAdRecoveryTransactionState.expiresAt > now &&
+			_PostAdRecoveryTransactionState.mediaKey === state?.LastAdEndedMediaKey &&
+			_PostAdRecoveryTransactionState.cycleStartedAt ===
+				state?.LastAdEndedCycleStartedAt
+				? _PostAdRecoveryTransactionState
+				: null;
+		const mediaKey = _normalizeMediaKey(
+			state?.CurrentAdMediaKey || recovery?.mediaKey,
+		);
+		const progress = recovery || state?.AdPodProgressByMediaKey?.[mediaKey];
+		const cycleStartedAt = Number(progress?.cycleStartedAt);
 		if (
 			!_adTimerEnabled ||
 			state?.IsAdStrippingEnabled !== true ||
@@ -177,11 +191,12 @@ function _updateAdTimerOverlay() {
 		const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 		const { localeTag } = _getPageLanguage();
 		if (overlay.lang !== localeTag) overlay.lang = localeTag;
-		const podEndsAt = progress?.adTiming?.podEndsAt || 0;
+		const control = _pageAdCycleControlByMediaKey.get(mediaKey);
 		const labels = _getPageText();
-		const label =
-			podEndsAt > 0 && now >= podEndsAt
-				? labels.returningToStream
+		const label = recovery
+			? labels.returningToStream
+			: control?.cycleStartedAt === cycleStartedAt && control.checkingStream
+				? labels.checkingStream
 				: labels.adBreak;
 		const text = `${label} · ${elapsed}`;
 		if (overlay.textContent !== text) overlay.textContent = text;
@@ -333,6 +348,7 @@ const _PAGE_TEXT = {
 		dismiss: "Dismiss",
 		welcomePill: "Active",
 		adBreak: "Ad break",
+		checkingStream: "Checking stream",
 		returningToStream: "Returning to stream",
 		welcomeTitle: "You're all set",
 		welcomeBody:
@@ -359,6 +375,7 @@ const _PAGE_TEXT = {
 		dismiss: "Descartar",
 		welcomePill: "Activo",
 		adBreak: "Pausa publicitaria",
+		checkingStream: "Comprobando directo",
 		returningToStream: "Volviendo al directo",
 		welcomeTitle: "Todo listo",
 		welcomeBody:
@@ -386,6 +403,7 @@ const _PAGE_TEXT = {
 		dismiss: "Ignorer",
 		welcomePill: "Actif",
 		adBreak: "Coupure pub",
+		checkingStream: "Vérification du direct",
 		returningToStream: "Retour au direct",
 		welcomeTitle: "Tout est prêt",
 		welcomeBody:
@@ -413,6 +431,7 @@ const _PAGE_TEXT = {
 		dismiss: "Schließen",
 		welcomePill: "Aktiv",
 		adBreak: "Werbepause",
+		checkingStream: "Stream wird geprüft",
 		returningToStream: "Zurück zum Stream",
 		welcomeTitle: "Alles bereit",
 		welcomeBody:
@@ -440,6 +459,7 @@ const _PAGE_TEXT = {
 		dismiss: "Dispensar",
 		welcomePill: "Ativo",
 		adBreak: "Intervalo de anúncios",
+		checkingStream: "Verificando transmissão",
 		returningToStream: "Voltando à transmissão",
 		welcomeTitle: "Tudo pronto",
 		welcomeBody:
@@ -467,6 +487,7 @@ const _PAGE_TEXT = {
 		dismiss: "Chiudi",
 		welcomePill: "Attivo",
 		adBreak: "Pausa pubblicitaria",
+		checkingStream: "Verifica della diretta",
 		returningToStream: "Ritorno alla diretta",
 		welcomeTitle: "È tutto pronto",
 		welcomeBody:
@@ -494,6 +515,7 @@ const _PAGE_TEXT = {
 		dismiss: "閉じる",
 		welcomePill: "有効",
 		adBreak: "広告ブレイク",
+		checkingStream: "配信を確認中",
 		returningToStream: "配信に復帰中",
 		welcomeTitle: "準備完了です",
 		welcomeBody:
@@ -521,6 +543,7 @@ const _PAGE_TEXT = {
 		dismiss: "닫기",
 		welcomePill: "활성",
 		adBreak: "광고 구간",
+		checkingStream: "방송 확인 중",
 		returningToStream: "방송 복귀 중",
 		welcomeTitle: "준비 완료",
 		welcomeBody:
@@ -548,6 +571,7 @@ const _PAGE_TEXT = {
 		dismiss: "关闭",
 		welcomePill: "已启用",
 		adBreak: "广告时段",
+		checkingStream: "正在检查直播",
 		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就绪",
 		welcomeBody: "Twitch 直播和回放中的广告现在会被自动拦截，无需任何设置。",
@@ -573,6 +597,7 @@ const _PAGE_TEXT = {
 		dismiss: "關閉",
 		welcomePill: "已啟用",
 		adBreak: "廣告時段",
+		checkingStream: "正在檢查實況",
 		returningToStream: "正在返回實況",
 		welcomeTitle: "一切就緒",
 		welcomeBody: "Twitch 實況與重播的廣告現在會自動攔截，不需要任何設定。",
@@ -598,6 +623,7 @@ const _PAGE_TEXT = {
 		dismiss: "Закрыть",
 		welcomePill: "Включено",
 		adBreak: "Рекламная пауза",
+		checkingStream: "Проверка стрима",
 		returningToStream: "Возврат к стриму",
 		welcomeTitle: "Всё готово",
 		welcomeBody:
@@ -625,6 +651,7 @@ const _PAGE_TEXT = {
 		dismiss: "Закрити",
 		welcomePill: "Увімкнено",
 		adBreak: "Рекламна пауза",
+		checkingStream: "Перевірка стріму",
 		returningToStream: "Повернення до стріму",
 		welcomeTitle: "Усе готово",
 		welcomeBody:

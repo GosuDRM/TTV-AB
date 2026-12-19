@@ -7972,6 +7972,19 @@ function _hookWorker() {
 								_acceptFatalAdMediaRecoveryReady(data);
 							}
 							break;
+						case "NativeReturnCheck": {
+							const control = _pageAdCycleControlByMediaKey.get(data.mediaKey);
+							if (
+								!isStalePlaybackEvent(data) &&
+								control &&
+								control.checkingStream !== undefined &&
+								control.workerGeneration === this.__TTVABGeneration &&
+								control.cycleStartedAt === data.cycleStartedAt &&
+								__TTVAB_STATE__.CurrentAdMediaKey === data.mediaKey
+							)
+								control.checkingStream = data.checking;
+							break;
+						}
 						case "AdEnded":
 							if (isStalePlaybackEvent(data)) {
 								_log(
@@ -8051,6 +8064,12 @@ function _hookWorker() {
 									true,
 									this,
 								);
+								const control = _pageAdCycleControlByMediaKey.get(mediaKey);
+								if (
+									isHoldingBackup &&
+									control?.cycleStartedAt === endedCycleStartedAt
+								)
+									control.checkingStream = true;
 								__TTVAB_STATE__.LastAdEndedAt = endedAt;
 								__TTVAB_STATE__.LastAdEndedChannel = endedContext.ChannelName;
 								__TTVAB_STATE__.LastAdEndedMediaKey = endedContext.MediaKey;
@@ -8390,6 +8409,11 @@ function _hookWorker() {
 									requiresReload,
 									{
 										reason: "post-ad-native-restore",
+										...(!requiresReload &&
+										data.continuePlayback === true &&
+										data.bufferedAvcRecovery === true
+											? { bufferedAvcRecovery: true }
+											: {}),
 										...(requiresReload
 											? {
 													refreshAccessToken: data.refreshAccessToken !== false,
