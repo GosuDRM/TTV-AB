@@ -150,6 +150,25 @@ function readPackageVersion() {
 	);
 }
 
+function verifyArchive(file: string, required: string[]) {
+	execFileSync(
+		PYTHON,
+		[
+			"-c",
+			[
+				"import sys, zipfile",
+				"with zipfile.ZipFile(sys.argv[1]) as archive:",
+				"    bad = archive.testzip()",
+				"    if bad is not None: raise ValueError('Damaged archive member: ' + bad)",
+				"    for name in sys.argv[2:]: archive.getinfo(name)",
+			].join("\n"),
+			file,
+			...required,
+		],
+		{ cwd: SOURCE_ROOT, stdio: "inherit" },
+	);
+}
+
 function getPackageOutputs(version) {
 	return [
 		path.join(SOURCE_ROOT, `ttv-ab-${version}-chrome-store.zip`),
@@ -1556,9 +1575,17 @@ _init();
 				cwd: SOURCE_ROOT,
 				stdio: "inherit",
 			});
-			if (!fs.existsSync(chromeZip) || fs.statSync(chromeZip).size === 0) {
-				throw new Error("Extension packaging did not create an archive");
-			}
+			verifyArchive(chromeZip, [
+				"manifest.json",
+				"src/scripts/content.js",
+				"src/scripts/bridge.js",
+				"src/popup/popup.html",
+				"src/popup/popup.js",
+				"src/popup/translations.js",
+				...(manifest.background.scripts || [
+					manifest.background.service_worker,
+				]),
+			]);
 			if (isFirefox) {
 				fs.renameSync(chromeZip, xpiFile);
 				console.log(`  Created ${path.basename(xpiFile)}`);
@@ -1571,9 +1598,13 @@ _init();
 					],
 					{ cwd: SOURCE_ROOT, stdio: "inherit" },
 				);
-				if (!fs.existsSync(sourceZip) || fs.statSync(sourceZip).size === 0) {
-					throw new Error("Source packaging did not create an archive");
-				}
+				verifyArchive(sourceZip, [
+					"manifest.json",
+					"package.json",
+					"package-lock.json",
+					"build.ts",
+					"tools/package_source.py",
+				]);
 				console.log(`  Created ${path.basename(sourceZip)}`);
 			}
 		} catch (err) {
