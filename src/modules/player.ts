@@ -6333,7 +6333,11 @@ function _handlePendingPostAdRecovery(
 			frozenEdgeSince,
 		)
 	) {
+		_PostAdRecoveryTransactionState.observedAt = 0;
 		_PostAdRecoveryTransactionState.stallTicks = 0;
+		_PlayerBufferState.postAdUnhealthyCount = 0;
+		if (!hidden && liveVideo.paused)
+			_resumeInterruptedVideo(liveVideo, safeMediaKey);
 		return true;
 	}
 	if (
@@ -9169,7 +9173,11 @@ function _monitorPlayerBuffering() {
 				_clearCachedPlayerRef();
 				return idleDelay;
 			}
-			if (isOffline) {
+			if (
+				isOffline ||
+				(typeof _isLiveStreamEndedForContext === "function" &&
+					_isLiveStreamEndedForContext({ MediaKey: activeAdMediaKey }))
+			) {
 				_resetFatalAdMediaRecoveryState();
 				_PinnedBackupStallState.firstObservedAt = 0;
 				_PinnedBackupStallState.lastCurrentTime = 0;

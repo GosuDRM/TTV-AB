@@ -3543,6 +3543,7 @@ function _alignLivePlaylist(
 	commitTimeline = true,
 	url = "",
 	diagnostic: TTVABPlaylistAlignmentDiagnostic | null = null,
+	verifiedNativeReturn = false,
 ) {
 	if (
 		!info ||
@@ -3678,7 +3679,8 @@ function _alignLivePlaylist(
 	if (!(info._LiveEdgeObservations instanceof Map))
 		info._LiveEdgeObservations = new Map();
 	const edgeObservations = info._LiveEdgeObservations;
-	const newestEnd = entries.at(-1).end;
+	const newest = entries.at(-1);
+	const newestEnd = newest.end;
 	const observedEdge = edgeObservations.get(identity);
 	if (
 		backupMetadata?.playerType !== _RECORDING_BACKUP_TYPE &&
@@ -3703,13 +3705,60 @@ function _alignLivePlaylist(
 	const previousEdge = previous ? edgeOffset(previous.identity) : Number.NaN;
 	const leadingEdge = Math.max(previousEdge, candidateEdge);
 	const trailingEdge = Math.min(previousEdge, candidateEdge);
-	const clockShift =
+	const handoffToleranceMs = 50;
+	const handoffReplayLimitMs = 500;
+	const listsPrefetch = lines
+		.slice(blockStart)
+		.some((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
+	const elapsedTags = lines.filter((line) =>
+		line.startsWith("#EXT-X-TWITCH-ELAPSED-SECS:"),
+	);
+	const elapsedSeconds =
+		elapsedTags.length === 1
+			? elapsedTags[0].match(
+					/^#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)$/,
+				)?.[1]
+			: undefined;
+	const elapsedStart = Math.round(Number(elapsedSeconds) * 1000);
+	const elapsedOffset = entries[0].time - elapsedStart;
+	const continuousClock =
+		Number.isSafeInteger(elapsedStart) &&
+		!/^#EXT-X-(?:DISCONTINUITY\r?$|PART:|PRELOAD-HINT:|SKIP:|GAP\b)/m.test(
+			text,
+		) &&
+		entries.every(
+			(entry, index) =>
+				index === 0 || Math.abs(entry.time - entries[index - 1].end) < 1,
+		);
+	let clockShift =
 		previous &&
 		previous.identity !== identity &&
 		leadingEdge > 1000 &&
 		(trailingEdge <= 0 || leadingEdge - trailingEdge > 4000)
 			? previousEdge - candidateEdge
 			: 0;
+	if (
+		!clockShift &&
+		verifiedNativeReturn &&
+		!backupMetadata &&
+		previous?.backup &&
+		!previous.afterHold &&
+		Number.isSafeInteger(previous.lastEndSequence) &&
+		previous.prefetchedSegments?.some(
+			(segment) => segment.sequence === previous.lastEndSequence + 1,
+		) &&
+		previous.elapsedEnd != null &&
+		previous.elapsedEnd + previous.elapsedOffset === previous.lastEndTime &&
+		continuousClock &&
+		listsPrefetch &&
+		newest.time < minimumTime - handoffReplayLimitMs &&
+		newest.end > minimumTime
+	) {
+		const elapsedBoundaryMs = newest.time - elapsedOffset - previous.elapsedEnd;
+		if (diagnostic) diagnostic.elapsedBoundaryMs = elapsedBoundaryMs;
+		if (Math.abs(elapsedBoundaryMs) <= handoffToleranceMs)
+			clockShift = previous.elapsedOffset - elapsedOffset;
+	}
 	const previousEndTime = previous ? previous.lastEndTime - clockShift : 0;
 	if (clockShift && minimumTime > 0 && minimumTime === previous.lastEndTime)
 		minimumTime = previousEndTime;
@@ -3860,8 +3909,6 @@ function _alignLivePlaylist(
 			);
 		return text;
 	}
-	const handoffToleranceMs = 50;
-	const handoffReplayLimitMs = 500;
 	let retainedIndex = entries.findIndex(
 		(entry) =>
 			entry.end > minimumTime &&
@@ -3869,9 +3916,6 @@ function _alignLivePlaylist(
 				(minimumTime - entry.time <= handoffReplayLimitMs &&
 					minimumTime - entry.time < entry.end - minimumTime)),
 	);
-	const listsPrefetch = lines
-		.slice(blockStart)
-		.some((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
 	const joinsAtServedEnd = Boolean(
 		retainedIndex < 0 &&
 			Number.isSafeInteger(minimumSequence) &&
@@ -3879,7 +3923,6 @@ function _alignLivePlaylist(
 			entries.at(-1).end >= minimumTime - handoffToleranceMs &&
 			listsPrefetch,
 	);
-	const newest = entries.at(-1);
 	const nativeJoin =
 		!backupMetadata &&
 		nativeKey &&
@@ -3934,6 +3977,16 @@ function _alignLivePlaylist(
 					),
 			);
 		const tail = lines.slice(retained.start);
+		if (Number.isSafeInteger(elapsedStart)) {
+			const index = prefix.indexOf(elapsedTags[0]);
+			if (index >= 0) {
+				const skipped = entries
+					.slice(0, retainedIndex)
+					.reduce((sum, entry) => sum + entry.duration, 0);
+				prefix[index] =
+					`#EXT-X-TWITCH-ELAPSED-SECS:${((elapsedStart + skipped) / 1000).toFixed(3)}`;
+			}
+		}
 		const priorDiscontinuities = tail
 			.slice(0, retained.uriIndex - retained.start)
 			.filter((line) => line === "#EXT-X-DISCONTINUITY").length;
@@ -4003,12 +4056,6 @@ function _alignLivePlaylist(
 		(end, entry) => Math.max(end, entry.end),
 		Math.max(previousEndTime, offeredEndTime),
 	);
-	const elapsedOffset =
-		entries[0].time -
-		Math.round(
-			Number(text.match(/#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)/)?.[1]) *
-				1000,
-		);
 	info._LivePlaylistTimeline = {
 		identity,
 		backup: Boolean(backupMetadata),
@@ -4016,6 +4063,9 @@ function _alignLivePlaylist(
 		minimumTime,
 		lastEndTime,
 		...(Number.isFinite(elapsedOffset) ? { elapsedOffset } : {}),
+		...(backupMetadata && continuousClock && lastEndTime === newestEnd
+			? { elapsedEnd: newestEnd - elapsedOffset }
+			: {}),
 		...(nativeJoin && (joinsAtServedEnd || repeatsServedEnd)
 			? { nativeJoin }
 			: {}),
@@ -4588,6 +4638,7 @@ function _logPlaylistContinuity(
 				candidateEdgeMs: rounded(diagnostic.candidateEdgeMs),
 				servedEdgeMs: rounded(diagnostic.servedEdgeMs),
 				boundaryMs: rounded(boundary),
+				elapsedBoundaryMs: rounded(diagnostic.elapsedBoundaryMs),
 				gapMs: rounded(Math.max(0, boundary)),
 				overlapMs: rounded(Math.max(0, -boundary)),
 				skippedSegments: diagnostic.skippedSegments ?? null,
@@ -5269,7 +5320,7 @@ function _getNativePlaylistReturnBlocker(
 	const diagnostic: TTVABPlaylistAlignmentDiagnostic = {};
 	try {
 		return _playlistHasMediaSegments(
-			_alignLivePlaylist(info, text, null, false, "", diagnostic),
+			_alignLivePlaylist(info, text, null, false, "", diagnostic, true),
 		)
 			? null
 			: "no native media";
@@ -5424,6 +5475,7 @@ function _applyPlaylistContinuity(
 			true,
 			url,
 			diagnostic,
+			requestContext?.nativeReturn?.playlist === text,
 		);
 		const mapped = _applyEmptyHoldPlaylistContinuity(
 			info,
@@ -6499,7 +6551,7 @@ function _isBackupSearchContextCurrent(
 	backupSearchEpoch,
 	cycleStartedAt,
 ) {
-	if (!info) return false;
+	if (!info || info._ReportedLiveStreamEnded) return false;
 	if (
 		Math.max(0, Number(info.BackupSearchEpoch) || 0) !==
 		Math.max(0, Number(backupSearchEpoch) || 0)
@@ -9195,6 +9247,10 @@ async function _processM3U8Attempt(
 	}
 }
 
+function _isFinalMediaPlaylist(text: string) {
+	return text.startsWith("#EXTM3U") && /^#EXT-X-ENDLIST[ \t]*\r?$/m.test(text);
+}
+
 function _reportLiveStreamStatus(info: TTVABStreamInfo, text) {
 	if (
 		info?.MediaType !== "live" ||
@@ -9202,12 +9258,22 @@ function _reportLiveStreamStatus(info: TTVABStreamInfo, text) {
 		text.includes("#EXT-X-STREAM-INF")
 	)
 		return false;
-	const ended = text.includes("#EXT-X-ENDLIST");
+	const ended = _isFinalMediaPlaylist(text);
 	if (!ended && !_playlistHasMediaSegments(text)) return false;
 	if (info._ReportedLiveStreamEnded === ended) return false;
+	const wasEnded = info._ReportedLiveStreamEnded;
 	info._ReportedLiveStreamEnded = ended;
 	if (ended) {
+		info._AdCycleRequestController?.abort();
+		info.BackupSearchEpoch = (Number(info.BackupSearchEpoch) || 0) + 1;
+		_cancelAdSegmentDownload(info);
 		_log("[Trace] Live stream ended; Twitch's playlist is final", "info");
+	} else if (
+		wasEnded &&
+		info._AdCycleRequestController?.signal.aborted &&
+		(info.IsShowingAd || info.IsHoldingBackupAfterAd)
+	) {
+		info._AdCycleRequestController = new AbortController();
 	}
 	if (typeof self === "undefined" || !self.postMessage) return true;
 	_postWorkerBridgeMessage(
@@ -9332,7 +9398,7 @@ async function _processM3U8Core(
 	);
 
 	if (!isBackupUrl) {
-		_reportLiveStreamStatus(info, text);
+		if (isExactCurrentNativeVariant) _reportLiveStreamStatus(info, text);
 		_logClientSideAdSlots(info, text);
 	}
 
@@ -10193,6 +10259,23 @@ async function _processM3U8Core(
 		}
 	}
 
+	if (
+		info._ReportedLiveStreamEnded &&
+		_isFinalMediaPlaylist(text) &&
+		isExactCurrentNativeVariant &&
+		(hasAds || !hasMediaSegments) &&
+		(info.IsShowingAd || info.IsHoldingBackupAfterAd) &&
+		info._LastServedPlaylistKind === "hold" &&
+		info._EmptyAdHoldWindow?.cycleStartedAt === info.VisibleAdStartedAt &&
+		requestCodecFamily === "avc" &&
+		!isEnhancedCodec &&
+		!info.EnhancedDecoderCodecFamily &&
+		!info.EnhancedDecoderCodec &&
+		!info._CodecHandoffPendingId
+	) {
+		return _createEmptyAdHoldPlaylist(text, info, true);
+	}
+
 	if (info.IsHoldingBackupAfterAd) {
 		if (info.LastCleanBackupM3U8) {
 			const now = Date.now();
@@ -10385,7 +10468,7 @@ async function _processM3U8Core(
 	const isOfflinePlaylist =
 		!hasMediaSegments &&
 		typeof text === "string" &&
-		text.includes("#EXT-X-ENDLIST");
+		_isFinalMediaPlaylist(text);
 	if (isOfflinePlaylist) {
 		if (!info._LoggedOfflineTransition) {
 			info._LoggedOfflineTransition = true;
@@ -10475,6 +10558,7 @@ async function _processM3U8Core(
 
 		if (
 			!info.IsMidroll &&
+			!info._ReportedLiveStreamEnded &&
 			!__TTVAB_STATE__.DisableAdSpoofing &&
 			!info._AdRequestController
 		) {
@@ -11172,7 +11256,7 @@ async function _processM3U8Core(
 		const isOfflinePlaylist =
 			!hasMediaSegments &&
 			typeof text === "string" &&
-			text.includes("#EXT-X-ENDLIST");
+			_isFinalMediaPlaylist(text);
 		if (isOfflinePlaylist) {
 			if (!info._LoggedOfflineTransition) {
 				info._LoggedOfflineTransition = true;
@@ -11773,6 +11857,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		initialSelection?: TTVABBackupSelection;
 	} | null = null,
 ): Promise<string | null> {
+	if (info._ReportedLiveStreamEnded) return null;
 	const selectedBackupSequence = info._BackupSelection?.sequence;
 	const selectionSequence =
 		Math.max(0, Number(info._BackupSelectionSequence) || 0) + 1;
@@ -12631,6 +12716,7 @@ function _takeRecordingBackupForHold(
 	const mapped = (playlist) => /(?:^|\n)\s*#EXT-X-MAP:/.test(playlist);
 	if (
 		info?.MediaType !== "live" ||
+		info._ReportedLiveStreamEnded ||
 		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
 		!info.ChannelName ||
 		cycleStartedAt <= 0 ||
@@ -12956,6 +13042,7 @@ async function _refreshActiveBackupMediaPlaylist(
 	realFetch,
 	codecOverride = null,
 ): Promise<string | null> {
+	if (info._ReportedLiveStreamEnded) return null;
 	const selectedBackupSequence = info._BackupSelection?.sequence;
 	const selectionSequence =
 		Math.max(0, Number(info._BackupSelectionSequence) || 0) + 1;
@@ -13376,6 +13463,7 @@ async function _findBackupStream(
 	searchDeadlineAt = 0,
 	earlyRetry = null,
 ): Promise<TTVABBackupSearchResult> {
+	if (info?._ReportedLiveStreamEnded) return { type: null, m3u8: null };
 	const {
 		backupSearchEpoch,
 		cycleStartedAt,

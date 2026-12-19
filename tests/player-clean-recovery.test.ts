@@ -501,6 +501,31 @@ describe("buffer monitor connectivity and ended streams", () => {
 		}
 	});
 
+	it("stops freeze recovery when the channel ends during an ad and restores it on live playback", async () => {
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		Object.assign(g.__TTVAB_STATE__ as object, {
+			CurrentAdMediaKey: "live:testchannel",
+			CurrentAdChannel: "testchannel",
+		});
+		const check = vi
+			.spyOn(g, "_checkInAdPlayheadFreeze")
+			.mockImplementation(() => {});
+		let ended = true;
+		g._isLiveStreamEndedForContext = (context: { MediaKey: string }) =>
+			ended && context.MediaKey === "live:testchannel";
+		try {
+			run("_monitorPlayerBuffering");
+			await vi.advanceTimersByTimeAsync(12000);
+			expect(check).not.toHaveBeenCalled();
+			ended = false;
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(check).toHaveBeenCalled();
+		} finally {
+			delete g._isLiveStreamEndedForContext;
+		}
+	});
+
 	it("holds stall fixes while the browser is offline and resumes them once it is back online", async () => {
 		const playback = makePlayback();
 		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
@@ -1474,6 +1499,75 @@ describe("buffer holes while the player reports paused", () => {
 			lastCheckedAt: Date.now(),
 		});
 	}
+
+	it.each([true, false])(
+		"resumes a visible player at a post-ad hole and checks fresh frames before a rebuild (frames recover %s)",
+		(recover) => {
+			const p = makeHoleVideo();
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(p);
+			const rebuild = vi
+				.spyOn(g, "_requestPostAdRecoveryReload")
+				.mockReturnValue(true);
+			vi.spyOn(g, "_resumePlayerAfterAdIfNeeded").mockReturnValue(false);
+			let frames = 1289;
+			let next = 0;
+			let time = 27.945;
+			Object.defineProperties(p.video, {
+				currentTime: {
+					get: () => time,
+					set: (value: number) => {
+						time = value;
+						p.seeks.push(value);
+					},
+				},
+				getVideoPlaybackQuality: {
+					value: () => ({ totalVideoFrames: frames }),
+				},
+				played: { get: () => ({ length: 1 }) },
+				buffered: {
+					get: () => ({
+						length: next ? 2 : 1,
+						start: (i: number) => (i ? 30 : 0),
+						end: (i: number) => (i ? next : 28),
+					}),
+				},
+				readyState: { get: () => (time < 28 ? 2 : 4) },
+			});
+			p.player.play.mockImplementation(async () => {
+				p.sample.paused = false;
+			});
+			startPostAdRecovery();
+			const poll = () =>
+				run(
+					"_handlePendingPostAdRecovery",
+					p.player,
+					p.player.core,
+					p.video,
+					"testchannel",
+					"live:testchannel",
+					"live",
+				);
+			poll();
+			vi.advanceTimersByTime(600);
+			poll();
+			vi.advanceTimersByTime(600);
+			next = 30.53;
+			poll();
+			expect(p.seeks).toEqual([30.05]);
+			expect(p.player.play).toHaveBeenCalledOnce();
+			frames = 1327;
+			for (let i = 0; i < 5; i++) {
+				vi.advanceTimersByTime(605);
+				next += 0.6;
+				time = 30.2 + i * 0.6;
+				if (recover && i >= 3) frames += 36;
+				poll();
+				if (i < 3) expect(rebuild).not.toHaveBeenCalled();
+				if (rebuild.mock.calls.length) break;
+			}
+			expect(rebuild).toHaveBeenCalledTimes(recover ? 0 : 1);
+		},
+	);
 
 	it.each([
 		"playing",
