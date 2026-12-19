@@ -686,7 +686,11 @@ function _hasAvcOnlyLiveCatalog(info: Partial<TTVABStreamInfo>) {
 const _INCOMPATIBLE_MAPPED_HOLD_MESSAGE =
 	"Transport hold cannot replace media with an initialization map";
 
-function _createEmptyAdHoldPlaylist(text, info: Partial<TTVABStreamInfo>) {
+function _createEmptyAdHoldPlaylist(
+	text,
+	info: Partial<TTVABStreamInfo>,
+	final = false,
+) {
 	const mappedMedia = /(?:^|\n)\s*#EXT-X-MAP:/.test(text);
 	if (mappedMedia && !_hasAvcOnlyLiveCatalog(info)) {
 		throw new DOMException(_INCOMPATIBLE_MAPPED_HOLD_MESSAGE, "AbortError");
@@ -796,7 +800,9 @@ function _createEmptyAdHoldPlaylist(text, info: Partial<TTVABStreamInfo>) {
 		32,
 		Math.max(3, Math.ceil((targetDuration * 3000) / 1024) || 0),
 	);
-	const lastSlot = Math.floor((now - holdWindow.startedAt) / 1024) + 2;
+	const lastSlot = final
+		? Math.max(2, previousHoldSequence - holdWindow.firstSequence)
+		: Math.floor((now - holdWindow.startedAt) / 1024) + 2;
 	const firstSlot = Math.max(0, lastSlot - windowSlots + 1);
 	const firstSequence = holdWindow.firstSequence + firstSlot;
 	const nextHoldSequence = holdWindow.firstSequence + lastSlot;
@@ -852,6 +858,7 @@ function _createEmptyAdHoldPlaylist(text, info: Partial<TTVABStreamInfo>) {
 			);
 		output.push("#EXTINF:1.024,live", emptySegmentUrl.href);
 	}
+	if (final) output.push("#EXT-X-ENDLIST");
 	return output.join("\n");
 }
 

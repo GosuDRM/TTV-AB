@@ -150,6 +150,112 @@ function setup() {
 }
 
 describe("empty hold playlist continuity", () => {
+	it.each([false, true])(
+		"stops looking for backups when a live break reaches ENDLIST (ad media %s)",
+		async (ads) => {
+			const { context, info, fetch } = setup();
+			let now = Date.now();
+			context.Date = class extends Date {
+				static now() {
+					return now;
+				}
+			};
+			const prior = new AbortController();
+			info._AdCycleRequestController = prior;
+			const ad = playlist(400)
+				.replace(
+					"#EXTINF:",
+					'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n#EXTINF:',
+				)
+				.replaceAll("/clean-", "/adsquared/");
+			const served = context._applyPlaylistContinuity(
+				info,
+				nativeUrl,
+				context._createEmptyAdHoldPlaylist(ad, info),
+			);
+			const ended =
+				(ads ? ad : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:403") +
+				"\n#EXT-X-ENDLIST\n";
+			for (let poll = 0; poll < 3; poll++) {
+				now += 20000;
+				const output = await context._processM3U8(nativeUrl, ended, fetch);
+				expect(output.trimEnd()).toMatch(/#EXT-X-ENDLIST$/);
+				expect(segments(output)).toEqual(segments(served));
+				expect(output).toContain("__ttvab_empty_hold_segment.ts");
+				expect(output).not.toMatch(/adsquared|stitched-ad/);
+				expect(prior.signal.aborted).toBe(true);
+				expect(await context._findBackupStream(info, fetch)).toMatchObject({
+					m3u8: null,
+				});
+			}
+			expect(fetch).not.toHaveBeenCalled();
+			const search = vi.fn(async () => ({ type: null, m3u8: null }));
+			context._searchBackupStream = search;
+			await context._processM3U8(nativeUrl, ad, fetch);
+			expect(info._ReportedLiveStreamEnded).toBe(false);
+			expect(info._AdCycleRequestController?.signal.aborted).toBe(false);
+			expect(search).toHaveBeenCalled();
+		},
+	);
+
+	it("cancels backup refreshes and rejects a late result after the stream returns", async () => {
+		const { context, info, fetch } = setup();
+		const epoch = info.BackupSearchEpoch;
+		const cycle = info.VisibleAdStartedAt;
+		const master = info.EncodingsM3U8.replace(
+			nativeUrl,
+			"https://edge.example/backup.m3u8",
+		);
+		context.state.DisableAutoplayBackup = false;
+		info.ActiveBackupPlayerType = "site";
+		info.BackupEncodingsM3U8Cache.site = master;
+		info.BackupEncodingsM3U8Cache.autoplay = master;
+		expect(context._isBackupSearchContextCurrent(info, epoch, cycle)).toBe(
+			true,
+		);
+		context._reportLiveStreamStatus(info, "#EXTM3U\n#EXT-X-ENDLIST");
+		expect(
+			await context._refreshActiveBackupMediaPlaylist(info, fetch),
+		).toBeNull();
+		expect(
+			await context._refreshHeldAutoplayBackupPlaylist(info, fetch),
+		).toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
+		context._reportLiveStreamStatus(info, playlist(101));
+		expect(context._isBackupSearchContextCurrent(info, epoch, cycle)).toBe(
+			false,
+		);
+		expect(
+			context._isBackupSearchContextCurrent(
+				info,
+				info.BackupSearchEpoch,
+				cycle,
+			),
+		).toBe(true);
+	});
+
+	it("ignores ENDLIST in a URL, a backup or a stale native session", async () => {
+		const { context, info, fetch } = setup();
+		const controller = new AbortController();
+		info._AdCycleRequestController = controller;
+		const backupUrl = "https://edge.example/backup.m3u8";
+		const staleUrl = nativeUrl.replace("owned", "expired");
+		info.BackupVariantUrls.add(backupUrl);
+		context.state.StreamInfosByUrl[backupUrl] = info;
+		context.state.StreamInfosByUrl[staleUrl] = info;
+		const final = `${playlist(400)}\n#EXT-X-ENDLIST`;
+		await context._processM3U8Core(backupUrl, final, fetch);
+		info.IsShowingAd = false;
+		await context._processM3U8Core(staleUrl, final, fetch);
+		await context._processM3U8Core(
+			nativeUrl,
+			`${playlist(401)}#EXT-X-ENDLIST`,
+			fetch,
+		);
+		expect(controller.signal.aborted).toBe(false);
+		expect(info._ReportedLiveStreamEnded).toBe(false);
+	});
+
 	it.each(["autoplay", "site"])(
 		"keeps the hold advancing until the selected %s backup reaches fresh broadcast content",
 		async (type) => {
@@ -1000,6 +1106,116 @@ describe("empty hold playlist continuity", () => {
 				segments(backup).at(-1).discontinuity,
 			);
 		});
+
+		it.each([784, 1216])(
+			"uses the contiguous elapsed clock when native dates overlap the last backup by %dms",
+			async (overlap) => {
+				const { context, info, serve } = setup();
+				context._log = vi.fn();
+				const withClock = (text: string, elapsed: number) =>
+					text.replace(
+						"#EXTM3U",
+						`#EXTM3U\n#EXT-X-TWITCH-ELAPSED-SECS:${elapsed.toFixed(3)}`,
+					);
+				const backup = await serve(
+					withClock(dated(100, "site") + prefetch("site", 103), 100),
+					"site",
+				);
+				const raw = withClock(
+					dated(26, "native", 101, -overlap) + prefetch("native", 29),
+					102,
+				);
+				const commit = vi.fn();
+				const joined = context._applyPlaylistContinuity(
+					info,
+					nativeUrl,
+					raw,
+					null,
+					{ nativeReturn: { info, playlist: raw, commit } },
+				);
+				expect(commit).toHaveBeenCalledOnce();
+				const handoff = context._log.mock.calls.find(([line]) =>
+					String(line).startsWith("[Continuity] handoff "),
+				);
+				expect(
+					JSON.parse(handoff[0].slice("[Continuity] handoff ".length)),
+				).toMatchObject({
+					elapsedBoundaryMs: 0,
+					clockShiftMs: overlap,
+					gapMs: 0,
+				});
+				expect(joined).toContain("#EXT-X-TWITCH-ELAPSED-SECS:106.000");
+				expect(numberOf(joined, "native-28")).toBe(
+					numberOf(backup, "site-103"),
+				);
+				expect(numberOf(joined, "native-30")).toBe(
+					numberOf(backup, "site-104") + 1,
+				);
+				expect(joined).not.toContain("native-27.ts");
+				const next = await serve(
+					withClock(
+						dated(27, "native", 102, -overlap) + prefetch("native", 30),
+						104,
+					),
+				);
+				expect(next).toContain("#EXT-X-TWITCH-ELAPSED-SECS:106.000");
+				expect(numberOf(next, "native-30")).toBe(numberOf(joined, "native-30"));
+			},
+		);
+
+		it.each([
+			"missing",
+			"overlap",
+			"unverified",
+			"discontinuity",
+			"malformed",
+			"duplicate",
+			"gap",
+		])(
+			"keeps the conservative native prefetch join with %s elapsed evidence",
+			async (mode) => {
+				const { context, info, serve } = setup();
+				const backup = await serve(
+					(dated(100, "site") + prefetch("site", 103)).replace(
+						"#EXTM3U",
+						"#EXTM3U\n#EXT-X-TWITCH-ELAPSED-SECS:100.000",
+					),
+					"site",
+				);
+				let raw = dated(26, "native", 101, -784) + prefetch("native", 29);
+				if (mode !== "missing")
+					raw = raw.replace(
+						"#EXTM3U",
+						`#EXTM3U\n#EXT-X-TWITCH-ELAPSED-SECS:${mode === "overlap" ? "101.216" : mode === "malformed" ? "102.000bad" : "102.000"}`,
+					);
+				if (mode === "discontinuity")
+					raw = raw.replace("#EXTINF:", "#EXT-X-DISCONTINUITY\n#EXTINF:");
+				if (mode === "duplicate")
+					raw = raw.replace(
+						"#EXTM3U",
+						"#EXTM3U\n#EXT-X-TWITCH-ELAPSED-SECS:102.000",
+					);
+				if (mode === "gap")
+					raw = raw.replace("#EXTINF:", "#EXT-X-GAP\n#EXTINF:");
+				const request =
+					mode === "unverified"
+						? null
+						: { nativeReturn: { info, playlist: raw, commit: vi.fn() } };
+				const joined = context._applyPlaylistContinuity(
+					info,
+					nativeUrl,
+					raw,
+					null,
+					request,
+				);
+				expect(numberOf(joined, "native-28")).toBe(
+					numberOf(backup, "site-102"),
+				);
+				expect(numberOf(joined, "native-30")).toBe(
+					numberOf(backup, "site-104"),
+				);
+			},
+		);
 
 		it("joins after prefetch confirmed by a later poll of the old source", async () => {
 			const { context, info, serve } = setup();

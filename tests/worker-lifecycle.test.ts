@@ -21557,6 +21557,43 @@ describe("allowed channels in the injected worker", () => {
 		};
 	}
 
+	it("stops requesting backup streams when a blocked channel ends during a hold", async () => {
+		const { harness, rawFetch, state, workerFetch, logs } = startAllowedRuntime(
+			[],
+		);
+		try {
+			state.PageMediaKey = "live:testchannel";
+			await workerFetch(usher("testchannel", "first"));
+			const url = "https://edge.example/testchannel/first/1080.m3u8";
+			await expectBlockedPlaylist(workerFetch(url));
+			rawFetch.mockClear();
+			rawFetch.mockImplementation(async (input) =>
+				String(input) === url
+					? new Response(`${adPlaylist("testchannel")}\n#EXT-X-ENDLIST`)
+					: new Response(null, { status: 404 }),
+			);
+			for (let poll = 0; poll < 3; poll++) {
+				const response = await workerFetch(url);
+				const playlist = await response.text();
+				expect(playlist.trimEnd()).toMatch(/#EXT-X-ENDLIST$/);
+				expect(playlist).toContain("__ttvab_empty_hold_segment.ts");
+				expect(playlist).not.toMatch(/stitched-ad|\/adsquared\//);
+				await vi.advanceTimersByTimeAsync(20000);
+			}
+			expect(rawFetch.mock.calls.map(([input]) => String(input))).toEqual([
+				url,
+				url,
+				url,
+			]);
+			expect(
+				logs().filter((line) => line.includes("Live stream ended")),
+			).toHaveLength(1);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
 	it("resolves the ordinary live media after a CDN redirect", async () => {
 		const { harness, rawFetch, state, workerFetch } = startAllowedRuntime([]);
 		try {

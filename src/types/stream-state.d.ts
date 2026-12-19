@@ -201,6 +201,7 @@ type TTVABLivePlaylistTimeline = {
 	lastEndTime: number;
 	lastEndSequence?: number | null;
 	elapsedOffset?: number;
+	elapsedEnd?: number;
 	nativeJoin?: string;
 	prefetchedSegments?: {
 		sourceUrl: string;
@@ -276,6 +277,7 @@ type TTVABPlaylistAlignmentDiagnostic = {
 	internalGapMs?: number;
 	internalOverlapMs?: number;
 	clockShiftMs?: number;
+	elapsedBoundaryMs?: number;
 	candidateEdgeMs?: number;
 	servedEdgeMs?: number;
 };
