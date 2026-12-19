@@ -8445,6 +8445,39 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 		}
 	});
 
+	it("does not label an unchanged native playlist as ad-marked after the maximum wait", async () => {
+		const reason =
+			"waiting for Twitch's own playlist to advance during a native check";
+		const probe = stubProbe((info) => {
+			T<(info: object, reason: string) => void>("_noteNativeReturnWait")(
+				info,
+				reason,
+			);
+			return false;
+		});
+		const log = vi.spyOn(g, "_log");
+		try {
+			const info = makePendingInfo({
+				VisibleAdStartedAt: Date.now() - 30000,
+				PendingAdEndAt: Date.now() - 5000,
+				LastCleanBackupM3U8: makePlaylist(100, 3),
+			});
+			expect(await fn()(info, null)).toBe("wait");
+			expect(log).toHaveBeenCalledWith(expect.stringContaining(reason), "info");
+			expect(log).not.toHaveBeenCalledWith(
+				expect.stringContaining("still ad-marked"),
+				expect.anything(),
+			);
+			expect(log).toHaveBeenCalledWith(
+				expect.stringContaining("holding clean backup stream"),
+				"info",
+			);
+		} finally {
+			log.mockRestore();
+			probe.restore();
+		}
+	});
+
 	it("widens the window after marker bounces instead of probing again", async () => {
 		const probe = stubProbe(() => true);
 		try {
