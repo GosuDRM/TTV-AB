@@ -1693,6 +1693,7 @@ async function _refreshNativeRecoveryMaster(
 						_releaseFinishedAdBlock(
 							probedMedia,
 							_getCompletedAdPodOccurrences(info),
+							mediaProbe.value.url || target.Url,
 						)?.text ?? probedMedia;
 					const sequence = _parsePlaylistFirstMediaSequence(media);
 					if (
@@ -7011,6 +7012,7 @@ async function _canReloadNativePlayerAfterAd(
 			? (_releaseFinishedAdBlock(
 					probedM3u8,
 					_getCompletedAdPodOccurrences(info),
+					streamRes.url || probeStreamUrl,
 				)?.text ?? probedM3u8)
 			: probedM3u8;
 		if (!_playlistHasMediaSegments(nativeM3u8, probeIsLive)) {
@@ -8766,6 +8768,7 @@ function _releaseFinishedNativeAdBlock(
 	const released = _releaseFinishedAdBlock(
 		text,
 		_getCompletedAdPodOccurrences(info),
+		url,
 	);
 	if (!released) return text;
 	if (released.releasedSegments === 0) {
@@ -12316,7 +12319,7 @@ function _releaseFinishedBackupAdBlock(
 	rechecking = false,
 ) {
 	if (
-		!text?.includes('CLASS="twitch-stitched-ad"') ||
+		!text?.includes('X-TV-TWITCH-STREAM-SOURCE="live"') ||
 		!cache ||
 		typeof cache !== "object" ||
 		_getIdentifiedLiveAdRollType(info) !== "midroll" ||
@@ -12334,7 +12337,7 @@ function _releaseFinishedBackupAdBlock(
 				proof.playlistUrl !== playlistUrl
 	)
 		return null;
-	const released = _releaseFinishedAdBlock(text);
+	const released = _releaseFinishedAdBlock(text, null, playlistUrl);
 	if (!released) return null;
 	if (
 		!rechecking &&

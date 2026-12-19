@@ -12,7 +12,10 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
-import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
+import {
+	HELD_SEGMENT_HOST,
+	makeHeldAdPlaylist,
+} from "./helpers/held-ad-playlist";
 import {
 	isRecordingLookup,
 	nativePlaylist,
@@ -12919,6 +12922,16 @@ describe("injected worker ad playlist validation", () => {
 		"opaque only",
 		"mixed DCM",
 		"mixed live",
+		"missing ranges",
+		"opaque DCM without ranges",
+		"known init",
+		"partial range",
+		"reused segment",
+		"reused prefetch",
+		"relative duplicate",
+		"reused init",
+		"finished by ID",
+		"finished mapped",
 		"finished",
 		"next CUE-OUT",
 		"next SCTE35",
@@ -12981,18 +12994,53 @@ describe("injected worker ad playlist validation", () => {
 					'",DURATION=30,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"',
 			};
 			const marker = `#EXT-X-PROGRAM-DATE-TIME:${at(8)}`;
-			const finished = makeHeldAdPlaylist({ adStartedAt: streamStart });
-			const native =
-				scenario === "finished"
-					? finished
-					: scenario.startsWith("next ")
-						? finished.replace(marker, `${cues[scenario]}\n${marker}`)
-						: mixed;
+			const mapped =
+				scenario === "finished mapped" ||
+				scenario === "reused init" ||
+				scenario === "known init";
+			const finished = makeHeldAdPlaylist({ adStartedAt: streamStart, mapped });
+			const withoutRanges = mixed
+				.split("\n")
+				.filter((line) => !line.startsWith("#EXT-X-DATERANGE:"))
+				.join("\n");
+			const inputs: Record<string, string> = {
+				"missing ranges": withoutRanges,
+				"opaque DCM without ranges": withoutRanges.replace(
+					"stitched-ad-0.ts",
+					"opaque-first.ts",
+				),
+				"known init": finished.replace("live-init.mp4", "_404/init.mp4"),
+				"partial range": withoutRanges
+					.replace(
+						"#EXTM3U",
+						'#EXTM3U\n#EXT-X-DATERANGE:ID="ad-1",X-TV-TWITCH-AD-POD-LENGTH="1"',
+					)
+					.replaceAll("DCM|0", "live"),
+				"reused segment": finished.replace("live-1.ts", "ad-0-1.ts"),
+				"reused prefetch": finished.replace("live-next.ts", "ad-0-1.ts"),
+				"relative duplicate": finished
+					.replace(`${HELD_SEGMENT_HOST}/ad-0-1.ts`, "/ad.ts")
+					.replace(
+						`${HELD_SEGMENT_HOST}/live-1.ts`,
+						"https://edge.example/ad.ts",
+					),
+				"reused init": finished.replace("live-init.mp4", "ad-0-1.mp4"),
+				"finished by ID": finished.replace(',CLASS="twitch-stitched-ad"', ""),
+				"finished mapped": finished,
+				finished,
+			};
+			const native = scenario.startsWith("next ")
+				? finished.replace(marker, `${cues[scenario]}\n${marker}`)
+				: (inputs[scenario] ?? mixed);
 			const raw = vi.fn(
 				async (input: RequestInfo | URL, init?: RequestInit) => {
 					if (String(input) === masterUrl) return new Response(master);
 					if (String(input) === mediaUrl) return new Response(native);
-					if (String(input).endsWith(".ts"))
+					if (String(input).startsWith("data:video/"))
+						return new Response(
+							Buffer.from(String(input).split(",")[1], "base64"),
+						);
+					if (/\.(ts|mp4)$/.test(String(input)))
 						return new Response("test-segment-body");
 					if (isRecordingLookup(init)) return notRecordingResponse();
 					const url = new URL(String(input));
@@ -13039,25 +13087,50 @@ describe("injected worker ad playlist validation", () => {
 				const detected = (runtime.scope.postMessage as Mock).mock.calls.filter(
 					([v]) => v.message?.key === "AdDetected",
 				).length;
-				const target = scenario.startsWith("next ")
-					? "https://edge.example.ttvnw.net/v1/segment/live-1.ts"
-					: "https://edge.example/opaque.ts";
-				const fetched = output.includes(target)
-					? await (await workerFetch(target)).text()
-					: "";
+				const mediaUrls = (text: string) =>
+					text.split(/\r?\n/).flatMap((line) => {
+						if (line.startsWith("#EXT-X-TWITCH-PREFETCH:"))
+							return [line.slice("#EXT-X-TWITCH-PREFETCH:".length)];
+						if (!line.startsWith("#") && line) return [line];
+						const tagged = line.match(/\bURI="([^"]+)"/);
+						return tagged ? [tagged[1]] : [];
+					});
+				const urls = mediaUrls(output);
 				if (scenario === "disabled" || scenario === "allowed") {
 					expect(output).toBe(native);
-					expect(fetched).toBe("test-segment-body");
 					expect(detected).toBe(0);
-				} else if (scenario === "finished") {
-					expect(output).toContain("/live-1.ts");
+				} else if (scenario.startsWith("finished")) {
+					const suffix = mapped ? "mp4" : "ts";
+					expect(urls).toEqual([
+						...(mapped ? [`${HELD_SEGMENT_HOST}/live-init.mp4`] : []),
+						...[0, 1, 2, "next"].map(
+							(i) => `${HELD_SEGMENT_HOST}/live-${i}.${suffix}`,
+						),
+					]);
 					expect(detected).toBe(0);
 				} else {
-					expect.soft(fetched).not.toBe("test-segment-body");
-					expect
-						.soft(output)
-						.not.toMatch(/opaque\.ts|live-1\.ts|stitched-ad-1\.ts/);
 					expect(detected).toBe(1);
+					expect(urls.length).toBeGreaterThanOrEqual(3);
+					for (const url of urls)
+						expect(url).toMatch(
+							/^https:\/\/www\.twitch\.tv\/__ttvab_empty_hold_(?:segment|init)\.(?:ts|mp4|m4s)\?/,
+						);
+				}
+				for (const url of urls) {
+					const response = await workerFetch(new URL(url, mediaUrl).href);
+					expect(response.ok).toBe(true);
+					const bytes = await response.arrayBuffer();
+					expect(bytes.byteLength).toBeGreaterThan(0);
+					if (
+						scenario === "disabled" ||
+						scenario === "allowed" ||
+						scenario.startsWith("finished")
+					)
+						expect(new TextDecoder().decode(bytes)).toBe("test-segment-body");
+					else
+						expect(
+							raw.mock.calls.some(([input]) => String(input) === url),
+						).toBe(false);
 				}
 			} finally {
 				harness.restore();

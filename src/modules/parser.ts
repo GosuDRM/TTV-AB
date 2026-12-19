@@ -1,6 +1,7 @@
 // TTV AB - Parser
 
 const _ATTR_REGEX = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/gi;
+const _DCM_AD_SEGMENT_RE = /^#EXTINF:[^,\r\n]+,[ \t]*DCM\|\d+/m;
 const _AD_METADATA_RE =
 	/stitched-ad|X-TV-TWITCH-AD|\/adsquared\/|SCTE35-OUT|EXT-X-CUE-OUT|EXT-X-DATERANGE:(?:[^\r\n]*,)?CLASS="twitch-(?:stitched-)?ad(?:-|")|"(?:MIDROLL|midroll)"/;
 const _EMPTY_SEGMENT_URL =
@@ -403,7 +404,7 @@ function _logOncePerAdBreak(
 
 function _hasExplicitAdMetadata(text) {
 	if (typeof text !== "string") return false;
-	if (_AD_METADATA_RE.test(text)) return true;
+	if (_AD_METADATA_RE.test(text) || _DCM_AD_SEGMENT_RE.test(text)) return true;
 	const signifier = __TTVAB_STATE__?.AdSignifier || "stitched";
 	return (
 		text.includes(signifier) &&
@@ -1073,13 +1074,7 @@ function _getAdBlockStart(lines: string[]) {
 			attrs.CLASS === "twitch-stream-source" &&
 			attrs["X-TV-TWITCH-STREAM-SOURCE"] &&
 			attrs["X-TV-TWITCH-STREAM-SOURCE"] !== "live";
-		const adRange =
-			_isStitchedAdDateRange(attrs) ||
-			(_AD_METADATA_RE.test(line) &&
-				(attrs.CLASS ||
-					attrs["START-DATE"] ||
-					attrs.DURATION ||
-					attrs["X-TV-TWITCH-AD-ROLL-TYPE"]));
+		const adRange = _isStitchedAdDateRange(attrs) || _AD_METADATA_RE.test(line);
 		if (!adSource && !adRange) continue;
 		const time = Date.parse(attrs["START-DATE"] || "");
 		if (!Number.isFinite(time)) return -Infinity;
@@ -1103,11 +1098,13 @@ function _stripAds(
 
 	const hasExplicitAdMetadata = _hasExplicitAdMetadata(text);
 	const hasKnownAdSegments = _playlistLinesHaveKnownAdSegments(lines);
-	const blockStart = !hasExplicitAdMetadata
-		? Infinity
-		: hasKnownAdSegments
-			? _getAdBlockStart(lines)
-			: -Infinity;
+	let blockStart = hasKnownAdSegments
+		? _getAdBlockStart(lines)
+		: hasExplicitAdMetadata
+			? -Infinity
+			: Infinity;
+	if (blockStart === Infinity && _DCM_AD_SEGMENT_RE.test(text))
+		blockStart = -Infinity;
 	const forceStripAllSegments = stripAll || blockStart !== Infinity;
 	const canPreserveLiveSegments =
 		preserveLiveSegments && blockStart === Infinity;
@@ -1491,10 +1488,12 @@ function _getLatestAdTiming(matches, pod: TTVABAdPod | null = null) {
 function _releaseFinishedAdBlock(
 	text,
 	completedAdOccurrences: Map<string, string> | null = null,
+	baseUrl: string | null = null,
 ) {
 	if (
 		typeof text !== "string" ||
-		!text.includes('CLASS="twitch-stitched-ad"') ||
+		(!text.includes('CLASS="twitch-stitched-ad"') &&
+			!text.includes('ID="stitched-ad-')) ||
 		!text.includes('X-TV-TWITCH-STREAM-SOURCE="live"') ||
 		_FINISHED_AD_BLOCK_UNSUPPORTED_RE.test(text)
 	)
@@ -1650,20 +1649,29 @@ function _releaseFinishedAdBlock(
 		liveStartsAt,
 		segments: [],
 	};
+	const segmentKey = (uri: string) =>
+		_absolutizePlaylistUrl(uri, baseUrl).split("#")[0];
+	const droppedUrls = new Set(
+		dropped.map((segment) => segmentKey(segment.uri)),
+	);
+	const unsafe = (key: string) =>
+		!key || droppedUrls.has(key) || _isKnownAdSegmentUrl(key);
 	const seen = new Set<string>();
 	let previousEnd = liveStartsAt;
 	for (const segment of kept) {
+		const key = segmentKey(segment.uri);
 		const start = segment.programDateTime;
 		const end = start + segment.duration * 1000;
 		if (
 			!Number.isFinite(end) ||
 			start < previousEnd - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS ||
 			end <= previousEnd ||
-			seen.has(segment.uri) ||
+			unsafe(key) ||
+			seen.has(key) ||
 			(segment !== kept[0] && (segment.discontinuity || segment.map))
 		)
 			return null;
-		seen.add(segment.uri);
+		seen.add(key);
 		liveWindow.segments.push({ uri: segment.uri, start, end });
 		previousEnd = end;
 	}
@@ -1712,6 +1720,16 @@ function _releaseFinishedAdBlock(
 		) {
 			continue;
 		}
+		if (
+			line.startsWith("#EXT-X-TWITCH-PREFETCH:") &&
+			unsafe(segmentKey(line.slice("#EXT-X-TWITCH-PREFETCH:".length).trim()))
+		)
+			return null;
+		if (
+			line.startsWith("#EXT-X-MAP:") &&
+			unsafe(segmentKey(_getTaggedPlaylistUri(line)))
+		)
+			return null;
 		output.push(rawLine);
 	}
 	const released = output.join("\n");
