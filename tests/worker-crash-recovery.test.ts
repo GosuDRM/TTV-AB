@@ -361,6 +361,7 @@ describe("manual refresh after bounded post-ad recovery", () => {
 			video,
 			lastCurrentTime: 10,
 			lastTotalFrames: 500,
+			lastDisplayedFrames: 500,
 		});
 		refresh = vi.spyOn(window.location, "reload").mockImplementation(() => {});
 	});

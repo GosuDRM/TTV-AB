@@ -7067,7 +7067,15 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 		},
 	);
 
-	it.each(["loaded", "late", "missing", "stale", "seek", "gap"])(
+	it.each([
+		"loaded",
+		"late",
+		"missing",
+		"stale",
+		"older return",
+		"seek",
+		"gap",
+	])(
 		"keeps the return timer through backup frames and waits for stable native playback (%s)",
 		(mode) => {
 			currentPlayback = makePlayback({
@@ -7078,7 +7086,7 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 			});
 			const control = {
 				cycleStartedAt: mode === "stale" ? 430000 : 440000,
-				latestEventAt: 500000,
+				latestEventAt: mode === "older return" ? 499999 : 500000,
 				nativeSegmentLoadedAt: 0,
 			};
 			vi.stubGlobal(
@@ -7760,6 +7768,81 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 			phase: "recovered",
 			totalVideoFrames: 890,
 		});
+	});
+
+	it.each(["dropped frames", "slow playhead", "replacement", "new source"])(
+		"requires six seconds of advancing video on the same source with %s",
+		(mode) => {
+			let source = "blob:first";
+			let total = 500;
+			let dropped = 0;
+			const create = () => {
+				const playback = makePlayback({
+					currentTime: 10,
+					bufferedEnd: 40,
+					readyState: 4,
+					videoWidth: 1920,
+				});
+				Object.defineProperties(playback.video, {
+					currentSrc: { get: () => source },
+					getVideoPlaybackQuality: {
+						value: () => ({
+							totalVideoFrames: total,
+							droppedVideoFrames: dropped,
+						}),
+					},
+				});
+				return playback;
+			};
+			arm(create());
+			sample(500000);
+			let position = 10;
+			for (let i = 1; i <= 11; i++) {
+				position += mode === "slow playhead" ? 0.3 : 0.61;
+				total += 36;
+				if (mode === "dropped frames") dropped += 36;
+				if (i === 11 && mode === "replacement") currentPlayback = create();
+				if (i === 11 && mode === "new source") source = "blob:second";
+				currentPlayback?.setCurrentTime(position);
+				sample(500000 + i * 600);
+			}
+			expect(transaction().mediaKey).toBe("live:chan");
+			expect(g._PostAdRecoveryDiagnostics).not.toMatchObject({
+				phase: "recovered",
+			});
+			if (mode === "dropped frames") return;
+			for (let i = 12; i <= 22 && transaction().mediaKey; i++) {
+				total += 36;
+				position += 0.61;
+				currentPlayback?.setCurrentTime(position);
+				sample(500000 + i * 600);
+			}
+			expect(transaction().mediaKey).toBeNull();
+			expect(g._PostAdRecoveryDiagnostics).toMatchObject({
+				phase: "recovered",
+			});
+		},
+	);
+
+	it("keeps the early return timer on a replacement until native confirmation", () => {
+		const first = makePlayback();
+		arm(first);
+		transaction().requiresReplacement = true;
+		transaction().requiredReplacementVideo = new WeakRef(first.video);
+		transaction().requiredNativeReloadAt = 500000;
+		transaction().initialOperationCompleted = true;
+		currentPlayback = makePlayback({
+			currentTime: 10,
+			bufferedEnd: 30,
+			readyState: 4,
+			videoWidth: 1920,
+		});
+		for (let i = 0; i <= 5; i++) {
+			currentPlayback.setCurrentTime(10 + i * 0.6);
+			sample(500000 + i * 600);
+		}
+		expect(transaction().timerPageGeneration).toBe(0);
+		expect(transaction().mediaKey).toBe("live:chan");
 	});
 
 	it.each(["replacement", "rewind"])(
