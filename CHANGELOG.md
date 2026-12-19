@@ -10,6 +10,9 @@ Fixed
 - **Ad Spoofing Reports** - Overlapping requests for the same ad in one tab no longer send duplicate reports. Retries stop when the break ends.
 - **Ad Spoofing Downloads** - Turning Ad Spoofing off immediately cancels its background download. While enabled, it skips unconfirmed segments and preload hints.
 - **Ad Spoofing Log Privacy** - Ad report logs omit error text and playlist details that could contain private tokens.
+- **Returning to the Stream** - When Twitch's elapsed times line up across a switch back from a backup, the player can request the next segment without waiting for another playlist update.
+- **Playback After a Gap** - If Twitch pauses at a short gap after ads, playback can resume as soon as the player skips the gap. The extension checks for fresh video frames before deciding to reload.
+- **Streams Ending During Ads** - When Twitch marks the stream as finished, the extension stops looking for backups and trying to restart playback.
 
 Changed
 
