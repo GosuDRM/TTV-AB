@@ -2,6 +2,14 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [44.0.9] - 2026-12-19
+
+Fixed
+
+- **Ad Break Timer** - The timer shows “Checking stream” while the backup keeps playing and Twitch's stream is checked for ads. “Returning to stream” appears when the player switches back and clears when video starts moving again.
+- **Playback After Ads** - If an AVC stream freezes with video buffered after a compatible switch, the player can try pausing and resuming once before rebuilding. A pause you choose still takes priority.
+- **Player Rebuilds** - When the first playlist after a rebuild falls just short of the last video played, the extension can check for fresh video after half a second. The usual retry stays available if the stream hasn't advanced.
+
 ## [44.0.8] - 2026-12-19
 
 Fixed
