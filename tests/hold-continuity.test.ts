@@ -1217,6 +1217,119 @@ describe("empty hold playlist continuity", () => {
 			},
 		);
 
+		it.each([
+			"delivered",
+			"pending",
+			"cancelled",
+			"failed",
+			"missing second",
+			"previous break",
+			"one native prefetch",
+			"enhanced",
+			"other session",
+			"other rendition",
+			"stale",
+			"clock mismatch",
+			"short tail",
+			"unverified",
+		])(
+			"checks a one-segment native clock difference against backup delivery (%s)",
+			async (mode) => {
+				const { context, info, serve } = setup();
+				useFakeClock(context);
+				const withClock = (text: string, elapsed: number) =>
+					text.replace(
+						"#EXTM3U",
+						`#EXTM3U\n#EXT-X-TWITCH-ELAPSED-SECS:${elapsed.toFixed(3)}`,
+					);
+				const backup = await serve(
+					withClock(dated(36325, "site", 100) + prefetch("site", 36328), 100),
+					"site",
+				);
+				const { report } = installResourceTiming(context);
+				const controller = new AbortController();
+				const first = context._noteSegmentRequest(
+					`https://edge.example/site-36328.ts${mode === "other session" ? "?token=other" : ""}`,
+					controller.signal,
+				);
+				Object.assign(first, {
+					respondedAt: Date.now() + 193,
+					result: mode === "failed" ? "HTTP 404" : "HTTP 200",
+				});
+				if (mode === "cancelled") controller.abort();
+				vi.advanceTimersByTime(2021);
+				if (mode !== "pending") report("site-36328", first.startedAt, 2018);
+				if (mode !== "missing second") {
+					const second = context._noteSegmentRequest(
+						"https://edge.example/site-36329.ts",
+					);
+					Object.assign(second, {
+						respondedAt: Date.now() + 210,
+						result: "HTTP 200",
+					});
+				}
+				vi.advanceTimersByTime(mode === "stale" ? 31000 : 324);
+				if (mode === "previous break")
+					info.VisibleAdStartedAt = Date.now() - 100;
+				const tail = mode === "short tail" ? 784 : 1216;
+				if (mode === "enhanced")
+					info.Urls[nativeUrl].Codecs = "hvc1.1.6.L153.B0";
+				const hints = prefetch("native", 21);
+				const raw = withClock(
+					dated(18, "native", 101, tail - 2000) +
+						(mode === "one native prefetch"
+							? hints.slice(0, hints.lastIndexOf("\n"))
+							: hints),
+					102 + tail / 1000 + (mode === "clock mismatch" ? 0.2 : 0.001),
+				);
+				const before = info._LivePlaylistTimeline;
+				const request =
+					mode === "unverified"
+						? null
+						: { nativeReturn: { info, playlist: raw, commit: vi.fn() } };
+				if (mode === "other rendition")
+					info._PlaylistContinuityDiagnostics.requests.clear();
+				const diagnostic = {};
+				context._alignLivePlaylist(
+					info,
+					raw,
+					null,
+					false,
+					nativeUrl,
+					diagnostic,
+					Boolean(request),
+				);
+				expect(info._LivePlaylistTimeline).toBe(before);
+				const advance = mode === "delivered";
+				expect(diagnostic).toMatchObject({ clockShiftMs: advance ? 2001 : 0 });
+				const joined = context._applyPlaylistContinuity(
+					info,
+					nativeUrl,
+					raw,
+					null,
+					request,
+				);
+				expect(numberOf(joined, "native-20")).toBe(
+					numberOf(backup, advance ? "site-36328" : "site-36327"),
+				);
+				expect(numberOf(joined, "native-21")).toBe(advance ? 36329 : 36328);
+				if (mode !== "one native prefetch")
+					expect(numberOf(joined, "native-22")).toBe(advance ? 36330 : 36329);
+				expect(joined).not.toContain("native-19.ts");
+				if (!advance) return;
+				expect(joined).toContain("#EXT-X-TWITCH-ELAPSED-SECS:107.217");
+				expect(await serve(raw)).toBe(joined);
+				const next = await serve(
+					withClock(
+						dated(19, "native", 102, -784) + prefetch("native", 22),
+						105.217,
+					),
+				);
+				expect(numberOf(next, "native-22")).toBe(36330);
+				expect(numberOf(next, "native-23")).toBe(36331);
+			},
+		);
+
 		it("joins after prefetch confirmed by a later poll of the old source", async () => {
 			const { context, info, serve } = setup();
 			const native = await serve(
@@ -1720,6 +1833,85 @@ describe("empty hold playlist continuity", () => {
 			};
 			return { observers, report };
 		};
+
+		it.each([
+			"loaded",
+			"cancelled",
+			"failed",
+			"new page",
+			"new cycle",
+			"new loader",
+			"expired",
+		])(
+			"reports only the completed first new native slot for the same return (%s)",
+			async (mode) => {
+				const { context, info, serve } = setup();
+				useFakeClock(context);
+				const { report } = installResourceTiming(context);
+				context.self = context;
+				context._postWorkerBridgeMessage = vi.fn();
+				context._log = vi.fn();
+				await serve(dated(100, "site") + prefetch("site", 103), "site");
+				const cycleStartedAt = info.VisibleAdStartedAt;
+				context._resetStreamAdState(info, true);
+				context.state.CurrentAdMediaKey = null;
+				const restoredAt = Date.now();
+				context._rememberLastAdEnd(info, restoredAt, cycleStartedAt);
+				await serve(dated(100, "native") + prefetch("native", 103));
+				const loaded = () =>
+					vi
+						.mocked(context._postWorkerBridgeMessage)
+						.mock.calls.filter(
+							([, message]) => message.key === "NativeSegmentLoaded",
+						);
+				const request = (name: string, controller?: AbortController) => {
+					const record = context._noteSegmentRequest(
+						`https://edge.example/${name}.ts`,
+						controller?.signal,
+					);
+					record.result = "HTTP 200";
+					record.respondedAt = Date.now();
+					return record;
+				};
+				for (const name of ["site-104", "native-104", "other-105"]) {
+					const old = request(name);
+					report(name, old.startedAt, 10);
+				}
+				expect(loaded()).toHaveLength(0);
+				vi.advanceTimersByTime(2041);
+				await serve(dated(101, "native") + prefetch("native", 104));
+				const controller = new AbortController();
+				const record = request("native-105", controller);
+				if (mode === "cancelled") controller.abort();
+				if (mode === "failed") record.result = "HTTP 404";
+				if (mode === "new page") context.state.PagePlaybackContextGeneration++;
+				if (mode === "new cycle") context.state.LastAdEndedCycleStartedAt++;
+				if (mode === "new loader") info.NativeRecoveryLoaderEpoch++;
+				vi.advanceTimersByTime(mode === "expired" ? 4100 : 3440);
+				expect(loaded()).toHaveLength(0);
+				report("native-105", record.startedAt, 3440);
+				if (mode !== "loaded") {
+					expect(loaded()).toHaveLength(0);
+					return;
+				}
+				const retry = request("native-105");
+				report("native-105", retry.startedAt, 47);
+				expect(loaded()).toHaveLength(1);
+				expect(loaded()[0][1]).toMatchObject({
+					mediaKey: info.MediaKey,
+					pageMediaKey: info.MediaKey,
+					pageContextGeneration: 0,
+					cycleStartedAt,
+					restoredAt,
+				});
+				expect(context._log).toHaveBeenCalledWith(
+					expect.stringContaining(
+						"loaded 5481ms after the switch (3440ms download)",
+					),
+					"info",
+				);
+			},
+		);
 
 		it("reports whether each segment around a switch finished loading, was cancelled or was still loading", async () => {
 			const { context, serve } = setup();

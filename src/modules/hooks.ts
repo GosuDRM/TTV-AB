@@ -7972,6 +7972,22 @@ function _hookWorker() {
 								_acceptFatalAdMediaRecoveryReady(data);
 							}
 							break;
+						case "NativeSegmentLoaded": {
+							const control = _pageAdCycleControlByMediaKey.get(data.mediaKey);
+							if (
+								!isStalePlaybackEvent(data) &&
+								control &&
+								!control.nativeSegmentLoadedAt &&
+								control.workerGeneration === this.__TTVABGeneration &&
+								control.cycleStartedAt === data.cycleStartedAt &&
+								control.latestEventAt === data.restoredAt &&
+								!__TTVAB_STATE__.CurrentAdMediaKey &&
+								__TTVAB_STATE__.LastAdEndedMediaKey === data.mediaKey &&
+								__TTVAB_STATE__.LastAdEndedAt === data.restoredAt
+							)
+								control.nativeSegmentLoadedAt = Date.now();
+							break;
+						}
 						case "NativeReturnCheck": {
 							const control = _pageAdCycleControlByMediaKey.get(data.mediaKey);
 							if (

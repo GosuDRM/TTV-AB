@@ -6999,18 +6999,101 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 			sample(501800);
 			if (outcome === "recovers") {
 				expect(reloadCalls()).toHaveLength(0);
-				expect(transaction().timerPageGeneration).toBe(-1);
+				expect(transaction().timerPageGeneration).toBe(0);
 				expect(transaction().mediaKey).toBe("live:chan");
 				sample(502400);
 				sample(503000);
 				expect(reloads.filter((call) => call.isPausePlay)).toHaveLength(1);
-				expect(transaction().timerPageGeneration).toBe(-1);
+				expect(transaction().timerPageGeneration).toBe(0);
 			}
 			expect(reloadCalls()).toHaveLength(1);
 			expect(reloadCalls()[0]).toMatchObject({
 				newMediaPlayerInstance: true,
 				refreshAccessToken: false,
 			});
+		},
+	);
+
+	it.each(["loaded", "late", "missing", "stale", "seek", "gap"])(
+		"keeps the return timer through backup frames and waits for stable native playback (%s)",
+		(mode) => {
+			currentPlayback = makePlayback({
+				currentTime: 34,
+				bufferedEnd: 36,
+				readyState: 4,
+				videoWidth: 1920,
+			});
+			const control = {
+				cycleStartedAt: mode === "stale" ? 430000 : 440000,
+				latestEventAt: 500000,
+				nativeSegmentLoadedAt: 0,
+			};
+			vi.stubGlobal(
+				"_pageAdCycleControlByMediaKey",
+				new Map([["live:chan", control]]),
+			);
+			let frames = 1500;
+			Object.defineProperty(currentPlayback.video, "getVideoPlaybackQuality", {
+				value: () => ({ totalVideoFrames: frames }),
+			});
+			const advance = (time: number, position: number) => {
+				currentPlayback.setCurrentTime(position);
+				frames += 36;
+				sample(500000 + time);
+			};
+			try {
+				nowSpy.mockReturnValue(500000);
+				const task = saved.doPlayerTask as (...args: unknown[]) => boolean;
+				expect(
+					task(false, false, {
+						reason: "post-ad-native-restore",
+						channel: "chan",
+						mediaKey: "live:chan",
+						cycleStartedAt: 440000,
+						bufferedAvcRecovery: true,
+					}),
+				).toBe(true);
+				sample(500000);
+				advance(600, 34.6);
+				advance(1269, 35.05);
+				expect(transaction().timerPageGeneration).toBe(0);
+				if (mode !== "missing" && mode !== "late")
+					control.nativeSegmentLoadedAt = 501300;
+				let gap = mode === "gap";
+				let seeking = mode === "seek";
+				Object.defineProperties(currentPlayback.video, {
+					buffered: {
+						get: () => ({
+							length: gap ? 2 : 1,
+							start: (index: number) => (index ? 40 : 8),
+							end: (index: number) => (gap && !index ? 38 : 50),
+						}),
+					},
+					seeking: { get: () => seeking },
+				});
+				advance(3100, 37);
+				expect(transaction().timerPageGeneration).toBe(0);
+				advance(3700, 37.6);
+				expect(transaction().timerPageGeneration).toBe(
+					mode === "loaded" ? -1 : 0,
+				);
+				if (mode === "late") control.nativeSegmentLoadedAt = 505481;
+				gap = seeking = false;
+				advance(5600, 40.1);
+				expect(transaction().timerPageGeneration).toBe(
+					mode === "loaded" ? -1 : 0,
+				);
+				advance(7100, 41.6);
+				if (mode === "late") {
+					expect(transaction().timerPageGeneration).toBe(0);
+					expect(transaction().mediaKey).toBe("live:chan");
+				}
+				if (transaction().mediaKey) advance(7700, 42.2);
+				expect(transaction().timerPageGeneration).toBe(-1);
+				expect(reloads).toHaveLength(0);
+			} finally {
+				vi.unstubAllGlobals();
+			}
 		},
 	);
 
@@ -7059,7 +7142,11 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 				expect(transaction().mediaKey).toBe("live:chan");
 				currentPlayback.setCurrentTime(17.1);
 				frames += 366;
-				expect(sample(507100)).toBe(true);
+				expect(sample(507100)).toBe(false);
+				expect(transaction().timerPageGeneration).toBe(0);
+				currentPlayback.setCurrentTime(20.1);
+				frames += 180;
+				expect(sample(510100)).toBe(true);
 				expect(transaction().mediaKey).toBeNull();
 				expect(reloads).toEqual([]);
 			}
@@ -7096,6 +7183,10 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 			currentPlayback.setCurrentTime(11);
 			frames += 60;
 			sample(501100);
+			expect(transaction().timerPageGeneration).toBe(0);
+			currentPlayback.setCurrentTime(13);
+			frames += 120;
+			sample(503100);
 			expect(transaction().timerPageGeneration).toBe(-1);
 			T<() => void>("_logAdRebufferSummary")();
 			const summary = log.mock.calls.find(([message]) =>

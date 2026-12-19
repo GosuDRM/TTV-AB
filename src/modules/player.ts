@@ -154,6 +154,7 @@ const _POST_AD_RECOVERY_MAX_ACCEPTED_RELOADS = 2;
 const _POST_AD_RECOVERY_TRANSACTION_TIMEOUT_MS = 30000;
 const _POST_AD_RECOVERY_TERMINAL_SETTLE_MS = 10000;
 const _POST_AD_RECOVERY_STABLE_PLAYBACK_MS = 6000;
+const _POST_AD_TIMER_STABLE_PLAYBACK_MS = 2000;
 const _IN_AD_FREEZE_DETECT_MS = 5000;
 const _IN_AD_FREEZE_ACTION_REPEAT_MS = 5000;
 const _IN_AD_FREEZE_RELOAD_AFTER_ATTEMPTS = 2;
@@ -189,7 +190,9 @@ const _PostAdRecoveryTransactionState = {
 	playlistReturn: null as {
 		pageGeneration: number;
 		source: string;
-		bufferedAvcVideo: WeakRef<HTMLVideoElement> | null;
+		video: WeakRef<HTMLVideoElement> | null;
+		bufferedEnd: number;
+		bufferedAvcRecovery: boolean;
 	} | null,
 	bufferEdge: null as {
 		source: string;
@@ -6183,10 +6186,22 @@ function _handlePendingPostAdRecovery(
 		);
 		if (Number.isFinite(sample) && sample >= 0) totalFrames = sample;
 	} catch {}
-	const isNewObservation =
-		_PostAdRecoveryTransactionState.video !== liveVideo ||
-		!_PostAdRecoveryTransactionState.observedAt ||
+	const playlistReturn = _PostAdRecoveryTransactionState.playlistReturn;
+	const rewound =
 		liveCurrentTime < _PostAdRecoveryTransactionState.lastCurrentTime - 0.05;
+	const samePlaylistVideo =
+		!rewound &&
+		playlistReturn?.video?.deref() === liveVideo &&
+		playlistReturn.pageGeneration ===
+			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
+		playlistReturn.source === (liveVideo.currentSrc || liveVideo.src || "");
+	const changedPlaylistVideo = playlistReturn?.video && !samePlaylistVideo;
+	if (changedPlaylistVideo) playlistReturn.video = null;
+	const isNewObservation =
+		changedPlaylistVideo ||
+		rewound ||
+		_PostAdRecoveryTransactionState.video !== liveVideo ||
+		!_PostAdRecoveryTransactionState.observedAt;
 	if (isNewObservation) {
 		_PostAdRecoveryTransactionState.video = liveVideo;
 		_PostAdRecoveryTransactionState.observedAt = now;
@@ -6251,12 +6266,17 @@ function _handlePendingPostAdRecovery(
 					liveVideo ||
 					exactNativeReloadIsReady)),
 	);
-	if (hasAdvancingFrames && replacementIsReady) {
-		if (
-			!_PostAdRecoveryTransactionState.requiredNativeReloadAt ||
-			exactNativeReloadIsReady
-		)
-			_PostAdRecoveryTransactionState.timerPageGeneration = -1;
+	const gapAhead =
+		hasAdvancingFrames &&
+		_getNextBufferedStart(liveVideo, liveCurrentTime) > 0 &&
+		_getContiguousBufferedEnd(liveVideo, liveCurrentTime) - liveCurrentTime <=
+			_LIVE_HOLE_MAX_SECONDS;
+	if (
+		hasAdvancingFrames &&
+		replacementIsReady &&
+		!liveVideo.seeking &&
+		!gapAhead
+	) {
 		if (!_PostAdRecoveryTransactionState.advancingSinceAt) {
 			_PostAdRecoveryTransactionState.advancingSinceAt = now;
 			_PostAdRecoveryTransactionState.advancingSinceTime = liveCurrentTime;
@@ -6271,11 +6291,41 @@ function _handlePendingPostAdRecovery(
 					now - _PostAdRecoveryTransactionState.requiredNativeReloadAt;
 			_recordPostAdRecoveryTransition("advancing");
 		}
+		const recovery = _PostAdRecoveryTransactionState;
+		const stableMs = Math.min(
+			now - recovery.advancingSinceAt,
+			(liveCurrentTime - recovery.advancingSinceTime) * 1000,
+		);
+		const returningByPlaylist =
+			samePlaylistVideo &&
+			!recovery.acceptedReloadCount &&
+			!recovery.requiredNativeReloadAt;
+		const control =
+			returningByPlaylist &&
+			typeof _pageAdCycleControlByMediaKey !== "undefined"
+				? _pageAdCycleControlByMediaKey.get(safeMediaKey)
+				: null;
+		const loadedAt =
+			control?.cycleStartedAt === recovery.cycleStartedAt &&
+			control.latestEventAt === __TTVAB_STATE__.LastAdEndedAt
+				? control.nativeSegmentLoadedAt
+				: 0;
+		const passedBackup =
+			!returningByPlaylist || liveCurrentTime > playlistReturn.bufferedEnd;
+		const deliverySettled =
+			!loadedAt || now - loadedAt >= _POST_AD_TIMER_STABLE_PLAYBACK_MS;
 		if (
-			now - _PostAdRecoveryTransactionState.advancingSinceAt >=
-				_POST_AD_RECOVERY_STABLE_PLAYBACK_MS &&
-			liveCurrentTime - _PostAdRecoveryTransactionState.advancingSinceTime >=
-				_POST_AD_RECOVERY_STABLE_PLAYBACK_MS / 1000
+			passedBackup &&
+			deliverySettled &&
+			(!returningByPlaylist || loadedAt > 0) &&
+			(!recovery.requiredNativeReloadAt || exactNativeReloadIsReady) &&
+			stableMs >= _POST_AD_TIMER_STABLE_PLAYBACK_MS
+		)
+			recovery.timerPageGeneration = -1;
+		if (
+			passedBackup &&
+			deliverySettled &&
+			stableMs >= _POST_AD_RECOVERY_STABLE_PLAYBACK_MS
 		) {
 			_finishPostAdRecoveryTransaction(liveCurrentTime, framesVerified);
 			return true;
@@ -6356,12 +6406,9 @@ function _handlePendingPostAdRecovery(
 			_resumeInterruptedVideo(liveVideo, safeMediaKey);
 		return true;
 	}
-	const playlistReturn = _PostAdRecoveryTransactionState.playlistReturn;
 	if (
-		playlistReturn?.bufferedAvcVideo?.deref() === liveVideo &&
-		playlistReturn.pageGeneration ===
-			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
-		playlistReturn.source === (liveVideo.currentSrc || liveVideo.src || "") &&
+		samePlaylistVideo &&
+		playlistReturn.bufferedAvcRecovery &&
 		_PostAdRecoveryTransactionState.stallTicks === 2 &&
 		!advanced &&
 		!framesAdvanced &&
@@ -6378,7 +6425,7 @@ function _handlePendingPostAdRecovery(
 		_getContiguousBufferedEnd(liveVideo, liveCurrentTime) - liveCurrentTime >=
 			0.5
 	) {
-		playlistReturn.bufferedAvcVideo = null;
+		playlistReturn.bufferedAvcRecovery = false;
 		if (
 			_doPlayerTask(true, false, {
 				reason: "ad-recovery",
@@ -7104,12 +7151,12 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 				pageGeneration:
 					Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
 				source: video?.currentSrc || video?.src || "",
-				bufferedAvcVideo:
-					options.bufferedAvcRecovery === true &&
-					video instanceof HTMLVideoElement &&
-					video.isConnected
+				video:
+					video instanceof HTMLVideoElement && video.isConnected
 						? new WeakRef(video)
 						: null,
+				bufferedEnd: _getContiguousBufferedEnd(video, video?.currentTime),
+				bufferedAvcRecovery: options.bufferedAvcRecovery === true,
 			};
 		}
 		_completePendingPostAdRecoveryOperation();

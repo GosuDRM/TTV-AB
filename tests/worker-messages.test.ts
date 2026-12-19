@@ -103,6 +103,7 @@ const eventPayloads = {
 	},
 	AdEnded: { endedAt: 2000, holdingBackup: true },
 	NativeReturnCheck: { checking: false },
+	NativeSegmentLoaded: { restoredAt: 2100 },
 	BackupPlayerTypeSelected: { value: "site" },
 	LiveStreamStatus: {
 		ended: true,
@@ -222,6 +223,9 @@ describe("worker event boundary", () => {
 		{ key: "AdDetected", detectedAt: Number.NaN },
 		{ key: "AdDetected", codec: {} },
 		{ key: "AdEnded", holdingBackup: "false" },
+		{ key: "NativeSegmentLoaded" },
+		{ key: "NativeSegmentLoaded", restoredAt: "2100" },
+		{ key: "NativeSegmentLoaded", restoredAt: 0 },
 		{ key: "NativeReturnCheck" },
 		{ key: "NativeReturnCheck", checking: "false" },
 		{ key: "NativePlaybackRestored", bufferedAvcRecovery: 1 },
