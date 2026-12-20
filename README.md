@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v46.0.2 - 2026-12-21
+
+- **Returning to the Stream** - Each ad group now uses its own numbering, so an earlier group that started at zero can’t make the next one appear finished.
+- **Ad Order** - When Twitch lists ads out of order, playback checks the most recent group by start time before returning to the stream.
+- **Backup Quality** - During ads, playback stays at 360p or higher when the backup offers a compatible quality in that range.
+- **Repeated Ad IDs** - If Twitch gives two ads the same ID but conflicting details, playback waits for clearer evidence that the break has ended.
+- **Ad Counts and Time Saved** - When Twitch omits start times, ads with the same ID in different slots now count separately. Repeated listings of the same slot still count once.
+
 ### v46.0.1 - 2026-12-20
 
 - **Playback Timing Tests** - New automated tests measure how long the player waits for the stream when Twitch is slow or not responding. An update that makes those waits longer now fails its tests before release. Playback is unchanged from 46.0.0.
@@ -87,25 +95,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Break Playback** - Ad breaks use the 44.1.0 playback handling again, after 45.0.0 stalled often in Chrome and Firefox. This removes the 45.0.0 Ad Filtering, Returning to the Stream, Backup Playback and Playback After Ads changes. The other 45.0.0 fixes stay.
 - **Ad Counts and Time Saved** - If Twitch shifts the start of a short ad within the same slot, overlapping listings now count once, even across a player restart.
 - **Generate Log** - Break summaries show how often measured ads reused an ID, making differences between ad counts and completion reports easier to investigate.
-
-### v45.0.0 - 2026-12-20
-
-- **Ad Filtering** - When a playlist has incomplete ad details, the extension now holds back video that could still belong to the break. It also rejects ad segments that reappear as live video, a preloaded segment, or the start of a new video track.
-- **Returning to the Stream** - Playback can resume after a complete ad break even when Twitch identifies the ads by ID alone.
-- **Backup Playback** - If a playlist refresh fails or times out as a break starts, the player can still switch to a clean backup within the original wait time.
-- **Playback After Ads** - Dropped frames no longer count as progress when checking whether playback has recovered. The check starts over when the player switches video sources.
-- **Ad Counts and Time Saved** - Replacing the playback worker during a break no longer counts the same ad twice when its listed start time shifts slightly or disappears.
-- **Display Ads** - If Twitch moves the stream into a hidden ad slot or reuses an ad video for playback, the stream can stay visible and audible while separate ads remain hidden and muted.
-- **Returning to the Stream** - An earlier group of ads can no longer make the current group look finished, even if Twitch changes how it numbers the ads.
-- **Backup Playback** - The player skips backups with blocked or missing video initialization files. Recording backups also reject repeated segments and conflicting durations.
-- **Player Audio** - Recovery keeps your mute and volume changes when Twitch replaces the player, without carrying over an automatic mute from ad blocking.
-- **Ad Counts and Time Saved** - Reconnecting now saves large batches of ad durations without dropping earlier entries. Resetting statistics or turning off Turbo no longer adds back ads from before the change.
-- **VOD Statistics** - Switching quickly between videos gives each one time to identify its channel for blocked ad counts.
-- **Allowed Channels** - Delayed updates no longer undo a newer selection in the popup or bring back the reload prompt after a successful reload.
-- **Generate Log** - If a player stops responding, the saved log must match the current channel or video before it can be used.
-- **Ad Break Timer** - The timer hides when the player is fully clipped by a surrounding panel.
-- **Navigation** - Returning to a cached Twitch page preserves navigation changes made by other scripts.
-- **Firefox Updates** - The popup checks the minimum Firefox version correctly on Nightly, Beta and ESR.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
