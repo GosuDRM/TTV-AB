@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v46.0.1 - 2026-12-20
+
+- **Playback Timing Tests** - New automated tests measure how long the player waits for the stream when Twitch is slow or not responding. An update that makes those waits longer now fails its tests before release. Playback is unchanged from 46.0.0.
+
 ### v46.0.0 - 2026-12-20
 
 - **Ad Break Playback** - Ad breaks use the 44.1.0 playback handling again, after 45.0.0 stalled often in Chrome and Firefox. This removes the 45.0.0 Ad Filtering, Returning to the Stream, Backup Playback and Playback After Ads changes. The other 45.0.0 fixes stay.
@@ -102,16 +106,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Break Timer** - The timer hides when the player is fully clipped by a surrounding panel.
 - **Navigation** - Returning to a cached Twitch page preserves navigation changes made by other scripts.
 - **Firefox Updates** - The popup checks the minimum Firefox version correctly on Nightly, Beta and ESR.
-
-### v44.1.0 - 2026-12-20
-
-- **Playback After Ads** - On some AVC streams, the player can request the next video segment one playlist update sooner. This helps prevent a short freeze when switching back from the backup.
-- **Ad Break Timer** - “Returning to stream” now stays visible until playback advances steadily, including after a player rebuild. A few buffered frames from the backup no longer hide the timer too soon.
-- **Player Rebuilds** - Duplicate requests to rebuild the player after an ad break no longer interrupt playback a second time. Generate Log now tracks when video starts moving again after the rebuild.
-- **Ad Counts and Time Saved** - The extension now recognizes repeat listings of the same ad within a break when its start time disappears or shifts slightly. This helps prevent counting the ad and its duration twice.
-- **Recovery Logs** - Generate Log no longer reports that ads are still present just because Twitch’s playlist is slow to update.
-- **Playback Diagnostics** - When the browser provides download timings, Generate Log shows how long the first new video segment took to load after the switch back to Twitch’s stream.
-- **Quality Switches** - If playback stalls during a quality switch, Generate Log can show both resolutions and how much video was buffered just before the stall.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
