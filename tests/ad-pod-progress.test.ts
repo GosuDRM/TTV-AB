@@ -154,6 +154,36 @@ describe("main-owned declared ad pod progress", () => {
 		]);
 	});
 
+	it("keeps delayed snapshots with separate timing from replacing a newer pod", () => {
+		const merge = T<
+			(value: Record<string, unknown>) => Record<string, unknown>
+		>("_mergeAdPodProgress");
+		const report = (startsAt: number, length: number, slot: number) =>
+			merge({
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 1000,
+				adTiming: { startsAt, podEndsAt: 0 },
+				pod: {
+					key: `midroll|${length}`,
+					length,
+					adIds: [String(startsAt)],
+					zeroPosition: false,
+					maxPosition: slot,
+				},
+			});
+		report(30000, 3, 2);
+		const merged = report(10000, 1, 1);
+		expect(merged.pod).toMatchObject({
+			key: "midroll|3",
+			adIds: ["30000"],
+			latestStartsAt: 30000,
+		});
+		expect(report(20000, 3, 1).pod).toMatchObject({
+			adIds: ["30000", "20000"],
+			latestStartsAt: 30000,
+		});
+	});
+
 	it("rejects malformed pod snapshots in progress messages", () => {
 		const isPodSnapshot = T<(value: unknown) => boolean>("_isAdPodSnapshot");
 		expect(isPodSnapshot(undefined)).toBe(true);

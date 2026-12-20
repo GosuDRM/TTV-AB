@@ -994,6 +994,19 @@ const _PreBreakSessionRequestedAt = new Map<string, number>();
 const _PreBreakSessionTriedCycles = new WeakMap<object, number>();
 const _BackupCacheEntryOpenedAt = new WeakMap<object, number>();
 const _BackupCacheEntryCycles = new WeakMap<object, number>();
+const _FailedBackupVariants = new WeakMap<
+	object,
+	{ cycleStartedAt: number; retryAt: number; urls: Set<string> }
+>();
+
+function _getFailedBackupVariants(cache, cycleStartedAt: number) {
+	const failed = _FailedBackupVariants.get(cache);
+	return failed &&
+		failed.cycleStartedAt === cycleStartedAt &&
+		Date.now() < failed.retryAt
+		? failed.urls
+		: undefined;
+}
 
 function _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt: number) {
 	return Boolean(
@@ -7195,7 +7208,8 @@ function _createStreamInfo(
 						adIds: new Set(pod.adIds),
 						spoofedAdIds: new Set<string>(),
 						maxPosition: pod.maxPosition,
-						latestStartsAt: podProgress?.adTiming?.startsAt || 0,
+						latestStartsAt: pod.latestStartsAt || 0,
+						previousPodLastStart: pod.previousPodLastStart || 0,
 						hasEarlierPod: pod.hasEarlierPod === true,
 						zeroPosition: pod.zeroPosition,
 						completeSent: false,
@@ -12198,6 +12212,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		compatibleMaster,
 		targetRes,
 		encBaseUrl,
+		_getFailedBackupVariants(encCache, cycleStartedAt),
 	);
 	if (!streamUrl) return null;
 	const selectedCodecFamily = _getBackupVariantCodecFamily(
@@ -13238,6 +13253,7 @@ async function _fetchBackupVariant(
 		streamUrl,
 		servedUrl,
 		earlyRetry = null,
+		variantRetry = null,
 	}: {
 		signal: AbortSignal | null;
 		current: () => boolean;
@@ -13248,6 +13264,10 @@ async function _fetchBackupVariant(
 		streamUrl: string;
 		servedUrl?: string | null;
 		earlyRetry?: { mappedRequest?: unknown } | null;
+		variantRetry?: {
+			target: TTVABStreamVariant | null;
+			deadlineAt: number;
+		} | null;
 	},
 ) {
 	const switching = servedUrl && servedUrl !== streamUrl;
@@ -13301,7 +13321,74 @@ async function _fetchBackupVariant(
 		);
 		return { status: response.status, m3u8, metadata, playable, hasAds };
 	};
-	if (!switching) return read(streamUrl);
+	if (!switching) {
+		if (!variantRetry || earlyRetry || servedUrl || info.MediaType !== "live")
+			return read(streamUrl);
+		const tried = new Set(
+			_getFailedBackupVariants(cache, info.VisibleAdStartedAt),
+		);
+		const nextVariant = (url: string) => {
+			if (!ownsRequest() || Date.now() >= variantRetry.deadlineAt) return null;
+			tried.add(_getExactPlaylistUrlKey(url, baseUrl));
+			const next = _getBackupStreamUrl(
+				master,
+				variantRetry.target,
+				baseUrl,
+				tried,
+			);
+			if (!next) return null;
+			const codec = _getBackupVariantCodecFamily(master, next, baseUrl);
+			if (
+				!codec ||
+				codec !== _getBackupVariantCodecFamily(master, streamUrl, baseUrl)
+			)
+				return null;
+			_log(
+				`[Trace] ${pt} backup quality failed, checking ${_getBackupVariantResolution(master, next, baseUrl)}`,
+				"info",
+			);
+			return next;
+		};
+		let url = streamUrl;
+		while (true) {
+			let result: Awaited<ReturnType<typeof read>>;
+			try {
+				result = await read(url);
+			} catch (error) {
+				const next = error?.name === "AbortError" ? null : nextVariant(url);
+				if (!next) throw error;
+				url = next;
+				continue;
+			}
+			if (
+				result?.playable &&
+				!result.hasAds &&
+				url !== streamUrl &&
+				cache &&
+				typeof cache === "object" &&
+				ownsRequest()
+			) {
+				_FailedBackupVariants.set(cache, {
+					cycleStartedAt: info.VisibleAdStartedAt,
+					retryAt: Date.now() + 15000,
+					urls: tried,
+				});
+			}
+			if (
+				!result ||
+				result.playable ||
+				result.hasAds ||
+				(result.status >= 400 &&
+					result.status < 500 &&
+					result.status !== 404 &&
+					result.status !== 410)
+			)
+				return result;
+			const next = nextVariant(url);
+			if (!next) return result;
+			url = next;
+		}
+	}
 	try {
 		const candidate = await read(streamUrl);
 		if (
@@ -13402,7 +13489,12 @@ async function _refreshActiveBackupMediaPlaylist(
 	);
 	const streamUrl =
 		selected?.url ||
-		_getBackupStreamUrl(compatibleMaster, targetRes, encBaseUrl);
+		_getBackupStreamUrl(
+			compatibleMaster,
+			targetRes,
+			encBaseUrl,
+			_getFailedBackupVariants(encCache, cycleStartedAt),
+		);
 	if (!streamUrl) return null;
 	const pageMediaKey = __TTVAB_STATE__?.PageMediaKey;
 	const generation = __TTVAB_STATE__?.PagePlaybackContextGeneration;
@@ -14942,7 +15034,12 @@ async function _searchBackupStream(
 								: null;
 						const requestedUrl =
 							selected?.url ||
-							_getBackupStreamUrl(compatibleMaster, targetRes, encBaseUrl);
+							_getBackupStreamUrl(
+								compatibleMaster,
+								targetRes,
+								encBaseUrl,
+								_getFailedBackupVariants(activeCacheEntry, cycleStartedAt),
+							);
 						if (requestedUrl) {
 							attemptTokenVariant =
 								activeCacheEntry?.tokenVariant || tokenVariant;
@@ -14959,6 +15056,16 @@ async function _searchBackupStream(
 									streamUrl: requestedUrl,
 									servedUrl: selected?.servedUrl,
 									earlyRetry,
+									variantRetry:
+										cycleStartedAt > 0 &&
+										activeCacheEntry?.tokenVariant !==
+											_PICTURE_BY_PICTURE_PLAYER_VARIANT &&
+										!selected &&
+										!earlyRetry &&
+										!isExactEnhancedPass &&
+										!foregroundQualityProbeAt
+											? { target: targetRes, deadlineAt: typeDeadlineAt }
+											: null,
 								}),
 								typeDeadlineAt,
 								onTypeTimeout,
