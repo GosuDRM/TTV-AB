@@ -529,7 +529,11 @@ function _mergeAdOccurrence(
 				!current.start ||
 				entry.start === current.start ||
 				Math.abs(entry.start - current.start) <
-					Math.min(entry.duration, current.duration) / 2),
+					Math.min(entry.duration, current.duration) / 2 ||
+				(entry.position &&
+					current.position &&
+					Math.abs(entry.start - current.start) <
+						Math.min(entry.duration, current.duration) - 50)),
 	);
 	if (!prior) return false;
 	prior.start ||= current.start;

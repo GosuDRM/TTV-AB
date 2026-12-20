@@ -337,6 +337,7 @@ describe("_recordAdDurations", () => {
 		record()(ad("10"), info);
 		record()([ad("10"), ad("13.600")].join("\n"), info);
 		record()(ad("13.600"), info);
+		record()(ad("20"), info);
 		record()(ad("25.250"), info);
 		record()(ad("29", 2), info);
 		expect(post).toHaveBeenCalledTimes(4);
@@ -351,6 +352,26 @@ describe("_recordAdDurations", () => {
 			_AdBreakMeasurement: { ads: 1, milliseconds: 15250 },
 		});
 	});
+
+	it.each([
+		["same slot", "1", "midroll", 1],
+		["different slot", "2", "midroll", 2],
+		["unknown slot", "", "midroll", 2],
+		["different roll", "1", "preroll", 2],
+	] as const)(
+		"handles overlapping short ad timings with %s",
+		(_, position, roll, ads) => {
+			const info = makeInfo();
+			const ad = (seconds: string, slot: string, type: string) =>
+				`#EXT-X-DATERANGE:ID="stitched-ad-repeat",START-DATE="2026-12-19T17:29:${seconds}Z",DURATION="6.3",X-TV-TWITCH-AD-POD-POSITION="${slot}",X-TV-TWITCH-AD-ROLL-TYPE="${type}"`;
+			record()(ad("10", "1", "midroll"), info);
+			record()(ad("13.600", position, roll), info);
+			expect(info._AdBreakMeasurement).toMatchObject({
+				ads,
+				milliseconds: ads * 6300,
+			});
+		},
+	);
 
 	it.each([false, true])(
 		"counts one duration when a start date appears or disappears (dated first %s)",

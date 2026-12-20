@@ -1541,7 +1541,7 @@ describe("worker resource cleanup", () => {
 });
 
 describe("worker log ingestion", () => {
-	it.each(["retimed", "undated first", "undated second"])(
+	it.each(["retimed", "overlapping", "undated first", "undated second"])(
 		"counts an ad once through worker replacement (%s) and keeps later occurrences",
 		(mode) => {
 			const bridge = vi
@@ -1576,7 +1576,13 @@ describe("worker log ingestion", () => {
 				observe(mode === "undated first" ? "" : "00");
 				expect(sent()).toHaveLength(1);
 				sender = createWorker();
-				observe(mode === "undated second" ? "" : "03.600");
+				observe(
+					mode === "undated second"
+						? ""
+						: mode === "overlapping"
+							? "17"
+							: "03.600",
+				);
 				expect(sent()).toHaveLength(1);
 				observe("35");
 				observe("38", 1);
