@@ -1541,6 +1541,26 @@ describe("counter retry bounds", () => {
 });
 
 describe("measured ad duration batching", () => {
+	it("journals undated measurements separately for each distinct slot", () => {
+		const slots = ["0", "1"].map((position) => ({
+			id: "repeat",
+			position,
+			durationMilliseconds: 15200,
+		}));
+		handlePageMessage({
+			type: "ttvab-ad-seconds",
+			detail: {
+				mediaKey: "live:somestreamer",
+				measurements: [...slots, slots[1]],
+			},
+		});
+		(g.flushCounters as (options: unknown) => void)({ fireAndForget: true });
+		const persisted = runtimeMessages.find(
+			(message) => message.type === "ttvab-persist-counters",
+		);
+		expect(persisted?.detail).toMatchObject({ adMeasurements: slots });
+	});
+
 	it("normalizes and journals unique records before background persistence", () => {
 		const startDateMilliseconds = Date.parse("2026-08-12T10:00:00.000Z");
 		handlePageMessage({

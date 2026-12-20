@@ -395,6 +395,18 @@ describe("_recordAdDurations", () => {
 		},
 	);
 
+	it("counts undated slots with the same ID once each across overlapping polls", () => {
+		const info = makeInfo();
+		const slot = (position: number) =>
+			`#EXT-X-DATERANGE:ID="stitched-ad-repeat",DURATION=15.2,X-TV-TWITCH-AD-POD-POSITION="${position}"`;
+		record()(slot(0), info);
+		record()([slot(0), slot(1), slot(1)].join("\n"), info);
+		record()(slot(1), info);
+		expect(info).toMatchObject({
+			_AdBreakMeasurement: { ads: 2, milliseconds: 30400 },
+		});
+	});
+
 	it("bounds each worker message and delivers the remaining records on the next poll", () => {
 		const messages: Array<Record<string, unknown>> = [];
 		g._postWorkerBridgeMessage = (

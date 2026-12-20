@@ -45,6 +45,17 @@ const _RESERVED_ROUTE_SEGMENTS = new Set([
 	"wallet",
 ]);
 
+function _isAdPodZeroBased(pod, observedZero, observedIds) {
+	if (pod?.zeroPosition === true) return true;
+	if (!observedZero || pod?.hasEarlierPod) return false;
+	if (!pod || !observedIds) return true;
+	const ids = pod.adIds instanceof Set ? pod.adIds : new Set(pod.adIds);
+	for (const id of observedIds) {
+		if (!ids.has(id)) return false;
+	}
+	return true;
+}
+
 function _getAdPodSnapshot(pod) {
 	if (!pod?.adIds || !(Number(pod.length) > 0)) return null;
 	return {
@@ -55,6 +66,7 @@ function _getAdPodSnapshot(pod) {
 			.slice(-50),
 		maxPosition: Math.max(0, Math.trunc(Number(pod.maxPosition) || 0)),
 		zeroPosition: pod.zeroPosition === true,
+		...(pod.hasEarlierPod === true ? { hasEarlierPod: true } : {}),
 	};
 }
 
@@ -1539,15 +1551,27 @@ function _releaseFinishedAdBlock(
 				const endsAt = startsAt + duration * 1000;
 				adEndsAt = Math.max(adEndsAt, endsAt);
 				finishedTags.add(index);
-				if (!ads.has(attrs.ID))
-					ads.set(attrs.ID, {
-						startsAt,
-						endsAt,
-						roll: String(attrs["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase(),
-						length,
-						position,
-						occurrence: completedAdOccurrences ? _adPodOccurrence(attrs) : "",
-					});
+				const roll = String(
+					attrs["X-TV-TWITCH-AD-ROLL-TYPE"] || "",
+				).toLowerCase();
+				const prior = ads.get(attrs.ID);
+				if (
+					prior &&
+					(prior.startsAt !== startsAt ||
+						prior.endsAt !== endsAt ||
+						prior.roll !== roll ||
+						prior.length !== length ||
+						prior.position !== position)
+				)
+					return null;
+				ads.set(attrs.ID, {
+					startsAt,
+					endsAt,
+					roll,
+					length,
+					position,
+					occurrence: completedAdOccurrences ? _adPodOccurrence(attrs) : "",
+				});
 			} else if (
 				attrs.CLASS === "twitch-stitched-ad" ||
 				attrs.ID?.startsWith("stitched-ad-")
@@ -1762,7 +1786,13 @@ function _getStreamVariantInfo(
 	};
 }
 
-function _getStreamUrl(m3u8, res, baseUrl = null) {
+function _getBackupStreamUrl(m3u8, res, baseUrl) {
+	return (
+		_getStreamUrl(m3u8, res, baseUrl, 360) || _getStreamUrl(m3u8, res, baseUrl)
+	);
+}
+
+function _getStreamUrl(m3u8, res, baseUrl = null, minHeight = 0) {
 	const lines = m3u8.split("\n");
 	const len = lines.length;
 	const targetName =
@@ -1803,12 +1833,16 @@ function _getStreamUrl(m3u8, res, baseUrl = null) {
 		)
 			continue;
 
+		const attrs = _parseAttrs(line);
+		const resolution = attrs.RESOLUTION;
+		const [w, h] = String(resolution || "0x0")
+			.split("x")
+			.map(Number);
+		if (minHeight > 0 && !(h >= minHeight && w > 0)) continue;
 		if (!firstUrl) {
 			firstUrl = resolveUrl(lines[i + 1]);
 		}
 
-		const attrs = _parseAttrs(line);
-		const resolution = attrs.RESOLUTION;
 		const frameRate = attrs["FRAME-RATE"];
 		const variantName = String(attrs.VIDEO || "")
 			.trim()
@@ -1833,9 +1867,6 @@ function _getStreamUrl(m3u8, res, baseUrl = null) {
 			}
 		}
 
-		const [w, h] = String(resolution || "0x0")
-			.split("x")
-			.map(Number);
 		const area = (Number.isFinite(w) ? w : 0) * (Number.isFinite(h) ? h : 0);
 		if (area > highestArea) {
 			highestArea = area;

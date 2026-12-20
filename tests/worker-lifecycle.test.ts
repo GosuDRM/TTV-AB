@@ -1628,6 +1628,32 @@ describe("worker log ingestion", () => {
 		}
 	});
 
+	it("relays distinct undated slots once each when an ID repeats", () => {
+		const bridge = vi
+			.spyOn(g, "_sendBridgeMessage")
+			.mockImplementation(() => true);
+		const { worker, restore } = installWorkerMessageHarness();
+		const slots = ["0", "1"].map((position) => ({
+			id: "repeat",
+			position,
+			durationMilliseconds: 15200,
+		}));
+		try {
+			worker.emitMessage({
+				key: "AdSecondsBlocked",
+				mediaKey: "live:testchannel",
+				cycleStartedAt: 1000,
+				measurements: [...slots, slots[0]],
+			});
+			expect(bridge).toHaveBeenCalledExactlyOnceWith(
+				"ttvab-ad-seconds",
+				expect.objectContaining({ measurements: slots }),
+			);
+		} finally {
+			restore();
+		}
+	});
+
 	it("relays measured ads whose IDs Twitch renamed and drops empty or control-character IDs", () => {
 		const bridge = vi
 			.spyOn(g, "_sendBridgeMessage")
@@ -11120,7 +11146,7 @@ describe("page-side M3U8 fallback", () => {
 		}
 	});
 
-	it("keeps degraded-mode recovery closed while the current pod is incomplete after an earlier pod", () => {
+	it.each([true, false])("holds an incomplete pod (zero-based=%s)", (zero) => {
 		vi.useFakeTimers();
 		vi.setSystemTime(100000);
 		const isReady = T<
@@ -11146,12 +11172,13 @@ describe("page-side M3U8 fallback", () => {
 				cycleStartedAt: 90000,
 				adIds: ["pre-0", "mid-0", "mid-1"],
 				expectedPodLength: 3,
+				observedZeroAdPodPosition: true,
 				pod: {
 					key: "midroll|3",
 					length: 3,
 					adIds: ["mid-0", "mid-1"],
-					maxPosition: 1,
-					zeroPosition: true,
+					maxPosition: zero ? 1 : 2,
+					zeroPosition: zero,
 				},
 			},
 		};

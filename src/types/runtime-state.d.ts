@@ -4,6 +4,7 @@ type TTVABAdPodSnapshot = {
 	adIds: string[];
 	maxPosition: number;
 	zeroPosition: boolean;
+	hasEarlierPod?: boolean;
 };
 
 type TTVABAdPodProgress = {

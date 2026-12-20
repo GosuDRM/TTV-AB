@@ -575,15 +575,20 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				startDateMilliseconds,
 				durationMilliseconds,
 			} = _readAdDuration(attr);
+			const position = attr["X-TV-TWITCH-AD-POD-POSITION"] || "";
+			const slotKey = /^\d{1,3}$/.test(position)
+				? `${measurementKey}\n${position}`
+				: measurementKey;
 			const occurrenceKey = startDateMilliseconds
 				? `${measurementKey}:${startDateMilliseconds}`
-				: measurementKey;
+				: slotKey;
 			const usableDuration =
 				Number.isFinite(durationMilliseconds) &&
 				durationMilliseconds > 0 &&
 				durationMilliseconds <= 600000;
 			if (usableDuration) {
 				breakMeasurement.unmeasuredAdIds.delete(occurrenceKey);
+				breakMeasurement.unmeasuredAdIds.delete(slotKey);
 				breakMeasurement.unmeasuredAdIds.delete(measurementKey);
 			}
 			if (
@@ -608,7 +613,6 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				measurementKeys.has(occurrenceKey)
 			)
 				continue;
-			const position = attr["X-TV-TWITCH-AD-POD-POSITION"] || "";
 			const roll = (attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase();
 			const occurrence = {
 				id: stitchedAdId,
@@ -799,6 +803,14 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 		}
 		if (prior.superseded) matches = fresh;
 	}
+	if (
+		matches.length > 1 &&
+		matches.every((attr) => Number.isFinite(Date.parse(attr["START-DATE"])))
+	) {
+		matches = [...matches].sort(
+			(a, b) => Date.parse(a["START-DATE"]) - Date.parse(b["START-DATE"]),
+		);
+	}
 	for (const attr of matches) {
 		const adId = attr.ID;
 		const occurrence = _adPodOccurrence(attr);
@@ -811,11 +823,18 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 				? parsedPosition
 				: null;
 		let pod = info.CurrentAdPod;
-		if (!pod?.adIds.has(adId)) {
-			const length =
-				Number.parseInt(attr["X-TV-TWITCH-AD-POD-LENGTH"], 10) ||
-				fallbackLength;
-			const key = `${String(attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase()}|${length}`;
+		const length =
+			Number.parseInt(attr["X-TV-TWITCH-AD-POD-LENGTH"], 10) || fallbackLength;
+		const key = `${String(attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase()}|${length}`;
+		const startsAt = Date.parse(attr["START-DATE"] || "");
+		const differentPod =
+			pod && pod.key !== key && startsAt > 0 && pod.latestStartsAt > 0;
+		if (differentPod && startsAt < pod.latestStartsAt) {
+			pod.hasEarlierPod = true;
+			continue;
+		}
+		const newerPod = differentPod && startsAt > pod.latestStartsAt;
+		if (newerPod || !pod?.adIds.has(adId)) {
 			const podIsFull = Boolean(
 				pod && pod.length > 0 && pod.adIds.size >= pod.length,
 			);
@@ -828,11 +847,12 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 				pods.set(adId, null);
 				continue;
 			}
-			if (seenBefore?.has(adId)) continue;
+			if (!newerPod && seenBefore?.has(adId)) continue;
 			if (!pod || pod.key !== key || podIsFull) {
 				pod = {
 					key,
 					length,
+					hasEarlierPod: Boolean(pod),
 					adIds: new Set(),
 					spoofedAdIds: new Set(),
 					maxPosition: 0,
@@ -843,6 +863,8 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 			}
 			pod.adIds.add(adId);
 		}
+		if (startsAt > 0)
+			pod.latestStartsAt = Math.max(startsAt, pod.latestStartsAt || 0);
 		if (position !== null) {
 			pod.minPosition = Math.min(pod.minPosition ?? position, position);
 			pod.maxPosition = Math.max(pod.maxPosition, position);
