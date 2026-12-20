@@ -1541,6 +1541,37 @@ describe("counter retry bounds", () => {
 });
 
 describe("measured ad duration batching", () => {
+	it("keeps the break for undated slots through batching and journal replay", () => {
+		for (const cycleStartedAt of [1000, 601000]) {
+			handlePageMessage({
+				type: "ttvab-ad-seconds",
+				detail: {
+					mediaKey: "live:somestreamer",
+					cycleStartedAt,
+					measurements: ["01", "1"].map((position) => ({
+						id: "repeat",
+						position,
+						durationMilliseconds: 15200,
+					})),
+				},
+			});
+		}
+		(g.flushCounters as (options: unknown) => void)({ fireAndForget: true });
+		const persisted = runtimeMessages.find(
+			(message) => message.type === "ttvab-persist-counters",
+		);
+		const expected = [1000, 601000].map((cycleStartedAt) => ({
+			cycleStartedAt,
+			position: "1",
+			id: "repeat",
+		}));
+		expect(persisted?.detail).toMatchObject({ adMeasurements: expected });
+		const replay = (
+			g.normalizePersistedCounterFlushEntry as (detail: unknown) => unknown
+		)(persisted?.detail);
+		expect(replay).toMatchObject({ adMeasurements: expected });
+	});
+
 	it("journals undated measurements separately for each distinct slot", () => {
 		const slots = ["0", "1"].map((position) => ({
 			id: "repeat",

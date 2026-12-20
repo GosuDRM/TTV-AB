@@ -575,8 +575,11 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				startDateMilliseconds,
 				durationMilliseconds,
 			} = _readAdDuration(attr);
-			const position = attr["X-TV-TWITCH-AD-POD-POSITION"] || "";
-			const slotKey = /^\d{1,3}$/.test(position)
+			const rawPosition = attr["X-TV-TWITCH-AD-POD-POSITION"] || "";
+			const position = /^\d{1,3}$/.test(rawPosition)
+				? String(Number(rawPosition))
+				: "";
+			const slotKey = position
 				? `${measurementKey}\n${position}`
 				: measurementKey;
 			const occurrenceKey = startDateMilliseconds

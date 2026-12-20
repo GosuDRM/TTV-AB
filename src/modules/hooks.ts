@@ -7559,7 +7559,7 @@ function _hookWorker() {
 											const position =
 												typeof entry.position === "string" &&
 												/^\d{1,3}$/.test(entry.position)
-													? entry.position
+													? String(Number(entry.position))
 													: "";
 											if (occurrences) {
 												const occurrence = {

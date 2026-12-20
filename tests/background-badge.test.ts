@@ -1242,6 +1242,51 @@ describe("measured ad duration persistence", () => {
 		expect(stats().adMillisecondsSaved).toBe(30000);
 	});
 
+	it("deduplicates undated slots within a break and retains later breaks", async () => {
+		for (const [index, cycleStartedAt] of [
+			1000, 1000, 601000, 601000,
+		].entries()) {
+			await persist()(
+				{
+					flushId: `flush:test:per-cycle-000${index}`,
+					adMeasurements: [
+						{
+							id: "repeat",
+							position: index === 0 ? "01" : "1",
+							durationMilliseconds: 15200,
+							mediaKey: "live:somestreamer",
+							cycleStartedAt,
+						},
+					],
+				},
+				7,
+			);
+			expect(stats().measuredAds).toBe(index < 2 ? 1 : 2);
+		}
+		expect(stats().adMillisecondsSaved).toBe(30400);
+	});
+	it("keeps dated measurements independent of cycle changes", async () => {
+		for (const cycleStartedAt of [1000, 601000]) {
+			await persist()(
+				{
+					flushId: `flush:test:dated-${cycleStartedAt}`,
+					adMeasurements: [
+						{
+							id: "repeat",
+							position: "1",
+							durationMilliseconds: 15200,
+							mediaKey: "live:somestreamer",
+							cycleStartedAt,
+							startDateMilliseconds: 10000,
+						},
+					],
+				},
+				7,
+			);
+		}
+		expect(stats().measuredAds).toBe(1);
+	});
+
 	it("persists each undated ad slot once even across repeated flushes", async () => {
 		const slots = ["0", "1"].map((position) => ({
 			id: "repeat",

@@ -395,6 +395,19 @@ describe("_recordAdDurations", () => {
 		},
 	);
 
+	it("treats padded numbers as the same undated slot", () => {
+		const info = makeInfo();
+		for (const position of ["01", "1", "00", "0"]) {
+			record()(
+				`#EXT-X-DATERANGE:ID="stitched-ad-repeat",DURATION=15.2,X-TV-TWITCH-AD-POD-POSITION="${position}"`,
+				info,
+			);
+		}
+		expect(info).toMatchObject({
+			_AdBreakMeasurement: { ads: 2, milliseconds: 30400 },
+		});
+	});
+
 	it("counts undated slots with the same ID once each across overlapping polls", () => {
 		const info = makeInfo();
 		const slot = (position: number) =>
