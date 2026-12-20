@@ -2,15 +2,18 @@
 
 All notable changes to TTV AB will be documented in this file.
 
-## [46.0.2] - 2026-12-21
+## [47.0.0] - 2026-12-21
 
 Fixed
 
-- **Returning to the Stream** - Playback tracks each ad group’s numbering separately, including consecutive groups with the same number of ads.
-- **Ad Order** - Late updates from an older worker and out-of-order playlist entries no longer replace the latest dated ad group.
-- **Backup Quality** - If a backup quality fails to load during an ad break, the player checks other compatible qualities on the same source. It tries 360p and higher first and can use a lower quality if those fail.
-- **Repeated Ad IDs** - If Twitch gives two ads the same ID but conflicting details, playback waits for clearer evidence that the break has ended.
-- **Ad Counts and Time Saved** - Ads without start times count once per slot in each break, even when Twitch changes the slot number’s formatting or reuses the same ad ID in a later break.
+- **Returning After Ads** - If Twitch's stream overlaps video already played from the backup, the player can check once more for the next segment. This can shorten the wait on “Checking stream” without replaying video.
+- **Returning to the Stream** - The player now tracks consecutive ad groups separately, even when they have the same number of ads or use different numbering. This helps prevent an early switch back to the stream.
+- **Ad Order** - The player uses ad start times to identify the latest group when updates arrive late or ads are listed out of order.
+- **Repeated Ad IDs** - When two ads share an ID but have conflicting details, the player waits for clearer evidence that the break has ended.
+- **Backup Quality** - During ad breaks, the player tries compatible qualities at 360p or higher before falling back to a lower resolution.
+- **Backup Playback** - If one quality fails to load, the player can try another on the same source. Once it finds a working quality, it skips the failed ones for 15 seconds.
+- **Ad Counts and Time Saved** - When Twitch omits start times, each ad slot counts once per break. Slots labeled `1` and `01` count as one, and the same ad can count again in a later break.
+- **Generate Log** - After a retry, the log now shows whether playback returned to Twitch's stream, stayed on the backup or continued with a silent hold.
 
 ## [46.0.1] - 2026-12-20
 
