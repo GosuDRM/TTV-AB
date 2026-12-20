@@ -82,7 +82,7 @@ async function settleOnFakeClock<T>(promise: Promise<T>) {
 	return promise;
 }
 
-function setup() {
+function setup(videoCodec = codec) {
 	const context = createContext({
 		URL,
 		Response,
@@ -116,10 +116,10 @@ function setup() {
 		context,
 	);
 	const { info } = context;
-	info.EncodingsM3U8 = `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${codec}"\n${nativeUrl}`;
+	info.EncodingsM3U8 = `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${videoCodec}"\n${nativeUrl}`;
 	info.UsherBaseUrl =
 		"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
-	info.Urls[nativeUrl] = { Resolution: "1920x1080", Codecs: codec };
+	info.Urls[nativeUrl] = { Resolution: "1920x1080", Codecs: videoCodec };
 	context.state.StreamInfosByUrl[nativeUrl] = info;
 	const fetch = vi.fn(async (_input: string, options?: RequestInit) =>
 		isRecordingLookup(options) ? notRecordingResponse() : undefined,
@@ -134,7 +134,7 @@ function setup() {
 			info.ActiveBackupPlayerType = type;
 			info.LastCleanBackupM3U8 = text;
 			info.LastCleanBackupAt = Date.now();
-			context._rememberBackupPlaylistMetadata(info, text, "avc", codec, {
+			context._rememberBackupPlaylistMetadata(info, text, null, videoCodec, {
 				playerType: type,
 				resolution: "1920x1080",
 				playlistUrl: `https://edge.example/${type}.m3u8?session=${session}`,
@@ -1226,6 +1226,12 @@ describe("empty hold playlist continuity", () => {
 			"previous break",
 			"one native prefetch",
 			"enhanced",
+			"HEVC",
+			"HEVC pending",
+			"HEVC different codec",
+			"HEVC different resolution",
+			"HEVC larger gap",
+			"HEVC clock mismatch",
 			"other session",
 			"other rendition",
 			"stale",
@@ -1235,7 +1241,10 @@ describe("empty hold playlist continuity", () => {
 		])(
 			"checks a one-segment native clock difference against backup delivery (%s)",
 			async (mode) => {
-				const { context, info, serve } = setup();
+				const hevc = mode.startsWith("HEVC");
+				const { context, info, serve } = setup(
+					hevc ? "hev1.1.2.L150.90,mp4a.40.2" : codec,
+				);
 				useFakeClock(context);
 				const withClock = (text: string, elapsed: number) =>
 					text.replace(
@@ -1258,7 +1267,8 @@ describe("empty hold playlist continuity", () => {
 				});
 				if (mode === "cancelled") controller.abort();
 				vi.advanceTimersByTime(2021);
-				if (mode !== "pending") report("site-36328", first.startedAt, 2018);
+				if (!mode.endsWith("pending"))
+					report("site-36328", first.startedAt, 2018);
 				if (mode !== "missing second") {
 					const second = context._noteSegmentRequest(
 						"https://edge.example/site-36329.ts",
@@ -1271,8 +1281,15 @@ describe("empty hold playlist continuity", () => {
 				vi.advanceTimersByTime(mode === "stale" ? 31000 : 324);
 				if (mode === "previous break")
 					info.VisibleAdStartedAt = Date.now() - 100;
-				const tail = mode === "short tail" ? 784 : 1216;
-				if (mode === "enhanced")
+				const tail =
+					mode === "short tail" || mode === "HEVC larger gap"
+						? 784
+						: hevc
+							? 112
+							: 1216;
+				if (mode === "HEVC different resolution")
+					info.Urls[nativeUrl].Resolution = "1280x720";
+				if (mode === "enhanced" || mode === "HEVC different codec")
 					info.Urls[nativeUrl].Codecs = "hvc1.1.6.L153.B0";
 				const hints = prefetch("native", 21);
 				const raw = withClock(
@@ -1280,7 +1297,7 @@ describe("empty hold playlist continuity", () => {
 						(mode === "one native prefetch"
 							? hints.slice(0, hints.lastIndexOf("\n"))
 							: hints),
-					102 + tail / 1000 + (mode === "clock mismatch" ? 0.2 : 0.001),
+					102 + tail / 1000 + (mode.endsWith("clock mismatch") ? 0.2 : 0.001),
 				);
 				const before = info._LivePlaylistTimeline;
 				const request =
@@ -1300,7 +1317,7 @@ describe("empty hold playlist continuity", () => {
 					Boolean(request),
 				);
 				expect(info._LivePlaylistTimeline).toBe(before);
-				const advance = mode === "delivered";
+				const advance = mode === "delivered" || mode === "HEVC";
 				expect(diagnostic).toMatchObject({ clockShiftMs: advance ? 2001 : 0 });
 				const joined = context._applyPlaylistContinuity(
 					info,
@@ -1317,12 +1334,16 @@ describe("empty hold playlist continuity", () => {
 					expect(numberOf(joined, "native-22")).toBe(advance ? 36330 : 36329);
 				expect(joined).not.toContain("native-19.ts");
 				if (!advance) return;
-				expect(joined).toContain("#EXT-X-TWITCH-ELAPSED-SECS:107.217");
+				expect(joined).toContain(
+					hevc
+						? "#EXT-X-TWITCH-ELAPSED-SECS:106.113"
+						: "#EXT-X-TWITCH-ELAPSED-SECS:107.217",
+				);
 				expect(await serve(raw)).toBe(joined);
 				const next = await serve(
 					withClock(
-						dated(19, "native", 102, -784) + prefetch("native", 22),
-						105.217,
+						dated(19, "native", 102, tail - 2000) + prefetch("native", 22),
+						104.001 + tail / 1000,
 					),
 				);
 				expect(numberOf(next, "native-22")).toBe(36330);
@@ -1352,7 +1373,7 @@ describe("empty hold playlist continuity", () => {
 			expect(numberOf(backup, "a-104")).toBe(numberOf(native, "native-104"));
 		});
 
-		it.each([903, 356, 1216, 1651, 1551, 768, 84])(
+		it.each([903, 356, 1216, 1651, 1551, 768, 84, 53, 668])(
 			"joins an autoplay window trailing by %dms only after it clears the newly confirmed prefetch",
 			async (lag) => {
 				const { context, info, serve } = setup();

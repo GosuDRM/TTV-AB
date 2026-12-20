@@ -13758,7 +13758,7 @@ describe("injected worker ad playlist validation", () => {
 				"#EXT-X-TARGETDURATION:5",
 				`#EXT-X-MEDIA-SEQUENCE:${690 + offset}`,
 				"#EXT-X-DISCONTINUITY-SEQUENCE:0",
-				`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + offset * 4167).toISOString()}`,
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + offset * 4167 - (backup && fault === "slow native" ? 53 : 0)).toISOString()}`,
 				...Array.from({ length: 7 }, (_, index) => [
 					"#EXTINF:4.167,live",
 					`https://edge.example/${backup ? "backup" : "native"}-${690 + offset + index}.ts`,
@@ -13793,7 +13793,7 @@ describe("injected worker ad playlist validation", () => {
 						if (fault === "network") throw new TypeError("network error");
 						if (fault === "empty") return new Response("");
 						if (fault === "header") return new Response("#EXTM3U");
-						if (fault === "timeout")
+						if (fault === "timeout" || fault === "slow native")
 							return new Promise<Response>((_, reject) =>
 								options?.signal?.addEventListener("abort", () =>
 									reject(new DOMException("Aborted", "AbortError")),
@@ -13916,36 +13916,40 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	it("refreshes a rejected first backup before the normal playing cache expires", async () => {
-		const f = setupAdStartBackupWait(100);
-		try {
-			await f.workerFetch(f.masterUrl);
-			await f.workerFetch(f.nativeUrl);
-			await vi.advanceTimersByTimeAsync(2500);
-			f.control.ad = true;
-			const done = vi.fn();
-			const pending = f
-				.workerFetch(f.nativeUrl)
-				.then((r) => r.text())
-				.then(done);
-			await vi.advanceTimersByTimeAsync(500);
-			expect(done).not.toHaveBeenCalled();
-			expect(f.state.PinnedBackupPlayerType).toBeNull();
-			f.control.fresh = true;
-			await vi.advanceTimersByTimeAsync(150);
-			expect(done).toHaveBeenCalledWith(
-				expect.stringContaining("backup-697.ts"),
-			);
-			expect(done.mock.calls[0][0]).not.toMatch(
-				/stitched-ad|__ttvab_empty_hold|backup-696/,
-			);
-			expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
-			await pending;
-		} finally {
-			f.harness.restore();
-			vi.clearAllTimers();
-		}
-	});
+	it.each(["normal", "slow native"])(
+		"refreshes a rejected first backup before the normal playing cache expires (%s poll)",
+		async (fault) => {
+			const f = setupAdStartBackupWait(100, fault);
+			try {
+				await f.workerFetch(f.masterUrl);
+				await f.workerFetch(f.nativeUrl);
+				await vi.advanceTimersByTimeAsync(2500);
+				f.control.ad = true;
+				const done = vi.fn();
+				const pending = f
+					.workerFetch(f.nativeUrl)
+					.then((r) => r.text())
+					.then(done);
+				await vi.advanceTimersByTimeAsync(500);
+				expect(done).not.toHaveBeenCalled();
+				expect(f.state.PinnedBackupPlayerType).toBeNull();
+				f.control.fresh = true;
+				await vi.advanceTimersByTimeAsync(150);
+				expect(done).toHaveBeenCalledWith(
+					expect.stringContaining("backup-697.ts"),
+				);
+				expect(done.mock.calls[0][0]).not.toMatch(
+					/stitched-ad|__ttvab_empty_hold|backup-696/,
+				);
+				expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+				expect(f.control.nativeFetches).toBe(2);
+				await pending;
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
 
 	it("serves a catching-up backup at the served end instead of starting a silent hold", async () => {
 		const f = setupAdStartBackupWait();
