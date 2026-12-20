@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [46.0.1] - 2026-12-20
+
+Added
+
+- **Playback Timing Tests** - New automated tests measure how long the player waits for the stream when Twitch is slow or not responding. An update that makes those waits longer now fails its tests before release. Playback is unchanged from 46.0.0.
+
 ## [46.0.0] - 2026-12-20
 
 Fixed
