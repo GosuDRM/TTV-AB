@@ -6,11 +6,11 @@ All notable changes to TTV AB will be documented in this file.
 
 Fixed
 
-- **Returning to the Stream** - Each ad group now uses its own numbering, so an earlier group that started at zero can’t make the next one appear finished.
-- **Ad Order** - When Twitch lists ads out of order, playback checks the most recent group by start time before returning to the stream.
-- **Backup Quality** - During ads, playback stays at 360p or higher when the backup offers a compatible quality in that range.
+- **Returning to the Stream** - Playback tracks each ad group’s numbering separately, including consecutive groups with the same number of ads.
+- **Ad Order** - Late updates from an older worker and out-of-order playlist entries no longer replace the latest dated ad group.
+- **Backup Quality** - If a backup quality fails to load during an ad break, the player checks other compatible qualities on the same source. It tries 360p and higher first and can use a lower quality if those fail.
 - **Repeated Ad IDs** - If Twitch gives two ads the same ID but conflicting details, playback waits for clearer evidence that the break has ended.
-- **Ad Counts and Time Saved** - When Twitch omits start times, ads with the same ID in different slots now count separately. Repeated listings of the same slot still count once.
+- **Ad Counts and Time Saved** - Ads without start times count once per slot in each break, even when Twitch changes the slot number’s formatting or reuses the same ad ID in a later break.
 
 ## [46.0.1] - 2026-12-20
 
