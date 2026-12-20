@@ -40,6 +40,26 @@ describe("pending measured-duration bridge records", () => {
 		expect(identity({ type: "ttvab-ad-seconds", detail: {} })).toBeNull();
 	});
 
+	it("keeps different undated slots when coalescing the same ad ID", () => {
+		const merge = g._mergePendingBridgeCounterMessages as (
+			target: unknown,
+			incoming: unknown,
+		) => boolean;
+		const batch = (...positions: string[]) => ({
+			type: "ttvab-ad-seconds",
+			detail: {
+				measurements: positions.map((position) => ({
+					id: "repeat",
+					position,
+					durationMilliseconds: 15200,
+				})),
+			},
+		});
+		const target = batch("0");
+		expect(merge(target, batch("0", "1"))).toBe(true);
+		expect(target).toEqual(batch("0", "1"));
+	});
+
 	it("coalesces duration records without duplicating a creative", () => {
 		const merge = g._mergePendingBridgeCounterMessages as (
 			target: Record<string, unknown>,

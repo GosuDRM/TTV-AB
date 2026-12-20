@@ -1242,6 +1242,27 @@ describe("measured ad duration persistence", () => {
 		expect(stats().adMillisecondsSaved).toBe(30000);
 	});
 
+	it("persists each undated ad slot once even across repeated flushes", async () => {
+		const slots = ["0", "1"].map((position) => ({
+			id: "repeat",
+			position,
+			durationMilliseconds: 15200,
+			mediaKey: "live:somestreamer",
+		}));
+		for (const suffix of ["0001", "0002"]) {
+			await persist()(
+				{
+					flushId: `flush:test:undated-${suffix}`,
+					adMeasurements: [...slots, slots[0]],
+				},
+				7,
+			);
+		}
+		expect(stats().measuredAds).toBe(2);
+		expect(stats().adMillisecondsSaved).toBe(30400);
+		expect(stats().channels.somestreamer.measuredAds).toBe(2);
+	});
+
 	it("deduplicates the same creative across flushes and worker replacements", async () => {
 		const measurement = {
 			id: "stitched-ad-replacement",

@@ -454,21 +454,30 @@ function normalizeAdMeasurement(value, fallbackContext = null) {
 		normalizeChannelName(safeFallback?.channel) ||
 		(mediaKey?.startsWith("live:") ? mediaKey.slice(5) : null);
 	if (!id || !mediaKey || durationMilliseconds <= 0) return null;
+	const position =
+		typeof safeValue?.position === "string" &&
+		/^\d{1,3}$/.test(safeValue.position)
+			? safeValue.position
+			: "";
 	return {
 		id,
 		durationMilliseconds,
 		mediaKey,
 		channel,
-		...(startDateMilliseconds ? { startDateMilliseconds } : {}),
+		...(startDateMilliseconds
+			? { startDateMilliseconds }
+			: position
+				? { position }
+				: {}),
 	};
 }
 
 function getAdMeasurementKey(measurement) {
-	return measurement
-		? `${measurement.mediaKey}\n${measurement.id}\n${normalizeCount(
-				measurement.startDateMilliseconds,
-			)}`
-		: null;
+	if (!measurement) return null;
+	const occurrence =
+		normalizeCount(measurement.startDateMilliseconds) ||
+		(measurement.position ? `slot:${measurement.position}` : 0);
+	return `${measurement.mediaKey}\n${measurement.id}\n${occurrence}`;
 }
 
 function normalizeAdMeasurements(

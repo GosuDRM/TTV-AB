@@ -181,7 +181,13 @@ function _mergePendingBridgeCounterMessages(target, incoming) {
 			)
 				? Math.max(0, measurement.startDateMilliseconds)
 				: 0;
-			const measurementIdentity = id ? `${id}|${startDateMilliseconds}` : null;
+			const slot = measurement?.position;
+			const occurrence =
+				startDateMilliseconds ||
+				(typeof slot === "string" && /^\d{1,3}$/.test(slot)
+					? `slot:${slot}`
+					: 0);
+			const measurementIdentity = id ? `${id}\n${occurrence}` : null;
 			if (!measurementIdentity || seenIds.has(measurementIdentity)) continue;
 			seenIds.add(measurementIdentity);
 			measurements.push(measurement);
@@ -445,6 +451,8 @@ function _isAdPodSnapshot(value) {
 				typeof value.maxPosition === "number" &&
 				Number.isFinite(value.maxPosition) &&
 				typeof value.zeroPosition === "boolean" &&
+				(value.hasEarlierPod === undefined ||
+					typeof value.hasEarlierPod === "boolean") &&
 				Array.isArray(value.adIds) &&
 				value.adIds.length <= 50 &&
 				value.adIds.every((id) => typeof id === "string")),
@@ -1376,6 +1384,7 @@ function _mergeAdPodSnapshot(current, incoming) {
 		adIds: Array.from(new Set([...previous.adIds, ...next.adIds])).slice(-50),
 		maxPosition: Math.max(previous.maxPosition, next.maxPosition),
 		zeroPosition: previous.zeroPosition || next.zeroPosition,
+		...(previous.hasEarlierPod ? { hasEarlierPod: true } : {}),
 	};
 }
 
@@ -1523,6 +1532,11 @@ function _applyAdPodProgressToInfo(info: TTVABStreamInfo, value) {
 				sharedPod.maxPosition,
 			);
 			localPod.zeroPosition = localPod.zeroPosition || sharedPod.zeroPosition;
+			if (sharedPod.hasEarlierPod) localPod.hasEarlierPod = true;
+			localPod.latestStartsAt = Math.max(
+				localPod.latestStartsAt || 0,
+				entry.adTiming?.startsAt || 0,
+			);
 		} else if (!localPod || localPod.adIds.size >= localPod.length) {
 			info.CurrentAdPod = {
 				key: sharedPod.key,
@@ -1530,6 +1544,8 @@ function _applyAdPodProgressToInfo(info: TTVABStreamInfo, value) {
 				adIds: new Set(sharedPod.adIds),
 				spoofedAdIds: new Set(),
 				maxPosition: sharedPod.maxPosition,
+				latestStartsAt: entry.adTiming?.startsAt || 0,
+				hasEarlierPod: sharedPod.hasEarlierPod === true,
 				zeroPosition: sharedPod.zeroPosition,
 				completeSent: false,
 			};

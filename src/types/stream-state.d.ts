@@ -183,6 +183,8 @@ type TTVABAdPod = {
 	zeroPosition: boolean;
 	completeSent: boolean;
 	minPosition?: number;
+	latestStartsAt?: number;
+	hasEarlierPod?: boolean;
 	occurrences?: Map<string, string>;
 };
 

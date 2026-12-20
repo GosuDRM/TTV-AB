@@ -1321,6 +1321,28 @@ describe("_releaseFinishedAdBlock", () => {
 		},
 	);
 
+	it("rejects a reused ID that hides an unfinished newer pod without extra ad markers", () => {
+		const text = makeHeldAdPlaylist({
+			ads: [
+				{ id: "same", position: 1, length: 1, segments: 2 },
+				{ id: "same", position: 1, length: 2, segments: 2 },
+			],
+		})
+			.split("\n")
+			.filter((line) => !/ID="(source-ad-|quartile-)/.test(line))
+			.join("\n");
+		expect(release()(text)).toBeNull();
+		const finished = makeHeldAdPlaylist();
+		const tag = finished
+			.split("\n")
+			.find((line) => line.includes('CLASS="twitch-stitched-ad"'));
+		expect(tag).toBeDefined();
+		expect(
+			release()(finished.replace(String(tag), `${tag}\n${tag}`))
+				?.releasedSegments,
+		).toBe(3);
+	});
+
 	it("recognizes stitched ads by class when Twitch changes their IDs", () => {
 		const renamed = (position: number) => ({
 			id: `pod-ad-${position}`,

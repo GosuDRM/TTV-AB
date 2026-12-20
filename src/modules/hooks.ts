@@ -1826,7 +1826,7 @@ function _hookWorkerFetch() {
 			return null;
 		}
 
-		const validatedStreamUrl = _getStreamUrl(
+		const validatedStreamUrl = _getBackupStreamUrl(
 			compatibleMaster,
 			fallbackTargetResolution,
 			cachedMasterUrl,
@@ -5781,13 +5781,14 @@ function _isPageSideFallbackRecoveryReady(
 			Number(pod ? pod.maxPosition : podProgress?.maxAdPodPosition) || 0,
 		),
 	);
-	const observedTerminalPodPosition = Boolean(
-		expectedPodLength > 0 &&
-			(pod?.zeroPosition === true ||
-			podProgress?.observedZeroAdPodPosition === true
-				? maxAdPodPosition + 1 >= expectedPodLength
-				: maxAdPodPosition >= expectedPodLength),
+	const zeroBased = _isAdPodZeroBased(
+		pod,
+		podProgress?.observedZeroAdPodPosition === true,
+		podProgress?.adIds,
 	);
+	const observedTerminalPodPosition =
+		expectedPodLength > 0 &&
+		maxAdPodPosition + (zeroBased ? 1 : 0) >= expectedPodLength;
 	const declaredPodIncomplete = Boolean(
 		expectedPodLength > 0 &&
 			observedPodLength < expectedPodLength &&
@@ -7555,16 +7556,17 @@ function _hookWorker() {
 												durationMilliseconds > 600000
 											)
 												return null;
+											const position =
+												typeof entry.position === "string" &&
+												/^\d{1,3}$/.test(entry.position)
+													? entry.position
+													: "";
 											if (occurrences) {
 												const occurrence = {
 													id,
 													duration: durationMilliseconds,
 													start: startDateMilliseconds,
-													position:
-														typeof entry.position === "string" &&
-														/^\d{1,3}$/.test(entry.position)
-															? entry.position
-															: "",
+													position,
 													roll:
 														typeof entry.roll === "string" &&
 														/^(?:pre|mid|post)roll$/.test(entry.roll)
@@ -7581,7 +7583,9 @@ function _hookWorker() {
 												durationMilliseconds,
 												...(startDateMilliseconds
 													? { startDateMilliseconds }
-													: {}),
+													: position
+														? { position }
+														: {}),
 											};
 										})
 										.filter(Boolean)

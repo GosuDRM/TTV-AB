@@ -524,21 +524,30 @@ function normalizeAdMeasurement(value) {
 		? mediaKey.slice(5)
 		: normalizeChannelName(safeValue?.channel);
 	if (!id || !mediaKey || durationMilliseconds <= 0) return null;
+	const position =
+		typeof safeValue?.position === "string" &&
+		/^\d{1,3}$/.test(safeValue.position)
+			? safeValue.position
+			: "";
 	return {
 		id,
 		durationMilliseconds,
 		mediaKey,
 		channel,
-		...(startDateMilliseconds ? { startDateMilliseconds } : {}),
+		...(startDateMilliseconds
+			? { startDateMilliseconds }
+			: position
+				? { position }
+				: {}),
 	};
 }
 
 function getAdMeasurementKey(measurement) {
-	return measurement
-		? `${measurement.mediaKey}\n${measurement.id}\n${normalizeCount(
-				measurement.startDateMilliseconds,
-			)}`
-		: null;
+	if (!measurement) return null;
+	const occurrence =
+		normalizeCount(measurement.startDateMilliseconds) ||
+		(measurement.position ? `slot:${measurement.position}` : 0);
+	return `${measurement.mediaKey}\n${measurement.id}\n${occurrence}`;
 }
 
 function getAdMeasurementScope(sourceTabId) {
@@ -600,17 +609,18 @@ function normalizeRecentAdMeasurements(value) {
 				: null;
 		const mediaKey = normalizeMediaKey(keyParts[1]);
 		const id = normalizeAdMeasurementId(keyParts[2]);
-		const rawStartDateMilliseconds =
-			keyParts.length === 4 ? Number(keyParts[3]) : 0;
-		const startDateMilliseconds = Number.isSafeInteger(rawStartDateMilliseconds)
-			? Math.max(0, rawStartDateMilliseconds)
-			: null;
+		const rawOccurrence = keyParts[3] || "0";
+		const occurrence = /^slot:\d{1,3}$/.test(rawOccurrence)
+			? rawOccurrence
+			: Number.isSafeInteger(Number(rawOccurrence))
+				? Math.max(0, Number(rawOccurrence))
+				: null;
 		const timestamp = Number(measuredAt);
 		if (
 			!scope ||
 			!mediaKey ||
 			!id ||
-			startDateMilliseconds === null ||
+			occurrence === null ||
 			!Number.isFinite(timestamp) ||
 			timestamp < minTimestamp ||
 			timestamp > maxTimestamp
@@ -618,7 +628,7 @@ function normalizeRecentAdMeasurements(value) {
 			continue;
 		}
 		entries.push([
-			`${scope}\n${mediaKey}\n${id}\n${startDateMilliseconds}`,
+			`${scope}\n${mediaKey}\n${id}\n${occurrence}`,
 			Math.trunc(timestamp),
 		]);
 	}

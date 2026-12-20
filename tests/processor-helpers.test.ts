@@ -8719,6 +8719,25 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 		}
 	});
 
+	it("retains shared numbering evidence when all observations belong to the current pod", () => {
+		const complete = T<(info: object) => boolean>("_isCurrentAdPodComplete");
+		expect(
+			complete(
+				makePendingInfo({
+					ObservedAdPodIds: new Set(["ad-0", "ad-2"]),
+					ObservedZeroAdPodPosition: true,
+					CurrentAdPod: {
+						key: "midroll|3",
+						length: 3,
+						adIds: new Set(["ad-0", "ad-2"]),
+						maxPosition: 2,
+						zeroPosition: false,
+					},
+				}),
+			),
+		).toBe(true);
+	});
+
 	it("accepts a one-based terminal pod position when intermediate ad IDs were missed", async () => {
 		const probe = stubProbe(() => true);
 		try {

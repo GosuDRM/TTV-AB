@@ -2247,10 +2247,12 @@ function _isCurrentAdPodComplete(info: TTVABStreamInfo) {
 			Number(pod ? pod.maxPosition : info.MaxObservedAdPodPosition) || 0,
 		),
 	);
-	const zeroBased =
-		pod?.zeroPosition === true ||
-		(!info._CompletedAdPod?.superseded &&
-			info.ObservedZeroAdPodPosition === true);
+	const zeroBased = _isAdPodZeroBased(
+		pod,
+		!info._CompletedAdPod?.superseded &&
+			info.ObservedZeroAdPodPosition === true,
+		info.ObservedAdPodIds,
+	);
 	return (
 		observedAds >= expectedLength ||
 		_matchesCompletedAdPod(info) ||
@@ -7193,6 +7195,8 @@ function _createStreamInfo(
 						adIds: new Set(pod.adIds),
 						spoofedAdIds: new Set<string>(),
 						maxPosition: pod.maxPosition,
+						latestStartsAt: podProgress?.adTiming?.startsAt || 0,
+						hasEarlierPod: pod.hasEarlierPod === true,
 						zeroPosition: pod.zeroPosition,
 						completeSent: false,
 					}
@@ -12190,7 +12194,11 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		refreshCodec,
 	);
 	if (!compatibleMaster) return null;
-	const streamUrl = _getStreamUrl(compatibleMaster, targetRes, encBaseUrl);
+	const streamUrl = _getBackupStreamUrl(
+		compatibleMaster,
+		targetRes,
+		encBaseUrl,
+	);
 	if (!streamUrl) return null;
 	const selectedCodecFamily = _getBackupVariantCodecFamily(
 		compatibleMaster,
@@ -13199,6 +13207,7 @@ function _getSelectedBackupVariant(
 		return null;
 	const explicitHeight = _getExplicitBackupHeight();
 	const changeQuality =
+		selectedHeight < 360 ||
 		targetHeight > selectedHeight ||
 		(explicitHeight > 0 && explicitHeight < selectedHeight) ||
 		(explicitHeight === selectedHeight && targetHeight === selectedHeight);
@@ -13392,7 +13401,8 @@ async function _refreshActiveBackupMediaPlaylist(
 		encBaseUrl,
 	);
 	const streamUrl =
-		selected?.url || _getStreamUrl(compatibleMaster, targetRes, encBaseUrl);
+		selected?.url ||
+		_getBackupStreamUrl(compatibleMaster, targetRes, encBaseUrl);
 	if (!streamUrl) return null;
 	const pageMediaKey = __TTVAB_STATE__?.PageMediaKey;
 	const generation = __TTVAB_STATE__?.PagePlaybackContextGeneration;
@@ -14932,7 +14942,7 @@ async function _searchBackupStream(
 								: null;
 						const requestedUrl =
 							selected?.url ||
-							_getStreamUrl(compatibleMaster, targetRes, encBaseUrl);
+							_getBackupStreamUrl(compatibleMaster, targetRes, encBaseUrl);
 						if (requestedUrl) {
 							attemptTokenVariant =
 								activeCacheEntry?.tokenVariant || tokenVariant;

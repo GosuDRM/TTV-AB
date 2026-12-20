@@ -151,6 +151,108 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+it.each([
+	{ order: "chronological", zero: false },
+	{ order: "reversed", zero: false },
+	{ order: "separate polls", zero: true },
+	{ order: "older group added later", zero: false },
+	{ order: "shared ID", zero: false },
+	{ order: "shared ID", zero: true },
+])(
+	"keeps the latest one-based pod open with $order listings (earlier zero-based=$zero)",
+	async ({ order, zero }) => {
+		const { context, info } = setup("avc1.640033");
+		const ad = (
+			id: string,
+			seconds: number,
+			position: number,
+			length: number,
+		) =>
+			`#EXT-X-DATERANGE:ID="stitched-ad-${id}",START-DATE="2026-12-20T10:00:${seconds}Z",DURATION=6,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-POSITION="${position}",X-TV-TWITCH-AD-POD-LENGTH="${length}"`;
+		const first = ad(
+			order === "shared ID" ? "next" : "first",
+			10,
+			zero ? 0 : 1,
+			1,
+		);
+		const next = ad("next", 16, 1, 2);
+		const entries = order === "reversed" ? [next, first] : [first, next];
+		const polls = order === "separate polls" ? entries : [entries.join("\n")];
+		if (order === "older group added later") polls.unshift(next);
+		for (const poll of polls) await context._notifyAdComplete(poll, info);
+		expect(info.CurrentAdPod.key).toBe("midroll|2");
+		expect([...info.CurrentAdPod.adIds]).toEqual(["stitched-ad-next"]);
+		expect(context._isCurrentAdPodComplete(info)).toBe(false);
+		await context._notifyAdComplete(first, info);
+		expect(context._isCurrentAdPodComplete(info)).toBe(false);
+		context.state.CurrentAdMediaKey = info.MediaKey;
+		const progress = context._mergeAdPodProgress({
+			mediaKey: info.MediaKey,
+			cycleStartedAt: Date.now(),
+			pod: context._getAdPodSnapshot(info.CurrentAdPod),
+			adIds: [...info.ObservedAdPodIds],
+			observedZeroAdPodPosition: info.ObservedZeroAdPodPosition,
+		});
+		const replacement = context._createStreamInfo({
+			MediaType: "live",
+			ChannelName: "testchannel",
+		});
+		expect(replacement.CurrentAdPod?.key).toBe("midroll|2");
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(false);
+		context._applyAdPodProgressToInfo(replacement, progress);
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(false);
+		await context._notifyAdComplete(ad("last", 22, 2, 2), info);
+		expect(context._isCurrentAdPodComplete(info)).toBe(true);
+	},
+);
+
+it.each([
+	{ disabled: true, options: [720, 160], expected: 720 },
+	{ disabled: false, options: [160, 720], expected: 720 },
+	{ disabled: false, options: [720, 360, 160], expected: 360 },
+	{ disabled: true, options: [160], expected: 160 },
+])(
+	"serves a compatible backup at or above 360p when available in $options with fallback disabled=$disabled",
+	async ({ disabled, options, expected }) => {
+		const codec = "avc1.640033";
+		const { context, info, state, fetch } = setup(codec);
+		state.DisableAutoplayBackup = disabled;
+		state.PreferredQualityGroup = "360p60";
+		const target = {
+			Name: "360p60",
+			Resolution: "640x360",
+			FrameRate: 60,
+			Codecs: codec,
+		};
+		info.ResolutionList.push(target);
+		info.Urls[nativeUrl(360)] = target;
+		state.StreamInfosByUrl[nativeUrl(360)] = info;
+		const widths = new Map([
+			[160, 284],
+			[360, 640],
+			[720, 1280],
+		]);
+		const variants = options.flatMap((h) => [
+			`#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=${widths.get(h)}x${h},FRAME-RATE=60,CODECS="${codec}",VIDEO="${h}p60"`,
+			`https://cdn.example/site/${h}.m3u8`,
+		]);
+		const request = async (url: string, init?: RequestInit) => {
+			if (String(url).includes("usher.ttvnw.net"))
+				return new Response(["#EXTM3U", ...variants].join("\n"));
+			const match = String(url).match(/site\/(\d+)\.m3u8/);
+			if (match) return new Response(media("site", Number(match[1])));
+			return fetch(url, init);
+		};
+		const out = await context._processM3U8(
+			nativeUrl(360),
+			media("native", 360, 400, true),
+			request,
+		);
+		expect(out).toContain(`/site/${expected}/`);
+		expect(info._BackupSelection.served).toBe(true);
+	},
+);
+
 it.each(
 	[false, true].flatMap((disabled) =>
 		["site", "embed", "popout", "mobile_web"].map((type) => ({
