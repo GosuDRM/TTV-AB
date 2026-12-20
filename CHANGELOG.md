@@ -2,6 +2,17 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [45.0.1] - 2026-12-20
+
+Fixed
+
+- **Backup Playback** - At the start of a break, the player can retry a clean backup without waiting for another copy of a playlist it just received.
+- **1440p Playback** - When a midroll starts on a high-resolution stream, the player can wait up to half a second for a matching backup instead of immediately failing the first request.
+- **HEVC Playback** - When returning to the stream, the player uses download times and playlist timestamps to avoid skipping a segment that shares a number with video it already fetched.
+- **Quality During Ads** - After an HD backup starts carrying ads, the player can stay on a working 360p stream a little longer near the end of the break to avoid repeated quality changes.
+- **Ad Counts and Time Saved** - If Twitch shifts the start of a short ad within the same slot, overlapping listings now count once, even across a player restart.
+- **Generate Log** - Break summaries show how often measured ads reused an ID, making differences between ad counts and completion reports easier to investigate.
+
 ## [45.0.0] - 2026-12-20
 
 Fixed
