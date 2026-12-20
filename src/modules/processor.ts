@@ -4880,7 +4880,10 @@ function _logAdBreakSummary(
 			: null;
 	const measuredAds = Math.max(0, Number(measurement?.ads) || 0);
 	const unmeasuredAds = measurement?.unmeasuredAdIds?.size || 0;
-	const measuredSummary = `measured ${measuredAds} ad${measuredAds === 1 ? "" : "s"} (${(Math.max(0, Number(measurement?.milliseconds) || 0) / 1000).toFixed(1)}s)${unmeasuredAds > 0 ? `, ${unmeasuredAds} without a usable duration` : ""}`;
+	const occurrences = measurement?.occurrences || [];
+	const repeats =
+		occurrences.length - new Set(occurrences.map((ad) => ad.id)).size;
+	const measuredSummary = `measured ${measuredAds} ad${measuredAds === 1 ? "" : "s"} (${(Math.max(0, Number(measurement?.milliseconds) || 0) / 1000).toFixed(1)}s)${repeats ? `, ${repeats} repeated ID${repeats === 1 ? "" : "s"}` : ""}${unmeasuredAds > 0 ? `, ${unmeasuredAds} without a usable duration` : ""}`;
 	_log(
 		`[Break] ${outcome} ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}${timeline.rollType ? ` (${timeline.rollType})` : ""}: ${path || "no media served"}${timeline.dropped > 0 ? ` (${timeline.dropped} earlier steps omitted)` : ""}${timeline.nativeReturn ? `; native return by ${timeline.nativeReturn}` : ""}; ${measuredSummary}`,
 		"info",

@@ -10968,6 +10968,13 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 				ads: 2,
 				milliseconds: 45500,
 				unmeasuredAdIds: new Set(["5000:stitched-ad-3"]),
+				occurrences: [1, 2].map((position) => ({
+					id: "stitched-ad-repeat",
+					position: String(position),
+					roll: "preroll",
+					start: 5000 + position * 30000,
+					duration: position === 1 ? 15500 : 30000,
+				})),
 			};
 			info.VisibleAdStartedAt = 0;
 			info.AdRollContext = null;
@@ -10977,7 +10984,7 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 					String(message).startsWith("[Break] ended "),
 				)?.[0],
 			).toMatch(
-				/^\[Break\] ended live:testchannel cycle 5000 \(preroll\): autoplay 640x360 @-?\d+\.\ds -> native 1920x1080 @-?\d+\.\ds; measured 2 ads \(45\.5s\), 1 without a usable duration$/,
+				/^\[Break\] ended live:testchannel cycle 5000 \(preroll\): autoplay 640x360 @-?\d+\.\ds -> native 1920x1080 @-?\d+\.\ds; measured 2 ads \(45\.5s\), 1 repeated ID, 1 without a usable duration$/,
 			);
 		} finally {
 			g._log = previousLog;
