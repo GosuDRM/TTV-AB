@@ -1051,7 +1051,7 @@ describe("compatible native playlist return", () => {
 				"[Trace] Native playlist verified clean after silent backup hold; restoring native stream by playlist",
 			);
 			expect(messages).toContain(
-				`[Continuity] native catch-up served fresh media after ${(refetchCount * 2).toFixed(1)}s (${refetchCount} refetch${refetchCount === 1 ? "" : "es"}) for live:testchannel`,
+				`[Continuity] native catch-up served native media after ${(refetchCount * 2).toFixed(1)}s (${refetchCount} refetch${refetchCount === 1 ? "" : "es"}) for live:testchannel`,
 			);
 			expect(
 				messages.find((message) => message.startsWith("[Break] ended ")),
@@ -1071,6 +1071,134 @@ describe("compatible native playlist return", () => {
 				consumed: true,
 			});
 			expect(f.token).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		"advance",
+		"repeat",
+		"timeout",
+		"slow verification",
+		"slow retry",
+		"unchanged timestamps",
+		"missing dates",
+		"late failure",
+		"page change",
+		"renewed ads",
+		"late ads",
+		"cancel",
+		"loader change",
+	])(
+		"rechecks a clean overlapping native window before advancing the HD backup (%s)",
+		async (outcome) => {
+			const f = setupHdNativeReturn(true, true);
+			const log = vi.fn();
+			f.context._log = log;
+			const controller = new AbortController();
+			const start = Date.now();
+			const media = (index: number, native: boolean, ads = false) => {
+				const at = 1791335710000 + start + index * 2000 - (native ? 784 : 0);
+				return playlist(500 + index, native ? "native" : "backup", ads).replace(
+					"#EXTINF:",
+					`#EXT-X-MAP:URI="https://edge.example/init.mp4"\n#EXT-X-PROGRAM-DATE-TIME:${new Date(at).toISOString()}\n#EXTINF:`,
+				);
+			};
+			let index = 0;
+			let waits = 0;
+			let attempts = 0;
+			const fetch = vi.fn(async (input) => {
+				const elapsed = Date.now() - (start + index * 2000);
+				f.advance(50);
+				if (String(input) === backupUrl)
+					return new Response(media(index, false));
+				if (String(input) !== nativeUrl) throw new Error("unexpected request");
+				if (waits && attempts < waits) {
+					attempts++;
+					if (attempts === 1 && outcome === "slow retry") f.advance(300);
+					if (attempts === 1 && outcome === "renewed ads")
+						return new Response(media(index, true, true));
+					if (attempts === 2) {
+						if (outcome === "timeout") f.advance(400);
+						if (outcome === "page change")
+							f.state.PagePlaybackContextGeneration = 8;
+						if (outcome === "late failure")
+							return new Response("", { status: 503 });
+						if (outcome === "unchanged timestamps")
+							return new Response(
+								media(index, true).replace(
+									/#EXT-X-MEDIA-SEQUENCE:\d+/,
+									`#EXT-X-MEDIA-SEQUENCE:${501 + index}`,
+								),
+							);
+						if (outcome === "missing dates")
+							return new Response(playlist(501 + index, "native"));
+						if (outcome === "loader change") f.info.NativeRecoveryLoaderEpoch++;
+						if (outcome === "late ads")
+							return new Response(media(index + 1, true, true));
+					}
+				} else if (waits === 2 && outcome === "slow verification")
+					f.advance(400);
+				const advanced = elapsed >= 1850 && outcome !== "repeat";
+				return new Response(media(index + Number(advanced), true));
+			});
+			f.context._waitForAbortableDelay = vi.fn(async (ms: number) => {
+				f.advance(ms);
+				if (++waits === 2 && outcome === "cancel") controller.abort();
+			});
+			const run = async () => {
+				for (index = 1; index <= 20; index++) {
+					f.advance(start + index * 2000 - Date.now());
+					const output = await f.context._processM3U8(
+						nativeUrl,
+						media(index, true),
+						fetch,
+						controller.signal,
+					);
+					if (waits) return output;
+				}
+				throw new Error("No native catch-up attempt");
+			};
+			if (
+				outcome === "cancel" ||
+				outcome === "loader change" ||
+				outcome === "page change"
+			) {
+				await expect(run()).rejects.toMatchObject({ name: "AbortError" });
+				expect(waits).toBe(2);
+				expect(attempts).toBe(outcome === "cancel" ? 1 : 2);
+				expect(f.restored()).toBeUndefined();
+				return;
+			}
+			const output = await run();
+			expect(waits).toBe(
+				outcome === "renewed ads" || outcome === "slow retry" ? 1 : 2,
+			);
+			expect(attempts).toBe(waits);
+			expect(output).not.toContain("stitched-ad");
+			if (outcome === "advance") {
+				expect(Date.now() - (start + index * 2000)).toBeLessThan(2000);
+				expect(output.match(/native-\d+\.ts/g)).toEqual([
+					`native-${503 + index}.ts`,
+				]);
+				expect(f.restored()).toMatchObject({
+					requiresReload: false,
+					continuePlayback: true,
+				});
+				expect(f.info.IsHoldingBackupAfterAd).toBe(false);
+				expect(f.info._LivePlaylistTimeline.lastEndSequence).toBe(502 + index);
+				return;
+			}
+			expect(output).toContain(`backup-${502 + index}.ts`);
+			expect(output).not.toContain("native-");
+			expect(f.restored()).toBeUndefined();
+			expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+			expect(
+				log.mock.calls.some(([message]) =>
+					message.includes("native catch-up continued the backup"),
+				),
+			).toBe(true);
+			if (outcome.includes("ads"))
+				expect(f.info.NativeRecoveryCandidateLastMediaSequence).toBeNull();
 		},
 	);
 
