@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v45.0.1 - 2026-12-20
+
+- **Backup Playback** - At the start of a break, the player can retry a clean backup without waiting for another copy of a playlist it just received.
+- **1440p Playback** - When a midroll starts on a high-resolution stream, the player can wait up to half a second for a matching backup instead of immediately failing the first request.
+- **HEVC Playback** - When returning to the stream, the player uses download times and playlist timestamps to avoid skipping a segment that shares a number with video it already fetched.
+- **Quality During Ads** - After an HD backup starts carrying ads, the player can stay on a working 360p stream a little longer near the end of the break to avoid repeated quality changes.
+- **Ad Counts and Time Saved** - If Twitch shifts the start of a short ad within the same slot, overlapping listings now count once, even across a player restart.
+- **Generate Log** - Break summaries show how often measured ads reused an ID, making differences between ad counts and completion reports easier to investigate.
+
 ### v45.0.0 - 2026-12-20
 
 - **Ad Filtering** - When a playlist has incomplete ad details, the extension now holds back video that could still belong to the break. It also rejects ad segments that reappear as live video, a preloaded segment, or the start of a new video track.
@@ -106,12 +115,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Recovery Logs** - Generate Log no longer reports that ads are still present just because Twitch’s playlist is slow to update.
 - **Playback Diagnostics** - When the browser provides download timings, Generate Log shows how long the first new video segment took to load after the switch back to Twitch’s stream.
 - **Quality Switches** - If playback stalls during a quality switch, Generate Log can show both resolutions and how much video was buffered just before the stall.
-
-### v44.0.9 - 2026-12-19
-
-- **Ad Break Timer** - The timer shows “Checking stream” while the backup keeps playing and Twitch's stream is checked for ads. “Returning to stream” appears when the player switches back and clears when video starts moving again.
-- **Playback After Ads** - If an AVC stream freezes with video buffered after a compatible switch, the player can try pausing and resuming once before rebuilding. A pause you choose still takes priority.
-- **Player Rebuilds** - When the first playlist after a rebuild falls just short of the last video played, the extension can check for fresh video after half a second. The usual retry stays available if the stream hasn't advanced.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
