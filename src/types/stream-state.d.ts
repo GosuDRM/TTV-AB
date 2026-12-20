@@ -211,8 +211,6 @@ type TTVABLivePlaylistTimeline = {
 	lastEndSequence?: number | null;
 	elapsedOffset?: number;
 	elapsedEnd?: number;
-	backupCodec?: string | null;
-	backupResolution?: string | null;
 	nativeJoin?: string;
 	prefetchedSegments?: {
 		sourceUrl: string;

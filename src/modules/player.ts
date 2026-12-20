@@ -205,11 +205,9 @@ const _PostAdRecoveryTransactionState = {
 	mediaKey: null as string | null,
 	cycleStartedAt: 0,
 	video: null as HTMLMediaElement | null,
-	source: "",
 	observedAt: 0,
 	lastCurrentTime: 0,
 	lastTotalFrames: -1,
-	lastDisplayedFrames: -1,
 	stallTicks: 0,
 	advancingSinceAt: 0,
 	advancingSinceTime: 0,
@@ -239,7 +237,7 @@ const _PostAdRecoveryNoticeState = {
 	playerRef: null as WeakRef<object> | null,
 	videoRef: null as WeakRef<HTMLVideoElement> | null,
 	currentTime: 0,
-	displayedFrames: -1,
+	totalVideoFrames: -1,
 	noticeShownAt: 0,
 };
 const _PinnedBackupTimelineRestoreState = {
@@ -5552,23 +5550,6 @@ function _recordPostAdRecoveryTransition(
 	} catch {}
 }
 
-function _getRecoveryFrames(video) {
-	try {
-		const quality = video?.getVideoPlaybackQuality?.();
-		const total = Number(quality?.totalVideoFrames);
-		const dropped = Number(quality?.droppedVideoFrames);
-		if (Number.isFinite(total) && total >= 0)
-			return {
-				total,
-				displayed:
-					Number.isFinite(dropped) && dropped >= 0
-						? Math.max(0, total - dropped)
-						: total,
-			};
-	} catch {}
-	return { total: -1, displayed: -1 };
-}
-
 function _canRefreshPostAdPlayer(mediaKey) {
 	try {
 		const notice = _PostAdRecoveryNoticeState;
@@ -5584,12 +5565,18 @@ function _canRefreshPostAdPlayer(mediaKey) {
 			return false;
 		const { player } = _getPlayerAndState();
 		const video = player?.getHTMLVideoElement?.();
-		const { displayed } = _getRecoveryFrames(video);
+		let totalVideoFrames = -1;
+		try {
+			const sample = Number(
+				video?.getVideoPlaybackQuality?.()?.totalVideoFrames,
+			);
+			if (Number.isFinite(sample) && sample >= 0) totalVideoFrames = sample;
+		} catch {}
 		const playbackAdvanced = Boolean(
 			Number(video?.currentTime) > notice.currentTime + 0.05 &&
-				(displayed < 0 ||
-					notice.displayedFrames < 0 ||
-					displayed > notice.displayedFrames) &&
+				(totalVideoFrames < 0 ||
+					notice.totalVideoFrames < 0 ||
+					totalVideoFrames > notice.totalVideoFrames) &&
 				_isPlaybackHealthyAfterAd(player, _getPlayerCore(player), video),
 		);
 		return Boolean(
@@ -5613,18 +5600,6 @@ function _checkPostAdRecoveryNotice() {
 	if (typeof _clearWorkerRecoveryNotice === "function") {
 		_clearWorkerRecoveryNotice(mediaKey, "post-ad");
 	}
-}
-
-function _resetPostAdRecoverySamples() {
-	_PostAdRecoveryTransactionState.video = null;
-	_PostAdRecoveryTransactionState.source = "";
-	_PostAdRecoveryTransactionState.observedAt = 0;
-	_PostAdRecoveryTransactionState.advancingSinceAt = 0;
-	_PostAdRecoveryTransactionState.advancingSinceTime = 0;
-	_PostAdRecoveryTransactionState.lastCurrentTime = 0;
-	_PostAdRecoveryTransactionState.lastTotalFrames = -1;
-	_PostAdRecoveryTransactionState.lastDisplayedFrames = -1;
-	_PostAdRecoveryTransactionState.stallTicks = 0;
 }
 
 function _resetPostAdRecoveryTransaction() {
@@ -5651,7 +5626,13 @@ function _resetPostAdRecoveryTransaction() {
 	_PostAdRecoveryTransactionState.channel = null;
 	_PostAdRecoveryTransactionState.mediaKey = null;
 	_PostAdRecoveryTransactionState.cycleStartedAt = 0;
-	_resetPostAdRecoverySamples();
+	_PostAdRecoveryTransactionState.video = null;
+	_PostAdRecoveryTransactionState.observedAt = 0;
+	_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+	_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+	_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+	_PostAdRecoveryTransactionState.lastTotalFrames = -1;
+	_PostAdRecoveryTransactionState.stallTicks = 0;
 	_PostAdRecoveryTransactionState.reloadRequestCount = 0;
 	_PostAdRecoveryTransactionState.acceptedReloadCount = 0;
 	_PostAdRecoveryTransactionState.lastReloadRequestAt = 0;
@@ -5769,7 +5750,12 @@ function _confirmPostAdNativeReload(data = null) {
 		return false;
 	}
 	_PostAdRecoveryTransactionState.nativeReloadConfirmedAt = safeConfirmedAt;
-	_resetPostAdRecoverySamples();
+	_PostAdRecoveryTransactionState.video = null;
+	_PostAdRecoveryTransactionState.observedAt = 0;
+	_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+	_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+	_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+	_PostAdRecoveryTransactionState.stallTicks = 0;
 	_PlayerBufferState.postAdUnhealthyCount = 0;
 	_recordPostAdRecoveryTransition("native-ready");
 	return true;
@@ -6032,7 +6018,12 @@ function _requestPostAdRecoveryReload(
 	_PlayerBufferState.postAdSoftReloadAttempted = reloadAccepted;
 	if (reloadAccepted) {
 		_PostAdRecoveryTransactionState.acceptedReloadCount++;
-		_resetPostAdRecoverySamples();
+		_PostAdRecoveryTransactionState.video = null;
+		_PostAdRecoveryTransactionState.observedAt = 0;
+		_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+		_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+		_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+		_PostAdRecoveryTransactionState.stallTicks = 0;
 		if (
 			_PostAdRecoveryTransactionState.acceptedReloadCount >=
 			_POST_AD_RECOVERY_MAX_ACCEPTED_RELOADS
@@ -6084,7 +6075,13 @@ function _maintainPostAdRecoveryTransactionLifetime() {
 			_PostAdRecoveryTransactionState.suspendedAt = now;
 		}
 		if (isPictureInPicture) {
-			_resetPostAdRecoverySamples();
+			_PostAdRecoveryTransactionState.video = null;
+			_PostAdRecoveryTransactionState.observedAt = 0;
+			_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+			_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+			_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+			_PostAdRecoveryTransactionState.lastTotalFrames = -1;
+			_PostAdRecoveryTransactionState.stallTicks = 0;
 		}
 		_PostAdRecoveryTransactionState.lastCheckedAt = now;
 		return true;
@@ -6095,7 +6092,13 @@ function _maintainPostAdRecoveryTransactionLifetime() {
 			now - _PostAdRecoveryTransactionState.suspendedAt,
 		);
 		_PostAdRecoveryTransactionState.suspendedAt = 0;
-		_resetPostAdRecoverySamples();
+		_PostAdRecoveryTransactionState.video = null;
+		_PostAdRecoveryTransactionState.observedAt = 0;
+		_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+		_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+		_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+		_PostAdRecoveryTransactionState.lastTotalFrames = -1;
+		_PostAdRecoveryTransactionState.stallTicks = 0;
 	}
 	_PostAdRecoveryTransactionState.lastCheckedAt = now;
 	if (
@@ -6131,9 +6134,9 @@ function _maintainPostAdRecoveryTransactionLifetime() {
 					_PostAdRecoveryTransactionState.video === video
 						? _PostAdRecoveryTransactionState.lastCurrentTime
 						: Number(video.currentTime) || 0,
-				displayedFrames:
+				totalVideoFrames:
 					_PostAdRecoveryTransactionState.video === video
-						? _PostAdRecoveryTransactionState.lastDisplayedFrames
+						? _PostAdRecoveryTransactionState.lastTotalFrames
 						: -1,
 				noticeShownAt: 0,
 			});
@@ -6195,8 +6198,13 @@ function _handlePendingPostAdRecovery(
 		return false;
 	}
 	const liveCurrentTime = Number(liveVideo.currentTime) || 0;
-	const { total: totalFrames, displayed } = _getRecoveryFrames(liveVideo);
-	const source = liveVideo.currentSrc || liveVideo.src || "";
+	let totalFrames = -1;
+	try {
+		const sample = Number(
+			liveVideo.getVideoPlaybackQuality?.()?.totalVideoFrames,
+		);
+		if (Number.isFinite(sample) && sample >= 0) totalFrames = sample;
+	} catch {}
 	const playlistReturn = _PostAdRecoveryTransactionState.playlistReturn;
 	const rewound =
 		liveCurrentTime < _PostAdRecoveryTransactionState.lastCurrentTime - 0.05;
@@ -6205,20 +6213,19 @@ function _handlePendingPostAdRecovery(
 		playlistReturn?.video?.deref() === liveVideo &&
 		playlistReturn.pageGeneration ===
 			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
-		playlistReturn.source === source;
+		playlistReturn.source === (liveVideo.currentSrc || liveVideo.src || "");
 	const changedPlaylistVideo = playlistReturn?.video && !samePlaylistVideo;
 	if (changedPlaylistVideo) playlistReturn.video = null;
 	const isNewObservation =
 		changedPlaylistVideo ||
 		rewound ||
 		_PostAdRecoveryTransactionState.video !== liveVideo ||
-		_PostAdRecoveryTransactionState.source !== source ||
 		!_PostAdRecoveryTransactionState.observedAt;
 	if (isNewObservation) {
 		_PostAdRecoveryTransactionState.video = liveVideo;
-		_PostAdRecoveryTransactionState.source = source;
 		_PostAdRecoveryTransactionState.observedAt = now;
 		_PostAdRecoveryTransactionState.lastCurrentTime = liveCurrentTime;
+		_PostAdRecoveryTransactionState.lastTotalFrames = totalFrames;
 		_PostAdRecoveryTransactionState.stallTicks = 0;
 		_PostAdRecoveryTransactionState.advancingSinceAt = 0;
 		_PostAdRecoveryTransactionState.advancingSinceTime = 0;
@@ -6231,11 +6238,15 @@ function _handlePendingPostAdRecovery(
 	const advanced =
 		!isNewObservation &&
 		liveCurrentTime > _PostAdRecoveryTransactionState.lastCurrentTime + 0.05;
-	const lastDisplayed = _PostAdRecoveryTransactionState.lastDisplayedFrames;
 	const framesAdvanced =
-		displayed < 0 || lastDisplayed < 0 || displayed > lastDisplayed;
+		totalFrames < 0 ||
+		_PostAdRecoveryTransactionState.lastTotalFrames < 0 ||
+		totalFrames > _PostAdRecoveryTransactionState.lastTotalFrames;
 	const framesVerified =
-		!isNewObservation && lastDisplayed >= 0 && displayed > lastDisplayed;
+		!isNewObservation &&
+		totalFrames >= 0 &&
+		_PostAdRecoveryTransactionState.lastTotalFrames >= 0 &&
+		totalFrames > _PostAdRecoveryTransactionState.lastTotalFrames;
 	if (!isLivePaused && !isNewObservation && (!advanced || !framesAdvanced)) {
 		_PostAdRecoveryTransactionState.stallTicks++;
 	} else if (advanced && framesAdvanced) {
@@ -6243,7 +6254,6 @@ function _handlePendingPostAdRecovery(
 	}
 	_PostAdRecoveryTransactionState.lastCurrentTime = liveCurrentTime;
 	_PostAdRecoveryTransactionState.lastTotalFrames = totalFrames;
-	_PostAdRecoveryTransactionState.lastDisplayedFrames = displayed;
 	_PlayerBufferState.postAdRecoveryStartedAt =
 		_PostAdRecoveryTransactionState.observedAt;
 	_PlayerBufferState.postAdLastCurrentTime = liveCurrentTime;
@@ -6375,6 +6385,7 @@ function _handlePendingPostAdRecovery(
 	) {
 		const end = _getContiguousBufferedEnd(liveVideo, liveCurrentTime);
 		if (end > 0 && end - liveCurrentTime <= _IN_AD_HOLE_EDGE_SECONDS) {
+			const source = String(liveVideo.currentSrc || liveVideo.src || "");
 			if (
 				!isNewObservation &&
 				previousEdge &&
@@ -7340,7 +7351,12 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 					: null;
 			_PostAdRecoveryTransactionState.requiredNativeReloadAt = now;
 			_PostAdRecoveryTransactionState.nativeReloadConfirmedAt = 0;
-			_resetPostAdRecoverySamples();
+			_PostAdRecoveryTransactionState.video = null;
+			_PostAdRecoveryTransactionState.observedAt = 0;
+			_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+			_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+			_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+			_PostAdRecoveryTransactionState.stallTicks = 0;
 		}
 
 		if (reason === "manual") {
@@ -9410,7 +9426,13 @@ function _monitorPlayerBuffering() {
 					state.props?.content?.type || null,
 				);
 			} else {
-				_resetPostAdRecoverySamples();
+				_PostAdRecoveryTransactionState.video = null;
+				_PostAdRecoveryTransactionState.observedAt = 0;
+				_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+				_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+				_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+				_PostAdRecoveryTransactionState.lastTotalFrames = -1;
+				_PostAdRecoveryTransactionState.stallTicks = 0;
 			}
 			_clearCachedPlayerRef(false);
 			return nextDelay;
@@ -9743,7 +9765,12 @@ function _monitorPlayerBuffering() {
 					);
 				}
 			} else if (_PostAdRecoveryTransactionState.mediaKey) {
-				_resetPostAdRecoverySamples();
+				_PostAdRecoveryTransactionState.video = null;
+				_PostAdRecoveryTransactionState.observedAt = 0;
+				_PostAdRecoveryTransactionState.advancingSinceAt = 0;
+				_PostAdRecoveryTransactionState.advancingSinceTime = 0;
+				_PostAdRecoveryTransactionState.lastCurrentTime = 0;
+				_PostAdRecoveryTransactionState.stallTicks = 0;
 			}
 		}
 

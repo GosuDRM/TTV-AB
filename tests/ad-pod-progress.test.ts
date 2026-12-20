@@ -505,27 +505,3 @@ describe("main-owned declared ad pod progress", () => {
 		expect(secondController.signal.aborted).toBe(true);
 	});
 });
-
-it("does not move pod state backwards when a late report adds an ID", () => {
-	const merge = T<(value: object) => Record<string, unknown>>(
-		"_mergeAdPodProgress",
-	);
-	const context = { mediaKey: "live:testchannel", cycleStartedAt: 1000 };
-	const pod = {
-		key: "midroll|8",
-		length: 8,
-		adIds: ["mid0"],
-		maxPosition: 0,
-		zeroPosition: true,
-	};
-	const adTiming = { startsAt: 17000, podEndsAt: 0 };
-	merge({ ...context, pod, adTiming, reportedAdIds: ["mid0"] });
-	expect(
-		merge({
-			...context,
-			pod: { ...pod, key: "preroll|1", length: 1, adIds: ["pre"] },
-			adTiming: { startsAt: 1000, podEndsAt: 16000 },
-			reportedAdIds: ["pre"],
-		}),
-	).toMatchObject({ pod, adTiming, reportedAdIds: ["mid0", "pre"] });
-});

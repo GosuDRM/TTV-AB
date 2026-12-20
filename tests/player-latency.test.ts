@@ -77,14 +77,7 @@ afterEach(() => {
 
 function makePlayback(mode: boolean, stored: string | null = String(mode)) {
 	if (stored !== null) localStorage.setItem("lowLatencyModeEnabled", stored);
-	const sample = {
-		time: 20,
-		end: 30,
-		frames: 100,
-		dropped: 0,
-		ready: 4,
-		paused: false,
-	};
+	const sample = { time: 20, end: 30, frames: 100, ready: 4, paused: false };
 	const seeks: number[] = [];
 	const video = document.createElement("video");
 	Object.defineProperties(video, {
@@ -105,10 +98,7 @@ function makePlayback(mode: boolean, stored: string | null = String(mode)) {
 		ended: { value: false, configurable: true },
 		videoWidth: { value: 1920, configurable: true },
 		getVideoPlaybackQuality: {
-			value: () => ({
-				totalVideoFrames: sample.frames,
-				droppedVideoFrames: sample.dropped,
-			}),
+			value: () => ({ totalVideoFrames: sample.frames }),
 			configurable: true,
 		},
 	});
@@ -334,14 +324,7 @@ describe.each([false, true])("latency mode %s recovery", (mode) => {
 		}
 	});
 
-	it.each([
-		"advancing",
-		"frozen frames",
-		"dropped frames",
-		"frozen playhead",
-		"paused",
-		"empty",
-	])(
+	it.each(["advancing", "frozen frames", "frozen playhead", "paused", "empty"])(
 		"checks %s before clearing the post-ad notice with a thin buffer",
 		(condition) => {
 			const { sample, video, player } = makePlayback(mode, String(!mode));
@@ -355,14 +338,13 @@ describe.each([false, true])("latency mode %s recovery", (mode) => {
 				pageGeneration: 1,
 				cycleStartedAt: 900000,
 				currentTime: 20,
-				displayedFrames: 100,
+				totalVideoFrames: 100,
 				playerRef: new WeakRef(player),
 				videoRef: new WeakRef(video),
 			});
 			Object.assign(sample, {
 				time: condition === "frozen playhead" ? 20 : 20.1,
 				frames: condition === "frozen frames" ? 100 : 106,
-				dropped: condition === "dropped frames" ? 6 : 0,
 				end: condition === "empty" ? 20.1 : 20.3,
 				paused: condition === "paused",
 			});

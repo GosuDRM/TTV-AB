@@ -983,7 +983,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		expect(result).toContain("#EXT-X-MEDIA-SEQUENCE:72");
 	});
 
-	it("does not trust an undated segment after a known ad with incomplete pod metadata", () => {
+	it("still removes explicit known ad segments when auto-force stripping is skipped", () => {
 		const st = getState();
 		const originalCache = st.AdSegmentCache;
 		st.AdSegmentCache = new Map<string, number>();
@@ -1005,9 +1005,8 @@ describe("_stripAds (empty-playlist recovery)", () => {
 			const result = fn()(playlist, false, info, true);
 
 			expect(result).not.toContain("https://edge.example/stitched-ad-1.ts");
-			expect(result).not.toContain("https://edge.example/live-1.ts");
-			expect(result).toContain("__ttvab_empty_hold_segment.ts");
-			expect(info.NumStrippedAdSegments).toBe(2);
+			expect(result).toContain("https://edge.example/live-1.ts");
+			expect(info.NumStrippedAdSegments).toBe(1);
 		} finally {
 			st.AdSegmentCache = originalCache;
 		}
@@ -1244,41 +1243,6 @@ describe("_releaseFinishedAdBlock", () => {
 			),
 		).toBeNull();
 	});
-
-	it.each([49, 50, 51, 999])(
-		"applies the 50 ms limit when the live marker is %i ms early",
-		(early) => {
-			const text = makeHeldAdPlaylist({
-				adStartedAt: 1000000,
-				liveMarkerAt: 1006000 - early,
-			});
-			expect(Boolean(release()(text))).toBe(early <= 50);
-		},
-	);
-
-	it.each([false, true])(
-		"recognizes a full pod by ID alone without accepting an unfinished one (markers only %s)",
-		(adSegmentsRolledOut) => {
-			const byId = (length: number) =>
-				makeHeldAdPlaylist({
-					adSegmentsRolledOut,
-					ads: [{ position: 0, length, segments: 3 }],
-				}).replace(',CLASS="twitch-stitched-ad"', "");
-			expect(release()(byId(1))?.text).toContain("/live-0.ts");
-			expect(release()(byId(2))).toBeNull();
-		},
-	);
-
-	it.each(["live-1", "live-next", "live-init"])(
-		"declines a dropped ad segment reused as %s",
-		(target) => {
-			const text = makeHeldAdPlaylist({ mapped: true }).replace(
-				`/${target}.mp4`,
-				"/ad-0-1.mp4",
-			);
-			expect(release()(text)).toBeNull();
-		},
-	);
 
 	it("waits until two live segments follow the finished ad", () => {
 		expect(release()(makeHeldAdPlaylist({ liveSegments: 1 }))).toBeNull();

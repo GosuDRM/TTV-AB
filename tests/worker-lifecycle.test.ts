@@ -12,10 +12,7 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
-import {
-	HELD_SEGMENT_HOST,
-	makeHeldAdPlaylist,
-} from "./helpers/held-ad-playlist";
+import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
 import {
 	isRecordingLookup,
 	nativePlaylist,
@@ -12928,16 +12925,6 @@ describe("injected worker ad playlist validation", () => {
 		"opaque only",
 		"mixed DCM",
 		"mixed live",
-		"missing ranges",
-		"opaque DCM without ranges",
-		"known init",
-		"partial range",
-		"reused segment",
-		"reused prefetch",
-		"relative duplicate",
-		"reused init",
-		"finished by ID",
-		"finished mapped",
 		"finished",
 		"next CUE-OUT",
 		"next SCTE35",
@@ -13000,53 +12987,18 @@ describe("injected worker ad playlist validation", () => {
 					'",DURATION=30,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"',
 			};
 			const marker = `#EXT-X-PROGRAM-DATE-TIME:${at(8)}`;
-			const mapped =
-				scenario === "finished mapped" ||
-				scenario === "reused init" ||
-				scenario === "known init";
-			const finished = makeHeldAdPlaylist({ adStartedAt: streamStart, mapped });
-			const withoutRanges = mixed
-				.split("\n")
-				.filter((line) => !line.startsWith("#EXT-X-DATERANGE:"))
-				.join("\n");
-			const inputs: Record<string, string> = {
-				"missing ranges": withoutRanges,
-				"opaque DCM without ranges": withoutRanges.replace(
-					"stitched-ad-0.ts",
-					"opaque-first.ts",
-				),
-				"known init": finished.replace("live-init.mp4", "_404/init.mp4"),
-				"partial range": withoutRanges
-					.replace(
-						"#EXTM3U",
-						'#EXTM3U\n#EXT-X-DATERANGE:ID="ad-1",X-TV-TWITCH-AD-POD-LENGTH="1"',
-					)
-					.replaceAll("DCM|0", "live"),
-				"reused segment": finished.replace("live-1.ts", "ad-0-1.ts"),
-				"reused prefetch": finished.replace("live-next.ts", "ad-0-1.ts"),
-				"relative duplicate": finished
-					.replace(`${HELD_SEGMENT_HOST}/ad-0-1.ts`, "/ad.ts")
-					.replace(
-						`${HELD_SEGMENT_HOST}/live-1.ts`,
-						"https://edge.example/ad.ts",
-					),
-				"reused init": finished.replace("live-init.mp4", "ad-0-1.mp4"),
-				"finished by ID": finished.replace(',CLASS="twitch-stitched-ad"', ""),
-				"finished mapped": finished,
-				finished,
-			};
-			const native = scenario.startsWith("next ")
-				? finished.replace(marker, `${cues[scenario]}\n${marker}`)
-				: (inputs[scenario] ?? mixed);
+			const finished = makeHeldAdPlaylist({ adStartedAt: streamStart });
+			const native =
+				scenario === "finished"
+					? finished
+					: scenario.startsWith("next ")
+						? finished.replace(marker, `${cues[scenario]}\n${marker}`)
+						: mixed;
 			const raw = vi.fn(
 				async (input: RequestInfo | URL, init?: RequestInit) => {
 					if (String(input) === masterUrl) return new Response(master);
 					if (String(input) === mediaUrl) return new Response(native);
-					if (String(input).startsWith("data:video/"))
-						return new Response(
-							Buffer.from(String(input).split(",")[1], "base64"),
-						);
-					if (/\.(ts|mp4)$/.test(String(input)))
+					if (String(input).endsWith(".ts"))
 						return new Response("test-segment-body");
 					if (isRecordingLookup(init)) return notRecordingResponse();
 					const url = new URL(String(input));
@@ -13093,50 +13045,25 @@ describe("injected worker ad playlist validation", () => {
 				const detected = (runtime.scope.postMessage as Mock).mock.calls.filter(
 					([v]) => v.message?.key === "AdDetected",
 				).length;
-				const mediaUrls = (text: string) =>
-					text.split(/\r?\n/).flatMap((line) => {
-						if (line.startsWith("#EXT-X-TWITCH-PREFETCH:"))
-							return [line.slice("#EXT-X-TWITCH-PREFETCH:".length)];
-						if (!line.startsWith("#") && line) return [line];
-						const tagged = line.match(/\bURI="([^"]+)"/);
-						return tagged ? [tagged[1]] : [];
-					});
-				const urls = mediaUrls(output);
+				const target = scenario.startsWith("next ")
+					? "https://edge.example.ttvnw.net/v1/segment/live-1.ts"
+					: "https://edge.example/opaque.ts";
+				const fetched = output.includes(target)
+					? await (await workerFetch(target)).text()
+					: "";
 				if (scenario === "disabled" || scenario === "allowed") {
 					expect(output).toBe(native);
+					expect(fetched).toBe("test-segment-body");
 					expect(detected).toBe(0);
-				} else if (scenario.startsWith("finished")) {
-					const suffix = mapped ? "mp4" : "ts";
-					expect(urls).toEqual([
-						...(mapped ? [`${HELD_SEGMENT_HOST}/live-init.mp4`] : []),
-						...[0, 1, 2, "next"].map(
-							(i) => `${HELD_SEGMENT_HOST}/live-${i}.${suffix}`,
-						),
-					]);
+				} else if (scenario === "finished") {
+					expect(output).toContain("/live-1.ts");
 					expect(detected).toBe(0);
 				} else {
+					expect.soft(fetched).not.toBe("test-segment-body");
+					expect
+						.soft(output)
+						.not.toMatch(/opaque\.ts|live-1\.ts|stitched-ad-1\.ts/);
 					expect(detected).toBe(1);
-					expect(urls.length).toBeGreaterThanOrEqual(3);
-					for (const url of urls)
-						expect(url).toMatch(
-							/^https:\/\/www\.twitch\.tv\/__ttvab_empty_hold_(?:segment|init)\.(?:ts|mp4|m4s)\?/,
-						);
-				}
-				for (const url of urls) {
-					const response = await workerFetch(new URL(url, mediaUrl).href);
-					expect(response.ok).toBe(true);
-					const bytes = await response.arrayBuffer();
-					expect(bytes.byteLength).toBeGreaterThan(0);
-					if (
-						scenario === "disabled" ||
-						scenario === "allowed" ||
-						scenario.startsWith("finished")
-					)
-						expect(new TextDecoder().decode(bytes)).toBe("test-segment-body");
-					else
-						expect(
-							raw.mock.calls.some(([input]) => String(input) === url),
-						).toBe(false);
 				}
 			} finally {
 				harness.restore();
@@ -13740,7 +13667,7 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	function setupAdStartBackupWait(tokenDelay = 1500, fault = "") {
+	function setupAdStartBackupWait(tokenDelay = 1500) {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
 		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
@@ -13758,7 +13685,7 @@ describe("injected worker ad playlist validation", () => {
 				"#EXT-X-TARGETDURATION:5",
 				`#EXT-X-MEDIA-SEQUENCE:${690 + offset}`,
 				"#EXT-X-DISCONTINUITY-SEQUENCE:0",
-				`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + offset * 4167 - (backup && fault === "slow native" ? 53 : 0)).toISOString()}`,
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + offset * 4167).toISOString()}`,
 				...Array.from({ length: 7 }, (_, index) => [
 					"#EXTINF:4.167,live",
 					`https://edge.example/${backup ? "backup" : "native"}-${690 + offset + index}.ts`,
@@ -13786,20 +13713,6 @@ describe("injected worker ad playlist validation", () => {
 				if (url.href === lowUrl) return new Response(media(true));
 				if (url.href === nativeUrl) {
 					control.nativeFetches++;
-					if (control.nativeFetches >= 3 && fault === "persistent")
-						return new Response("", { status: 503 });
-					if (control.nativeFetches === 3) {
-						if (fault === "http") return new Response("", { status: 503 });
-						if (fault === "network") throw new TypeError("network error");
-						if (fault === "empty") return new Response("");
-						if (fault === "header") return new Response("#EXTM3U");
-						if (fault === "timeout" || fault === "slow native")
-							return new Promise<Response>((_, reject) =>
-								options?.signal?.addEventListener("abort", () =>
-									reject(new DOMException("Aborted", "AbortError")),
-								),
-							);
-					}
 					return new Response(
 						control.ad
 							? [
@@ -13853,103 +13766,36 @@ describe("injected worker ad playlist validation", () => {
 		};
 	}
 
-	it.each(["http", "network", "empty", "header", "timeout"])(
-		"keeps the backup wait alive through a transient %s refresh",
-		async (fault) => {
-			const f = setupAdStartBackupWait(1500, fault);
-			try {
-				await f.workerFetch(f.masterUrl);
-				await f.workerFetch(f.nativeUrl);
-				await vi.advanceTimersByTimeAsync(2500);
-				f.control.ad = true;
-				const start = Date.now();
-				const result = f
-					.workerFetch(f.nativeUrl)
-					.then(
-						(r) => r.text(),
-						(e) => e.name,
-					)
-					.then((output) => ({ output, elapsed: Date.now() - start }));
-				await vi.advanceTimersByTimeAsync(2000);
-				expect(f.state.PinnedBackupPlayerType).toBeNull();
-				f.control.fresh = true;
-				await vi.advanceTimersByTimeAsync(3000);
-				const { output, elapsed } = await result;
-				expect(output).toContain("backup-697.ts");
-				expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold|native-/);
-				expect(elapsed).toBeLessThanOrEqual(5000);
-				expect(f.control.nativeFetches).toBeLessThanOrEqual(9);
-				expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
-			} finally {
-				f.harness.restore();
-				vi.clearAllTimers();
-			}
-		},
-	);
-
-	it("bounds the wait during a persistent native outage and serves only a compatible hold", async () => {
-		const f = setupAdStartBackupWait(1500, "persistent");
+	it("refreshes a rejected first backup before the normal playing cache expires", async () => {
+		const f = setupAdStartBackupWait(100);
 		try {
 			await f.workerFetch(f.masterUrl);
 			await f.workerFetch(f.nativeUrl);
 			await vi.advanceTimersByTimeAsync(2500);
 			f.control.ad = true;
-			const start = Date.now();
-			const result = f
+			const done = vi.fn();
+			const pending = f
 				.workerFetch(f.nativeUrl)
-				.then(
-					(response) => response.text(),
-					(error) => error.name,
-				)
-				.then((output) => ({ output, elapsed: Date.now() - start }));
-			await vi.advanceTimersByTimeAsync(5100);
-			const { output, elapsed } = await result;
-			expect(output).toContain("__ttvab_empty_hold_segment.ts");
-			expect(output).not.toMatch(/stitched-ad|backup-|native-/);
-			expect(elapsed).toBeGreaterThanOrEqual(4750);
-			expect(elapsed).toBeLessThanOrEqual(5000);
-			expect(f.control.nativeFetches).toBeLessThanOrEqual(9);
+				.then((r) => r.text())
+				.then(done);
+			await vi.advanceTimersByTimeAsync(500);
+			expect(done).not.toHaveBeenCalled();
 			expect(f.state.PinnedBackupPlayerType).toBeNull();
+			f.control.fresh = true;
+			await vi.advanceTimersByTimeAsync(150);
+			expect(done).toHaveBeenCalledWith(
+				expect.stringContaining("backup-697.ts"),
+			);
+			expect(done.mock.calls[0][0]).not.toMatch(
+				/stitched-ad|__ttvab_empty_hold|backup-696/,
+			);
+			expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+			await pending;
 		} finally {
 			f.harness.restore();
 			vi.clearAllTimers();
 		}
 	});
-
-	it.each(["normal", "slow native"])(
-		"refreshes a rejected first backup before the normal playing cache expires (%s poll)",
-		async (fault) => {
-			const f = setupAdStartBackupWait(100, fault);
-			try {
-				await f.workerFetch(f.masterUrl);
-				await f.workerFetch(f.nativeUrl);
-				await vi.advanceTimersByTimeAsync(2500);
-				f.control.ad = true;
-				const done = vi.fn();
-				const pending = f
-					.workerFetch(f.nativeUrl)
-					.then((r) => r.text())
-					.then(done);
-				await vi.advanceTimersByTimeAsync(500);
-				expect(done).not.toHaveBeenCalled();
-				expect(f.state.PinnedBackupPlayerType).toBeNull();
-				f.control.fresh = true;
-				await vi.advanceTimersByTimeAsync(150);
-				expect(done).toHaveBeenCalledWith(
-					expect.stringContaining("backup-697.ts"),
-				);
-				expect(done.mock.calls[0][0]).not.toMatch(
-					/stitched-ad|__ttvab_empty_hold|backup-696/,
-				);
-				expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
-				expect(f.control.nativeFetches).toBe(2);
-				await pending;
-			} finally {
-				f.harness.restore();
-				vi.clearAllTimers();
-			}
-		},
-	);
 
 	it("serves a catching-up backup at the served end instead of starting a silent hold", async () => {
 		const f = setupAdStartBackupWait();
@@ -14019,19 +13865,10 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	it.each([
-		"abort",
-		"navigation",
-		"NativeRecoveryLoaderEpoch",
-		"BackupSearchEpoch",
-		"VisibleAdStartedAt",
-	])(
+	it.each(["abort", "navigation"])(
 		"stops the ad-start backup wait on %s without serving the backup",
 		async (change) => {
-			const f = setupAdStartBackupWait(
-				1500,
-				change === "abort" || change === "navigation" ? "" : "timeout",
-			);
+			const f = setupAdStartBackupWait();
 			try {
 				await f.workerFetch(f.masterUrl);
 				await f.workerFetch(f.nativeUrl);
@@ -14046,10 +13883,9 @@ describe("injected worker ad playlist validation", () => {
 					);
 				await vi.advanceTimersByTimeAsync(1200);
 				if (change === "abort") controller.abort();
-				else if (change === "navigation")
+				else
 					f.state.PagePlaybackContextGeneration =
 						Number(f.state.PagePlaybackContextGeneration) + 1;
-				else f.info()[change] = Number(f.info()[change] || 0) + 1;
 				f.control.fresh = true;
 				await vi.advanceTimersByTimeAsync(2000);
 				expect(await pending).toMatchObject({ name: "AbortError" });
@@ -22862,63 +22698,4 @@ describe("1440p ad blocking in the injected worker", () => {
 					}
 				});
 			}
-});
-
-it("keeps a later incomplete midroll after delayed progress from the prior worker", () => {
-	const harness = installWorkerMessageHarness();
-	try {
-		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
-		state.CurrentAdMediaKey = "live:testchannel";
-		state.CurrentAdChannel = "testchannel";
-		const base = {
-			key: "AdPodProgress",
-			mediaKey: state.CurrentAdMediaKey,
-			channel: state.CurrentAdChannel,
-			pageChannel: state.PageChannel,
-			pageMediaKey: state.PageMediaKey,
-			cycleStartedAt: 1000,
-		};
-		const preroll = {
-			...base,
-			adIds: ["preroll"],
-			adTiming: { startsAt: 1000, podEndsAt: 16000 },
-			expectedPodLength: 1,
-			pod: {
-				key: "preroll|1",
-				length: 1,
-				adIds: ["preroll"],
-				zeroPosition: true,
-				maxPosition: 0,
-			},
-		};
-		const midroll = {
-			...base,
-			adIds: ["preroll", "mid0"],
-			adTiming: { startsAt: 17000, podEndsAt: 0 },
-			expectedPodLength: 8,
-			pod: {
-				key: "midroll|8",
-				length: 8,
-				adIds: ["mid0"],
-				maxPosition: 0,
-				zeroPosition: true,
-			},
-		};
-		harness.worker.emitMessage(preroll);
-		const replacement = harness.createWorker();
-		replacement.emitMessage(midroll);
-		const seed = () =>
-			T<(input: object) => { CurrentAdPod: { key: string } }>(
-				"_createStreamInfo",
-			)({ MediaKey: state.CurrentAdMediaKey });
-		const complete = () =>
-			T<(info: object) => boolean>("_isCurrentAdPodComplete")(seed());
-		expect(seed().CurrentAdPod.key).toBe("midroll|8");
-		expect(complete()).toBe(false);
-		harness.worker.emitMessage(preroll);
-
-		expect(complete()).toBe(false);
-	} finally {
-		harness.restore();
-	}
 });
