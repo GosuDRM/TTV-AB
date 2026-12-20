@@ -13667,7 +13667,13 @@ describe("injected worker ad playlist validation", () => {
 		}
 	});
 
-	function setupAdStartBackupWait(tokenDelay = 1500) {
+	function setupAdStartBackupWait(
+		tokenDelay = 1500,
+		onFetch?: (
+			url: URL,
+			options?: RequestInit,
+		) => Promise<Response | undefined> | Response | undefined,
+	) {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
 		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
@@ -13695,6 +13701,9 @@ describe("injected worker ad playlist validation", () => {
 		const fetch = vi.fn(
 			async (input: RequestInfo | URL, options?: RequestInit) => {
 				const url = new URL(String(input));
+				if (url.href === nativeUrl) control.nativeFetches++;
+				const injected = await onFetch?.(url, options);
+				if (injected) return injected;
 				if (url.hostname === "gql.twitch.tv") {
 					const type = JSON.parse(String(options?.body)).variables.playerType;
 					await new Promise((resolve) => setTimeout(resolve, tokenDelay));
@@ -13712,7 +13721,6 @@ describe("injected worker ad playlist validation", () => {
 				}
 				if (url.href === lowUrl) return new Response(media(true));
 				if (url.href === nativeUrl) {
-					control.nativeFetches++;
 					return new Response(
 						control.ad
 							? [
@@ -13765,6 +13773,330 @@ describe("injected worker ad playlist validation", () => {
 			info,
 		};
 	}
+
+	describe("player playlist waits when Twitch is slow or failing", () => {
+		type AdStartWait = ReturnType<typeof setupAdStartBackupWait>;
+		type FetchHook = (
+			url: URL,
+			options: RequestInit | undefined,
+			f: AdStartWait,
+		) => Promise<Response | undefined> | Response | undefined;
+		const abortError = () => new DOMException("Aborted", "AbortError");
+		const blocked = (signal?: AbortSignal | null) =>
+			new Promise<never>((_, reject) => {
+				signal?.addEventListener("abort", () => reject(abortError()));
+			});
+		const delayed = (ms: number, signal?: AbortSignal | null) =>
+			new Promise<undefined>((resolve, reject) => {
+				const timer = setTimeout(resolve, ms);
+				signal?.addEventListener("abort", () => {
+					clearTimeout(timer);
+					reject(abortError());
+				});
+			});
+		const isNative = (url: URL, f: AdStartWait) => url.href === f.nativeUrl;
+		const served = (text: string) =>
+			/stitched-ad/.test(text)
+				? "ad"
+				: text.includes("__ttvab_empty_hold")
+					? "hold"
+					: /backup-\d+\.ts/.test(text)
+						? "backup"
+						: /native-\d+\.ts/.test(text)
+							? "native"
+							: "other";
+		function setup(onFetch: FetchHook) {
+			const f: AdStartWait = setupAdStartBackupWait(1500, (url, options) =>
+				onFetch(url, options, f),
+			);
+			return f;
+		}
+		async function timePoll(
+			f: AdStartWait,
+			limitMs: number,
+			freshAfterMs: number | null = null,
+		) {
+			const startedAt = Date.now();
+			const outcome: { value: { served: string; elapsed: number } | null } = {
+				value: null,
+			};
+			void f.workerFetch(f.nativeUrl).then(
+				async (response) => {
+					const text = await response.text();
+					outcome.value = {
+						served: response.ok ? served(text) : "failed",
+						elapsed: Date.now() - startedAt,
+					};
+				},
+				() => {
+					outcome.value = { served: "failed", elapsed: Date.now() - startedAt };
+				},
+			);
+			while (!outcome.value && Date.now() - startedAt <= limitMs + 10000) {
+				if (freshAfterMs !== null && Date.now() - startedAt >= freshAfterMs)
+					f.control.fresh = true;
+				await vi.advanceTimersByTimeAsync(100);
+			}
+			const settled = outcome.value;
+			if (!settled)
+				throw new Error(
+					`playlist request still pending ${limitMs + 10000} ms after it started`,
+				);
+			expect(settled.served).not.toBe("ad");
+			expect(settled.elapsed).toBeLessThanOrEqual(limitMs);
+			return settled;
+		}
+		async function startBreak(f: AdStartWait) {
+			await f.workerFetch(f.masterUrl);
+			await f.workerFetch(f.nativeUrl);
+			await vi.advanceTimersByTimeAsync(2500);
+			f.control.ad = true;
+		}
+		async function serveBackupMidBreak(f: AdStartWait) {
+			await startBreak(f);
+			expect((await timePoll(f, 2200, 2000)).served).toBe("backup");
+			expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+			await vi.advanceTimersByTimeAsync(2000);
+		}
+
+		it.each<[string, (attempt: number) => Response | undefined]>([
+			[
+				"an HTTP 503",
+				(attempt) =>
+					attempt === 3 ? new Response("", { status: 503 }) : undefined,
+			],
+			[
+				"HTTP 503 on every refresh",
+				(attempt) =>
+					attempt >= 3 ? new Response("", { status: 503 }) : undefined,
+			],
+			[
+				"a network error",
+				(attempt) => {
+					if (attempt === 3) throw new TypeError("network error");
+					return undefined;
+				},
+			],
+			[
+				"an empty playlist",
+				(attempt) => (attempt === 3 ? new Response("") : undefined),
+			],
+			[
+				"a header-only playlist",
+				(attempt) => (attempt === 3 ? new Response("#EXTM3U") : undefined),
+			],
+		])(
+			"ends the break-start backup wait within 1 s after %s from Twitch's playlist",
+			async (_fault, fault) => {
+				const f = setup((url, _options, f) =>
+					isNative(url, f) ? fault(f.control.nativeFetches) : undefined,
+				);
+				try {
+					await startBreak(f);
+					await timePoll(f, 1000, 2000);
+					expect(f.state.PinnedBackupPlayerType).toBeNull();
+				} finally {
+					f.harness.restore();
+					vi.clearAllTimers();
+				}
+			},
+		);
+
+		it("ends the break-start backup wait by its 5 s deadline when Twitch's playlist stops answering", async () => {
+			const f = setup(async (url, options, f) => {
+				if (isNative(url, f) && f.control.nativeFetches === 3)
+					await blocked(options?.signal);
+				return undefined;
+			});
+			try {
+				await startBreak(f);
+				await timePoll(f, 5000, 2000);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
+
+		it("serves the silent hold by the 5 s break-start deadline when every replacement token request hangs", async () => {
+			const f = setup(async (url, options) => {
+				if (url.hostname === "gql.twitch.tv") await blocked(options?.signal);
+				return undefined;
+			});
+			try {
+				await startBreak(f);
+				expect((await timePoll(f, 5000, 2000)).served).toBe("hold");
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
+
+		it.each([
+			["the first ad playlist", (attempt: number) => attempt === 2, 11500],
+			["every playlist", (attempt: number) => attempt >= 2, 15000],
+		])(
+			"adds at most the 5 s break-start wait when %s from Twitch takes 10 s",
+			async (_which, slow, limitMs) => {
+				const f = setup(async (url, options, f) => {
+					if (isNative(url, f) && slow(f.control.nativeFetches))
+						await delayed(10000, options?.signal);
+					return undefined;
+				});
+				try {
+					await startBreak(f);
+					await timePoll(f, limitMs, 2000);
+				} finally {
+					f.harness.restore();
+					vi.clearAllTimers();
+				}
+			},
+		);
+
+		it("serves the backup 250 ms after a 10 s playlist from Twitch arrives mid-break", async () => {
+			let armed = false;
+			const f = setup(async (url, options, f) => {
+				if (armed && isNative(url, f)) await delayed(10000, options?.signal);
+				return undefined;
+			});
+			try {
+				await serveBackupMidBreak(f);
+				armed = true;
+				expect((await timePoll(f, 10250)).served).toBe("backup");
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
+
+		it.each<[string, () => Response]>([
+			["an HTTP 503", () => new Response("", { status: 503 })],
+			[
+				"a network error",
+				() => {
+					throw new TypeError("network error");
+				},
+			],
+		])(
+			"returns %s from Twitch's playlist mid-break without waiting",
+			async (_fault, fault) => {
+				let armed = false;
+				const f = setup((url, _options, f) =>
+					armed && isNative(url, f) ? fault() : undefined,
+				);
+				try {
+					await serveBackupMidBreak(f);
+					armed = true;
+					expect((await timePoll(f, 0)).served).toBe("failed");
+				} finally {
+					f.harness.restore();
+					vi.clearAllTimers();
+				}
+			},
+		);
+
+		it("holds a playlist request at most 36.6 s when a stall is reported as the break ends and every replacement request hangs", async () => {
+			const adMarked = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:5",
+				"#EXT-X-MEDIA-SEQUENCE:697",
+				'#EXT-X-DATERANGE:ID="midroll",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+				"#EXT-X-TWITCH-PREFETCH:https://edge.example/stitched-ad-697.ts",
+			].join("\n");
+			const start = Date.parse("2026-10-12T03:45:24.423Z");
+			const nativeAfterBreak = (first: number) =>
+				[
+					"#EXTM3U",
+					"#EXT-X-TARGETDURATION:5",
+					`#EXT-X-MEDIA-SEQUENCE:${first}`,
+					"#EXT-X-DISCONTINUITY-SEQUENCE:0",
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + (first - 690) * 4167).toISOString()}`,
+					...Array.from({ length: 7 }, (_, index) => [
+						"#EXTINF:4.167,live",
+						`https://edge.example/native-${first + index}.ts`,
+					]).flat(),
+				].join("\n");
+			let phase: "break" | "ended" | "hanging" = "break";
+			let endedAt = 0;
+			const f = setup(async (url, options, f) => {
+				const hanging = phase === "hanging";
+				const token = url.searchParams.get("token");
+				if (hanging && url.hostname === "gql.twitch.tv")
+					await blocked(options?.signal);
+				if (url.hostname === "usher.ttvnw.net" && token) {
+					if (hanging) await blocked(options?.signal);
+					if (token !== "autoplay")
+						return new Response(
+							`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p60",CODECS="avc1.64002a,mp4a.40.2"\nhttps://edge.example/hd/${token}.m3u8`,
+						);
+				}
+				if (url.pathname.startsWith("/hd/")) {
+					if (hanging) await blocked(options?.signal);
+					return new Response(adMarked);
+				}
+				if (hanging && url.pathname === "/autoplay/index.m3u8")
+					await blocked(options?.signal);
+				if (isNative(url, f) && phase !== "break")
+					return new Response(
+						nativeAfterBreak(692 + Math.floor((Date.now() - endedAt) / 4167)),
+					);
+				return undefined;
+			});
+			try {
+				await startBreak(f);
+				expect((await timePoll(f, 2900, 2000)).served).toBe("backup");
+				for (let poll = 0; poll < 3; poll++) {
+					await vi.advanceTimersByTimeAsync(2000);
+					expect((await timePoll(f, 250)).served).toBe("backup");
+				}
+				phase = "ended";
+				endedAt = Date.now();
+				await vi.advanceTimersByTimeAsync(2000);
+				expect((await timePoll(f, 0)).served).toBe("backup");
+				phase = "hanging";
+				Object.assign(f.state, {
+					BackupSearchForceRefreshAt: Date.now(),
+					CurrentAdMediaKey: "live:testchannel",
+					PinnedBackupPlayerMediaKey: "live:testchannel",
+				});
+				await timePoll(f, 36600);
+				expect(f.logs("[Trace] Ad-end wait backup autoplay stalled")).toEqual([
+					"[Trace] Ad-end wait backup autoplay stalled; cooling down and rotating to next type",
+				]);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
+
+		it("holds the first preroll playlist request at most 56 s when every replacement token request hangs", async () => {
+			const start = new Date(
+				Date.parse("2026-10-12T03:45:24.423Z"),
+			).toISOString();
+			const preroll = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:5",
+				"#EXT-X-MEDIA-SEQUENCE:690",
+				`#EXT-X-PROGRAM-DATE-TIME:${start}`,
+				`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${start}",DURATION=15.2,X-TV-TWITCH-AD-ROLL-TYPE="PREROLL",X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"`,
+				...Array.from({ length: 3 }, (_, index) => [
+					"#EXTINF:4.167,Amazon",
+					`https://edge.example/stitched-ad-${690 + index}.ts`,
+				]).flat(),
+			].join("\n");
+			const f = setup(async (url, options, f) => {
+				if (url.hostname === "gql.twitch.tv") await blocked(options?.signal);
+				if (isNative(url, f)) return new Response(preroll);
+				return undefined;
+			});
+			try {
+				await f.workerFetch(f.masterUrl);
+				expect((await timePoll(f, 56000)).served).toBe("hold");
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
+	});
 
 	it("refreshes a rejected first backup before the normal playing cache expires", async () => {
 		const f = setupAdStartBackupWait(100);
