@@ -5269,6 +5269,92 @@ describe("first autoplay refresh during HD confirmation", () => {
 	);
 });
 
+it.each([
+	"ready",
+	"slow",
+	"transport",
+	"undated",
+	"ad-marked",
+	"different page",
+	"new loader",
+	"changed decoder",
+	"disabled",
+	"aborted",
+])(
+	"checks the in-flight 1440p HEVC backup before refusing a mapped midroll (%s)",
+	async (mode) => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const { context, info, state, fetch, tokens } = setup(
+			"hev1.1.2.L150.90,mp4a.40.2",
+		);
+		state.DisableAutoplayBackup = false;
+		state.PreferredQualityGroup = "1440p60";
+		const mapped = (text: string) =>
+			text.replace(
+				"#EXTINF:",
+				'#EXT-X-MAP:URI="https://cdn.example/init.mp4"\n#EXTINF:',
+			);
+		const original = fetch.getMockImplementation();
+		if (!original) throw new Error("Missing network fixture");
+		fetch.mockImplementation(async (url, options) => {
+			if (!String(url).includes("/site/")) return original(url, options);
+			await new Promise((resolve) =>
+				setTimeout(resolve, mode === "slow" ? 800 : 310),
+			);
+			let backup = media("site", 1440, 401, mode === "ad-marked");
+			if (mode !== "undated")
+				backup = backup.replace(
+					"#EXTINF:",
+					"#EXT-X-PROGRAM-DATE-TIME:2026-12-19T23:35:16Z\n#EXTINF:",
+				);
+			return new Response(mode === "transport" ? backup : mapped(backup));
+		});
+		const native = mapped(media("native", 1440)).replace(
+			"#EXTINF:",
+			"#EXT-X-PROGRAM-DATE-TIME:2026-12-19T23:35:14Z\n#EXTINF:",
+		);
+		await context._processM3U8(nativeUrl(1440), native, fetch);
+		await vi.advanceTimersByTimeAsync(2087);
+		const marked = native.replace(
+			"#EXTINF:",
+			'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"\n#EXTINF:',
+		);
+		const controller = new AbortController();
+		const start = Date.now();
+		const pending = context
+			._processM3U8(nativeUrl(1440), marked, fetch, controller.signal)
+			.catch((error) => error.name)
+			.then((output) => ({ output, elapsed: Date.now() - start }));
+		await vi.advanceTimersByTimeAsync(100);
+		if (mode === "different page")
+			state.PagePlaybackContextGeneration =
+				(state.PagePlaybackContextGeneration || 0) + 1;
+		if (mode === "new loader")
+			info.NativeRecoveryLoaderEpoch =
+				(info.NativeRecoveryLoaderEpoch || 0) + 1;
+		if (mode === "changed decoder")
+			info.EnhancedDecoderCodec = "hev1.1.6.L153.B0";
+		if (mode === "disabled") state.IsAdStrippingEnabled = false;
+		if (mode === "aborted") controller.abort();
+		await vi.advanceTimersByTimeAsync(800);
+		const { output, elapsed } = await pending;
+		if (mode !== "ready") {
+			expect(output).toBe("AbortError");
+			expect(elapsed).toBeLessThanOrEqual(500);
+			expect(info._LastServedPlaylistKind).toBe("native");
+			return;
+		}
+		expect(output).toContain("/site/1440/segment-401.ts");
+		expect(output).toContain("#EXT-X-MAP:");
+		expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold|\/native\//);
+		expect(elapsed).toBe(310);
+		expect(tokens).toEqual(["site"]);
+		expect(info._LastServedPlaylistKind).toBe("backup");
+		expect(state.PinnedBackupPlayerType).toBe("site");
+	},
+);
+
 describe("mixed-codec preroll playback", () => {
 	function mixedFixture(enhancedCodec: string) {
 		const fixture = setup("mp4a.40.2,avc1.640033");

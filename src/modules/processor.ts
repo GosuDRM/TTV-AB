@@ -3775,16 +3775,25 @@ function _alignLivePlaylist(
 		const elapsedBoundaryMs = newest.time - elapsedOffset - previous.elapsedEnd;
 		if (diagnostic) diagnostic.elapsedBoundaryMs = elapsedBoundaryMs;
 		const tailMs = newest.end - minimumTime;
+		const nativeVariant = info.Urls?.[_getMediaPlaylistSessionKey(url)];
+		const codec = _getVideoCodecIdentity(nativeVariant?.Codecs);
+		const family = _getVideoCodecFamily(nativeVariant?.Codecs);
+		const joinsAvc = family === "avc" && tailMs > minimumTime - newest.time;
+		const joinsHevc =
+			family === "hevc" &&
+			codec &&
+			codec === previous.backupCodec &&
+			nativeVariant.Resolution &&
+			nativeVariant.Resolution === previous.backupResolution &&
+			elapsedBoundaryMs > handoffToleranceMs &&
+			elapsedBoundaryMs <= 250;
 		const joinsLoadedPrefetch =
-			tailMs > minimumTime - newest.time &&
+			(joinsAvc || joinsHevc) &&
 			Math.abs(elapsedBoundaryMs - tailMs) <= handoffToleranceMs &&
 			elapsedBoundaryMs < newest.duration - handoffReplayLimitMs &&
 			entries.at(-2)?.duration === newest.duration &&
 			prefetch.length === 2 &&
 			prefetch[0] !== prefetch[1] &&
-			_getVideoCodecFamily(
-				info.Urls?.[_getMediaPlaylistSessionKey(url)]?.Codecs,
-			) === "avc" &&
 			_hasDeliveredBackupPrefetch(info, url, newest.duration);
 		if (
 			Math.abs(elapsedBoundaryMs) <= handoffToleranceMs ||
@@ -4097,7 +4106,11 @@ function _alignLivePlaylist(
 		lastEndTime,
 		...(Number.isFinite(elapsedOffset) ? { elapsedOffset } : {}),
 		...(backupMetadata && continuousClock && lastEndTime === newestEnd
-			? { elapsedEnd: newestEnd - elapsedOffset }
+			? {
+					elapsedEnd: newestEnd - elapsedOffset,
+					backupCodec: backupMetadata.codec,
+					backupResolution: backupMetadata.resolution,
+				}
 			: {}),
 		...(nativeJoin && (joinsAtServedEnd || repeatsServedEnd)
 			? { nativeJoin }
@@ -8419,6 +8432,7 @@ async function _processM3U8(
 	let adStartWaitStartedAt = 0;
 	const maxAdStartWaitAttempts = 8;
 	let adStartWaitAttempts = 0;
+	let nextAdStartNativePollAt = startedAt + 1000;
 	let watchedBackupSearch = null;
 	let watchedBackupSearchSettled = true;
 	let watchedBackupSearchDone = null;
@@ -8540,12 +8554,21 @@ async function _processM3U8(
 							logAdStartWait(true);
 							throw error;
 						}
-						const response = await _fetchWithTimeout(
-							realFetch,
-							url,
-							{ signal: requestSignal },
-							Math.max(1, Math.min(1000, adStartDeadlineAt - Date.now())),
-						).catch(() => null);
+						const retryBackupOnly =
+							Date.now() < nextAdStartNativePollAt &&
+							!_isRecentPostAdReentry(info) &&
+							info.LastCleanBackupAt >= cycleStartedAt &&
+							info.LastCleanBackupM3U8 &&
+							_hasPlaylistAdMarkers(playlist);
+						if (!retryBackupOnly) nextAdStartNativePollAt = Date.now() + 1000;
+						const response = retryBackupOnly
+							? null
+							: await _fetchWithTimeout(
+									realFetch,
+									url,
+									{ signal: requestSignal },
+									Math.max(1, Math.min(1000, adStartDeadlineAt - Date.now())),
+								).catch(() => null);
 						const refreshed =
 							response?.status === 200
 								? await response.text().catch(() => null)
@@ -10961,18 +10984,20 @@ async function _processM3U8Core(
 				)
 					info._LastBackupSearchCompletedAt = Date.now();
 			};
-			_findBackupStream(
+			const search = _findBackupStream(
 				info,
 				realFetch,
 				startIdx,
 				_resolveAdBackupTargetResolution(info, url) || res,
-			).then(finishSearch, (error) => {
+			);
+			search.then(finishSearch, (error) => {
 				finishSearch();
 				_log(
 					`[Recovery] Background backup search failed: ${error?.message ?? String(error)}`,
 					"warning",
 				);
 			});
+			return search;
 		};
 
 		if (!info.CsaiOnlyThisBreak && !info.IsUsingModifiedM3U8) {
@@ -10989,7 +11014,7 @@ async function _processM3U8Core(
 			}
 			if (!hasNonLiveSegment) {
 				info.CsaiOnlyThisBreak = true;
-				startPrewarmBackupSearch();
+				const search = startPrewarmBackupSearch();
 				const requestCodecs = directResolution?.Codecs || res?.Codecs || null;
 				const recentReentry = _isRecentPostAdReentry(info);
 				const cleanAgeMs =
@@ -11030,6 +11055,66 @@ async function _processM3U8Core(
 					try {
 						stripped = _stripAds(text, false, info);
 					} catch (error) {
+						if (
+							error?.message === _INCOMPATIBLE_MAPPED_HOLD_MESSAGE &&
+							search &&
+							isEnhancedCodec &&
+							requestCodecIdentity &&
+							isExactCurrentMasterVariant &&
+							!recentReentry &&
+							info._LastServedPlaylistKind === "native" &&
+							_getIdentifiedLiveAdRollType(info) === "midroll" &&
+							requestAdContext?.awaitAdStartBackup
+						) {
+							const pageGeneration =
+								Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
+							const probe = await _awaitM3U8RequestContext(
+								_awaitBackupProbeBeforeDeadline(
+									search.catch(() => null),
+									Date.now() + 500,
+								),
+								info,
+								requestAdContext,
+								requestSignal,
+							);
+							const backup = probe.value?.m3u8;
+							const metadata = info.BackupPlaylistMetadata?.get(backup);
+							if (
+								backup &&
+								backup === info.LastCleanBackupM3U8 &&
+								info.LastCleanBackupAt >= info.VisibleAdStartedAt &&
+								__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+								!info._CodecHandoffPendingId &&
+								(!info.EnhancedDecoderCodec ||
+									_getVideoCodecIdentity(info.EnhancedDecoderCodec) ===
+										requestCodecIdentity) &&
+								(!info.EnhancedDecoderCodecFamily ||
+									info.EnhancedDecoderCodecFamily === requestCodecFamily) &&
+								metadata?.playlistUrl &&
+								!metadata.ambiguous &&
+								info._BackupSelection?.identity ===
+									_getBackupVariantIdentity(metadata) &&
+								metadata.codec === requestCodecIdentity &&
+								metadata.resolution === directResolution?.Resolution &&
+								/^#EXT-X-MAP:(?:.*,\s*)?URI="[^"\s]+"/m.test(
+									backup.split("#EXTINF:", 1)[0],
+								) &&
+								(!info._LivePlaylistTimeline?.lastEndTime ||
+									backup.includes("#EXT-X-PROGRAM-DATE-TIME:")) &&
+								!_hasPlaylistAdMarkers(backup) &&
+								!_playlistHasKnownAdSegments(backup) &&
+								_isPageMediaOwnerCurrent(info.MediaKey, pageGeneration) &&
+								_getStreamInfoForPlaylist(url) === info
+							) {
+								requestAdContext.backupMetadata = metadata;
+								info.IsUsingBackupStream = true;
+								_log(
+									`${composition}: using the matching mapped backup; no clean bridge (${bridgeRefusal})`,
+									"info",
+								);
+								return backup;
+							}
+						}
 						_log(
 							`${composition}: unable to serve a compatible hold; no clean bridge (${bridgeRefusal})`,
 							"warning",
