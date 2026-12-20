@@ -4901,6 +4901,49 @@ describe("HD backup probation through playlist polling", () => {
 		expect(f.info._BackupSearchPromises.size).toBe(0);
 	});
 
+	it.each([
+		"near end",
+		"stale cycle",
+		"long pod",
+		"first promotion",
+		"bridge failed",
+	])("limits a second HD switch around the last ad (%s)", async (mode) => {
+		const f = setupProbation();
+		f.info._BackupPinFlipCount = mode === "first promotion" ? 0 : 1;
+		f.state.AdPodProgressByMediaKey[f.info.MediaKey] = {
+			cycleStartedAt:
+				f.info.VisibleAdStartedAt - (mode === "stale cycle" ? 1 : 0),
+			adTiming: {
+				startsAt: Date.now() - 7000,
+				podEndsAt: Date.now() + (mode === "long pod" ? 30000 : 8000),
+			},
+		};
+		expect(await f.poll()).toContain("/autoplay/360/");
+		f.advance(1500);
+		expect(await f.poll()).toContain("/autoplay/360/");
+		f.advance(4500);
+		if (mode === "bridge failed") {
+			const original = f.fetch.getMockImplementation();
+			if (!original) throw new Error("Missing network fixture");
+			f.fetch.mockImplementation((url, options) =>
+				String(url).includes("/autoplay/")
+					? Promise.resolve(new Response("", { status: 503 }))
+					: original(url, options),
+			);
+		}
+		if (mode !== "near end") {
+			expect(await f.poll()).toContain("/site/1080/");
+			return;
+		}
+		expect(await f.poll()).toContain("/autoplay/360/");
+		for (let i = 0; i < 4; i++) {
+			f.advance(4000);
+			expect(await f.poll()).toContain("/autoplay/360/");
+		}
+		f.advance(1500);
+		expect(await f.poll()).toContain("/site/1080/");
+	});
+
 	it("does not count rapid repeat checks toward the extra probation after a flip", async () => {
 		const f = setupProbation();
 		f.info._BackupPinFlipCount = 1;

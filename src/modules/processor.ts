@@ -12032,6 +12032,27 @@ function _isWithinLqHqHold(info: TTVABStreamInfo) {
 	);
 }
 
+function _isNearPodEndAfterBackupFlip(info: TTVABStreamInfo) {
+	if (
+		!info._BackupPinFlipCount ||
+		__TTVAB_STATE__?.DisableAutoplayBackup ||
+		!_shouldBridgeHeldAutoplayDuringSearch(info) ||
+		_getPendingForegroundQualityProbeAt(info) > 0
+	)
+		return false;
+	const progress = __TTVAB_STATE__.AdPodProgressByMediaKey?.[info.MediaKey];
+	if (
+		!progress?.adTiming?.podEndsAt ||
+		progress.cycleStartedAt !== info.VisibleAdStartedAt
+	)
+		return false;
+	const remainingMs = progress.adTiming.podEndsAt - Date.now();
+	return (
+		remainingMs <= _BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS &&
+		remainingMs > -15000
+	);
+}
+
 function _shouldTryAutoplayFirst(info: TTVABStreamInfo) {
 	if (__TTVAB_STATE__?.DisableAutoplayBackup) return false;
 	if (
@@ -15289,7 +15310,8 @@ async function _searchBackupStream(
 												pt !== "autoplay" &&
 												(Date.now() - probationStartedAt <
 													_BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS ||
-													_isWithinLqHqHold(info)),
+													_isWithinLqHqHold(info) ||
+													_isNearPodEndAfterBackupFlip(info)),
 										);
 										if (
 											!earlyRetry &&
