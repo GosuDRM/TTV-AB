@@ -2680,7 +2680,9 @@ async function _isAdEndStable(
 								includeCached: false,
 							})
 						? "Twitch's own playlist still lists ads"
-						: "confirming Twitch's own playlist stays clean",
+						: requestAdContext?.nativeCatchUp?.overlapSequence != null
+							? "waiting for a new native segment to avoid repeating backup video"
+							: "confirming Twitch's own playlist stays clean",
 			);
 			return "wait";
 		}
@@ -2820,6 +2822,9 @@ async function _isAdEndStable(
 				declaredPodIncomplete,
 				ownedNativeRecoveryTarget,
 				exactNativeCandidateState === "ready" ? visibleSequence : null,
+				ownedNativeRecoveryTarget
+					? requestAdContext?.nativeCatchUp?.probeDeadlineAt
+					: 0,
 			),
 			info,
 			requestAdContext,
@@ -5446,6 +5451,11 @@ function _getNativePlaylistReturnBlocker(
 	);
 	if (requestContext?.exactNativeRecoveryOwned !== true)
 		return "native proof not owned";
+	if (
+		catchUp?.probeDeadlineAt &&
+		(!verifiedBeforeWait || Date.now() >= catchUp.probeDeadlineAt)
+	)
+		return "native retry expired or backup changed";
 	if (info?.MediaType !== "live") return "not live";
 	if (
 		info.IsUsingModifiedM3U8 ||
@@ -5519,8 +5529,9 @@ function _getNativePlaylistReturnBlocker(
 	} catch (error) {
 		const catchUpMs = _getLiveCatchUpWindowMs(text) - 1000;
 		return error?.message === _LIVE_HANDOFF_BEHIND_MESSAGE
-			? diagnostic.minimumTime - diagnostic.lastEndTime <
-				Math.min(2000, catchUpMs)
+			? !catchUp?.probeDeadlineAt &&
+				diagnostic.minimumTime - diagnostic.lastEndTime <
+					Math.min(2000, catchUpMs)
 				? null
 				: "native behind served backup"
 			: "ambiguous native timing";
@@ -5936,6 +5947,14 @@ function _applyPlaylistContinuity(
 			wait.cycleStartedAt = info.VisibleAdStartedAt;
 			wait.backupAt = info.LastCleanBackupAt;
 			wait.timeline = previous;
+			if (
+				diagnostic.lastEndTime > diagnostic.minimumTime &&
+				!text.includes("#EXT-X-TWITCH-PREFETCH:") &&
+				_getVideoCodecFamily(
+					info.Urls?.[_getMediaPlaylistSessionKey(url)]?.Codecs,
+				) === "avc"
+			)
+				wait.overlapSequence = _parsePlaylistNewestMediaSequence(text);
 		}
 		throw error;
 	}
@@ -6777,6 +6796,7 @@ async function _canReloadNativePlayerAfterAd(
 	requireProbe = false,
 	ownedNativeRecoveryTarget = null,
 	visibleSequence: number | null = null,
+	probeDeadlineAt = 0,
 ) {
 	if (
 		!requireProbe &&
@@ -7005,10 +7025,20 @@ async function _canReloadNativePlayerAfterAd(
 			info.NativeRecoveryProbeLastAdvancedAt = 0;
 		}
 
-		const streamRes = await _fetchWithTimeout(realFetch, probeStreamUrl, {
-			signal: requestSignal,
-		});
-		if (probeInvalidated()) {
+		const probe = _fetchWithTimeout(
+			realFetch,
+			probeStreamUrl,
+			{ signal: requestSignal },
+			probeDeadlineAt ? Math.max(1, probeDeadlineAt - Date.now()) : undefined,
+		);
+		const streamRes = probeDeadlineAt
+			? (await _awaitBackupProbeBeforeDeadline(probe, probeDeadlineAt)).value
+			: await probe;
+		if (
+			!streamRes ||
+			(probeDeadlineAt && Date.now() >= probeDeadlineAt) ||
+			probeInvalidated()
+		) {
 			return cancelProbe();
 		}
 		if (streamRes.status !== 200) {
@@ -8416,6 +8446,8 @@ async function _processM3U8(
 	const deadlineAt = startedAt + waitMs;
 	const nativeCatchUp = {
 		reloadConfirmation: null as TTVABNativeReloadConfirmation | null,
+		overlapSequence: null as number | null,
+		probeDeadlineAt: 0,
 		deadlineAt,
 		cycleStartedAt: 0,
 		backupAt: 0,
@@ -8476,7 +8508,18 @@ async function _processM3U8(
 					nativeCatchUp,
 				);
 				logAdStartWait();
-				logCatchUp("served fresh media", "info");
+				if (refetched) {
+					const served =
+						_getStreamInfoForPlaylist(url)?._LastServedPlaylistKind;
+					logCatchUp(
+						served === "backup"
+							? "continued the backup"
+							: served === "hold"
+								? "continued the silent hold"
+								: "served native media",
+						"info",
+					);
+				}
 				return output;
 			} catch (error) {
 				const info = _getStreamInfoForPlaylist(url);
@@ -8637,7 +8680,7 @@ async function _processM3U8(
 				const refetch = async (at: number, deadline: number) => {
 					const delay = at - Date.now();
 					if (delay > 0) await _waitForAbortableDelay(delay, requestSignal);
-					if (lostNativeOwnership() || Date.now() >= deadlineAt)
+					if (lostNativeOwnership())
 						throw _createCodecHandoffAbortError(requestSignal);
 					if (
 						Date.now() >= deadline ||
@@ -8678,6 +8721,39 @@ async function _processM3U8(
 				if (playlist === null) {
 					logCatchUp("could not refetch; failing the request", "warning");
 					throw error;
+				}
+				nativeCatchUp.probeDeadlineAt = 0;
+				const overlap = nativeCatchUp.overlapSequence;
+				const requestBudget = Math.max(75, Date.now() - retryAt + 25);
+				const probeDeadline = Math.min(startedAt + 2000, deadlineAt);
+				const lateDeadline = probeDeadline - requestBudget;
+				const lateRetryAt = lateDeadline - requestBudget;
+				const sameBackup = () =>
+					nativeCatchUp.timeline === info._LivePlaylistTimeline &&
+					nativeCatchUp.backupAt === info.LastCleanBackupAt;
+				if (
+					refetched === 1 &&
+					overlap != null &&
+					lateRetryAt - Date.now() >= 250 &&
+					sameBackup() &&
+					overlap === _parsePlaylistNewestMediaSequence(playlist) &&
+					_playlistHasMediaSegments(playlist, true) &&
+					!_hasPlaylistAdMarkers(playlist) &&
+					!_playlistHasKnownAdSegments(playlist)
+				) {
+					const late = await _awaitBackupProbeBeforeDeadline(
+						refetch(lateRetryAt, lateDeadline),
+						lateDeadline,
+					);
+					if (
+						late.completed &&
+						late.value &&
+						Date.now() < lateDeadline &&
+						sameBackup()
+					) {
+						playlist = late.value;
+						nativeCatchUp.probeDeadlineAt = probeDeadline;
+					}
 				}
 				if (lostNativeOwnership())
 					throw _createCodecHandoffAbortError(requestSignal);
@@ -10387,7 +10463,17 @@ async function _processM3U8Core(
 					"warning",
 				);
 			}
-			if (adEndState === "ended") {
+			const playlistReturnBlocker =
+				adEndState === "ended"
+					? _getNativePlaylistReturnBlocker(info, url, text, requestAdContext)
+					: null;
+			if (
+				adEndState === "ended" &&
+				!(
+					playlistReturnBlocker &&
+					requestAdContext?.nativeCatchUp?.probeDeadlineAt
+				)
+			) {
 				const restoredAt = Date.now();
 				const exactNativeRecoveryReady =
 					requestAdContext?.exactNativeRecoveryReady === true;
@@ -10410,12 +10496,6 @@ async function _processM3U8Core(
 				);
 				const backupCodecIdentity = _getVideoCodecIdentity(
 					info.LastCleanBackupCodec,
-				);
-				const playlistReturnBlocker = _getNativePlaylistReturnBlocker(
-					info,
-					url,
-					text,
-					requestAdContext,
 				);
 				const continuePlayback = !playlistReturnBlocker;
 				const requiresReload = Boolean(
@@ -10626,7 +10706,7 @@ async function _processM3U8Core(
 			const holdMaxMs = _getResolvedSilentBackupHoldMaxMs();
 			const holdMaxReached = holdMaxMs > 0 && holdElapsed >= holdMaxMs;
 			const holdLogMessage = holdMaxReached
-				? "[Trace] Silent backup hold max duration reached; keeping clean backup until native recovery verifies clean"
+				? "[Trace] Silent backup hold max duration reached; keeping clean backup until native playback can resume"
 				: hasAds
 					? "[Trace] Native playlist still ad-marked during silent backup hold; continuing clean backup stream"
 					: "[Trace] Native recovery not yet stable during silent backup hold; continuing clean backup stream";
