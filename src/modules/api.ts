@@ -830,13 +830,29 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 			Number.parseInt(attr["X-TV-TWITCH-AD-POD-LENGTH"], 10) || fallbackLength;
 		const key = `${String(attr["X-TV-TWITCH-AD-ROLL-TYPE"] || "").toLowerCase()}|${length}`;
 		const startsAt = Date.parse(attr["START-DATE"] || "");
-		const differentPod =
-			pod && pod.key !== key && startsAt > 0 && pod.latestStartsAt > 0;
-		if (differentPod && startsAt < pod.latestStartsAt) {
+		const latest = pod?.latestStartsAt || 0;
+		const repeatedSlot =
+			position !== null &&
+			position === pod?.maxPosition &&
+			!pod.adIds.has(adId);
+		if (startsAt > 0 && startsAt <= (pod?.previousPodLastStart || 0)) continue;
+		if (
+			startsAt > 0 &&
+			startsAt < latest &&
+			(pod.key !== key ||
+				repeatedSlot ||
+				(position !== null && position > pod.maxPosition))
+		) {
 			pod.hasEarlierPod = true;
+			pod.previousPodLastStart = startsAt;
 			continue;
 		}
-		const newerPod = differentPod && startsAt > pod.latestStartsAt;
+		const advances = latest > 0 && startsAt > latest;
+		const newerPod =
+			advances &&
+			(pod.key !== key ||
+				repeatedSlot ||
+				(position !== null && position < pod.maxPosition));
 		if (newerPod || !pod?.adIds.has(adId)) {
 			const podIsFull = Boolean(
 				pod && pod.length > 0 && pod.adIds.size >= pod.length,
@@ -850,12 +866,13 @@ function _assignAdPods(info: TTVABStreamInfo, matches, fallbackLength) {
 				pods.set(adId, null);
 				continue;
 			}
-			if (!newerPod && seenBefore?.has(adId)) continue;
-			if (!pod || pod.key !== key || podIsFull) {
+			if (!advances && seenBefore?.has(adId)) continue;
+			if (!pod || newerPod || pod.key !== key || podIsFull) {
 				pod = {
 					key,
 					length,
 					hasEarlierPod: Boolean(pod),
+					previousPodLastStart: advances ? latest : 0,
 					adIds: new Set(),
 					spoofedAdIds: new Set(),
 					maxPosition: 0,

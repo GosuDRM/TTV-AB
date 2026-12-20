@@ -451,6 +451,13 @@ function _isAdPodSnapshot(value) {
 				typeof value.maxPosition === "number" &&
 				Number.isFinite(value.maxPosition) &&
 				typeof value.zeroPosition === "boolean" &&
+				(value.latestStartsAt === undefined ||
+					(Number.isSafeInteger(value.latestStartsAt) &&
+						value.latestStartsAt > 0)) &&
+				(value.previousPodLastStart === undefined ||
+					(Number.isSafeInteger(value.previousPodLastStart) &&
+						value.previousPodLastStart > 0 &&
+						value.previousPodLastStart < value.latestStartsAt)) &&
 				(value.hasEarlierPod === undefined ||
 					typeof value.hasEarlierPod === "boolean") &&
 				Array.isArray(value.adIds) &&
@@ -1365,8 +1372,31 @@ function _invalidateAdCycleAsyncWork(info: TTVABStreamInfo) {
 	return true;
 }
 
+function _isEarlierAdPod(older, newer) {
+	if (
+		!(older?.latestStartsAt > 0 && older.latestStartsAt < newer?.latestStartsAt)
+	)
+		return false;
+	if (
+		older.key !== newer.key ||
+		older.maxPosition > newer.maxPosition ||
+		older.latestStartsAt <= newer.previousPodLastStart
+	)
+		return true;
+	if (older.maxPosition !== newer.maxPosition) return false;
+	const ids = new Set(newer.adIds);
+	return !Array.from(older.adIds).some((id) => ids.has(id));
+}
+
 function _isSameAdPod(current, incoming) {
-	if (!current || !incoming || current.key !== incoming.key) return false;
+	if (
+		!current ||
+		!incoming ||
+		current.key !== incoming.key ||
+		_isEarlierAdPod(current, incoming) ||
+		_isEarlierAdPod(incoming, current)
+	)
+		return false;
 	const currentIds = new Set(current.adIds);
 	return (
 		incoming.adIds.some((adId) => currentIds.has(adId)) ||
@@ -1378,9 +1408,32 @@ function _mergeAdPodSnapshot(current, incoming) {
 	const next = _getAdPodSnapshot(incoming);
 	const previous = _getAdPodSnapshot(current);
 	if (!next) return previous;
+	const delayed = _isEarlierAdPod(next, previous);
+	if (delayed || _isEarlierAdPod(previous, next)) {
+		const newer = delayed ? previous : next;
+		const older = delayed ? next : previous;
+		return {
+			...newer,
+			hasEarlierPod: true,
+			previousPodLastStart: Math.max(
+				older.latestStartsAt,
+				newer.previousPodLastStart || 0,
+			),
+		};
+	}
 	if (!_isSameAdPod(previous, next)) return next;
+	const latestStartsAt = Math.max(
+		previous.latestStartsAt || 0,
+		next.latestStartsAt || 0,
+	);
+	const previousPodLastStart = Math.max(
+		previous.previousPodLastStart || 0,
+		next.previousPodLastStart || 0,
+	);
 	return {
 		...next,
+		...(latestStartsAt ? { latestStartsAt } : {}),
+		...(previousPodLastStart ? { previousPodLastStart } : {}),
 		adIds: Array.from(new Set([...previous.adIds, ...next.adIds])).slice(-50),
 		maxPosition: Math.max(previous.maxPosition, next.maxPosition),
 		zeroPosition: previous.zeroPosition || next.zeroPosition,
@@ -1448,9 +1501,13 @@ function _mergeAdPodProgress(value) {
 			(!adTiming || value.adTiming.startsAt >= adTiming.startsAt))
 	)
 		adTiming = value.adTiming;
+	const incomingPod =
+		value.pod && !value.pod.latestStartsAt && value.adTiming?.startsAt
+			? { ...value.pod, latestStartsAt: value.adTiming.startsAt }
+			: value.pod;
 	const entry = {
 		...(adTiming ? { adTiming } : {}),
-		pod: _mergeAdPodSnapshot(shouldReplace ? null : current?.pod, value?.pod),
+		pod: _mergeAdPodSnapshot(shouldReplace ? null : current?.pod, incomingPod),
 		adIds: Array.from(adIds).slice(-50),
 		...(reportedAdIds.size
 			? { reportedAdIds: Array.from(reportedAdIds).slice(-50) }
@@ -1535,16 +1592,26 @@ function _applyAdPodProgressToInfo(info: TTVABStreamInfo, value) {
 			if (sharedPod.hasEarlierPod) localPod.hasEarlierPod = true;
 			localPod.latestStartsAt = Math.max(
 				localPod.latestStartsAt || 0,
-				entry.adTiming?.startsAt || 0,
+				sharedPod.latestStartsAt || 0,
 			);
-		} else if (!localPod || localPod.adIds.size >= localPod.length) {
+			localPod.previousPodLastStart = Math.max(
+				localPod.previousPodLastStart || 0,
+				sharedPod.previousPodLastStart || 0,
+			);
+		} else if (
+			!localPod ||
+			_isEarlierAdPod(localPod, sharedPod) ||
+			(localPod.adIds.size >= localPod.length &&
+				!_isEarlierAdPod(sharedPod, localPod))
+		) {
 			info.CurrentAdPod = {
 				key: sharedPod.key,
 				length: sharedPod.length,
 				adIds: new Set(sharedPod.adIds),
 				spoofedAdIds: new Set(),
 				maxPosition: sharedPod.maxPosition,
-				latestStartsAt: entry.adTiming?.startsAt || 0,
+				latestStartsAt: sharedPod.latestStartsAt || 0,
+				previousPodLastStart: sharedPod.previousPodLastStart || 0,
 				hasEarlierPod: sharedPod.hasEarlierPod === true,
 				zeroPosition: sharedPod.zeroPosition,
 				completeSent: false,

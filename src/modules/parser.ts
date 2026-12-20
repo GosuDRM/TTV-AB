@@ -67,6 +67,10 @@ function _getAdPodSnapshot(pod) {
 		maxPosition: Math.max(0, Math.trunc(Number(pod.maxPosition) || 0)),
 		zeroPosition: pod.zeroPosition === true,
 		...(pod.hasEarlierPod === true ? { hasEarlierPod: true } : {}),
+		...(pod.latestStartsAt > 0 ? { latestStartsAt: pod.latestStartsAt } : {}),
+		...(pod.previousPodLastStart > 0
+			? { previousPodLastStart: pod.previousPodLastStart }
+			: {}),
 	};
 }
 
@@ -1786,13 +1790,20 @@ function _getStreamVariantInfo(
 	};
 }
 
-function _getBackupStreamUrl(m3u8, res, baseUrl) {
+function _getBackupStreamUrl(m3u8, res, baseUrl, excluded?: Set<string>) {
 	return (
-		_getStreamUrl(m3u8, res, baseUrl, 360) || _getStreamUrl(m3u8, res, baseUrl)
+		_getStreamUrl(m3u8, res, baseUrl, 360, excluded) ||
+		_getStreamUrl(m3u8, res, baseUrl, excluded ? 1 : 0, excluded)
 	);
 }
 
-function _getStreamUrl(m3u8, res, baseUrl = null, minHeight = 0) {
+function _getStreamUrl(
+	m3u8,
+	res,
+	baseUrl = null,
+	minHeight = 0,
+	excluded?: Set<string>,
+) {
 	const lines = m3u8.split("\n");
 	const len = lines.length;
 	const targetName =
@@ -1839,6 +1850,7 @@ function _getStreamUrl(m3u8, res, baseUrl = null, minHeight = 0) {
 			.split("x")
 			.map(Number);
 		if (minHeight > 0 && !(h >= minHeight && w > 0)) continue;
+		if (excluded?.has(_getExactPlaylistUrlKey(nextLine, baseUrl))) continue;
 		if (!firstUrl) {
 			firstUrl = resolveUrl(lines[i + 1]);
 		}

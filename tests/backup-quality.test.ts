@@ -206,14 +206,159 @@ it.each([
 	},
 );
 
+const podAd = (id: string, time: number, slot: number, length: number) =>
+	`#EXT-X-DATERANGE:ID="stitched-ad-${id}",START-DATE="2026-12-20T10:00:${time}Z",DURATION=6,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-POSITION="${slot}",X-TV-TWITCH-AD-POD-LENGTH="${length}"`;
+
+it("keeps repeated first positions with distinct IDs from completing a two-ad group", async () => {
+	const { context, info } = setup("avc1.640033");
+	const first = podAd("prior", 10, 1, 2);
+	const next = podAd("next", 16, 1, 2);
+	for (const poll of [first, next, [first, next].join("\n")])
+		await context._notifyAdComplete(poll, info);
+	expect(context._isCurrentAdPodComplete(info)).toBe(false);
+	expect([...info.CurrentAdPod.adIds]).toEqual(["stitched-ad-next"]);
+	await context._notifyAdComplete(podAd("last", 22, 2, 2), info);
+	expect(context._isCurrentAdPodComplete(info)).toBe(true);
+});
+
+it.each([true, false])(
+	"separates successive midrolls of equal length across polls and worker replacement (repeat ID=%s)",
+	async (repeat) => {
+		const { context, info, state } = setup("avc1.640033");
+		const old = [podAd("end", 16, 2, 2)];
+		if (repeat) old.unshift(podAd("again", 10, 1, 2));
+		const next = podAd("again", 22, 1, 2);
+		const report = async (text: string) => {
+			await context._notifyAdComplete(text, info);
+			return context._mergeAdPodProgress({
+				mediaKey: info.MediaKey,
+				cycleStartedAt: 1000,
+				pod: context._getAdPodSnapshot(info.CurrentAdPod),
+				adIds: [...info.ObservedAdPodIds],
+			});
+		};
+		const prior = await report(old.join("\n"));
+		expect(context._isCurrentAdPodComplete(info)).toBe(true);
+		await report([next, ...old].join("\n"));
+		await report(old.join("\n"));
+		expect(context._isCurrentAdPodComplete(info)).toBe(false);
+		context._mergeAdPodProgress({ ...prior, mediaKey: info.MediaKey });
+		state.CurrentAdMediaKey = info.MediaKey;
+		const replacement = context._createStreamInfo({
+			MediaType: "live",
+			ChannelName: "testchannel",
+		});
+		expect([...replacement.CurrentAdPod.adIds]).toEqual(["stitched-ad-again"]);
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(false);
+		await context._notifyAdComplete([...old, next].join("\n"), replacement);
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(false);
+		await context._notifyAdComplete(podAd("end", 28, 2, 2), replacement);
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(true);
+	},
+);
+
+it.each([true, false])(
+	"pairs the newest group with its own timing when older progress arrives late (same length=%s)",
+	async (sameLength) => {
+		const { context, info, state } = setup("avc1.640033");
+		const progress = async (line: string) => {
+			const source = setup("avc1.640033");
+			source.info.VisibleAdStartedAt = 1000;
+			await source.context._notifyAdComplete(line, source.info);
+			return source.context.postMessage.mock.calls
+				.map(([raw]) => raw.message ?? raw)
+				.find((event) => event.key === "AdPodProgress");
+		};
+		const latest = podAd("second", 22, 2, 3);
+		const newest = await progress(latest);
+		const older = await progress(
+			podAd("old", 10, sameLength ? 3 : 1, sameLength ? 3 : 1),
+		);
+		context._mergeAdPodProgress(newest);
+		const merged = context._mergeAdPodProgress(older);
+		expect(merged.adTiming).toEqual(newest.adTiming);
+		expect(merged.pod.adIds).toEqual(["stitched-ad-second"]);
+		state.CurrentAdMediaKey = info.MediaKey;
+		const replacement = context._createStreamInfo({
+			MediaType: "live",
+			ChannelName: "testchannel",
+		});
+		await context._notifyAdComplete(
+			[podAd("first", 16, 1, 3), latest].join("\n"),
+			replacement,
+		);
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(false);
+		await context._notifyAdComplete(podAd("final", 28, 3, 3), replacement);
+		expect(context._isCurrentAdPodComplete(replacement)).toBe(true);
+	},
+);
+
+it.each([
+	"ads",
+	"stale",
+	"deadline",
+	"abort",
+	"wrong codec",
+	"network",
+	"empty",
+])("checks ownership and ad markers on a quality retry (%s)", async (mode) => {
+	const { context, info } = setup("avc1.640033");
+	const baseUrl = info.UsherBaseUrl;
+	const streamUrl = "https://cdn.example/site/720.m3u8";
+	const codec = mode === "wrong codec" ? "hev1.1.6.L153.B0" : "avc1.640033";
+	const variants = [
+		"#EXTM3U",
+		'#EXT-X-STREAM-INF:RESOLUTION=1280x720,CODECS="avc1.640033"',
+		streamUrl,
+		`#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${codec}"`,
+		"https://cdn.example/site/1080.m3u8",
+	].join("\n");
+	const signal = new AbortController();
+	let current = true;
+	const request = vi.fn(async (url: string) => {
+		if (String(url) !== streamUrl)
+			return new Response(media("site", 1080, 401, true));
+		if (mode === "ads") return new Response(media("site", 720, 400, true));
+		if (mode === "stale") current = false;
+		if (mode === "abort") signal.abort();
+		if (mode === "network") throw new Error("disconnected");
+		if (mode === "empty") return new Response("#EXTM3U");
+		return new Response("", { status: 503 });
+	});
+	const result = await context._fetchBackupVariant(info, request, {
+		signal: signal.signal,
+		current: () => current,
+		pt: "site",
+		master: variants,
+		baseUrl,
+		streamUrl,
+		variantRetry: {
+			target: { Resolution: "640x360" },
+			deadlineAt: Date.now() + (mode === "deadline" ? -1 : 5000),
+		},
+	});
+	const retry = mode === "network" || mode === "empty";
+	expect(request).toHaveBeenCalledTimes(retry ? 2 : 1);
+	if (retry || mode === "ads") expect(result?.hasAds).toBe(true);
+	if (mode === "abort" || mode === "stale") expect(result).toBeNull();
+});
+
 it.each([
 	{ disabled: true, options: [720, 160], expected: 720 },
 	{ disabled: false, options: [160, 720], expected: 720 },
 	{ disabled: false, options: [720, 360, 160], expected: 360 },
 	{ disabled: true, options: [160], expected: 160 },
+	{ disabled: true, options: [720, 160], failed: [720], expected: 160 },
+	{ disabled: false, options: [160, 720, 1080], failed: [720], expected: 1080 },
+	{
+		disabled: true,
+		options: [1080, 720, 160],
+		failed: [720, 1080],
+		expected: 160,
+	},
 ])(
 	"serves a compatible backup at or above 360p when available in $options with fallback disabled=$disabled",
-	async ({ disabled, options, expected }) => {
+	async ({ disabled, options, expected, failed = [] }) => {
 		const codec = "avc1.640033";
 		const { context, info, state, fetch } = setup(codec);
 		state.DisableAutoplayBackup = disabled;
@@ -231,7 +376,9 @@ it.each([
 			[160, 284],
 			[360, 640],
 			[720, 1280],
+			[1080, 1920],
 		]);
+		const requests: number[] = [];
 		const variants = options.flatMap((h) => [
 			`#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=${widths.get(h)}x${h},FRAME-RATE=60,CODECS="${codec}",VIDEO="${h}p60"`,
 			`https://cdn.example/site/${h}.m3u8`,
@@ -240,7 +387,12 @@ it.each([
 			if (String(url).includes("usher.ttvnw.net"))
 				return new Response(["#EXTM3U", ...variants].join("\n"));
 			const match = String(url).match(/site\/(\d+)\.m3u8/);
-			if (match) return new Response(media("site", Number(match[1])));
+			if (match) {
+				const height = Number(match[1]);
+				requests.push(height);
+				if (failed.includes(height)) return new Response("", { status: 503 });
+				return new Response(media("site", height));
+			}
 			return fetch(url, init);
 		};
 		const out = await context._processM3U8(
@@ -249,7 +401,21 @@ it.each([
 			request,
 		);
 		expect(out).toContain(`/site/${expected}/`);
+		expect(requests).toEqual([...failed, expected]);
 		expect(info._BackupSelection.served).toBe(true);
+		if (failed.length) {
+			requests.length = 0;
+			const refreshed = await context._refreshActiveBackupMediaPlaylist(
+				info,
+				request,
+			);
+			expect(refreshed).toContain(`/site/${expected}/`);
+			expect(requests).toEqual([expected]);
+			requests.length = 0;
+			vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16000);
+			await context._refreshActiveBackupMediaPlaylist(info, request);
+			expect(requests[0]).toBe(720);
+		}
 	},
 );
 
