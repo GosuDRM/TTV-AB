@@ -185,7 +185,7 @@ function _mergePendingBridgeCounterMessages(target, incoming) {
 			const occurrence =
 				startDateMilliseconds ||
 				(typeof slot === "string" && /^\d{1,3}$/.test(slot)
-					? `slot:${slot}`
+					? `slot:${Number(slot)}`
 					: 0);
 			const measurementIdentity = id ? `${id}\n${occurrence}` : null;
 			if (!measurementIdentity || seenIds.has(measurementIdentity)) continue;

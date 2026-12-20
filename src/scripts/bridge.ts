@@ -457,18 +457,23 @@ function normalizeAdMeasurement(value, fallbackContext = null) {
 	const position =
 		typeof safeValue?.position === "string" &&
 		/^\d{1,3}$/.test(safeValue.position)
-			? safeValue.position
+			? String(Number(safeValue.position))
 			: "";
+	const cycleStartedAt = Number(
+		safeFallback?.cycleStartedAt ?? safeValue?.cycleStartedAt,
+	);
 	return {
 		id,
 		durationMilliseconds,
 		mediaKey,
 		channel,
-		...(startDateMilliseconds
-			? { startDateMilliseconds }
-			: position
-				? { position }
-				: {}),
+		...(startDateMilliseconds ? { startDateMilliseconds } : {}),
+		...(!startDateMilliseconds && position ? { position } : {}),
+		...(!startDateMilliseconds &&
+		Number.isSafeInteger(cycleStartedAt) &&
+		cycleStartedAt > 0
+			? { cycleStartedAt }
+			: {}),
 	};
 }
 
@@ -476,7 +481,11 @@ function getAdMeasurementKey(measurement) {
 	if (!measurement) return null;
 	const occurrence =
 		normalizeCount(measurement.startDateMilliseconds) ||
-		(measurement.position ? `slot:${measurement.position}` : 0);
+		(measurement.cycleStartedAt
+			? `break:${measurement.cycleStartedAt}:${measurement.position || ""}`
+			: measurement.position
+				? `slot:${measurement.position}`
+				: 0);
 	return `${measurement.mediaKey}\n${measurement.id}\n${occurrence}`;
 }
 
@@ -1578,6 +1587,7 @@ function handlePageBridgeMessage(rawMessage) {
 	if (message.type === "ttvab-ad-seconds") {
 		const eventPlaybackContext = getMessagePlaybackContext(detail);
 		const measurementContext = {
+			cycleStartedAt: detail?.cycleStartedAt,
 			mediaKey:
 				normalizeMediaKey(detail?.mediaKey) || eventPlaybackContext.mediaKey,
 			channel:

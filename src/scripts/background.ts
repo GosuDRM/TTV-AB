@@ -527,18 +527,21 @@ function normalizeAdMeasurement(value) {
 	const position =
 		typeof safeValue?.position === "string" &&
 		/^\d{1,3}$/.test(safeValue.position)
-			? safeValue.position
+			? String(Number(safeValue.position))
 			: "";
+	const cycleStartedAt = Number(safeValue?.cycleStartedAt);
 	return {
 		id,
 		durationMilliseconds,
 		mediaKey,
 		channel,
-		...(startDateMilliseconds
-			? { startDateMilliseconds }
-			: position
-				? { position }
-				: {}),
+		...(startDateMilliseconds ? { startDateMilliseconds } : {}),
+		...(!startDateMilliseconds && position ? { position } : {}),
+		...(!startDateMilliseconds &&
+		Number.isSafeInteger(cycleStartedAt) &&
+		cycleStartedAt > 0
+			? { cycleStartedAt }
+			: {}),
 	};
 }
 
@@ -546,7 +549,11 @@ function getAdMeasurementKey(measurement) {
 	if (!measurement) return null;
 	const occurrence =
 		normalizeCount(measurement.startDateMilliseconds) ||
-		(measurement.position ? `slot:${measurement.position}` : 0);
+		(measurement.cycleStartedAt
+			? `break:${measurement.cycleStartedAt}:${measurement.position || ""}`
+			: measurement.position
+				? `slot:${measurement.position}`
+				: 0);
 	return `${measurement.mediaKey}\n${measurement.id}\n${occurrence}`;
 }
 
@@ -592,6 +599,16 @@ function normalizeAdMeasurements(
 	return normalized;
 }
 
+function normalizeAdOccurrenceKey(raw: string) {
+	const cycle = /^break:([1-9]\d{0,15}):(\d{0,3})$/.exec(raw);
+	if (cycle && Number.isSafeInteger(Number(cycle[1])))
+		return `break:${cycle[1]}:${cycle[2] ? Number(cycle[2]) : ""}`;
+	const slot = /^slot:(\d{1,3})$/.exec(raw);
+	if (slot) return `slot:${Number(slot[1])}`;
+	const start = Number(raw);
+	return Number.isSafeInteger(start) ? Math.max(0, start) : null;
+}
+
 function normalizeRecentAdMeasurements(value) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		return Object.create(null);
@@ -610,11 +627,7 @@ function normalizeRecentAdMeasurements(value) {
 		const mediaKey = normalizeMediaKey(keyParts[1]);
 		const id = normalizeAdMeasurementId(keyParts[2]);
 		const rawOccurrence = keyParts[3] || "0";
-		const occurrence = /^slot:\d{1,3}$/.test(rawOccurrence)
-			? rawOccurrence
-			: Number.isSafeInteger(Number(rawOccurrence))
-				? Math.max(0, Number(rawOccurrence))
-				: null;
+		const occurrence = normalizeAdOccurrenceKey(rawOccurrence);
 		const timestamp = Number(measuredAt);
 		if (
 			!scope ||
