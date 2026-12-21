@@ -433,12 +433,12 @@ describe("build packaging contract", () => {
 	});
 });
 
-describe("shared channel statistics helpers", () => {
+describe("helpers shared by the popup and background", () => {
 	const compiled = (path: string) =>
 		readFileSync(resolve(__dirname, `../dist/src/${path}`), "utf8");
 	const drift = (popup: string, background: string) =>
 		(
-			loadBuildContext(temporaryRoot("stats-helpers")).findStatsHelperDrift as (
+			loadBuildContext(temporaryRoot("popup-helpers")).findPopupHelperDrift as (
 				a: string,
 				b: string,
 			) => string[]
@@ -453,24 +453,33 @@ describe("shared channel statistics helpers", () => {
 	it.each([
 		[
 			"changed",
+			"mergeChannelEntries",
 			(source: string) =>
 				source.replace("target.ads + incoming.ads", "target.ads"),
 		],
 		[
 			"missing",
+			"mergeChannelEntries",
 			(source: string) =>
 				source.replace(
 					"function mergeChannelEntries",
 					"function mergeChannelEntriesRenamed",
 				),
 		],
-	])("reports a %s popup copy by name", (_label, change) => {
+		[
+			"changed",
+			"_matchesPlayerCheckpoint",
+			(source: string) =>
+				source.replace(
+					"function _matchesPlayerCheckpoint(pageUrl, mediaKey) {",
+					"$&\n    return true;",
+				),
+		],
+	])("reports a %s popup copy of %s", (_label, name, change) => {
 		const popup = compiled("popup/popup.js");
 		const changed = change(popup);
 		expect(changed).not.toBe(popup);
-		expect(drift(changed, compiled("scripts/background.js"))).toEqual([
-			"mergeChannelEntries",
-		]);
+		expect(drift(changed, compiled("scripts/background.js"))).toEqual([name]);
 	});
 });
 
