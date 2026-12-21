@@ -2,6 +2,14 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [47.0.1] - 2026-12-21
+
+Fixed
+
+- **Midroll Playback** - When Twitch and the 360p backup agree on how much of the stream has played but their timestamps differ, the player can switch sooner. This can prevent a pause or a short skip at the start of a break.
+- **HD Recovery** - After a slow first quality check, the player can detect ads on a backup sooner and move on to the next source.
+- **Returning to HD** - While the player checks Twitch's stream, it can switch to a verified HD backup as soon as it is ready. A slow HD check still lets the 360p stream keep playing.
+
 ## [47.0.0] - 2026-12-21
 
 Fixed
