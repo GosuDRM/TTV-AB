@@ -14125,6 +14125,133 @@ describe("injected worker ad playlist validation", () => {
 		});
 	});
 
+	it.each([
+		[451, "bridge"],
+		[807, "bridge"],
+		[1259, "direct"],
+		[1356, "bridge"],
+		[807, "missing"],
+		[807, "disagree"],
+		[807, "gap"],
+		[807, "wrong native clock"],
+		[807, "changing backup clock"],
+		[807, "preroll"],
+		[807, "no prefetch"],
+		[1500, "too far"],
+	] as const)(
+		"checks the confirmed midroll prefetch against the 360p elapsed clock (%d ms, %s)",
+		async (lag, mode) => {
+			const start = Date.parse("2026-12-21T01:25:49.925Z");
+			let ad = false;
+			let markerOnly = false;
+			const window = (backup: boolean) => {
+				const first = Math.floor((Date.now() - start - 6000) / 2000);
+				const source = backup ? "backup" : "native";
+				const mismatch = backup
+					? mode === "disagree" ||
+						(mode === "changing backup clock" && first === 1)
+					: ad && mode === "wrong native clock";
+				const url = (index: number) =>
+					`https://edge.example/${source}-${first + index}.ts`;
+				return [
+					"#EXTM3U",
+					"#EXT-X-TARGETDURATION:5",
+					`#EXT-X-MEDIA-SEQUENCE:${first + (backup ? 300 : 5547)}`,
+					...(backup && mode === "missing"
+						? []
+						: [
+								`#EXT-X-TWITCH-ELAPSED-SECS:${1000 + first * 2 + (mismatch ? 1 : 0)}.000`,
+							]),
+					...(backup && mode === "gap" ? ["#EXT-X-DISCONTINUITY"] : []),
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + first * 2000 - (backup ? lag : 0)).toISOString()}`,
+					...Array.from({ length: 3 }, (_, i) => [
+						"#EXTINF:2.000,live",
+						url(i),
+					]).flat(),
+					...(ad && !backup
+						? [
+								`#EXT-X-DATERANGE:ID="midroll",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="${mode === "preroll" ? "PREROLL" : "MIDROLL"}"`,
+								...(markerOnly
+									? []
+									: [
+											"#EXT-X-DISCONTINUITY",
+											"#EXTINF:2.000,stitched-ad",
+											"https://edge.example/stitched-ad-1.ts",
+										]),
+							]
+						: backup && mode === "no prefetch"
+							? []
+							: [
+									`#EXT-X-TWITCH-PREFETCH:${url(3)}`,
+									`#EXT-X-TWITCH-PREFETCH:${url(4)}`,
+								]),
+				].join("\r\n");
+			};
+			const f = setupAdStartBackupWait(100, (url) => {
+				if (url.pathname === "/native.m3u8") return new Response(window(false));
+				if (url.pathname === "/autoplay/index.m3u8")
+					return new Response(window(true));
+			});
+			try {
+				vi.setSystemTime(start + (mode === "direct" ? 6000 : 6500));
+				await f.workerFetch(f.masterUrl);
+				await f.workerFetch(f.nativeUrl);
+				await vi.advanceTimersByTimeAsync(mode === "direct" ? 2500 : 2000);
+				ad = true;
+				if (mode !== "direct") {
+					markerOnly = true;
+					const bridge = await (await f.workerFetch(f.nativeUrl)).text();
+					expect(bridge).toContain("native-2.ts");
+					expect(bridge).not.toContain("stitched-ad");
+					markerOnly = false;
+					await vi.advanceTimersByTimeAsync(1000);
+				}
+				const done = vi.fn();
+				const pending = f
+					.workerFetch(f.nativeUrl)
+					.then((r) => r.text())
+					.then(done);
+				await vi.advanceTimersByTimeAsync(mode === "direct" ? 1450 : 450);
+				expect(f.state.PinnedBackupPlayerType).toBeNull();
+				expect(done).not.toHaveBeenCalled();
+				await vi.advanceTimersByTimeAsync(1050);
+				if (mode !== "direct" && mode !== "bridge") {
+					expect(done).not.toHaveBeenCalled();
+					expect(f.state.PinnedBackupPlayerType).toBeNull();
+					await vi.advanceTimersByTimeAsync(3500);
+					await pending;
+					expect(done.mock.calls[0][0]).not.toMatch(/stitched-ad|backup-4\.ts/);
+					return;
+				}
+				expect(done).toHaveBeenCalledOnce();
+				await pending;
+				const output = done.mock.calls[0][0];
+				expect(output).toContain("#EXT-X-MEDIA-SEQUENCE:5551");
+				expect(output).toContain("backup-4.ts");
+				expect(output).toContain(
+					"#EXT-X-TWITCH-PREFETCH:https://edge.example/backup-5.ts",
+				);
+				expect(output).not.toMatch(
+					/stitched-ad|native-|backup-3\.ts|__ttvab_empty_hold/,
+				);
+				expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+				expect(f.logs("[Continuity] handoff ")[0]).toContain(
+					`"clockShiftMs":${lag}`,
+				);
+				await vi.advanceTimersByTimeAsync(2000);
+				const refresh = f.workerFetch(f.nativeUrl);
+				await vi.advanceTimersByTimeAsync(400);
+				const next = await (await refresh).text();
+				expect(next).toContain("#EXT-X-MEDIA-SEQUENCE:5552");
+				expect(next).toContain("backup-5.ts");
+				expect(next).not.toMatch(/native-|backup-4\.ts|stitched-ad/);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
 	it("refreshes a rejected first backup before the normal playing cache expires", async () => {
 		const f = setupAdStartBackupWait(100);
 		try {
