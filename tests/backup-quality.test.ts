@@ -412,12 +412,172 @@ it.each([
 			expect(refreshed).toContain(`/site/${expected}/`);
 			expect(requests).toEqual([expected]);
 			requests.length = 0;
-			vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16000);
+			vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11000);
 			await context._refreshActiveBackupMediaPlaylist(info, request);
 			expect(requests[0]).toBe(720);
 		}
 	},
 );
+
+function setupFailingQuality(types: string[], heights: number[]) {
+	vi.useFakeTimers();
+	vi.setSystemTime(1_000_000);
+	const fixture = setup("avc1.640033");
+	const { context, state, fetch, tokens } = fixture;
+	state.DisableAutoplayBackup = !types.includes("autoplay");
+	state.BackupPlayerTypes = types;
+	const control = { failure: "HTTP 404", failing: [heights[0]], behindMs: 0 };
+	const requests: { height: number; at: number }[] = [];
+	const dated = (type: string, height: number, behindMs = 0) => {
+		const first = Math.floor((Date.now() - 1_000_000 - behindMs) / 2000);
+		return [
+			"#EXTM3U",
+			"#EXT-X-TARGETDURATION:2",
+			`#EXT-X-MEDIA-SEQUENCE:${400 + first}`,
+			`#EXT-X-PROGRAM-DATE-TIME:${new Date(994_000 + first * 2000).toISOString()}`,
+			...[0, 1, 2].flatMap((index) => [
+				"#EXTINF:2.000,live",
+				`https://cdn.example/${type}/${height}/segment-${400 + first + index}.ts`,
+			]),
+		].join("\n");
+	};
+	const request = async (url: string, options?: RequestInit) => {
+		const address = String(url);
+		if (address.includes("usher.ttvnw.net")) {
+			const type = new URL(address).searchParams.get("token");
+			return new Response(
+				[
+					"#EXTM3U",
+					...heights.flatMap((height) => [
+						`#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=${Math.round((height * 16) / 9)}x${height},FRAME-RATE=60,CODECS="avc1.640033",VIDEO="${height}p60"`,
+						`https://cdn.example/${type}/${height}.m3u8`,
+					]),
+				].join("\n"),
+			);
+		}
+		const [, type, name] =
+			address.match(/cdn\.example\/([^/]+)\/(\d+)\.m3u8/) || [];
+		if (!name) return fetch(address, options);
+		const height = Number(name);
+		requests.push({ height, at: Date.now() });
+		if (!control.failing.includes(height))
+			return new Response(dated(type, height));
+		if (control.failure === "behind")
+			return new Response(dated(type, height, control.behindMs));
+		if (control.failure === "network error") throw new Error("disconnected");
+		if (control.failure === "empty playlist") return new Response("#EXTM3U");
+		if (control.failure === "no answer")
+			return new Promise<Response>((_, reject) => {
+				options?.signal?.addEventListener("abort", () =>
+					reject(new DOMException("Aborted", "AbortError")),
+				);
+			});
+		return new Response("", { status: 404 });
+	};
+	const poll = () => {
+		const startedAt = Date.now();
+		return settlePoll<{ output: string; elapsed: number }>(
+			context
+				._processM3U8(
+					nativeUrl(1080),
+					media("native", 1080, 500, true),
+					request,
+				)
+				.then((output: string) => ({
+					output,
+					elapsed: Date.now() - startedAt,
+				})),
+		);
+	};
+	return { ...fixture, control, requests, request, poll, tokens };
+}
+
+it.each(
+	[
+		{ type: "site", failed: 1080, playing: 720 },
+		{ type: "autoplay", failed: 360, playing: 160 },
+	].flatMap((source) =>
+		["HTTP 404", "network error", "empty playlist", "no answer"].map(
+			(failure) => ({ ...source, failure }),
+		),
+	),
+)(
+	"rechecks a failed $type $failed quality every 10 seconds without holding up $playing ($failure)",
+	async ({ type, failed, playing, failure }) => {
+		const f = setupFailingQuality([type], [failed, playing]);
+		expect((await f.poll()).output).toContain(`/${type}/${playing}/`);
+		f.control.failure = failure;
+		f.requests.length = 0;
+		const start = Date.now();
+		while (Date.now() - start < 60_000) {
+			await vi.advanceTimersByTimeAsync(2000);
+			const { output, elapsed } = await f.poll();
+			expect(output).toContain(`/${type}/${playing}/`);
+			expect(elapsed).toBeLessThanOrEqual(1000);
+		}
+		const checks = f.requests
+			.filter(({ height }) => height === failed)
+			.map(({ at }) => at);
+		expect(checks.length).toBeGreaterThanOrEqual(3);
+		for (const [index, at] of checks.slice(1).entries()) {
+			expect(at - checks[index]).toBeGreaterThanOrEqual(10_000);
+			expect(at - checks[index]).toBeLessThan(15_000);
+		}
+		f.control.failing = [];
+		await vi.advanceTimersByTimeAsync(11_000);
+		expect((await f.poll()).output).toContain(`/${type}/${failed}/`);
+		expect(f.tokens).toEqual([type]);
+	},
+);
+
+it("keeps checking a quality that is only behind the stream being served", async () => {
+	const f = setupFailingQuality(["site"], [1080, 720]);
+	for (let elapsed = 0; elapsed < 10_000; elapsed += 2000) {
+		expect((await f.poll()).output).toContain("/site/720/");
+		await vi.advanceTimersByTimeAsync(2000);
+	}
+	f.control.failure = "behind";
+	f.control.behindMs = 10_000;
+	for (let checks = 1; checks <= 3; checks++) {
+		f.requests.length = 0;
+		expect((await f.poll()).output).toContain("/site/720/");
+		expect(f.requests.map(({ height }) => height)).toEqual([1080, 720]);
+		await vi.advanceTimersByTimeAsync(2000);
+	}
+	f.control.behindMs = 0;
+	expect((await f.poll()).output).toContain("/site/1080/");
+});
+
+it("uses another quality from the same source when the first one stops answering", async () => {
+	const f = setupFailingQuality(["site", "embed"], [1080, 720]);
+	f.control.failure = "no answer";
+	const { output, elapsed } = await f.poll();
+	expect(output).toContain("/site/720/");
+	expect(elapsed).toBeLessThanOrEqual(3500);
+	expect(f.tokens).toEqual(["site"]);
+});
+
+it("adds at most 1 second to a search when no quality of any source answers", async () => {
+	const f = setupFailingQuality(["site", "embed", "popout"], [1080, 720, 480]);
+	Object.assign(f.control, { failure: "no answer", failing: [1080, 720, 480] });
+	const startedAt = Date.now();
+	Object.assign(f.info, { IsShowingAd: true, VisibleAdStartedAt: startedAt });
+	f.state.CurrentAdMediaKey = f.info.MediaKey;
+	const { type, elapsed } = await settlePoll<{ type: string; elapsed: number }>(
+		f.context
+			._findBackupStream(f.info, f.request, 0, f.info.ResolutionList[1])
+			.then((result: { type: string }) => ({
+				type: result.type,
+				elapsed: Date.now() - startedAt,
+			})),
+	);
+	expect(type).toBeNull();
+	expect(f.tokens).toEqual(["site", "embed", "popout"]);
+	expect(elapsed).toBeLessThanOrEqual(3 * 3500 + 1000);
+	expect(f.requests.map(({ height }) => height)).toEqual([
+		1080, 720, 1080, 1080,
+	]);
+});
 
 it.each(
 	[false, true].flatMap((disabled) =>

@@ -994,18 +994,36 @@ const _PreBreakSessionRequestedAt = new Map<string, number>();
 const _PreBreakSessionTriedCycles = new WeakMap<object, number>();
 const _BackupCacheEntryOpenedAt = new WeakMap<object, number>();
 const _BackupCacheEntryCycles = new WeakMap<object, number>();
+const _BACKUP_VARIANT_RETRY_MS = 1000;
 const _FailedBackupVariants = new WeakMap<
 	object,
-	{ cycleStartedAt: number; retryAt: number; urls: Set<string> }
+	{ cycleStartedAt: number; retryAtByUrl: Map<string, number> }
 >();
 
-function _getFailedBackupVariants(cache, cycleStartedAt: number) {
+function _getBackupVariantRetryTimes(cache, cycleStartedAt: number) {
 	const failed = _FailedBackupVariants.get(cache);
-	return failed &&
-		failed.cycleStartedAt === cycleStartedAt &&
-		Date.now() < failed.retryAt
-		? failed.urls
-		: undefined;
+	return failed?.cycleStartedAt === cycleStartedAt ? failed.retryAtByUrl : null;
+}
+
+function _getFailedBackupVariants(cache, cycleStartedAt: number) {
+	const retryTimes = _getBackupVariantRetryTimes(cache, cycleStartedAt);
+	const urls = [...(retryTimes?.keys() || [])].filter(
+		(url) => Date.now() < retryTimes.get(url),
+	);
+	return urls.length > 0 ? new Set(urls) : undefined;
+}
+
+function _markFailedBackupVariants(
+	cache,
+	cycleStartedAt: number,
+	urls: Iterable<string>,
+) {
+	if (!cache || typeof cache !== "object") return;
+	const retryAtByUrl = new Map(
+		_getBackupVariantRetryTimes(cache, cycleStartedAt),
+	);
+	for (const url of urls) retryAtByUrl.set(url, Date.now() + 10000);
+	_FailedBackupVariants.set(cache, { cycleStartedAt, retryAtByUrl });
 }
 
 function _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt: number) {
@@ -12419,86 +12437,66 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		refreshCodec,
 	);
 	if (!compatibleMaster) return null;
-	const streamUrl = _getBackupStreamUrl(
+	const servedUrl = _getSelectedBackupVariant(
+		info,
+		"autoplay",
+		compatibleMaster,
+		targetRes,
+		encBaseUrl,
+	)?.servedUrl;
+	const preferredUrl = _getBackupStreamUrl(
 		compatibleMaster,
 		targetRes,
 		encBaseUrl,
 		_getFailedBackupVariants(encCache, cycleStartedAt),
 	);
+	const streamUrl =
+		outcome &&
+		servedUrl &&
+		_getBackupVariantRetryTimes(encCache, cycleStartedAt)?.has(
+			_getExactPlaylistUrlKey(preferredUrl, encBaseUrl),
+		)
+			? servedUrl
+			: preferredUrl;
 	if (!streamUrl) return null;
-	const selectedCodecFamily = _getBackupVariantCodecFamily(
-		compatibleMaster,
-		streamUrl,
-		encBaseUrl,
-	);
-	const selectedCodecIdentity = _getBackupVariantCodecIdentity(
-		compatibleMaster,
-		streamUrl,
-		encBaseUrl,
-	);
-	const selectedResolution = _getBackupVariantResolution(
-		compatibleMaster,
-		streamUrl,
-		encBaseUrl,
-	);
 	const fail = (reason: string) => {
 		if (outcome) outcome.reason = reason;
 		return null;
 	};
+	const current = () =>
+		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt) &&
+		info._BackupSelection?.sequence === selectedBackupSequence &&
+		info.BackupEncodingsM3U8Cache?.autoplay === encCache &&
+		pageMediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) &&
+		pageGeneration ===
+			(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) &&
+		canRefresh();
 	try {
-		const streamRes = await _fetchWithTimeout(realFetch, streamUrl, {
+		const result = await _fetchBackupVariant(info, realFetch, {
 			signal: info?._AdCycleRequestController?.signal || null,
+			current,
+			pt: "autoplay",
+			cache: encCache,
+			master: compatibleMaster,
+			baseUrl: encBaseUrl,
+			streamUrl,
+			servedUrl,
 		});
-		if (streamRes.status !== 200) return fail(`HTTP ${streamRes.status}`);
-		const raw = _absolutizeMediaPlaylistUrls(
-			await streamRes.text(),
-			streamRes.url || streamUrl,
-		);
-		if (
-			!_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt) ||
-			info._BackupSelection?.sequence !== selectedBackupSequence ||
-			pageMediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
-			pageGeneration !==
-				(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0) ||
-			!canRefresh()
-		) {
-			return fail("superseded");
-		}
+		if (!result || !current()) return fail("superseded");
+		if (result.status !== 200) return fail(`HTTP ${result.status}`);
 		if (
 			Math.max(0, Number(commitDeadlineAt) || 0) > 0 &&
 			Date.now() >= Math.max(0, Number(commitDeadlineAt) || 0)
 		) {
 			return fail("too slow");
 		}
-		const released = _releaseFinishedBackupAdBlock(
-			info,
-			raw,
-			encCache,
-			streamUrl,
-		);
-		const m3u8 = released?.text ?? raw;
-		if (!m3u8 || !_playlistHasMediaSegments(m3u8, info.MediaType !== "vod"))
-			return fail("no segments");
-		const hasAds =
-			_hasPlaylistAdMarkers(m3u8) ||
-			_playlistHasKnownAdSegments(m3u8, { includeCached: false });
-		if (hasAds) return fail("ad-marked");
-		if (info.BackupEncodingsM3U8Cache?.autoplay !== encCache)
-			return fail("superseded");
+		if (!result.playable) return fail("no segments");
+		if (result.hasAds) return fail("ad-marked");
 		const committed = _commitBackupPlaylist(
 			info,
-			m3u8,
+			result.m3u8,
 			selectionSequence,
-			{
-				releasedWindow: released?.liveWindow,
-				playlistUrl: streamUrl,
-				sessionUrl: encBaseUrl,
-				playerType: "autoplay",
-				tokenVariant: encCache?.tokenVariant || null,
-				resolution: selectedResolution,
-				codecFamily: selectedCodecFamily,
-				codec: selectedCodecIdentity,
-			},
+			result.metadata,
 			true,
 		);
 		if (!committed) return fail("superseded");
@@ -13478,6 +13476,7 @@ async function _fetchBackupVariant(
 		variantRetry?: {
 			target: TTVABStreamVariant | null;
 			deadlineAt: number;
+			hangRetry?: { used: boolean };
 		} | null;
 	},
 ) {
@@ -13490,8 +13489,13 @@ async function _fetchBackupVariant(
 			(info._BackupSelection?.sequence === selection &&
 				info._BackupSelection?.served &&
 				info.BackupEncodingsM3U8Cache?.[pt] === cache));
-	const read = async (url: string) => {
-		const response = await _fetchWithTimeout(realFetch, url, { signal });
+	const read = async (url: string, timeoutMs?: number) => {
+		const response = await _fetchWithTimeout(
+			realFetch,
+			url,
+			{ signal },
+			timeoutMs,
+		);
 		const raw =
 			response.status === 200
 				? _absolutizeMediaPlaylistUrls(
@@ -13538,8 +13542,11 @@ async function _fetchBackupVariant(
 		const tried = new Set(
 			_getFailedBackupVariants(cache, info.VisibleAdStartedAt),
 		);
+		const hangRetry = variantRetry.hangRetry;
+		let deadlineAt = variantRetry.deadlineAt;
+		let hung = false;
 		const nextVariant = (url: string) => {
-			if (!ownsRequest() || Date.now() >= variantRetry.deadlineAt) return null;
+			if (!ownsRequest() || Date.now() >= deadlineAt) return null;
 			tried.add(_getExactPlaylistUrlKey(url, baseUrl));
 			const next = _getBackupStreamUrl(
 				master,
@@ -13564,10 +13571,19 @@ async function _fetchBackupVariant(
 		while (true) {
 			let result: Awaited<ReturnType<typeof read>>;
 			try {
-				result = await read(url);
+				result = await read(url, hung ? deadlineAt - Date.now() : undefined);
 			} catch (error) {
-				const next = error?.name === "AbortError" ? null : nextVariant(url);
+				const timedOut = error?.name === "AbortError";
+				const next =
+					timedOut && hangRetry?.used !== false ? null : nextVariant(url);
 				if (!next) throw error;
+				if (timedOut) {
+					hung = hangRetry.used = true;
+					deadlineAt = Math.min(
+						deadlineAt,
+						Date.now() + _BACKUP_VARIANT_RETRY_MS,
+					);
+				}
 				url = next;
 				continue;
 			}
@@ -13575,15 +13591,9 @@ async function _fetchBackupVariant(
 				result?.playable &&
 				!result.hasAds &&
 				url !== streamUrl &&
-				cache &&
-				typeof cache === "object" &&
 				ownsRequest()
 			) {
-				_FailedBackupVariants.set(cache, {
-					cycleStartedAt: info.VisibleAdStartedAt,
-					retryAt: Date.now() + 15000,
-					urls: tried,
-				});
+				_markFailedBackupVariants(cache, info.VisibleAdStartedAt, tried);
 			}
 			if (
 				!result ||
@@ -13600,21 +13610,36 @@ async function _fetchBackupVariant(
 			url = next;
 		}
 	}
-	try {
-		const candidate = await read(streamUrl);
-		if (
-			candidate?.playable &&
-			!candidate.hasAds &&
-			(!info._LivePlaylistTimeline?.lastEndTime ||
-				candidate.m3u8.includes("#EXT-X-PROGRAM-DATE-TIME:"))
-		) {
+	const streamKey = _getExactPlaylistUrlKey(streamUrl, baseUrl);
+	const failedBefore = _getBackupVariantRetryTimes(
+		cache,
+		info.VisibleAdStartedAt,
+	)?.has(streamKey);
+	const candidate = await read(
+		streamUrl,
+		failedBefore ? _BACKUP_VARIANT_RETRY_MS : undefined,
+	).catch(() => null);
+	if (!ownsRequest()) return null;
+	if (
+		candidate?.playable &&
+		!candidate.hasAds &&
+		(!info._LivePlaylistTimeline?.lastEndTime ||
+			candidate.m3u8.includes("#EXT-X-PROGRAM-DATE-TIME:"))
+	) {
+		try {
 			_alignLivePlaylist(info, candidate.m3u8, candidate.metadata, false);
 			return candidate;
-		}
-	} catch {}
-	if (!ownsRequest()) return null;
+		} catch {}
+	}
 	const previous = await read(servedUrl);
 	if (!previous?.playable || previous.hasAds) return previous;
+	if (!candidate?.playable && !candidate?.hasAds) {
+		_markFailedBackupVariants(cache, info.VisibleAdStartedAt, [streamKey]);
+		_log(
+			`[Trace] ${pt} backup quality ${_getBackupVariantResolution(master, streamUrl, baseUrl)} failed, staying on ${previous.metadata.resolution}`,
+			"info",
+		);
+	}
 	const newest = _parsePlaylistNewestMediaSequence(previous.m3u8);
 	const currentNewest = _parsePlaylistNewestMediaSequence(
 		info.LastCleanBackupM3U8,
@@ -14402,6 +14427,7 @@ async function _searchBackupStream(
 				_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ===
 					earlyRetry.mediaKey)) &&
 		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt);
+	const hangRetry = { used: false };
 	let isTokenVariantRetry = false;
 	let isSignedOutFirstAttempt = false;
 	let signedOutFirstRefused = false;
@@ -15335,7 +15361,11 @@ async function _searchBackupStream(
 										!earlyRetry &&
 										!isExactEnhancedPass &&
 										!foregroundQualityProbeAt
-											? { target: targetRes, deadlineAt: typeDeadlineAt }
+											? {
+													target: targetRes,
+													deadlineAt: typeDeadlineAt,
+													hangRetry,
+												}
 											: null,
 								}),
 								typeDeadlineAt,
