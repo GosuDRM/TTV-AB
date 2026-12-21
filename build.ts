@@ -228,16 +228,17 @@ function normalizeCodeSnippet(code) {
 		.trim();
 }
 
-const SHARED_STATS_HELPERS = [
+const SHARED_POPUP_HELPERS = [
 	"createChannelsMap",
 	"normalizeChannelName",
 	"normalizeChannelEntry",
 	"mergeChannelEntries",
 	"getChannelActivityAt",
+	"_matchesPlayerCheckpoint",
 ];
 
-function findStatsHelperDrift(popupSource, backgroundSource) {
-	return SHARED_STATS_HELPERS.filter((name) => {
+function findPopupHelperDrift(popupSource, backgroundSource) {
+	return SHARED_POPUP_HELPERS.filter((name) => {
 		const popupHelper = findDeclarationText(popupSource, name);
 		const backgroundHelper = findDeclarationText(backgroundSource, name);
 		return (
@@ -1125,10 +1126,10 @@ function validateSharedDefinitions() {
 			"Popup, background, and state counter normalizers are out of sync",
 		);
 	}
-	const statsHelperDrift = findStatsHelperDrift(popupSource, backgroundSource);
-	if (statsHelperDrift.length > 0) {
+	const popupHelperDrift = findPopupHelperDrift(popupSource, backgroundSource);
+	if (popupHelperDrift.length > 0) {
 		throw new Error(
-			`Popup and background channel statistics helpers are out of sync: ${statsHelperDrift.join(", ")}`,
+			`Popup and background shared helpers are out of sync: ${popupHelperDrift.join(", ")}`,
 		);
 	}
 
