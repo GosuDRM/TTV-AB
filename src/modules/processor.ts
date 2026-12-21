@@ -1865,7 +1865,17 @@ function _isBackupProbationDue(info: TTVABStreamInfo) {
 	return Boolean(
 		_isBackupProbationCurrent(info, probation) &&
 			probation.at >= probation.cycleStartedAt &&
-			Date.now() - probation.at >= 1500 &&
+			(Date.now() - probation.at >= 1500 ||
+				(probation.type === "site" &&
+					(probation.cache.tokenVariant === _SIGNED_OUT_BACKUP_TOKEN_VARIANT ||
+						probation.cache.tokenVariant === _PRE_BREAK_SESSION_VARIANT) &&
+					info._BackupSelection?.served &&
+					!__TTVAB_STATE__.DisableAutoplayBackup &&
+					_shouldBridgeHeldAutoplayDuringSearch(info) &&
+					_getIdentifiedLiveAdRollType(info) === "midroll" &&
+					Date.now() -
+						Math.max(probation.at, info._LastBackupSearchCompletedAt || 0) >=
+						900)) &&
 			!_shouldHoldAutoplayBackupDuringAd(info) &&
 			(info.ActiveBackupPlayerType === "autoplay" ||
 				info.LastCleanBackupPlayerType === "autoplay") &&
@@ -11812,14 +11822,36 @@ async function _processM3U8Core(
 				info.LastCleanBackupM3U8 &&
 				(stalledDuringWait || backupAgeMs >= _getActiveBackupRefreshMs(info))
 			) {
-				const refreshed = stalledDuringWait
-					? null
-					: await _awaitM3U8RequestContext(
-							_refreshActiveBackupMediaPlaylist(info, realFetch),
-							info,
-							requestAdContext,
-							requestSignal,
-						);
+				const finishPromotion =
+					!stalledDuringWait &&
+					backupIsFromCurrentCycle &&
+					info._BackupSelection?.served &&
+					!isEnhancedCodec &&
+					requestCodecFamily === "avc" &&
+					!info.EnhancedDecoderCodec &&
+					!info.EnhancedDecoderCodecFamily &&
+					!info._CodecHandoffPendingId &&
+					!info.IsUsingModifiedM3U8 &&
+					!__TTVAB_STATE__.DisableAutoplayBackup &&
+					_getIdentifiedLiveAdRollType(info) === "midroll" &&
+					_isBackupProbationDue(info) &&
+					_shouldBridgeHeldAutoplayDuringSearch(info) &&
+					!_isWithinLqHqHold(info) &&
+					!_shouldHoldBridgeInsteadOfRotating(
+						info,
+						_resolveAdBackupTargetResolution(info, url) || res,
+					) &&
+					Date.now() - info._BackupProbation.startedAt >=
+						_BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS;
+				const refreshed =
+					stalledDuringWait || finishPromotion
+						? null
+						: await _awaitM3U8RequestContext(
+								_refreshActiveBackupMediaPlaylist(info, realFetch),
+								info,
+								requestAdContext,
+								requestSignal,
+							);
 				if (refreshed) {
 					if (
 						foregroundQualityProbeAt ||
@@ -11839,7 +11871,16 @@ async function _processM3U8Core(
 				if (stalledDuringWait || backupIsFromCurrentCycle) {
 					try {
 						const refreshedBackup = await _awaitM3U8RequestContext(
-							_findBackupStream(info, realFetch, 0, res),
+							_findBackupStream(
+								info,
+								realFetch,
+								0,
+								res,
+								null,
+								0,
+								null,
+								finishPromotion,
+							),
 							info,
 							requestAdContext,
 							requestSignal,
@@ -13888,11 +13929,27 @@ const _HoldSessionRechecks = new WeakMap<
 	AbortController
 >();
 
-function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
+function _createBackupSearchBridge(
+	info: TTVABStreamInfo,
+	realFetch,
+	target,
+	refreshImmediately = false,
+) {
 	let pending: Promise<string | null> | null = null;
 	let refreshed: string | null = null;
 	const outcome: { reason?: string; initialSelection?: TTVABBackupSelection } =
 		{};
+	const current = () => {
+		if (pending) return pending;
+		const age = Date.now() - Number(info.LastCleanBackupAt);
+		return refreshed &&
+			refreshed === info.LastCleanBackupM3U8 &&
+			age >= 0 &&
+			age < _getActiveBackupRefreshMs(info) &&
+			_shouldBridgeHeldAutoplayDuringSearch(info)
+			? Promise.resolve(refreshed)
+			: null;
+	};
 	const refresh = (codec, deadlineAt = 0, fetchPlaylist = realFetch) => {
 		const fetchBridge = () =>
 			_refreshHeldAutoplayBackupPlaylist(
@@ -13912,16 +13969,8 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 			delete outcome.reason;
 			return fetchBridge();
 		}
-		if (pending) return pending;
-		const age = Date.now() - Number(info.LastCleanBackupAt);
-		if (
-			refreshed &&
-			refreshed === info.LastCleanBackupM3U8 &&
-			age >= 0 &&
-			age < _getActiveBackupRefreshMs(info) &&
-			_shouldBridgeHeldAutoplayDuringSearch(info)
-		)
-			return Promise.resolve(refreshed);
+		const existing = current();
+		if (existing) return existing;
 		delete outcome.reason;
 		refreshed = null;
 		pending = fetchBridge()
@@ -13934,7 +13983,7 @@ function _createBackupSearchBridge(info: TTVABStreamInfo, realFetch, target) {
 			});
 		return pending;
 	};
-	return { refresh, outcome };
+	return { refresh, current: refreshImmediately ? current : null, outcome };
 }
 
 const _BackupSearchBridges = new WeakMap<
@@ -14014,6 +14063,7 @@ async function _findBackupStream(
 	codecOverride = null,
 	searchDeadlineAt = 0,
 	earlyRetry = null,
+	refreshBridgeImmediately = false,
 ): Promise<TTVABBackupSearchResult> {
 	if (info?._ReportedLiveStreamEnded) return { type: null, m3u8: null };
 	const {
@@ -14145,7 +14195,12 @@ async function _findBackupStream(
 			Math.max(1, earlyRetry.deadlineAt - Date.now()),
 		);
 	}
-	const bridge = _createBackupSearchBridge(info, realFetch, searchResolution);
+	const bridge = _createBackupSearchBridge(
+		info,
+		realFetch,
+		searchResolution,
+		refreshBridgeImmediately,
+	);
 	const searchPromise = (async () => {
 		try {
 			for (const candidate of earlyRetry ? earlyRetry.candidates : [null]) {
@@ -14257,6 +14312,11 @@ async function _findBackupStream(
 			!_shouldHoldAutoplayBackupDuringAd(info)
 		) {
 			searchPromise.catch(() => {});
+			if (refreshBridgeImmediately)
+				return _raceBackupSearchBridge(
+					searchPromise,
+					bridge.refresh(codecOverride, searchDeadlineAt),
+				);
 			let bridgeWaitTimeoutId = null;
 			const raced = await Promise.race([
 				searchPromise,
@@ -15215,6 +15275,47 @@ async function _searchBackupStream(
 								activeCacheEntry?.tokenVariant || tokenVariant;
 							probeStage = "media";
 							probeStartedAt = Date.now();
+							const refreshing =
+								pt === "autoplay" &&
+								!earlyRetry &&
+								!isExactEnhancedPass &&
+								!isFreshM3u8 &&
+								!resolvedSearchDeadlineAt &&
+								info._BackupSelection?.served &&
+								_shouldBridgeHeldAutoplayDuringSearch(info) &&
+								bridge.current?.();
+							if (refreshing) {
+								const shared = await _awaitBackupProbeBeforeDeadline(
+									refreshing,
+									typeDeadlineAt,
+									onTypeTimeout,
+								);
+								if (!searchIsCurrent()) return stopSearch();
+								if (!shared.completed) break;
+								const metadata = info.BackupPlaylistMetadata?.get(shared.value);
+								if (
+									shared.value &&
+									shared.value === info.LastCleanBackupM3U8 &&
+									metadata?.playerType === pt &&
+									metadata.playlistUrl === requestedUrl &&
+									metadata.sessionUrl === encBaseUrl &&
+									info.BackupEncodingsM3U8Cache?.autoplay ===
+										activeCacheEntry &&
+									info._BackupSelection?.served &&
+									info._BackupSelection.identity ===
+										_getBackupVariantIdentity(metadata)
+								) {
+									info._BackupProbation = _isBackupProbationCurrent(
+										info,
+										timelineProbation,
+									)
+										? timelineProbation
+										: null;
+									backupType = pt;
+									backupM3u8 = shared.value;
+									break;
+								}
+							}
 							const streamProbe = await _awaitBackupProbeBeforeDeadline(
 								_fetchBackupVariant(info, realFetch, {
 									signal: typeSignal,

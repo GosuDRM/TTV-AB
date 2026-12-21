@@ -3894,6 +3894,36 @@ function setupProbation() {
 	};
 }
 
+it("uses the next midroll poll to detect ads on a slow first site check without shortening HD probation", async () => {
+	const f = setupEmergencyBridge("midroll");
+	f.state.DisableAutoplayBackup = false;
+	f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+	f.control.delayMs = 200;
+	f.control.normalClean = true;
+	f.control.normalPlayerType = "site";
+	f.control.androidClean = true;
+	expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+	await vi.advanceTimersByTimeAsync(3000);
+	const first = Date.now();
+	expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+	await vi.advanceTimersByTimeAsync(first + 2000 - Date.now());
+	expect(f.info._BackupProbation.cache.tokenVariant).toBe("signed-out");
+	expect(Date.now() - f.info._BackupProbation.at).toBeLessThan(1500);
+	f.control.normalClean = false;
+	expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+	await vi.advanceTimersByTimeAsync(900);
+	expect(f.info._BackupProbation.cache.tokenVariant).toBe("android");
+	const android = f.info._BackupProbation.startedAt;
+	for (const offset of [1800, 3600, 5400]) {
+		await vi.advanceTimersByTimeAsync(android + offset - Date.now());
+		expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+	}
+	expect(Date.now() - android).toBeLessThan(6000);
+	await vi.advanceTimersByTimeAsync(1800);
+	expect(await settlePoll(f.poll())).toContain("/site-android/1080/");
+	expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(1);
+});
+
 it.each([true, false])(
 	"checks Android immediately after unserved signed-out site probation fails during a midroll, signed in=%s",
 	async (signedIn) => {
@@ -4978,6 +5008,54 @@ describe("HD backup probation through playlist polling", () => {
 			expect(await f.poll()).toContain("/site/1080/");
 			expect(f.siteRequests()).toHaveLength(5);
 			expect(f.info.ActiveBackupPlayerType).toBe("site");
+		},
+	);
+
+	it.each(["HD first", "360p first", "HD gets ads"])(
+		"serves the first verified response at the end of midroll probation during native checks (%s)",
+		async (mode) => {
+			const f = setupProbation();
+			f.info.AdRollContext = {
+				mediaKey: f.info.MediaKey,
+				cycleStartedAt: f.info.VisibleAdStartedAt,
+				pageGeneration: f.state.PagePlaybackContextGeneration || 0,
+				rollType: "midroll",
+			};
+			for (let i = 0; i < 3; i++) {
+				expect(await f.poll()).toContain("/autoplay/360/");
+				f.advance(2000);
+			}
+			expect(f.info._BackupSelection?.served).toBe(true);
+			expect(f.info._BackupProbation.startedAt).toBe(Date.now() - 6000);
+			const slow = deferred();
+			const requests: string[] = [];
+			f.fetch.mockImplementation(async (input, options) => {
+				if (isRecordingLookup(options)) return notRecordingResponse();
+				const autoplay = String(input).includes("/autoplay/");
+				requests.push(autoplay ? "autoplay" : "site");
+				if (mode !== "HD gets ads" && autoplay === (mode === "HD first"))
+					await slow.promise;
+				return new Response(
+					autoplay
+						? media("autoplay", 360, 410)
+						: media("site", 1080, 410, mode === "HD gets ads"),
+				);
+			});
+			try {
+				const response = await f.poll(false);
+				expect(response).toContain(
+					mode === "HD first" ? "/site/1080/" : "/autoplay/360/",
+				);
+				expect(response).toContain("segment-410.ts");
+				expect(response).not.toContain("stitched-ad");
+				expect(requests.filter((type) => type === "autoplay")).toHaveLength(1);
+				expect(requests).toContain("site");
+			} finally {
+				slow.resolve();
+				await f.info._BackupSearchPromise;
+			}
+			if (mode === "HD first")
+				expect(f.info.LastCleanBackupPlayerType).toBe("site");
 		},
 	);
 
