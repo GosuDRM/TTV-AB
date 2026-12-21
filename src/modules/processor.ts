@@ -3474,6 +3474,17 @@ function _removeClientSideAdSlotMarkers(info: Partial<TTVABStreamInfo>, text) {
 	);
 }
 
+function _parsePlaylistElapsedStartMs(lines: string[]) {
+	const tags = lines.filter((line) =>
+		line.startsWith("#EXT-X-TWITCH-ELAPSED-SECS:"),
+	);
+	if (tags.length !== 1) return Number.NaN;
+	const seconds = tags[0].match(
+		/^#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)$/,
+	)?.[1];
+	return Math.round(Number(seconds) * 1000);
+}
+
 function _observeServedPrefetchTimeline(
 	info: Partial<TTVABStreamInfo>,
 	url,
@@ -3501,8 +3512,15 @@ function _observeServedPrefetchTimeline(
 	let hasExplicitTime = false;
 	let lastEndTime = previous.lastEndTime;
 	let lastEndSequence = previous.lastEndSequence ?? null;
+	let elapsedEnd = previous.elapsedEnd;
+	let elapsed =
+		!previous.backup && elapsedEnd != null
+			? _parsePlaylistElapsedStartMs(lines)
+			: Number.NaN;
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index];
+		if (/^#EXT-X-(?:DISCONTINUITY$|PART:|PRELOAD-HINT:|SKIP:|GAP\b)/.test(line))
+			elapsed = Number.NaN;
 		if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
 			time = Date.parse(line.slice(25));
 			hasExplicitTime = true;
@@ -3527,17 +3545,38 @@ function _observeServedPrefetchTimeline(
 			pending.has(segmentUrl) &&
 			time + duration > lastEndTime
 		) {
+			if (!previous.backup && elapsedEnd != null) {
+				elapsedEnd =
+					elapsed === elapsedEnd &&
+					line.endsWith(",live") &&
+					Number.isSafeInteger(lastEndSequence) &&
+					time === lastEndTime &&
+					pending.get(segmentUrl) === lastEndSequence + 1 &&
+					!lines
+						.slice(index + 1, uriIndex)
+						.some(
+							(tag) => tag === "#EXT-X-DISCONTINUITY" || tag === "#EXT-X-GAP",
+						)
+						? elapsed + duration
+						: undefined;
+			}
 			lastEndTime = time + duration;
 			lastEndSequence = Number.isSafeInteger(pending.get(segmentUrl))
 				? pending.get(segmentUrl)
 				: null;
 		}
 		time += duration;
+		elapsed += duration;
 		hasExplicitTime = false;
 		index = uriIndex;
 	}
 	if (lastEndTime > previous.lastEndTime) {
-		info._LivePlaylistTimeline = { ...previous, lastEndTime, lastEndSequence };
+		info._LivePlaylistTimeline = {
+			...previous,
+			lastEndTime,
+			lastEndSequence,
+			elapsedEnd,
+		};
 		_logServedEndAheadOfClock(
 			info,
 			previous.lastEndTime,
@@ -3580,6 +3619,7 @@ function _alignLivePlaylist(
 	url = "",
 	diagnostic: TTVABPlaylistAlignmentDiagnostic | null = null,
 	verifiedNativeReturn = false,
+	verifiedMidrollBackup = false,
 ) {
 	if (
 		!info ||
@@ -3717,6 +3757,17 @@ function _alignLivePlaylist(
 	const edgeObservations = info._LiveEdgeObservations;
 	const newest = entries.at(-1);
 	const newestEnd = newest.end;
+	const elapsedStart = _parsePlaylistElapsedStartMs(lines);
+	const elapsedOffset = entries[0].time - elapsedStart;
+	const continuousClock =
+		Number.isSafeInteger(elapsedStart) &&
+		!/^#EXT-X-(?:DISCONTINUITY\r?$|PART:|PRELOAD-HINT:|SKIP:|GAP\b)/m.test(
+			text,
+		) &&
+		entries.every(
+			(entry, index) =>
+				index === 0 || Math.abs(entry.time - entries[index - 1].end) < 1,
+		);
 	const observedEdge = edgeObservations.get(identity);
 	if (
 		backupMetadata?.playerType !== _RECORDING_BACKUP_TYPE &&
@@ -3727,6 +3778,7 @@ function _alignLivePlaylist(
 			end: newestEnd,
 			at: Date.now(),
 			advanced: Boolean(observedEdge),
+			...(verifiedMidrollBackup && continuousClock ? { elapsedOffset } : {}),
 		});
 		while (edgeObservations.size > 32)
 			edgeObservations.delete(edgeObservations.keys().next().value);
@@ -3747,26 +3799,6 @@ function _alignLivePlaylist(
 		.slice(blockStart)
 		.filter((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
 	const listsPrefetch = prefetch.length > 0;
-	const elapsedTags = lines.filter((line) =>
-		line.startsWith("#EXT-X-TWITCH-ELAPSED-SECS:"),
-	);
-	const elapsedSeconds =
-		elapsedTags.length === 1
-			? elapsedTags[0].match(
-					/^#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)$/,
-				)?.[1]
-			: undefined;
-	const elapsedStart = Math.round(Number(elapsedSeconds) * 1000);
-	const elapsedOffset = entries[0].time - elapsedStart;
-	const continuousClock =
-		Number.isSafeInteger(elapsedStart) &&
-		!/^#EXT-X-(?:DISCONTINUITY\r?$|PART:|PRELOAD-HINT:|SKIP:|GAP\b)/m.test(
-			text,
-		) &&
-		entries.every(
-			(entry, index) =>
-				index === 0 || Math.abs(entry.time - entries[index - 1].end) < 1,
-		);
 	let clockShift =
 		previous &&
 		previous.identity !== identity &&
@@ -3774,6 +3806,35 @@ function _alignLivePlaylist(
 		(trailingEdge <= 0 || leadingEdge - trailingEdge > 4000)
 			? previousEdge - candidateEdge
 			: 0;
+	if (
+		!clockShift &&
+		verifiedMidrollBackup &&
+		previous &&
+		!previous.backup &&
+		!previous.afterHold &&
+		previous.elapsedEnd != null &&
+		previous.elapsedEnd + previous.elapsedOffset === previous.lastEndTime &&
+		Number.isSafeInteger(previous.lastEndSequence) &&
+		previous.prefetchedSegments?.some(
+			(segment) =>
+				segment.sourceUrl === _getMediaPlaylistSessionKey(url) &&
+				segment.sequence === previous.lastEndSequence,
+		) &&
+		continuousClock &&
+		prefetch.length === 2 &&
+		prefetch[0] !== prefetch[1] &&
+		entries.at(-2)?.duration === newest.duration &&
+		observedEdge?.at >= info.VisibleAdStartedAt &&
+		observedEdge.end === newest.time &&
+		observedEdge.elapsedOffset === elapsedOffset &&
+		newest.end < minimumTime - handoffToleranceMs &&
+		minimumTime - newest.end < newest.duration - handoffReplayLimitMs
+	) {
+		const elapsedBoundaryMs = newest.end - elapsedOffset - previous.elapsedEnd;
+		if (diagnostic) diagnostic.elapsedBoundaryMs = elapsedBoundaryMs;
+		if (elapsedBoundaryMs === 0)
+			clockShift = previous.elapsedOffset - elapsedOffset;
+	}
 	if (
 		!clockShift &&
 		verifiedNativeReturn &&
@@ -4030,7 +4091,9 @@ function _alignLivePlaylist(
 			);
 		const tail = lines.slice(retained.start);
 		if (Number.isSafeInteger(elapsedStart)) {
-			const index = prefix.indexOf(elapsedTags[0]);
+			const index = prefix.findIndex((line) =>
+				line.startsWith("#EXT-X-TWITCH-ELAPSED-SECS:"),
+			);
 			if (index >= 0) {
 				const skipped = entries
 					.slice(0, retainedIndex)
@@ -4115,8 +4178,15 @@ function _alignLivePlaylist(
 		minimumTime,
 		lastEndTime,
 		...(Number.isFinite(elapsedOffset) ? { elapsedOffset } : {}),
-		...(backupMetadata && continuousClock && lastEndTime === newestEnd
-			? { elapsedEnd: newestEnd - elapsedOffset }
+		...(continuousClock &&
+		(backupMetadata
+			? lastEndTime === newestEnd
+			: listsPrefetch &&
+				!text.includes("#EXT-X-MAP:") &&
+				(lastEndTime === newestEnd ||
+					(!changedSource &&
+						previous.elapsedEnd + elapsedOffset === lastEndTime)))
+			? { elapsedEnd: lastEndTime - elapsedOffset }
 			: {}),
 		...(nativeJoin && (joinsAtServedEnd || repeatsServedEnd)
 			? { nativeJoin }
@@ -5679,6 +5749,7 @@ function _applyPlaylistContinuity(
 			url,
 			diagnostic,
 			requestContext?.nativeReturn?.playlist === text,
+			requestContext?.verifiedMidrollBackup === true,
 		);
 		const mapped = _applyEmptyHoldPlaylistContinuity(
 			info,
@@ -9022,6 +9093,7 @@ async function _processM3U8Attempt(
 		),
 		responseDeadlineAt: initialHasEnhancedDecoderOwner ? Date.now() + 10000 : 0,
 		awaitAdStartBackup: awaitAdStartBackup === true,
+		verifiedMidrollBackup: false,
 		nativeCatchUp,
 		nativeReturn: null,
 		backupMetadata: null,
@@ -9380,9 +9452,27 @@ async function _processM3U8Attempt(
 					(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0))
 		)
 			throw _createCodecHandoffAbortError(requestSignal);
+		requestAdContext.verifiedMidrollBackup = Boolean(
+			requestAdContext.awaitAdStartBackup &&
+				!__TTVAB_STATE__.DisableAutoplayBackup &&
+				resultBackupMetadata?.playerType === "autoplay" &&
+				resultBackupMetadata.resolution === "640x360" &&
+				resultBackupMetadata.codecFamily === "avc" &&
+				returnedBackupMatchesRequest &&
+				requestCodecFamily === "avc" &&
+				!responseHasEnhancedDecoderOwner &&
+				!text.includes("#EXT-X-MAP:") &&
+				!result.includes("#EXT-X-MAP:") &&
+				info === initialInfo &&
+				info._BackupSelection?.identity ===
+					_getBackupVariantIdentity(resultBackupMetadata) &&
+				_getAdStartBackupWaitDeadline(info, text) > Date.now() &&
+				_getIdentifiedLiveAdRollType(info) === "midroll",
+		);
 		if (
 			canContinueEmptyHold ||
 			canStartEmptyHold ||
+			requestAdContext.verifiedMidrollBackup ||
 			requestAdContext.nativeReturn
 		)
 			_assertM3U8RequestContextCurrent(info, requestAdContext, requestSignal);

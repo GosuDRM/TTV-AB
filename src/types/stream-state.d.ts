@@ -473,7 +473,7 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 	_LivePlaylistTimeline: TTVABLivePlaylistTimeline | null;
 	_LiveEdgeObservations: Map<
 		string,
-		{ end: number; at: number; advanced: boolean }
+		{ end: number; at: number; advanced: boolean; elapsedOffset?: number }
 	>;
 	_PlaylistContinuityDiagnostics: TTVABPlaylistContinuityDiagnostics | null;
 	_LastServedPlaylistKind: TTVABPlaylistKind | null;
