@@ -14130,6 +14130,7 @@ describe("injected worker ad playlist validation", () => {
 		[807, "bridge"],
 		[1259, "direct"],
 		[1356, "bridge"],
+		[807, "480x360"],
 		[807, "missing"],
 		[807, "disagree"],
 		[807, "gap"],
@@ -14191,6 +14192,10 @@ describe("injected worker ad playlist validation", () => {
 				if (url.pathname === "/native.m3u8") return new Response(window(false));
 				if (url.pathname === "/autoplay/index.m3u8")
 					return new Response(window(true));
+				if (mode === "480x360" && url.searchParams.get("token") === "autoplay")
+					return new Response(
+						'#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=480x360,VIDEO="360p",CODECS="avc1.64002a,mp4a.40.2"\nhttps://edge.example/autoplay/index.m3u8',
+					);
 			});
 			try {
 				vi.setSystemTime(start + (mode === "direct" ? 6000 : 6500));
@@ -14215,7 +14220,7 @@ describe("injected worker ad playlist validation", () => {
 				expect(f.state.PinnedBackupPlayerType).toBeNull();
 				expect(done).not.toHaveBeenCalled();
 				await vi.advanceTimersByTimeAsync(1050);
-				if (mode !== "direct" && mode !== "bridge") {
+				if (!["direct", "bridge", "480x360"].includes(mode)) {
 					expect(done).not.toHaveBeenCalled();
 					expect(f.state.PinnedBackupPlayerType).toBeNull();
 					await vi.advanceTimersByTimeAsync(3500);
