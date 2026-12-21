@@ -9484,7 +9484,6 @@ async function _processM3U8Attempt(
 			requestAdContext.awaitAdStartBackup &&
 				!__TTVAB_STATE__.DisableAutoplayBackup &&
 				resultBackupMetadata?.playerType === "autoplay" &&
-				resultBackupMetadata.resolution === "640x360" &&
 				resultBackupMetadata.codecFamily === "avc" &&
 				returnedBackupMatchesRequest &&
 				requestCodecFamily === "avc" &&
