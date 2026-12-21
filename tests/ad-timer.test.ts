@@ -774,3 +774,27 @@ it.each(["auto", "hidden", "clip"])(
 		expect(overlay()).toBeNull();
 	},
 );
+
+it.each([
+	{ position: "", transform: "", clipped: false },
+	{ position: "relative", transform: "", clipped: true },
+	{ position: "", transform: "translateY(0px)", clipped: true },
+])(
+	"checks what cuts off an absolutely placed player (position=$position, transform=$transform)",
+	({ position, transform, clipped }) => {
+		const clip = document.createElement("div");
+		Object.assign(clip.style, { overflowY: "hidden", position, transform });
+		const player = document.createElement("div");
+		player.style.position = "absolute";
+		document.body.append(clip);
+		clip.append(player);
+		player.append(video);
+		vi.spyOn(clip, "getBoundingClientRect").mockReturnValue({
+			...video.getBoundingClientRect(),
+			top: 530,
+			bottom: 680,
+		});
+		toggle(true);
+		expect(overlay() === null).toBe(clipped);
+	},
+);

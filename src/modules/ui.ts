@@ -66,14 +66,19 @@ function _getAdTimerVisibleSpan(
 ) {
 	let top = Math.max(rect.top, 0);
 	let bottom = Math.min(rect.bottom, window.innerHeight);
+	let absolute = false;
 	for (
 		let element: Element | null = video;
 		element && element !== host && element !== document.body;
 		element = element.parentElement
 	) {
 		const style = window.getComputedStyle(element);
+		const containsAbsolute =
+			(style.position || "static") !== "static" ||
+			(style.transform || "none") !== "none";
 		if (
 			element !== video &&
+			(!absolute || containsAbsolute) &&
 			/^(?:auto|scroll|hidden|clip)$/.test(style.overflowY)
 		) {
 			const box = element.getBoundingClientRect();
@@ -81,6 +86,7 @@ function _getAdTimerVisibleSpan(
 			bottom = Math.min(bottom, box.bottom);
 		}
 		if (style.position === "fixed") break;
+		if (containsAbsolute) absolute = style.position === "absolute";
 	}
 	return { top, bottom };
 }
