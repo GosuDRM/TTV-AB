@@ -78,6 +78,12 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v47.0.1 - 2026-12-21
+
+- **Midroll Playback** - When Twitch and the 360p backup agree on how much of the stream has played but their timestamps differ, the player can switch sooner. This can prevent a pause or a short skip at the start of a break.
+- **HD Recovery** - After a slow first quality check, the player can detect ads on a backup sooner and move on to the next source.
+- **Returning to HD** - While the player checks Twitch's stream, it can switch to a verified HD backup as soon as it is ready. A slow HD check still lets the 360p stream keep playing.
+
 ### v47.0.0 - 2026-12-21
 
 - **Returning After Ads** - If Twitch's stream overlaps video already played from the backup, the player can check once more for the next segment. This can shorten the wait on “Checking stream” without replaying video.
@@ -92,12 +98,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 ### v46.0.1 - 2026-12-20
 
 - **Playback Timing Tests** - New automated tests measure how long the player waits for the stream when Twitch is slow or not responding. An update that makes those waits longer now fails its tests before release. Playback is unchanged from 46.0.0.
-
-### v46.0.0 - 2026-12-20
-
-- **Ad Break Playback** - Ad breaks use the 44.1.0 playback handling again, after 45.0.0 stalled often in Chrome and Firefox. This removes the 45.0.0 Ad Filtering, Returning to the Stream, Backup Playback and Playback After Ads changes. The other 45.0.0 fixes stay.
-- **Ad Counts and Time Saved** - If Twitch shifts the start of a short ad within the same slot, overlapping listings now count once, even across a player restart.
-- **Generate Log** - Break summaries show how often measured ads reused an ID, making differences between ad counts and completion reports easier to investigate.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
