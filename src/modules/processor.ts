@@ -5333,7 +5333,7 @@ function _describeListedAdAttributes(text: string) {
 			.sort()
 			.slice(0, 16)
 			.map((name) =>
-				/FORMAT|ROLL-TYPE/.test(name)
+				/FORMAT|ROLL-TYPE|FILLED-DURATION/.test(name)
 					? `${_sanitizeDiagnosticWord(name, 32)}=${_sanitizeDiagnosticWord(attrs[`X-TV-TWITCH-AD-${name}`])}`
 					: _sanitizeDiagnosticWord(name, 32),
 			);
