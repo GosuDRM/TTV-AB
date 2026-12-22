@@ -1787,6 +1787,129 @@ describe("_checkInAdPlayheadFreeze", () => {
 		},
 	);
 
+	describe("when Twitch's player stays paused with new video buffered", () => {
+		const run = (
+			steps: Array<{
+				at: number;
+				end: number;
+				ready: number;
+				paused?: boolean;
+				time?: number;
+			}>,
+			{ userPaused = null, resumed = true } = {} as {
+				userPaused?: string | null;
+				resumed?: boolean;
+			},
+		) => {
+			const state = { end: 0, ready: 0, paused: true, time: 161 };
+			const { video, seeks } = makeRangesVideo([[131, 161]], 161, true);
+			Object.defineProperties(video, {
+				buffered: {
+					get: () => ({ length: 1, start: () => 131, end: () => state.end }),
+					configurable: true,
+				},
+				readyState: { get: () => state.ready, configurable: true },
+				paused: { get: () => state.paused, configurable: true },
+				currentTime: { get: () => state.time, configurable: true },
+			});
+			const player = { getHTMLVideoElement: () => video };
+			const intent = g._PlaybackIntentState as Record<string, unknown>;
+			const previousUserPause = intent.userPausedMediaKey;
+			const realResume = g._resumeInterruptedVideo;
+			const resumes: number[] = [];
+			const now = vi.spyOn(Date, "now");
+			intent.userPausedMediaKey = userPaused;
+			g._resumeInterruptedVideo = (...args: unknown[]) => {
+				expect(args).toEqual([video, "live:testchannel"]);
+				resumes.push(Date.now());
+				return resumed;
+			};
+			try {
+				for (const step of steps) {
+					Object.assign(state, { paused: true, time: 161 }, step);
+					now.mockReturnValue(step.at);
+					check()(player, "testchannel", "live:testchannel");
+				}
+			} finally {
+				intent.userPausedMediaKey = previousUserPause;
+				g._resumeInterruptedVideo = realResume;
+			}
+			expect(seeks).toEqual([]);
+			expect(playerTaskCalls).toEqual([]);
+			return resumes;
+		};
+		const drainedAt = (ready: number, end = 161) => [
+			{ at: 100000, end, ready },
+			{ at: 100600, end, ready },
+		];
+		const drained = drainedAt(2);
+		const refilled = (at: number, end = 165) => ({ at, end, ready: 4 });
+
+		it.each([
+			["2", drainedAt(2)],
+			["3", drainedAt(3, 161.03)],
+		])(
+			"resumes it once after it ran out of video, ready state %s",
+			(_ready, start) => {
+				expect(
+					run([
+						...start,
+						refilled(101200),
+						refilled(101800),
+						refilled(102400),
+						refilled(103000, 167),
+						refilled(110000, 170),
+					]),
+				).toEqual([102400]);
+			},
+		);
+
+		it("tries again when the first resume was not possible", () => {
+			expect(
+				run(
+					[...drained, refilled(101200), refilled(102400), refilled(103000)],
+					{ resumed: false },
+				),
+			).toEqual([102400, 103000]);
+		});
+
+		it.each([
+			[
+				"video was still buffered when it paused",
+				[
+					refilled(100000),
+					refilled(100600),
+					refilled(105000),
+					refilled(110000),
+				],
+				{},
+			],
+			[
+				"the viewer paused",
+				[...drained, refilled(101200), refilled(102400), refilled(110000)],
+				{ userPaused: "live:testchannel" },
+			],
+			[
+				"too little video arrived",
+				[...drained, refilled(101200, 162), refilled(110000, 162.5)],
+				{},
+			],
+			[
+				"playback moved on before the pause",
+				[
+					...drained,
+					{ ...refilled(101200), paused: false, time: 163 },
+					{ ...refilled(101800), time: 163 },
+					{ ...refilled(103000), time: 163 },
+					{ ...refilled(110000), time: 163 },
+				],
+				{},
+			],
+		])("leaves it alone when %s", (_label, steps, options) => {
+			expect(run(steps, options)).toEqual([]);
+		});
+	});
+
 	it("waits for a sustained freeze before skipping buffered video or a gap wider than 2.5 seconds", () => {
 		const { video, seeks } = makeRangesVideo(
 			[

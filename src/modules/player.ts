@@ -159,6 +159,7 @@ const _IN_AD_FREEZE_DETECT_MS = 5000;
 const _IN_AD_FREEZE_ACTION_REPEAT_MS = 5000;
 const _IN_AD_FREEZE_RELOAD_AFTER_ATTEMPTS = 2;
 const _IN_AD_HOLE_SKIP_MS = 1200;
+const _IN_AD_DRAINED_PAUSE_RESUME_SECONDS = 2;
 const _IN_AD_HOLE_EDGE_SECONDS = 0.3;
 const _LIVE_HOLE_MAX_SECONDS = 2.5;
 const _AD_REBUFFER_MIN_STALL_MS = 500;
@@ -263,6 +264,8 @@ const _InAdFreezeState = {
 	lastCurrentTime: -1,
 	lastActionAt: 0,
 	actionCount: 0,
+	pausedAfterDraining: false,
+	refilledAt: 0,
 };
 const _AdRebufferState = {
 	mediaKey: null as string | null,
@@ -324,6 +327,8 @@ function _resetInAdFreezeState(mediaKey = null) {
 	_InAdFreezeState.lastCurrentTime = -1;
 	_InAdFreezeState.lastActionAt = 0;
 	_InAdFreezeState.actionCount = 0;
+	_InAdFreezeState.pausedAfterDraining = false;
+	_InAdFreezeState.refilledAt = 0;
 }
 function _resetHiddenCleanLiveStallState(mediaKey = null) {
 	_HiddenCleanLiveStallState.mediaKey = _normalizeMediaKey(mediaKey);
@@ -8005,6 +8010,30 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 		frozenMs >= _IN_AD_HOLE_SKIP_MS &&
 		Number(video.readyState) < 3 &&
 		contiguousEnd - currentTime <= _IN_AD_HOLE_EDGE_SECONDS;
+	const bufferedSeconds = contiguousEnd - currentTime;
+	if (!video.paused) {
+		_InAdFreezeState.pausedAfterDraining = false;
+	} else if (bufferedSeconds <= _IN_AD_HOLE_EDGE_SECONDS) {
+		_InAdFreezeState.pausedAfterDraining = true;
+		_InAdFreezeState.refilledAt = 0;
+	} else if (
+		_InAdFreezeState.pausedAfterDraining &&
+		Number(video.readyState) >= 3 &&
+		bufferedSeconds >= _IN_AD_DRAINED_PAUSE_RESUME_SECONDS
+	) {
+		_InAdFreezeState.refilledAt ||= now;
+		if (
+			now - _InAdFreezeState.refilledAt >= _IN_AD_HOLE_SKIP_MS &&
+			_resumeInterruptedVideo(video, safeMediaKey)
+		) {
+			_InAdFreezeState.pausedAfterDraining = false;
+			_log(
+				`Player still paused at ${currentTime.toFixed(2)}s after running out of video, with ${bufferedSeconds.toFixed(1)}s buffered again; resuming it`,
+				"info",
+			);
+			return;
+		}
+	}
 	if (!actionDue && !atBufferedHole) {
 		return;
 	}
