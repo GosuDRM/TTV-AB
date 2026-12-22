@@ -14945,7 +14945,7 @@ describe("replacement ad pod summary", () => {
 		expect(line).not.toContain("ads.example");
 	});
 
-	it("keeps at most 12 entries per break and starts again with the next break", () => {
+	it("keeps at most 16 entries per break and starts again with the next break", () => {
 		const info = makeInfo({
 			MediaType: "live",
 			MediaKey: "live:testchannel",
@@ -14954,17 +14954,17 @@ describe("replacement ad pod summary", () => {
 		const replacement = T<
 			(info: unknown, text: string, source: string) => void
 		>("_noteReplacementAdPod");
-		for (let index = 0; index < 15; index++)
+		for (let index = 0; index < 19; index++)
 			replacement(info, playlist(ad(`a${index}`, 10, 0)), `type${index}`);
 		summarize(info);
 		const [line] = logs.filter((entry) =>
 			entry.startsWith("[Break] replacement"),
 		);
-		expect(line.match(/ @3\.0s /g)).toHaveLength(12);
+		expect(line.match(/ @3\.0s /g)).toHaveLength(16);
 		expect(line).toContain(
-			"type11 @3.0s midroll 1/6 30.0s [ad segments]; 3 more not listed",
+			"type15 @3.0s midroll 1/6 30.0s [ad segments]; 3 more not listed",
 		);
-		expect(line).not.toContain("type12");
+		expect(line).not.toContain("type16");
 		info.VisibleAdStartedAt = 0;
 		replacement(info, playlist(ad("ignored", 10, 0)), "site");
 		info.VisibleAdStartedAt = cycleStartedAt + 60_000;

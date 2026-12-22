@@ -890,6 +890,13 @@ const _RequestedBackupTokenVariants = new WeakMap<
 >();
 
 const _MIDROLL_LEAD_TOKEN_VARIANT = "android";
+const _MIDROLL_LEAD_TOKEN_VARIANTS: Record<string, string> = {
+	site: _MIDROLL_LEAD_TOKEN_VARIANT,
+	channel_home_live: "signed-in",
+	dashboard: "signed-in",
+	popout: "signed-in",
+	mobile_web: "mobile_feed-signed-in",
+};
 const _MIDROLL_LEAD_RETRY_MS = 5000;
 const _TOKEN_VARIANT_UNANSWERED = 0;
 
@@ -902,10 +909,24 @@ const _SIGNED_OUT_BACKUP_TOKEN_VARIANT = "signed-out";
 
 const _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS: Record<
 	string,
-	{ platform: string; signedOut: boolean }
+	{ playerType?: string; platform?: string; signedOut: boolean }
 > = {
-	"picture-by-picture": { platform: "web", signedOut: false },
-	mobile_feed: { platform: "android", signedOut: true },
+	"picture-by-picture": {
+		playerType: "picture-by-picture",
+		platform: "web",
+		signedOut: false,
+	},
+	mobile_feed: {
+		playerType: "mobile_feed",
+		platform: "android",
+		signedOut: true,
+	},
+	"mobile_feed-signed-in": {
+		playerType: "mobile_feed",
+		platform: "android",
+		signedOut: false,
+	},
+	"signed-in": { signedOut: false },
 };
 
 const _PICTURE_BY_PICTURE_PLAYER_VARIANT = "pbyp-player";
@@ -1351,12 +1372,13 @@ function _noteSignedOutFirstFailure(
 
 function _getTokenVariantRetryAt(
 	info: TTVABStreamInfo,
+	playerType: string,
 	variant: string,
 	cycleStartedAt: number,
 ) {
 	const requested = _RequestedBackupTokenVariants.get(info);
 	return requested?.cycleStartedAt === cycleStartedAt
-		? requested.variants.get(variant)
+		? requested.variants.get(`${playerType}/${variant}`)
 		: undefined;
 }
 
@@ -1370,7 +1392,8 @@ function _getNextBackupTokenVariant(
 	const variants = _getBackupTokenVariants(info, playerType);
 	for (const variant of variants.slice(variants.indexOf(previousVariant) + 1)) {
 		if (
-			Date.now() < (_getTokenVariantRetryAt(info, variant, cycleStartedAt) ?? 0)
+			Date.now() <
+			(_getTokenVariantRetryAt(info, playerType, variant, cycleStartedAt) ?? 0)
 		)
 			continue;
 		const signedInSession = _SIGNED_IN_BACKUP_TOKEN_VARIANTS[variant];
@@ -1390,6 +1413,7 @@ function _getNextBackupTokenVariant(
 
 function _noteRequestedBackupTokenVariant(
 	info: TTVABStreamInfo,
+	playerType: string,
 	variant: string | null | undefined,
 	cycleStartedAt: number,
 	retryAt = Number.POSITIVE_INFINITY,
@@ -1400,29 +1424,45 @@ function _noteRequestedBackupTokenVariant(
 		record = { cycleStartedAt, variants: new Map() };
 		_RequestedBackupTokenVariants.set(info, record);
 	}
-	record.variants.set(variant, retryAt);
+	record.variants.set(`${playerType}/${variant}`, retryAt);
 }
 
 function _getLeadBackupTokenVariant(
 	info: TTVABStreamInfo,
 	playerType: string,
 	cycleStartedAt: number,
+	bridgeFailed = false,
 ) {
+	const variant = _MIDROLL_LEAD_TOKEN_VARIANTS[playerType];
 	const entry = info.BackupEncodingsM3U8Cache?.[playerType];
-	return playerType === "site" &&
-		_getIdentifiedLiveAdRollType(info) === "midroll" &&
-		_hasSignedInViewerAuthorization() &&
-		_shouldBridgeHeldAutoplayDuringSearch(info) &&
-		(!entry || _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt)) &&
-		_getTokenVariantRetryAt(
-			info,
-			_MIDROLL_LEAD_TOKEN_VARIANT,
-			cycleStartedAt,
-		) !== _TOKEN_VARIANT_UNANSWERED &&
-		_getNextBackupTokenVariant(info, playerType, null, cycleStartedAt) ===
-			_MIDROLL_LEAD_TOKEN_VARIANT
-		? _MIDROLL_LEAD_TOKEN_VARIANT
-		: null;
+	if (
+		!variant ||
+		_getIdentifiedLiveAdRollType(info) !== "midroll" ||
+		!_hasSignedInViewerAuthorization() ||
+		(entry && !_isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt))
+	)
+		return null;
+	const retryAt = _getTokenVariantRetryAt(
+		info,
+		playerType,
+		variant,
+		cycleStartedAt,
+	);
+	const holdsBridge = _shouldBridgeHeldAutoplayDuringSearch(info);
+	const canLead =
+		playerType === "site"
+			? holdsBridge &&
+				retryAt !== _TOKEN_VARIANT_UNANSWERED &&
+				_getNextBackupTokenVariant(info, playerType, null, cycleStartedAt) ===
+					variant
+			: retryAt === undefined &&
+				(info._LastServedPlaylistKind === "hold" ||
+					(holdsBridge && !bridgeFailed)) &&
+				!(
+					info.IsUsingBackupStream && info.ActiveBackupPlayerType === playerType
+				) &&
+				_shouldRequestSignedOutFirst(info, playerType, cycleStartedAt);
+	return canLead ? variant : null;
 }
 
 function _canLeadDuringSiteCooldown(
@@ -1435,6 +1475,7 @@ function _canLeadDuringSiteCooldown(
 			info.FailedBackupPlayerTypes.get("site") &&
 		_getTokenVariantRetryAt(
 			info,
+			"site",
 			_MIDROLL_LEAD_TOKEN_VARIANT,
 			cycleStartedAt,
 		) === undefined &&
@@ -5257,7 +5298,7 @@ function _logAdBreakSummary(
 	);
 }
 
-const _REPLACEMENT_AD_POD_ENTRY_LIMIT = 12;
+const _REPLACEMENT_AD_POD_ENTRY_LIMIT = 16;
 
 function _sanitizeDiagnosticWord(value, maxLength = 24) {
 	return String(value ?? "")
@@ -15194,7 +15235,7 @@ async function _searchBackupStream(
 				foregroundQualityProbeAttempted = true;
 				info._ForegroundQualityProbeAppliedAt = foregroundQualityProbeAt;
 			}
-			if (checkedTypes.length < 16)
+			if (checkedTypes.length < 20)
 				checkedTypes.push(keptSession ? `${pt}/${_KEPT_SESSION_VARIANT}` : pt);
 			const typeBudgetAt = Date.now() + _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS;
 			const typeDeadlineAt =
@@ -15234,7 +15275,12 @@ async function _searchBackupStream(
 			const leadTokenVariant =
 				keptSession || earlyRetry || isExactEnhancedPass
 					? null
-					: _getLeadBackupTokenVariant(info, pt, cycleStartedAt);
+					: _getLeadBackupTokenVariant(
+							info,
+							pt,
+							cycleStartedAt,
+							Boolean(bridge.outcome.reason),
+						);
 			if (leadTokenVariant) info.BackupEncodingsM3U8Cache[pt] = null;
 			let nextTokenVariant = leadTokenVariant;
 			let attemptLimit = isCooldownLead ? 1 : leadTokenVariant ? 3 : 2;
@@ -15266,14 +15312,20 @@ async function _searchBackupStream(
 				nextTokenVariant = null;
 				attemptTokenVariant = tokenVariant;
 				const isLeadAttempt = j === 0 && leadTokenVariant !== null;
-				_noteRequestedBackupTokenVariant(info, tokenVariant, cycleStartedAt);
+				_noteRequestedBackupTokenVariant(
+					info,
+					pt,
+					tokenVariant,
+					cycleStartedAt,
+				);
 				isTokenVariantRetry = Boolean(tokenVariant);
 				const playerTypeVariant = tokenVariant
 					? _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS[tokenVariant]
 					: null;
-				const tokenPlayerType = playerTypeVariant ? tokenVariant : pt;
-				const tokenPlatform =
-					playerTypeVariant?.platform || tokenVariant || null;
+				const tokenPlayerType = playerTypeVariant?.playerType || pt;
+				const tokenPlatform = playerTypeVariant
+					? playerTypeVariant.platform || null
+					: tokenVariant;
 				if (omitViewerHeaders) {
 					if (
 						Math.max(
@@ -15360,7 +15412,7 @@ async function _searchBackupStream(
 					_PreBreakSessionTriedCycles.set(info, cycleStartedAt);
 					isTokenVariantRetry = true;
 					attemptLimit++;
-					if (checkedTypes.length < 16)
+					if (checkedTypes.length < 20)
 						checkedTypes.push(`${pt}/${_PRE_BREAK_SESSION_VARIANT}`);
 					encCache = info.BackupEncodingsM3U8Cache[pt] = {
 						m3u8: preBreakSession.m3u8,
@@ -15385,7 +15437,7 @@ async function _searchBackupStream(
 				if (pictureByPictureMaster) {
 					pictureByPicturePlayerChecked = true;
 					attemptLimit++;
-					if (checkedTypes.length < 16)
+					if (checkedTypes.length < 20)
 						checkedTypes.push(`${pt}/${_PICTURE_BY_PICTURE_PLAYER_VARIANT}`);
 					encCache = info.BackupEncodingsM3U8Cache[pt] = {
 						m3u8: pictureByPictureMaster.m3u8,
@@ -15420,6 +15472,7 @@ async function _searchBackupStream(
 					encCache?.tokenVariant &&
 					info.ActiveBackupPlayerType !== pt &&
 					(encCache.tokenVariant === _PRE_BREAK_SESSION_VARIANT ||
+						encCache.tokenVariant === _MIDROLL_LEAD_TOKEN_VARIANTS[pt] ||
 						_getBackupTokenVariants(info, pt).includes(encCache.tokenVariant))
 				)
 					isTokenVariantRetry = true;
@@ -15457,9 +15510,9 @@ async function _searchBackupStream(
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
-					if (tokenVariant && checkedTypes.length < 16)
+					if (tokenVariant && checkedTypes.length < 20)
 						checkedTypes.push(`${pt}/${tokenVariant}`);
-					if (signedInFallback && checkedTypes.length < 16)
+					if (signedInFallback && checkedTypes.length < 20)
 						checkedTypes.push(
 							`${pt}/${_hasSignedInViewerAuthorization() ? "signed-in" : "this-browser"}`,
 						);
@@ -16266,10 +16319,10 @@ async function _searchBackupStream(
 											cycleStartedAt,
 										) === "android";
 									const isMidrollLeadSession =
-										pt === "site" &&
 										!earlyRetry &&
-										activeCacheEntry?.tokenVariant ===
-											_MIDROLL_LEAD_TOKEN_VARIANT &&
+										Boolean(activeCacheEntry?.tokenVariant) &&
+										activeCacheEntry.tokenVariant ===
+											_MIDROLL_LEAD_TOKEN_VARIANTS[pt] &&
 										_getIdentifiedLiveAdRollType(info) === "midroll";
 									const wasCleanCandidate =
 										pt !== "autoplay" &&
@@ -16324,9 +16377,10 @@ async function _searchBackupStream(
 											info.LoggedBackupAdsByType = new Set();
 										}
 										info.LoggedBackupAdsByType.add(pt);
-										if (isMidrollLeadSession)
+										if (isMidrollLeadSession && pt === "site")
 											_noteRequestedBackupTokenVariant(
 												info,
+												pt,
 												_MIDROLL_LEAD_TOKEN_VARIANT,
 												cycleStartedAt,
 												Date.now() + _MIDROLL_LEAD_RETRY_MS,
@@ -16499,6 +16553,7 @@ async function _searchBackupStream(
 			if (attemptTokenVariant && typeController?.signal.aborted)
 				_noteRequestedBackupTokenVariant(
 					info,
+					pt,
 					attemptTokenVariant,
 					cycleStartedAt,
 					_TOKEN_VARIANT_UNANSWERED,
