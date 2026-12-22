@@ -294,7 +294,10 @@ async function _getLogExportDecoderSupport(environment = {
     mediaCapabilities: typeof navigator !== "undefined" ? navigator.mediaCapabilities : null,
 }, timeoutMs = 1000, profiles = null) {
     const probes = profiles
-        ? profiles.map((codec) => [codec, `video/mp4; codecs="${codec}"`])
+        ? profiles.map((codec) => [
+            codec.startsWith("av01.") ? "AV1" : "HEVC",
+            `video/mp4; codecs="${codec}"`,
+        ])
         : _LOG_EXPORT_DECODER_PROBES;
     const results = await Promise.all(probes.map(async ([name, contentType]) => {
         let support = "unknown";
@@ -320,11 +323,13 @@ async function _getLogExportDecoderSupport(environment = {
                     },
                 })), timeoutMs, null);
                 if (info && typeof info.supported === "boolean") {
+                    const notes = [
+                        info.smooth === false ? "may drop frames" : "",
+                        info.powerEfficient === false ? "uses more power" : "",
+                    ].filter(Boolean);
                     support = !info.supported
                         ? "no"
-                        : info.powerEfficient === true
-                            ? "yes (power efficient)"
-                            : "yes";
+                        : `yes${notes.length ? ` (${notes.join(", ")})` : ""}`;
                 }
             }
         }
@@ -372,7 +377,13 @@ function _readLogExportExtensionSettings(timeoutMs = 1000) {
                     resolve(unavailable);
                     return;
                 }
-                resolve(`Ad Break Timer ${result.ttvAdTimerEnabled === true ? "enabled" : "disabled"} | Turbo ${result.ttvTurboMode === true ? "enabled" : "disabled"}\nSaved settings: Ad Blocking ${result.ttvAdblockEnabled === false ? "disabled" : "enabled"} | Ad Spoofing ${result.ttvAdSpoofingEnabled === false ? "disabled" : "enabled"} | Low Quality Fallback ${result.ttvAutoplayBackupEnabled === false ? "disabled" : "enabled"}`);
+                resolve([
+                    `Ad Blocking ${result.ttvAdblockEnabled === false ? "disabled" : "enabled"}`,
+                    `Ad Spoofing ${result.ttvAdSpoofingEnabled === false ? "disabled" : "enabled"}`,
+                    `Low Quality Fallback ${result.ttvAutoplayBackupEnabled === false ? "disabled" : "enabled"}`,
+                    `Ad Break Timer ${result.ttvAdTimerEnabled === true ? "enabled" : "disabled"}`,
+                    `Turbo ${result.ttvTurboMode === true ? "enabled" : "disabled"}`,
+                ].join(" | "));
             });
         }
         catch {
@@ -483,10 +494,8 @@ function _formatLogContextLines(value) {
         `Low Quality Fallback ${pageState.autoplayBackupEnabled ? "enabled" : "disabled"}`,
         `Allowed channels ${pageState.adsAllowedChannelCount}${pageState.adsAllowedOnChannel ? " (ads allowed on this channel)" : ""}`,
     ].join(" | ");
-    const lines = [
-        `Settings: ${settings}`,
-        `Page state: ${_stringifyLogExportValue(pageState)}`,
-    ];
+    const lines = [`Settings in this tab: ${settings}`];
+    const details = [`Page state: ${_stringifyLogExportValue(pageState)}`];
     const media = context.media;
     const selectedQuality = _sanitizeLogExportText(media?.selectedQuality, 96).replace(/\n/g, " ") ||
         "unknown";
@@ -526,11 +535,11 @@ function _formatLogContextLines(value) {
         lines.push(`Worker recovery: ${phase}, ${attempts}/3 reloads used | Degraded page-side fallback: ${workerRecovery.degradedFallback === true ? "on" : "off"}`);
     }
     if (Array.isArray(context.workers)) {
-        lines.push(`Workers: ${_stringifyLogExportValue(context.workers)}`);
+        details.push(`Workers: ${_stringifyLogExportValue(context.workers)}`);
     }
     if (Array.isArray(context.workerFailures) &&
         context.workerFailures.length > 0) {
-        lines.push(`Worker failures: ${_stringifyLogExportValue(context.workerFailures, 32000)}`);
+        details.push(`Worker failures: ${_stringifyLogExportValue(context.workerFailures, 32000)}`);
     }
     const serving = context.serving;
     if (serving &&
@@ -556,12 +565,12 @@ function _formatLogContextLines(value) {
             lines.push(`Stream qualities: ${catalog}`);
     }
     if (context.media && typeof context.media === "object") {
-        lines.push(`Media state: ${_stringifyLogExportValue(context.media)}`);
+        details.push(`Media state: ${_stringifyLogExportValue(context.media)}`);
     }
     if (context.recovery && typeof context.recovery === "object") {
-        lines.push(`Post-ad recovery: ${_stringifyLogExportValue(context.recovery)}`);
+        details.push(`Post-ad recovery: ${_stringifyLogExportValue(context.recovery)}`);
     }
-    return lines;
+    return [...lines, "Details for debugging:", ...details];
 }
 function _describeLogCollectionError(value) {
     const labels = {
@@ -863,7 +872,7 @@ function _formatLogIncident(result) {
         ? `${Number(media.width)}x${Number(media.height)}`
         : "unknown";
     return [
-        `Latest break: ${clean(key)} cycle ${cycle} | Worker ${generation ? `g${generation}` : "unknown"} | ${status}`,
+        `Latest break: ${clean(key)} cycle ${cycle} | started ${_formatLogExportTimestamp(cycle)} | Worker ${generation ? `g${generation}` : "unknown"} | ${status}`,
         ...(returns.length
             ? returns.map((attempt, index) => active || index < returns.length - 1
                 ? `Interrupted return: ${attempt}`
@@ -877,7 +886,7 @@ function _formatLogIncident(result) {
         `At capture: selected ${clean(media?.selectedQuality)} | ${active ? "last served" : "served"} ${clean(serving?.source)}${serving?.served === "native" && serving.resolution ? ` ${clean(serving.resolution)}` : ""} | observed ${resolution}`,
         ...earlier
             .slice(0, 8)
-            .map(([started, incident]) => `Earlier break: ${clean(key)} cycle ${started} | Worker ${incident.generation ? `g${incident.generation}` : "unknown"} | ${incident.status} | ${incident.returns.at(-1) || "Path: unknown"}${incident.advance ? ` | ${incident.advance}` : ""} | Rebuffering: ${incident.stalls}`),
+            .map(([started, incident]) => `Earlier break: ${clean(key)} cycle ${started} | started ${_formatLogExportTimestamp(started)} | Worker ${incident.generation ? `g${incident.generation}` : "unknown"} | ${incident.status} | ${incident.returns.at(-1) || "Path: unknown"}${incident.advance ? ` | ${incident.advance}` : ""} | Rebuffering: ${incident.stalls}`),
         ...(earlier.length > 8
             ? [`${earlier.length - 8} older breaks omitted from summary`]
             : []),
@@ -1005,11 +1014,11 @@ async function _buildLogExport(isCancelled = () => false, onCoverage) {
         `Version: ${manifestVersion}`,
         `Browser: ${browser}`,
         `OS: ${operatingSystem}`,
-        `Decoder support: ${decoderSupport} (1920x1080, 60 fps, 6 Mbps probe)`,
-        `Extension settings: ${extensionSettings}`,
+        `Browser can play at 1080p60: ${decoderSupport}`,
+        `Saved settings: ${extensionSettings}`,
         `Site access: ${siteAccess === true ? "granted" : siteAccess === false ? "not granted" : "unknown"}`,
         `Exported: ${exportedAt.toISOString()}`,
-        `Local time: ${_formatLogExportLocalTime(exportedAt)}`,
+        `Local time: ${_formatLogExportLocalTime(exportedAt)} (log times below are in UTC)`,
         "",
     ];
     if (siteAccess === false) {
@@ -1065,7 +1074,7 @@ async function _buildLogExport(isCancelled = () => false, onCoverage) {
             const capability = await _getLogExportDecoderSupport(undefined, 1000, profiles);
             if (isCancelled())
                 return "";
-            headerLines.splice(5, 0, `2560x1440 capability probe (60 fps, 12 Mbps): ${capability}`);
+            headerLines.splice(5, 0, `Browser can play at 1440p60: ${capability}`);
             parts.push(headerLines.join("\n"));
             usedCharacters = parts[0].length;
         }
