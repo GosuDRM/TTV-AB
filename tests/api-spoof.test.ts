@@ -730,6 +730,47 @@ describe("_notifyAdComplete", () => {
 		]);
 	});
 
+	it.each([true, false])(
+		"reports the ad with the viewer's own session, signed in=%s",
+		async (signedIn) => {
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				AuthorizationHeader: signedIn ? "OAuth viewer" : null,
+				ClientIntegrityHeader: signedIn ? "integrity" : null,
+				ClientVersion: "version",
+				ClientSession: "session",
+			});
+			const requests: Array<Record<string, string>> = [];
+			g._fetchViaWorkerBridge = async (
+				_url: string,
+				options: { headers: Record<string, string> },
+			) => {
+				requests.push(options.headers);
+				return new Response("[]", { status: 200 });
+			};
+			await T<(text: string, info: Record<string, unknown>) => Promise<void>>(
+				"_notifyAdComplete",
+			)(adRange(0), {
+				MediaType: "live",
+				MediaKey: "live:testchannel",
+				ChannelName: "testchannel",
+				VisibleAdStartedAt: Date.now(),
+				SpoofedAdIds: new Set(),
+				ObservedAdPodIds: new Set(),
+			});
+			expect(requests).toHaveLength(1);
+			expect(requests[0]).toEqual({
+				"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
+				"X-Device-Id": "device",
+				"Client-Version": "version",
+				"Client-Session-Id": "session",
+				...(signedIn && {
+					Authorization: "OAuth viewer",
+					"Client-Integrity": "integrity",
+				}),
+			});
+		},
+	);
+
 	it("records declared pod progress even when spoofing is disabled", async () => {
 		const notify =
 			T<

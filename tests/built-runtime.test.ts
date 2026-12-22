@@ -176,6 +176,7 @@ describe("shipped content script and worker", () => {
 		);
 		expect(listeners).toHaveLength(1);
 		expect(scope.__TTVAB_STATE__.PageMediaKey).toBe("live:buildtest");
+		expect(scope.__TTVAB_STATE__.PagePlaybackVisibleSinceAt).toBeGreaterThan(0);
 		expect(scope.__TTVAB_STATE__).not.toBe(state);
 		expect(scope.postMessage).toHaveBeenCalledWith({
 			__ttvabWorkerBridge: true,
@@ -392,6 +393,8 @@ describe("mid-break quality in the shipped script and worker", () => {
 		catchesUpAt = 15,
 		marked = false,
 		polls = "selected",
+		offAt = Number.POSITIVE_INFINITY,
+		onAt = Number.POSITIVE_INFINITY,
 	} = {}) {
 		vi.useFakeTimers();
 		const epoch = Date.parse("2026-12-17T13:00:00Z");
@@ -484,6 +487,7 @@ describe("mid-break quality in the shipped script and worker", () => {
 					];
 				}),
 			].join("\n");
+		let twitchPlaylist = "";
 		const raw = vi.fn(async (input: RequestInfo | URL, opts?: RequestInit) => {
 			const url = new URL(String(input));
 			if (url.href === masterUrl) return new Response(master("native", groups));
@@ -516,24 +520,24 @@ describe("mid-break quality in the shipped script and worker", () => {
 				);
 			const segment = (index: number) =>
 				`https://edge.example/${ad ? "stitched-ad" : type}/${group}/segment-${seq + index}.ts`;
-			return new Response(
-				[
-					"#EXTM3U",
-					"#EXT-X-TARGETDURATION:2",
-					`#EXT-X-MEDIA-SEQUENCE:${seq}`,
-					...(ad
-						? [
-								`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="PREROLL",START-DATE="${new Date(epoch).toISOString()}",DURATION=120,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"`,
-							]
-						: []),
-					...Array.from({ length: 4 }, (_, i) => [
-						`#EXT-X-PROGRAM-DATE-TIME:${new Date(epoch + (seq - 404 + i) * 2000).toISOString()}`,
-						`#EXTINF:2.000,${ad ? "stitched-ad" : "live"}`,
-						segment(i),
-					]).flat(),
-					...(prefetch && !ad ? [`#EXT-X-TWITCH-PREFETCH:${segment(4)}`] : []),
-				].join("\n"),
-			);
+			const playlist = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:2",
+				`#EXT-X-MEDIA-SEQUENCE:${seq}`,
+				...(ad
+					? [
+							`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="PREROLL",START-DATE="${new Date(epoch).toISOString()}",DURATION=120,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"`,
+						]
+					: []),
+				...Array.from({ length: 4 }, (_, i) => [
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date(epoch + (seq - 404 + i) * 2000).toISOString()}`,
+					`#EXTINF:2.000,${ad ? "stitched-ad" : "live"}`,
+					segment(i),
+				]).flat(),
+				...(prefetch && !ad ? [`#EXT-X-TWITCH-PREFETCH:${segment(4)}`] : []),
+			].join("\n");
+			if (type === "native") twitchPlaylist = playlist;
+			return new Response(playlist);
 		});
 		const { scope, listeners } = startBuiltWorker(worker, raw);
 		Object.assign(scope, {
@@ -571,6 +575,7 @@ describe("mid-break quality in the shipped script and worker", () => {
 		const observations: string[] = [];
 		const aborts: string[] = [];
 		let changed = false;
+		let off = false;
 		let sent = false;
 		let eventIndex = 0;
 		for (let i = 0; seconds() < 80 && i < 80; i++) {
@@ -583,6 +588,17 @@ describe("mid-break quality in the shipped script and worker", () => {
 				message: { key: "Pong", value: null },
 			});
 			deliver();
+			if (off !== (seconds() >= offAt && seconds() < onAt)) {
+				off = !off;
+				for (const listener of listeners)
+					listener({
+						data: {
+							__ttvabWorkerBridge: true,
+							message: { key: "UpdateToggleState", value: !off },
+						},
+					});
+				expect(runtime.CurrentAdMediaKey).toBeNull();
+			}
 			if (
 				changed &&
 				!sent &&
@@ -601,10 +617,12 @@ describe("mid-break quality in the shipped script and worker", () => {
 				aborts.push(`${seconds()}s ${e.message}`);
 				return "aborted";
 			});
-			expect(body).not.toContain("stitched-ad");
-			const group =
-				body.match(/edge\.example\/[^/]+\/([^/]+)\/segment-/)?.[1] ||
-				(body === "aborted" ? "abort" : "hold");
+			if (off) expect(body).toBe(twitchPlaylist);
+			else expect(body).not.toContain("stitched-ad");
+			const group = off
+				? "Twitch"
+				: body.match(/edge\.example\/[^/]+\/([^/]+)\/segment-/)?.[1] ||
+					(body === "aborted" ? "abort" : "hold");
 			if (served.at(-1) !== group) {
 				served.push(group);
 				observations.push(`${seconds()}s ${group}`);
@@ -650,6 +668,16 @@ describe("mid-break quality in the shipped script and worker", () => {
 			expect(result.served, result.trace).toEqual(["360p30", to]);
 		},
 	);
+	it("passes Twitch's own stream on while blocking is turned off during the ads", async () => {
+		const { aborts, served, trace } = await play({
+			to: "720p60",
+			offAt: 24,
+			onAt: 40,
+		});
+		expect(aborts).toEqual([]);
+		expect(served.slice(0, 3), trace).toEqual(["360p30", "720p60", "Twitch"]);
+		expect(served.at(-1), trace).toBe("720p60");
+	});
 	it("keeps an unchanged clean 720p stream", async () => {
 		const result = await play({ to: "720p60" });
 		expect(result.served, result.trace).toEqual(["360p30", "720p60"]);

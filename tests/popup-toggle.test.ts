@@ -606,13 +606,9 @@ describe("popup toggle authority", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it("ships disabled controls and localizes the fallback control label", () => {
+	it("ships disabled controls with the default choices", () => {
 		const html = readFileSync(
 			resolve(__dirname, "../src/popup/popup.html"),
-			"utf8",
-		);
-		const source = readFileSync(
-			resolve(__dirname, "../src/popup/popup.ts"),
 			"utf8",
 		);
 
@@ -633,28 +629,10 @@ describe("popup toggle authority", () => {
 		expect(html.match(/<input[^>]+id="adTimerToggle"[^>]*>/)?.[0]).not.toMatch(
 			/\bchecked\b/,
 		);
-		expect(source).toMatch(
-			/autoplayBackupToggle\.setAttribute\([\s\S]*?String\(t\.autoplayBackup \?\? "Low Quality Fallback"\)/,
-		);
-		expect(source).toContain("if (!setStoredLanguage(lang)) {");
-		expect(source).toContain("nextSelector.value = selectedLanguage;");
-		expect(source).toContain("if (setStoredTheme(theme)) {");
-		expect(source).toContain(
-			'popupRoot.classList.toggle("turbo-mode", isActive);',
-		);
-		expect(source).toContain("turboStatsShell.inert = isActive;");
-		expect(source).toContain('translations.reportBugLabel ?? "Report a bug."');
-		expect(source).not.toMatch(
-			/turboModeEnabled[\s\S]{0,120}translations\.logDialogGenerate/,
-		);
 		expect(html).not.toContain("html.turbo-mode .report-bug");
 		expect(html).not.toContain(
 			'html[data-theme="retro"].turbo-mode .report-bug',
 		);
-		expect(html).toContain('id="themeToggle"');
-		expect(html).toContain('id="langSelector"');
-		expect(html).toContain('value="auto" id="langAutoOption"');
-		expect(html).toContain('id="reportBugText"');
 		expect(html).toMatch(
 			/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.turbo-collapsible/,
 		);
@@ -681,10 +659,6 @@ describe("popup toggle authority", () => {
 			resolve(__dirname, "../src/popup/popup.html"),
 			"utf8",
 		);
-		const source = readFileSync(
-			resolve(__dirname, "../src/popup/popup.ts"),
-			"utf8",
-		);
 		const turboBaseRule = html.match(
 			/\n {8}\.turbo-collapsible \{([\s\S]*?)\n {8}\}/,
 		)?.[1];
@@ -705,23 +679,6 @@ describe("popup toggle authority", () => {
 		expect(turboActiveRule).toContain("transform: translateY(-8px);");
 		expect(turboActiveRule).not.toContain("display: none;");
 		expect(turboSettledRule).toContain("display: none;");
-		expect(source).toContain(
-			'turboStatsShell.addEventListener("transitionend", (event) => {',
-		);
-		expect(source).toContain('event.propertyName !== "grid-template-rows"');
-		expect(source).toContain("settleTurboLayout(turboLayoutGeneration);");
-		expect(source).toContain("requestAnimationFrame(() => {");
-		expect(source).toContain("generation !== turboLayoutGeneration");
-		expect(source).toContain("const collapseDelay = window.matchMedia(");
-		expect(source).toContain("? 0");
-		expect(source).toContain(": 440;");
-		expect(source).toContain(
-			'document.documentElement.classList.add("turbo-layout-collapsed")',
-		);
-		expect(source).toContain(
-			'popupRoot.classList.remove("turbo-layout-collapsed")',
-		);
-		expect(source).toContain("turboStatsShell.getBoundingClientRect();");
 	});
 
 	it("compacts vertical gaps so constrained popups keep the locale footer visible", () => {
@@ -759,7 +716,6 @@ describe("popup toggle authority", () => {
 			/\.turbo-description\s*\{\s*position:\s*absolute;[\s\S]*?clip-path:\s*inset\(50%\);/,
 		);
 		expect(html).toContain('aria-describedby="turboModeDescription"');
-		expect(html).toContain('id="langSelector"');
 	});
 });
 

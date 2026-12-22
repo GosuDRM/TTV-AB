@@ -7,6 +7,7 @@ import {
 	readFileSync,
 	rmSync,
 	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { findUnbuiltSources } from "./helpers/fresh-build";
 
 const require = createRequire(import.meta.url);
 const roots: string[] = [];
@@ -484,6 +486,28 @@ describe("packaged code only", () => {
 				tag,
 			]);
 	});
+});
+
+it("names the sources changed since the last build", () => {
+	const root = temporaryRoot("fresh-build");
+	const write = writer(root);
+	const at = (file: string, seconds: number) => {
+		write(file);
+		utimesSync(join(root, file), seconds, seconds);
+	};
+	at("src/modules/player.ts", 100);
+	at("src/popup/popup.html", 100);
+	at("build.ts", 100);
+	expect(findUnbuiltSources(root).sort()).toEqual([
+		"build.ts",
+		"src/modules/player.ts",
+		"src/popup/popup.html",
+	]);
+	at("dist/src/scripts/content.js", 200);
+	expect(findUnbuiltSources(root)).toEqual([]);
+	at("src/popup/popup.html", 300);
+	at("src/popup/notes.md", 300);
+	expect(findUnbuiltSources(root)).toEqual(["src/popup/popup.html"]);
 });
 
 describe("helpers shared by the popup and background", () => {

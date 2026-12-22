@@ -3411,6 +3411,44 @@ describe("worker recovery lifecycle", () => {
 		}
 	});
 
+	it.each([true, false])(
+		"restarts a player that never got its stream list, blocking on=%s",
+		(enabled) => {
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			Object.assign(state, {
+				IsAdStrippingEnabled: enabled,
+				PageMediaType: "live",
+				PageChannel: "testchannel",
+				PageVodID: null,
+				PageMediaKey: "live:testchannel",
+				CurrentAdChannel: "testchannel",
+				CurrentAdMediaKey: "live:testchannel",
+				AdPodProgressByMediaKey: {
+					"live:testchannel": { cycleStartedAt: 1234 },
+				},
+			});
+			const previousRecover = g._recoverCrashedWorker;
+			const recover = vi.fn(() => true);
+			g._recoverCrashedWorker = recover;
+			const harness = installWorkerMessageHarness();
+			try {
+				harness.worker.emitMessage({
+					key: "MediaBootstrapRecoveryNeeded",
+					mediaType: "live",
+					channel: "testchannel",
+					mediaKey: "live:testchannel",
+					pageChannel: "testchannel",
+					pageMediaKey: "live:testchannel",
+					cycleStartedAt: 1234,
+				});
+				expect(recover).toHaveBeenCalledTimes(enabled ? 1 : 0);
+			} finally {
+				harness.restore();
+				g._recoverCrashedWorker = previousRecover;
+			}
+		},
+	);
+
 	it("drops queued ad recovery work after the master toggle turns off", () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 		Object.assign(state, {
@@ -3726,60 +3764,69 @@ describe("worker recovery lifecycle", () => {
 		});
 	});
 
-	it("returns provisional terminal authority when an auxiliary worker terminates", () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(1000);
-		const harness = installWorkerMessageHarness();
-		const playbackOwner = harness.worker;
-		const provisionalClaimant = harness.createWorker();
-		Object.assign(playbackOwner as unknown as Record<string, unknown>, {
-			__TTVABFirstPongAt: 1000,
-			__TTVABLastPongAt: 1000,
-			__TTVABPlaybackObservedAtByMediaKey: new Map([
-				["live:testchannel", 1000],
-			]),
-		});
-		(g._WorkerPlaybackOwnerGenerationByContext as Map<string, number>).set(
-			"live:testchannel",
-			1,
-		);
-		const controls = g._pageAdCycleControlByMediaKey as Map<
-			string,
-			{ workerGeneration: number; latestEventAt: number }
-		>;
-		const relayAbort = vi.fn();
-		const provisionalWorkerState = provisionalClaimant as unknown as {
-			__TTVABFetchControllers: Map<string, { abort: () => void }>;
-		};
-		provisionalWorkerState.__TTVABFetchControllers.set("relay-1", {
-			abort: relayAbort,
-		});
-
-		try {
-			expect(
-				T<
-					(
-						mediaKey: string,
-						cycleStartedAt: number,
-						workerGeneration: number,
-						eventAt: number,
-					) => boolean
-				>("_claimPageAdCycleControl")("live:testchannel", 100, 2, 1000),
-			).toBe(true);
-			provisionalClaimant.terminate();
-			expect(relayAbort).toHaveBeenCalledOnce();
-			expect(provisionalWorkerState.__TTVABFetchControllers.size).toBe(0);
-			expect((g._S as { workers: unknown[] }).workers).not.toContain(
-				provisionalClaimant,
-			);
-			expect(controls.get("live:testchannel")).toMatchObject({
-				workerGeneration: 1,
-				latestEventAt: 1000,
+	it.each(["is terminated", "crashes"])(
+		"returns provisional terminal authority when an auxiliary worker %s",
+		(how) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1000);
+			const harness = installWorkerMessageHarness();
+			const playbackOwner = harness.worker;
+			const provisionalClaimant = harness.createWorker();
+			Object.assign(playbackOwner as unknown as Record<string, unknown>, {
+				__TTVABFirstPongAt: 1000,
+				__TTVABLastPongAt: 1000,
+				__TTVABPlaybackObservedAtByMediaKey: new Map([
+					["live:testchannel", 1000],
+				]),
 			});
-		} finally {
-			harness.restore();
-		}
-	});
+			(g._WorkerPlaybackOwnerGenerationByContext as Map<string, number>).set(
+				"live:testchannel",
+				1,
+			);
+			const controls = g._pageAdCycleControlByMediaKey as Map<
+				string,
+				{ workerGeneration: number; latestEventAt: number }
+			>;
+			const relayAbort = vi.fn();
+			const provisionalWorkerState = provisionalClaimant as unknown as {
+				__TTVABFetchControllers: Map<string, { abort: () => void }>;
+			};
+			provisionalWorkerState.__TTVABFetchControllers.set("relay-1", {
+				abort: relayAbort,
+			});
+
+			try {
+				expect(
+					T<
+						(
+							mediaKey: string,
+							cycleStartedAt: number,
+							workerGeneration: number,
+							eventAt: number,
+						) => boolean
+					>("_claimPageAdCycleControl")("live:testchannel", 100, 2, 1000),
+				).toBe(true);
+				if (how === "crashes") {
+					provisionalClaimant.dispatchEvent(
+						Object.assign(new Event("error"), { message: "runtime error" }),
+					);
+				} else {
+					provisionalClaimant.terminate();
+					expect(relayAbort).toHaveBeenCalledOnce();
+					expect(provisionalWorkerState.__TTVABFetchControllers.size).toBe(0);
+				}
+				expect((g._S as { workers: unknown[] }).workers).not.toContain(
+					provisionalClaimant,
+				);
+				expect(controls.get("live:testchannel")).toMatchObject({
+					workerGeneration: 1,
+					latestEventAt: 1000,
+				});
+			} finally {
+				harness.restore();
+			}
+		},
+	);
 
 	it("renews exact resume intent before clearing the active ad context", () => {
 		vi.useFakeTimers();
@@ -9159,6 +9206,82 @@ describe("bounded long-session registries", () => {
 		expect(reloads["live:history39"]).toBe(41);
 		expect(reloads["live:history0"]).toBeUndefined();
 	});
+});
+
+describe("viewer session on Twitch's own requests", () => {
+	it.each(["object", "lower-case object", "Headers", "list", "Request"])(
+		"passes sign-in headers sent as %s to the workers once",
+		async (form) => {
+			const originalFetch = window.fetch;
+			const originalRealFetch = window.__TTVAB_REAL_FETCH__;
+			const originalBroadcast = g._broadcastWorkers;
+			const nativeFetch = vi.fn(async () => Response.json({ data: {} }));
+			const broadcast = vi.fn();
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			const captured = {
+				ClientIntegrityHeader: "integrity",
+				AuthorizationHeader: "OAuth viewer",
+				ClientVersion: "version",
+				ClientSession: "session",
+				GQLDeviceID: "device",
+			};
+			for (const key of Object.keys(captured)) state[key] = null;
+			window.fetch = nativeFetch as typeof fetch;
+			g._broadcastWorkers = broadcast;
+			const url = "https://gql.twitch.tv/gql";
+			const sent = {
+				"Client-Integrity": "integrity",
+				Authorization: "OAuth viewer",
+				"Client-Version": "version",
+				"Client-Session-Id": "session",
+				"X-Device-Id": "device",
+			};
+			const entries = Object.entries(sent);
+			const headers =
+				form === "Headers"
+					? new Headers(sent)
+					: form === "list"
+						? entries
+						: form === "lower-case object"
+							? Object.fromEntries(
+									entries.map(([key, value]) => [key.toLowerCase(), value]),
+								)
+							: sent;
+			const options = { method: "POST", headers, body: "{}" } as RequestInit;
+			const send = () =>
+				form === "Request"
+					? window.fetch(new Request(url, options))
+					: window.fetch(url, options);
+			try {
+				T<() => void>("_hookMainFetch")();
+				await send();
+				expect(state).toMatchObject(captured);
+				const updates = () =>
+					Object.fromEntries(
+						broadcast.mock.calls.map(([{ key, value }]) => [key, value]),
+					);
+				expect(updates()).toEqual({
+					UpdateClientIntegrityHeader: "integrity",
+					UpdateAuthorizationHeader: "OAuth viewer",
+					UpdateClientVersion: "version",
+					UpdateClientSession: "session",
+					UpdateDeviceId: "device",
+				});
+				await send();
+				expect(broadcast).toHaveBeenCalledTimes(5);
+				await window.fetch("https://example.invalid/gql", {
+					...options,
+					headers: { Authorization: "OAuth another-site" },
+				});
+				expect(state.AuthorizationHeader).toBe("OAuth viewer");
+				expect(nativeFetch).toHaveBeenCalledTimes(3);
+			} finally {
+				window.fetch = originalFetch;
+				window.__TTVAB_REAL_FETCH__ = originalRealFetch;
+				g._broadcastWorkers = originalBroadcast;
+			}
+		},
+	);
 });
 
 describe("MAIN VOD ad request guard", () => {
@@ -19378,6 +19501,77 @@ describe("worker mixed-codec master selection", () => {
 		},
 	);
 
+	it.each([
+		[
+			"clean video",
+			["#EXTINF:2.000,live", "https://a.example/live-1.ts"],
+			true,
+		],
+		["no video", [], false],
+		[
+			"an ad marker",
+			[
+				"#EXT-X-CUE-OUT:30",
+				"#EXTINF:2.000,live",
+				"https://a.example/live-1.ts",
+			],
+			false,
+		],
+		[
+			"an ad segment",
+			["#EXTINF:2.000,", "https://a.example/adsquared/live-1.ts"],
+			false,
+		],
+	])(
+		"checks a Previews replacement holding %s before offering it",
+		async (_name, lines, offered) => {
+			const originalFetch = g.fetch;
+			const originalFind = g._findBackupStream;
+			const m3u8 = ["#EXTM3U", "#EXT-X-TARGETDURATION:2", ...lines].join("\n");
+			const variant = "https://a.example/360.m3u8";
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				PageMediaType: "live",
+				PageChannel: "testchannel",
+				PageMediaKey: "live:testchannel",
+				IsAdStrippingEnabled: true,
+				AllowPreviewEmergencyAutoplayBackup: true,
+			});
+			g._findBackupStream = async (info: Record<string, unknown>) => {
+				Object.assign(info, {
+					LastCleanBackupAt: Date.now(),
+					LastCleanBackupPlayerType: "autoplay",
+					LastCleanBackupM3U8: m3u8,
+					LastCleanBackupCodecFamily: "avc",
+					LastCleanBackupResolution: "640x360",
+					BackupVariantUrls: new Set([variant]),
+					BackupVariantPlayerTypes: new Map([[variant, "autoplay"]]),
+					BackupEncodingsM3U8Cache: {
+						autoplay: {
+							m3u8: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=640x360,CODECS="avc1.4D401F,mp4a.40.2"\n${variant}`,
+							baseUrl: "https://a.example/master.m3u8",
+						},
+					},
+				});
+				return { type: "autoplay", m3u8 };
+			};
+			g.fetch = vi.fn(async () => {
+				throw new TypeError("Failed to fetch");
+			});
+			try {
+				T<() => void>("_hookWorkerFetch")();
+				const request = (g.fetch as typeof fetch)(
+					"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?sig=test",
+				).then((response) => response.text());
+				if (offered) expect(await request).toContain(variant);
+				else await expect(request).rejects.toThrow("Failed to fetch");
+			} finally {
+				g.fetch = originalFetch;
+				g._findBackupStream = originalFind;
+			}
+		},
+	);
+
 	it("bounds a stalled Previews fallback sweep and cools down immediate retries", async () => {
 		vi.useFakeTimers({ now: 100_000 });
 		const originalFetch = g.fetch;
@@ -23844,4 +24038,572 @@ describe("1440p ad blocking in the injected worker", () => {
 					}
 				});
 			}
+});
+
+describe("messages from the worker during a break", () => {
+	const mediaKey = "live:testchannel";
+	const cycleStartedAt = 190000;
+	const otherChannel = {
+		channel: "otherchannel",
+		mediaKey: "live:otherchannel",
+	};
+	const originals: Record<string, unknown> = {};
+	let harness: ReturnType<typeof installWorkerMessageHarness>;
+	let playerTask: Mock;
+	const state = () => g.__TTVAB_STATE__ as Record<string, unknown>;
+	const replace = (name: string, value: unknown) => {
+		if (!(name in originals)) originals[name] = g[name];
+		g[name] = value;
+		return value as Mock;
+	};
+	const send = (message: Record<string, unknown>) =>
+		harness.worker.emitMessage({
+			channel: "testchannel",
+			mediaKey,
+			pageChannel: "testchannel",
+			pageMediaKey: mediaKey,
+			cycleStartedAt,
+			...message,
+		});
+	const sentToWorker = () =>
+		harness.worker.messages.map(
+			(message) =>
+				(message as { message: { key: string; value: unknown } }).message,
+		);
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		Object.assign(state(), {
+			PageMediaType: "live",
+			PageChannel: "testchannel",
+			PageVodID: null,
+			PageMediaKey: mediaKey,
+			CurrentAdChannel: "testchannel",
+			CurrentAdMediaKey: mediaKey,
+			AdPodProgressByMediaKey: { [mediaKey]: { cycleStartedAt } },
+			StreamInfos: Object.create(null),
+			StreamInfosByUrl: Object.create(null),
+			AdCycleStaleMs: 120000,
+		});
+		playerTask = vi.fn(() => true);
+		g._doPlayerTask = playerTask;
+		installCycleFencedRecoveryScheduler();
+		harness = installWorkerMessageHarness();
+		confirmHarnessWorkerPlayback(harness.worker);
+		harness.worker.messages.length = 0;
+	});
+
+	afterEach(() => {
+		harness.restore();
+		for (const name of Object.keys(originals)) {
+			g[name] = originals[name];
+			delete originals[name];
+		}
+	});
+
+	it.each([
+		["AdEnded", { endedAt: 200000 }],
+		["NativePlaybackRestored", { restoredAt: 200000, requiresReload: true }],
+	])("%s ends only the break it belongs to", (key, value) => {
+		send({ key, ...value, cycleStartedAt: 180000 });
+		send({ key, ...value, ...otherChannel });
+		expect(state().CurrentAdMediaKey).toBe(mediaKey);
+		expect(playerTask).not.toHaveBeenCalled();
+
+		send({ key, ...value });
+		expect(state().CurrentAdMediaKey).toBeNull();
+		expect(state().LastAdEndedCycleStartedAt).toBe(cycleStartedAt);
+	});
+
+	it("ignores an end reported before the break was seen to continue", () => {
+		send({ key: "AdDetected", continued: true, detectedAt: 199900 });
+		send({ key: "AdEnded", endedAt: 199800 });
+		expect(state().CurrentAdMediaKey).toBe(mediaKey);
+		send({ key: "AdEnded", endedAt: 199950 });
+		expect(state().CurrentAdMediaKey).toBeNull();
+	});
+
+	it("keeps the current break when an older one is reported late", () => {
+		send({ key: "AdDetected", detectedAt: 200000, cycleStartedAt: 180000 });
+		expect(state().LastAdDetectedAt || 0).toBeLessThan(200000);
+		expect(state().AdPodProgressByMediaKey).toEqual({
+			[mediaKey]: { cycleStartedAt },
+		});
+	});
+
+	it("carries the break on when its ads return right after it ended", () => {
+		const cancelTimers = replace(
+			"_clearPlaybackRecoveryTimeoutsForContext",
+			vi.fn(),
+		);
+		send({ key: "AdEnded", endedAt: 199900 });
+		cancelTimers.mockClear();
+		harness.worker.messages.length = 0;
+		send({ key: "AdDetected", detectedAt: 199800, continued: true });
+		send({ key: "AdDetected", detectedAt: 200000, continued: false });
+		expect(state().CurrentAdMediaKey).toBeNull();
+		expect(cancelTimers).not.toHaveBeenCalled();
+
+		send({ key: "AdDetected", detectedAt: 200000, continued: true });
+		expect(state().CurrentAdMediaKey).toBe(mediaKey);
+		expect(cancelTimers).toHaveBeenCalledWith(mediaKey);
+		expect(sentToWorker()).toContainEqual(
+			expect.objectContaining({
+				key: "UpdateAdPodProgress",
+				value: expect.objectContaining({ mediaKey, cycleStartedAt }),
+			}),
+		);
+		expect(sentToWorker().map(({ key }) => key)).not.toContain(
+			"ClearAdPodProgress",
+		);
+	});
+
+	it("forgets the break on the page when blocking is turned off", () => {
+		const handlers = new Map<string, (value: unknown) => void>();
+		vi.spyOn(g, "_onInternalMessage").mockImplementation((key, handler) => {
+			handlers.set(key, handler);
+		});
+		replace("_clearAdTimerOverlay", vi.fn());
+		T<() => void>("_initToggleListener")();
+		send({ key: "AdDetected", detectedAt: 200000 });
+		const cycles = g._pageAdCycleControlByMediaKey as Map<string, unknown>;
+		const holds = g._pageSideEmptyHoldInfoByUrl as Map<string, unknown>;
+		const info = {
+			MediaKey: mediaKey,
+			VisibleAdStartedAt: cycleStartedAt,
+			ObservedAdPodIds: new Set(["ad-1"]),
+		};
+		state().StreamInfos = { [mediaKey]: info };
+		holds.set("https://edge.example/native.m3u8", {});
+		expect(cycles.size).toBe(1);
+
+		handlers.get("ttvab-toggle")?.({ enabled: false });
+		expect(state().AdPodProgressByMediaKey).toEqual({});
+		expect(info.ObservedAdPodIds.size).toBe(0);
+		expect(cycles.size).toBe(0);
+		expect(holds.size).toBe(0);
+		expect(state().CurrentAdMediaKey).toBeNull();
+	});
+
+	it.each([
+		["PauseResumePlayer", {}],
+		["ReloadPlayer", { reason: "ad-recovery" }],
+	])("%s reaches the player only for the current break", (key, value) => {
+		send({ key, ...value, cycleStartedAt: 180000 });
+		send({ key, ...value, ...otherChannel });
+		expect(playerTask).not.toHaveBeenCalled();
+		send({ key, ...value });
+		expect(playerTask).toHaveBeenCalledOnce();
+	});
+
+	it("tells the worker when a decoder switch belongs to an earlier break", () => {
+		const handoff = (startedAt: number) => ({
+			key: "ReloadPlayer",
+			reason: "codec-handoff",
+			cycleStartedAt: startedAt,
+			handoffId: `${mediaKey}:${startedAt}:199000:1:abc`,
+		});
+		send(handoff(180000));
+		expect(playerTask).not.toHaveBeenCalled();
+		expect(sentToWorker()).toContainEqual(
+			expect.objectContaining({
+				key: "CodecHandoffReloadFailed",
+				value: expect.objectContaining({
+					handoffId: handoff(180000).handoffId,
+				}),
+			}),
+		);
+		send(handoff(cycleStartedAt));
+		expect(playerTask).toHaveBeenCalledOnce();
+	});
+
+	it("reports a failed Previews stream list only for an exact Previews player", () => {
+		const report = replace("_forwardPreviewFailureDiagnostics", vi.fn());
+		const failure = {
+			key: "PreviewMasterRecoveryFailed",
+			reason: "http-status",
+			status: 403,
+			reportedAt: 200000,
+		};
+		send(failure);
+		expect(report).not.toHaveBeenCalled();
+		state().AllowPreviewEmergencyAutoplayBackup = true;
+		send(failure);
+		expect(report).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ reason: "http-status", status: 403 }),
+		);
+	});
+
+	it("leaves the player alone when blocking is turned off with recovery work on its way", () => {
+		const accept = replace("_acceptFatalAdMediaRecoveryReady", vi.fn());
+		const confirm = replace("_confirmPostAdNativeReload", vi.fn());
+		const work = [
+			{
+				key: "FatalMediaRecoveryReady",
+				recoveryId: "recovery-1",
+				verifiedAt: 199900,
+				requiresCodecHandoff: false,
+			},
+			{ key: "PostAdNativeReloadReady", reloadAt: 199000, confirmedAt: 200000 },
+			{ key: "PauseResumePlayer" },
+			{ key: "ReloadPlayer", reason: "ad-recovery" },
+		];
+		state().IsAdStrippingEnabled = false;
+		for (const message of work) send(message);
+		expect(accept).not.toHaveBeenCalled();
+		expect(confirm).not.toHaveBeenCalled();
+		expect(playerTask).not.toHaveBeenCalled();
+
+		state().IsAdStrippingEnabled = true;
+		for (const message of work) send(message);
+		expect(accept).toHaveBeenCalledOnce();
+		expect(confirm).toHaveBeenCalledOnce();
+		expect(playerTask).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["AdEnded", "NativePlaybackRestored"])(
+		"%s still tidies up after blocking was turned off",
+		(key) => {
+			const restoreSound = replace("_clearSuppressedMediaTracking", vi.fn());
+			state().IsAdStrippingEnabled = false;
+			send({ key, endedAt: 200000, restoredAt: 200000 });
+			expect(state().AdPodProgressByMediaKey).toEqual({});
+			expect(restoreSound).toHaveBeenCalledWith({ restoreConnected: true });
+		},
+	);
+
+	it("confirms a native reload only for the stream its worker plays", () => {
+		const confirm = replace("_confirmPostAdNativeReload", vi.fn());
+		const ready = {
+			key: "PostAdNativeReloadReady",
+			reloadAt: 199000,
+			confirmedAt: 200000,
+		};
+		send({ ...ready, ...otherChannel });
+		T<(worker: object, context: object) => void>("_rememberWorkerPageContext")(
+			harness.worker,
+			{ MediaType: "live", ChannelName: "otherchannel" },
+		);
+		send(ready);
+		send({ ...ready, ...otherChannel });
+		expect(confirm).not.toHaveBeenCalled();
+		T<(worker: object, context: object) => void>("_rememberWorkerPageContext")(
+			harness.worker,
+			{ MediaType: "live", ChannelName: "testchannel" },
+		);
+		send(ready);
+		expect(confirm).toHaveBeenCalledWith({
+			channel: "testchannel",
+			mediaKey,
+			cycleStartedAt,
+			reloadAt: 199000,
+			confirmedAt: 200000,
+		});
+	});
+});
+
+describe("worker commands", () => {
+	const mediaKey = "live:testchannel";
+	const masterUrl =
+		"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?sig=owned";
+	const mediaUrl = "https://edge.example/native.m3u8";
+	let harness: ReturnType<typeof installWorkerMessageHarness>;
+
+	async function startWorker(pageState: Record<string, unknown> = {}) {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: object) => void>("_declareState")(g);
+		Object.assign(g.__TTVAB_STATE__ as object, {
+			PageMediaType: "live",
+			PageChannel: "testchannel",
+			PageMediaKey: mediaKey,
+			...pageState,
+		});
+		harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const runtime = startHarnessWorkerRuntime(
+			harness.worker,
+			vi.fn(
+				async (input: RequestInfo | URL) =>
+					new Response(
+						String(input) === masterUrl
+							? `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="avc1.64002a,mp4a.40.2"\n${mediaUrl}`
+							: "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:400\n#EXTINF:2.000,live\nhttps://edge.example/live-400.ts",
+					),
+			),
+		);
+		runtime.scope.Date = Date;
+		runtime.deliverBootstrap();
+		await (runtime.scope.fetch as typeof globalThis.fetch)(masterUrl);
+		const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+		return {
+			runtime,
+			state,
+			info: (state.StreamInfos as Record<string, Record<string, unknown>>)[
+				mediaKey
+			],
+			send: (key: string, value: unknown) =>
+				runtime.deliver(
+					T<(message: Record<string, unknown>) => unknown>(
+						"_createWorkerBridgeMessage",
+					)({ key, value }),
+				),
+		};
+	}
+
+	afterEach(() => {
+		harness.restore();
+		vi.clearAllTimers();
+	});
+
+	it("forgets the break when blocking is turned off and takes no part of it back", async () => {
+		const { state, info, send } = await startWorker();
+		const breakUpdates = () => {
+			send("UpdateCurrentAdContext", { channelName: "testchannel", mediaKey });
+			send("UpdateAdPodProgress", {
+				mediaType: "live",
+				channelName: "testchannel",
+				mediaKey,
+				adIds: ["ad-1"],
+				expectedPodLength: 2,
+				cycleStartedAt: 190000,
+			});
+			send("UpdatePinnedBackupPlayerContext", {
+				type: "site",
+				channelName: "testchannel",
+				mediaKey,
+				cycleStartedAt: 190000,
+			});
+		};
+		const breakState = () => ({
+			ad: state.CurrentAdMediaKey,
+			pinned: state.PinnedBackupPlayerType,
+			progress: Object.keys(state.AdPodProgressByMediaKey as object),
+		});
+		info.VisibleAdStartedAt = 190000;
+		breakUpdates();
+		expect(breakState()).toEqual({
+			ad: mediaKey,
+			pinned: "site",
+			progress: [mediaKey],
+		});
+
+		const none = { ad: null, pinned: null, progress: [] };
+		send("UpdateToggleState", false);
+		expect(state.IsAdStrippingEnabled).toBe(false);
+		expect(breakState()).toEqual(none);
+		info.VisibleAdStartedAt = 190000;
+		breakUpdates();
+		expect(breakState()).toEqual(none);
+	});
+
+	it("looks for a source again after Low Quality Fallback changes, and keeps the one playing", async () => {
+		const { state, info, send } = await startWorker({
+			DisableAutoplayBackup: false,
+		});
+		const playing = {
+			LastCleanBackupM3U8: "#EXTM3U",
+			IsUsingBackupStream: true,
+			IsShowingAd: true,
+			BackupSearchEpoch: 4,
+		};
+		Object.assign(info, playing, { _LastBackupSearchCompletedAt: 199000 });
+		send("UpdateAutoplayBackupState", false);
+		expect(info._LastBackupSearchCompletedAt).toBe(199000);
+		send("UpdateAutoplayBackupState", true);
+		expect(state.DisableAutoplayBackup).toBe(true);
+		expect(info._LastBackupSearchCompletedAt).toBe(0);
+		expect(info).toMatchObject(playing);
+	});
+
+	it("learns when the page came into view and whether it is an exact Previews player", async () => {
+		vi.spyOn(g, "_isPreviewsPlayerUrl").mockReturnValue(true);
+		const { state, send } = await startWorker({
+			PagePlaybackVisibleSinceAt: 150000,
+		});
+		expect(state.PagePlaybackVisibleSinceAt).toBe(150000);
+		expect(state.AllowPreviewEmergencyAutoplayBackup).toBe(true);
+		send("UpdatePagePlaybackVisibleSinceAt", 0);
+		expect(state.PagePlaybackVisibleSinceAt).toBe(0);
+		send("UpdatePagePlaybackVisibleSinceAt", 199500);
+		expect(state.PagePlaybackVisibleSinceAt).toBe(199500);
+	});
+
+	it("starts in the break and the reload the page is already in", async () => {
+		vi.spyOn(g, "_isPreviewsPlayerUrl").mockReturnValue(true);
+		const handoffId = `${mediaKey}:190000:199000:1:abc`;
+		const pendingReload = g._getPendingPostAdNativeReloadContext;
+		g._getPendingPostAdNativeReloadContext = () => ({
+			channelName: "testchannel",
+			mediaKey,
+			reloadAt: 199000,
+			cycleStartedAt: 180000,
+		});
+		try {
+			const { runtime } = await startWorker({
+				CurrentAdChannel: "testchannel",
+				CurrentAdMediaKey: mediaKey,
+				AdPodProgressByMediaKey: {
+					[mediaKey]: { cycleStartedAt: 190000, adIds: ["ad-1"] },
+				},
+				ActiveCodecHandoffId: handoffId,
+				ActiveCodecHandoffChannel: "testchannel",
+				ActiveCodecHandoffMediaKey: mediaKey,
+			});
+			const seeded = startHarnessWorkerRuntime(
+				harness.worker,
+				runtime.scope.fetch as typeof globalThis.fetch,
+			).scope.__TTVAB_STATE__;
+			expect(seeded).toMatchObject({
+				CurrentAdMediaKey: mediaKey,
+				AdPodProgressByMediaKey: { [mediaKey]: { cycleStartedAt: 190000 } },
+				ActiveCodecHandoffId: handoffId,
+				AllowPreviewEmergencyAutoplayBackup: true,
+				HasTriggeredPlayerReload: true,
+				PendingTriggeredPlayerReloadMediaKey: mediaKey,
+				PendingTriggeredPlayerReloadAt: 199000,
+				PendingTriggeredPlayerReloadCycleStartedAt: 180000,
+			});
+		} finally {
+			g._getPendingPostAdNativeReloadContext = pendingReload;
+		}
+	});
+
+	it("checks a source for a failed video only while blocking is on", async () => {
+		const { state, info, send } = await startWorker({
+			CurrentAdChannel: "testchannel",
+			CurrentAdMediaKey: mediaKey,
+		});
+		Object.assign(info, { VisibleAdStartedAt: 190000, IsShowingAd: true });
+		const request = {
+			recoveryId: `${mediaKey}:190000:199000:1:abc`,
+			requestedAt: 200000,
+			channelName: "testchannel",
+			mediaKey,
+			cycleStartedAt: 190000,
+		};
+		send("PrepareFatalMediaRecovery", request);
+		expect(info._FatalMediaRecoveryRequestId).toBe(request.recoveryId);
+		const prepare = vi.fn();
+		state.PrepareFatalMediaRecovery = prepare;
+		send("UpdateToggleState", false);
+		send("PrepareFatalMediaRecovery", request);
+		expect(prepare).not.toHaveBeenCalled();
+	});
+
+	it("keeps a Picture-in-Picture worker on its own stream when the page moves on", async () => {
+		const { state, send } = await startWorker();
+		const other = {
+			mediaType: "live",
+			channelName: "otherchannel",
+			mediaKey: "live:otherchannel",
+		};
+		send("UpdatePageContext", { ...other, preservedMediaKey: mediaKey });
+		expect(state.PageMediaKey).toBe(mediaKey);
+		send("UpdatePageContext", other);
+		expect(state.PageMediaKey).toBe(other.mediaKey);
+	});
+
+	it("knows the format of a stream whose list only the page has read", async () => {
+		const url = "https://edge.example/earlier.m3u8";
+		(g._pageSideVariantCodecByUrl as Map<string, string>).set(url, "hevc");
+		const { runtime } = await startWorker();
+		await (runtime.scope.fetch as typeof globalThis.fetch)(url);
+		expect(
+			(runtime.scope.postMessage as Mock).mock.calls
+				.map(([envelope]) => envelope.message)
+				.filter(({ key }) => key === "PlaybackWorkerObserved"),
+		).toContainEqual(
+			expect.objectContaining({ playlistUrl: url, codec: "hevc" }),
+		);
+	});
+
+	it("switches to the prepared AVC list only for a decoder switch of the current break", async () => {
+		const { state, info, send } = await startWorker({
+			CurrentAdChannel: "testchannel",
+			CurrentAdMediaKey: mediaKey,
+		});
+		Object.assign(info, {
+			VisibleAdStartedAt: 190000,
+			ModifiedM3U8: "#EXTM3U",
+			IsUsingModifiedM3U8: false,
+		});
+		const switchDecoder = (cycleStartedAt: number) =>
+			send("UpdateCodecHandoffContext", {
+				handoffId: `${mediaKey}:${cycleStartedAt}:199000:1:abc`,
+				cycleStartedAt,
+				channelName: "testchannel",
+				mediaKey,
+			});
+		switchDecoder(180000);
+		expect(info.IsUsingModifiedM3U8).toBe(false);
+		expect(state.ActiveCodecHandoffId).toBeNull();
+		switchDecoder(190000);
+		const handoffId = info._CodecHandoffPendingId;
+		const undone = {
+			IsUsingModifiedM3U8: false,
+			_CodecHandoffPendingId: null,
+		};
+		expect(info.IsUsingModifiedM3U8).toBe(true);
+		expect(state.ActiveCodecHandoffId).toBe(handoffId);
+		send("CodecHandoffReloadFailed", { handoffId, mediaKey });
+		expect(info).toMatchObject({ ...undone, _CodecHandoffFailedId: handoffId });
+		expect(state.ActiveCodecHandoffId).toBeNull();
+		switchDecoder(190000);
+		expect(info.IsUsingModifiedM3U8).toBe(true);
+		send("UpdateCodecHandoffContext", {
+			clearHandoffId: handoffId,
+			channelName: "testchannel",
+			mediaKey,
+		});
+		expect(info).toMatchObject(undone);
+		expect(state.ActiveCodecHandoffId).toBeNull();
+	});
+
+	it("drops a break the page gave up on, but not a newer one", async () => {
+		const { state, info, send } = await startWorker({
+			CurrentAdChannel: "testchannel",
+			CurrentAdMediaKey: mediaKey,
+		});
+		Object.assign(info, { VisibleAdStartedAt: 190000, IsShowingAd: true });
+		const giveUpOn = (cycleStartedAt: number) =>
+			send("ResetAdCycleState", {
+				mediaType: "live",
+				channelName: "testchannel",
+				mediaKey,
+				cycleStartedAt,
+			});
+		giveUpOn(180000);
+		expect(info.IsShowingAd).toBe(true);
+		expect(state.CurrentAdMediaKey).toBe(mediaKey);
+		giveUpOn(190000);
+		expect(info.IsShowingAd).toBe(false);
+		expect(state.CurrentAdMediaKey).toBeNull();
+	});
+
+	it("starts a new player session only for a reload of the break that just ended", async () => {
+		const { state, info, send } = await startWorker();
+		Object.assign(state, {
+			LastAdEndedMediaKey: mediaKey,
+			LastAdEndedCycleStartedAt: 190000,
+			LastAdEndedAt: 199000,
+		});
+		const session = Number(info.NativeRecoveryLoaderEpoch) || 0;
+		const reloaded = (cycleStartedAt: number) =>
+			send("TriggeredPlayerReload", {
+				mediaKey,
+				channelName: "testchannel",
+				reason: "post-ad-native-restore",
+				cycleStartedAt,
+				reloadAt: 199900,
+			});
+		reloaded(180000);
+		expect(state.HasTriggeredPlayerReload).not.toBe(true);
+		expect(Number(info.NativeRecoveryLoaderEpoch) || 0).toBe(session);
+		reloaded(190000);
+		expect(state.HasTriggeredPlayerReload).toBe(true);
+		expect(info.NativeRecoveryLoaderEpoch).toBe(session + 1);
+		reloaded(190000);
+		expect(info.NativeRecoveryLoaderEpoch).toBe(session + 1);
+	});
 });

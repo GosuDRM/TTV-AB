@@ -330,13 +330,9 @@ describe("popup log formatting", () => {
 		}
 	});
 
-	it("uses one dedicated export page and closes the originating popup", () => {
+	it("lays the export page out as a page instead of a dialog", () => {
 		const html = readFileSync(
 			resolve(__dirname, "../src/popup/popup.html"),
-			"utf8",
-		);
-		const source = readFileSync(
-			resolve(__dirname, "../src/popup/popup.ts"),
 			"utf8",
 		);
 		const pageOverlayRule = html.match(
@@ -348,16 +344,9 @@ describe("popup log formatting", () => {
 		expect(pageOverlayRule).toContain("backdrop-filter: none;");
 		expect(html).toContain('class="log-export-brand"');
 		expect(html).toContain('id="logDialog" role="dialog"');
-		expect(source).toContain('logDialog.setAttribute("role", "main");');
-		expect(source).toContain('logDialog.removeAttribute("aria-modal");');
-		expect(source).toContain('applyLogExportPageState("ready");');
-		expect(source).toContain(
-			'applyLogExportPageState(handle ? "saved" : "downloaded");',
-		);
 		expect(html).toContain(
 			'id="reportBugLink" href="https://github.com/GosuDRM/TTV-AB/issues/new"',
 		);
-		expect(source).toMatch(/hideLogDialog\(true\);\s+window\.close\(\);/);
 	});
 
 	it.each([

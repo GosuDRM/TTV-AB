@@ -245,6 +245,64 @@ describe("clean live playback failure recovery", () => {
 		);
 	});
 
+	it.each([
+		["player button", true],
+		["button named Pause", true],
+		["video", true],
+		["touch on the video", true],
+		["Space", true],
+		["k", true],
+		["media key", true],
+		["right click on the video", false],
+		["chat box", false],
+		["Space while typing", false],
+		["another button", false],
+		["another key", false],
+	])("reads a pause after %s as the viewer's own, %s", async (action, own) => {
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		run("_initPlaybackControlInteractionMonitor");
+		run("_monitorPlaybackIntent");
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(7200);
+		const page = document.createElement("div");
+		page.innerHTML =
+			'<button data-a-target="player-play-pause-button"><i id="icon"></i></button><button aria-label="Pause (k)" id="named"></button><textarea id="chat"></textarea><button aria-label="Follow" id="follow"></button>';
+		document.body.append(page);
+		const at = (id: string) => document.getElementById(id) as HTMLElement;
+		const press = (target: Element, init: PointerEventInit = {}) =>
+			target.dispatchEvent(
+				new PointerEvent("pointerdown", { bubbles: true, button: 0, ...init }),
+			);
+		const type = (target: Element, init: KeyboardEventInit) =>
+			target.dispatchEvent(
+				new KeyboardEvent("keydown", { bubbles: true, ...init }),
+			);
+		const actions: Record<string, () => unknown> = {
+			"player button": () => press(at("icon")),
+			"button named Pause": () => press(at("named")),
+			video: () => press(playback.video),
+			"touch on the video": () =>
+				press(playback.video, { button: 1, pointerType: "touch" }),
+			Space: () => type(document.body, { code: "Space", key: " " }),
+			k: () => type(document.body, { code: "KeyK", key: "k" }),
+			"media key": () => type(document.body, { key: "MediaPlayPause" }),
+			"right click on the video": () => press(playback.video, { button: 2 }),
+			"chat box": () => press(at("chat")),
+			"Space while typing": () => type(at("chat"), { code: "Space", key: " " }),
+			"another button": () => press(at("follow")),
+			"another key": () => type(document.body, { code: "KeyM", key: "m" }),
+		};
+		actions[action]();
+		playback.sample.paused = true;
+		playback.video.dispatchEvent(new Event("pause"));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(
+			(g._PlaybackIntentState as { userPausedHadExplicitInteraction: boolean })
+				.userPausedHadExplicitInteraction,
+		).toBe(own);
+	});
+
 	it.each(["startup", "frozen frames", "frozen playhead"])(
 		"requires advancing playback proof before repairing %s",
 		async (condition) => {
