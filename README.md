@@ -84,7 +84,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker.
 - **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
 - **Ad Break Timer** - The timer now shows an estimate of the ad time left alongside the elapsed time when Twitch provides enough information.
-- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed.
+- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it.
 - **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests. This can get you back to live sooner.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
 - **Generate Log** - Resetting the playback position while you pause the stream could trigger a false restart warning.
