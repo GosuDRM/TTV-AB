@@ -125,7 +125,8 @@ function _updateAdTimerOverlay() {
 		const mediaKey = _normalizeMediaKey(
 			state?.CurrentAdMediaKey || recovery?.mediaKey,
 		);
-		const progress = recovery || state?.AdPodProgressByMediaKey?.[mediaKey];
+		const adProgress = state?.AdPodProgressByMediaKey?.[mediaKey];
+		const progress = recovery || adProgress;
 		const cycleStartedAt = Number(progress?.cycleStartedAt);
 		if (
 			!_adTimerEnabled ||
@@ -207,7 +208,17 @@ function _updateAdTimerOverlay() {
 			: control?.cycleStartedAt === cycleStartedAt && control.checkingStream
 				? labels.checkingStream
 				: labels.adBreak;
-		const text = `${label} · ${elapsed}`;
+		const timing =
+			!recovery && mediaKey.startsWith("live:") && label === labels.adBreak
+				? adProgress?.adTiming
+				: null;
+		const end = timing?.podEndsAt || timing?.estimatedPodEndsAt;
+		const remaining = Math.ceil((end - now) / 1000);
+		let text = `${label} · ${elapsed}`;
+		if (timing?.startsAt <= now && remaining > 0 && remaining <= 600) {
+			const time = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
+			text += ` · ${_formatPageText(labels.adTimeLeft, { time })}`;
+		}
 		if (overlay.textContent !== text) overlay.textContent = text;
 		if (_adTimerVideo?.deref() !== video) _adTimerVideo = new WeakRef(video);
 		_setAdTimerRefreshListening(true);
@@ -357,6 +368,7 @@ const _PAGE_TEXT = {
 		dismiss: "Dismiss",
 		welcomePill: "Active",
 		adBreak: "Ad break",
+		adTimeLeft: "≈{time} left",
 		checkingStream: "Checking stream",
 		returningToStream: "Returning to stream",
 		welcomeTitle: "You're all set",
@@ -384,6 +396,7 @@ const _PAGE_TEXT = {
 		dismiss: "Descartar",
 		welcomePill: "Activo",
 		adBreak: "Pausa publicitaria",
+		adTimeLeft: "Quedan ≈{time}",
 		checkingStream: "Comprobando directo",
 		returningToStream: "Volviendo al directo",
 		welcomeTitle: "Todo listo",
@@ -412,6 +425,7 @@ const _PAGE_TEXT = {
 		dismiss: "Ignorer",
 		welcomePill: "Actif",
 		adBreak: "Coupure pub",
+		adTimeLeft: "≈{time} restantes",
 		checkingStream: "Vérification du direct",
 		returningToStream: "Retour au direct",
 		welcomeTitle: "Tout est prêt",
@@ -440,6 +454,7 @@ const _PAGE_TEXT = {
 		dismiss: "Schließen",
 		welcomePill: "Aktiv",
 		adBreak: "Werbepause",
+		adTimeLeft: "Noch ≈{time}",
 		checkingStream: "Stream wird geprüft",
 		returningToStream: "Zurück zum Stream",
 		welcomeTitle: "Alles bereit",
@@ -468,6 +483,7 @@ const _PAGE_TEXT = {
 		dismiss: "Dispensar",
 		welcomePill: "Ativo",
 		adBreak: "Intervalo de anúncios",
+		adTimeLeft: "Faltam ≈{time}",
 		checkingStream: "Verificando transmissão",
 		returningToStream: "Voltando à transmissão",
 		welcomeTitle: "Tudo pronto",
@@ -496,6 +512,7 @@ const _PAGE_TEXT = {
 		dismiss: "Chiudi",
 		welcomePill: "Attivo",
 		adBreak: "Pausa pubblicitaria",
+		adTimeLeft: "Restano ≈{time}",
 		checkingStream: "Verifica della diretta",
 		returningToStream: "Ritorno alla diretta",
 		welcomeTitle: "È tutto pronto",
@@ -524,6 +541,7 @@ const _PAGE_TEXT = {
 		dismiss: "閉じる",
 		welcomePill: "有効",
 		adBreak: "広告ブレイク",
+		adTimeLeft: "残り約{time}",
 		checkingStream: "配信を確認中",
 		returningToStream: "配信に復帰中",
 		welcomeTitle: "準備完了です",
@@ -552,6 +570,7 @@ const _PAGE_TEXT = {
 		dismiss: "닫기",
 		welcomePill: "활성",
 		adBreak: "광고 구간",
+		adTimeLeft: "약 {time} 남음",
 		checkingStream: "방송 확인 중",
 		returningToStream: "방송 복귀 중",
 		welcomeTitle: "준비 완료",
@@ -580,6 +599,7 @@ const _PAGE_TEXT = {
 		dismiss: "关闭",
 		welcomePill: "已启用",
 		adBreak: "广告时段",
+		adTimeLeft: "约剩 {time}",
 		checkingStream: "正在检查直播",
 		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就绪",
@@ -606,6 +626,7 @@ const _PAGE_TEXT = {
 		dismiss: "關閉",
 		welcomePill: "已啟用",
 		adBreak: "廣告時段",
+		adTimeLeft: "約剩 {time}",
 		checkingStream: "正在檢查實況",
 		returningToStream: "正在返回實況",
 		welcomeTitle: "一切就緒",
@@ -632,6 +653,7 @@ const _PAGE_TEXT = {
 		dismiss: "Закрыть",
 		welcomePill: "Включено",
 		adBreak: "Рекламная пауза",
+		adTimeLeft: "Осталось ≈{time}",
 		checkingStream: "Проверка стрима",
 		returningToStream: "Возврат к стриму",
 		welcomeTitle: "Всё готово",
@@ -660,6 +682,7 @@ const _PAGE_TEXT = {
 		dismiss: "Закрити",
 		welcomePill: "Увімкнено",
 		adBreak: "Рекламна пауза",
+		adTimeLeft: "Залишилося ≈{time}",
 		checkingStream: "Перевірка стріму",
 		returningToStream: "Повернення до стріму",
 		welcomeTitle: "Усе готово",

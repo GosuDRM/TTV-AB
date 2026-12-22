@@ -1417,8 +1417,7 @@ function _adPodOccurrence(attr) {
 	return JSON.stringify([start, duration, roll, length, position]);
 }
 
-function _isLatestListedAdPodComplete(ads) {
-	const ordered = ads.sort((a, b) => a.startsAt - b.startsAt);
+function _isLatestListedAdPodComplete(ordered) {
 	const latest = ordered.at(-1);
 	if (!latest) return false;
 	let podAds = 1;
@@ -1483,15 +1482,15 @@ function _getLatestAdTiming(matches, pod: TTVABAdPod | null = null) {
 			id: attr.ID,
 			startsAt: startDateMilliseconds,
 			durationMilliseconds,
+			filled: attr["X-TV-TWITCH-AD-POD-FILLED-DURATION"],
 			roll: attr["X-TV-TWITCH-AD-ROLL-TYPE"]?.toLowerCase(),
 			length: Number(attr["X-TV-TWITCH-AD-POD-LENGTH"]),
 			position: Number(attr["X-TV-TWITCH-AD-POD-POSITION"]?.trim() || NaN),
 		};
 	});
 	if (!ads.length || ads.some((ad) => !ad.startsAt)) return null;
-	const latest = ads.reduce((last, ad) =>
-		ad.startsAt >= last.startsAt ? ad : last,
-	);
+	ads.sort((a, b) => a.startsAt - b.startsAt);
+	const latest = ads.at(-1);
 	const { startsAt, durationMilliseconds, position, length } = latest;
 	if (
 		ads.some(
@@ -1515,6 +1514,29 @@ function _getLatestAdTiming(matches, pod: TTVABAdPod | null = null) {
 		isLast && durationMilliseconds > 0 && durationMilliseconds <= 600000
 			? startsAt + durationMilliseconds
 			: 0;
+	if (!podEndsAt && (latest.roll === "preroll" || latest.roll === "midroll")) {
+		const first = ads[ads.length - 1 - position];
+		if (
+			first?.position === 0 &&
+			/^\d+(?:\.\d+)?$/.test(first.filled || "") &&
+			ads
+				.slice(-position - 1)
+				.every(
+					(ad, index) =>
+						ad.roll === latest.roll &&
+						ad.length === length &&
+						ad.position === index &&
+						ad.durationMilliseconds > 0 &&
+						(!pod || pod.adIds.has(ad.id)) &&
+						(!ad.filled || ad.filled === first.filled),
+				)
+		) {
+			const filledMs = Math.round(Number(first.filled) * 1000);
+			const estimatedPodEndsAt = first.startsAt + filledMs;
+			if (filledMs <= 600000 && estimatedPodEndsAt > startsAt)
+				return { startsAt, podEndsAt, estimatedPodEndsAt };
+		}
+	}
 	return { startsAt, podEndsAt };
 }
 
@@ -1647,7 +1669,9 @@ function _releaseFinishedAdBlock(
 			map = false;
 		}
 	}
-	const listedAds = Array.from(ads.values());
+	const listedAds = Array.from(ads.values()).sort(
+		(a, b) => a.startsAt - b.startsAt,
+	);
 	if (
 		durationIndex >= 0 ||
 		!Number.isSafeInteger(mediaSequence) ||

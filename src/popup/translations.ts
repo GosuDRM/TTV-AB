@@ -33,7 +33,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"A timer in the top right of the player shows how long the ad break has lasted.",
 		adTimerInfoLabel: "About Ad Break Timer",
-		adTimerFootnote: "It can't tell when the break will end.",
+		adTimerFootnote:
+			"When Twitch provides timing, it also estimates how much ad time is left.",
 		adTimerGotIt: "Got it",
 		autoplayBackup: "Low Quality Fallback",
 		autoplayBackupInfoLabel: "About Low Quality Fallback",
@@ -219,7 +220,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Muestra arriba a la derecha del reproductor cuánto tiempo lleva la pausa publicitaria.",
 		adTimerInfoLabel: "Acerca del temporizador de anuncios",
-		adTimerFootnote: "No puede saber cuándo terminará la pausa.",
+		adTimerFootnote:
+			"Cuando Twitch indica la duración, también muestra cuánto tiempo de anuncios queda aproximadamente.",
 		adTimerGotIt: "Entendido",
 		autoplayBackup: "Respaldo de baja calidad",
 		autoplayBackupInfoLabel: "Acerca del respaldo de baja calidad",
@@ -420,7 +422,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Affiche en haut à droite du lecteur depuis combien de temps dure la pause publicitaire.",
 		adTimerInfoLabel: "À propos du chronomètre publicitaire",
-		adTimerFootnote: "Il ne peut pas prévoir la fin de la pause.",
+		adTimerFootnote:
+			"Si Twitch indique la durée, il estime aussi le temps de publicité restant.",
 		adTimerGotIt: "Compris",
 		autoplayBackup: "Secours basse qualité",
 		autoplayBackupInfoLabel: "À propos du secours basse qualité",
@@ -628,7 +631,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Zeigt oben rechts im Player, wie lange die Werbepause schon läuft.",
 		adTimerInfoLabel: "Über den Werbepausen-Timer",
-		adTimerFootnote: "Wann die Pause endet, weiß der Timer nicht.",
+		adTimerFootnote:
+			"Wenn Twitch die Dauer angibt, zeigt er auch die geschätzte verbleibende Werbezeit an.",
 		adTimerGotIt: "Verstanden",
 		autoplayBackup: "Fallback mit niedriger Qualität",
 		autoplayBackupInfoLabel: "Über den Fallback mit niedriger Qualität",
@@ -843,7 +847,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Mostra no canto superior direito do player há quanto tempo o intervalo de anúncios começou.",
 		adTimerInfoLabel: "Sobre o temporizador de anúncios",
-		adTimerFootnote: "Ele não sabe quando o intervalo vai acabar.",
+		adTimerFootnote:
+			"Quando a Twitch informa a duração, ele também estima quanto tempo de anúncios falta.",
 		adTimerGotIt: "Entendi",
 		autoplayBackup: "Reserva de baixa qualidade",
 		autoplayBackupInfoLabel: "Sobre a reserva de baixa qualidade",
@@ -1043,7 +1048,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Mostra in alto a destra nel player da quanto tempo dura la pausa pubblicitaria.",
 		adTimerInfoLabel: "Informazioni sul timer pubblicità",
-		adTimerFootnote: "Non può sapere quando finirà la pausa.",
+		adTimerFootnote:
+			"Quando Twitch indica la durata, mostra anche una stima del tempo di pubblicità rimanente.",
 		adTimerGotIt: "Capito",
 		autoplayBackup: "Riserva a bassa qualità",
 		autoplayBackupInfoLabel: "Informazioni sulla riserva a bassa qualità",
@@ -1243,7 +1249,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"広告が始まってからの経過時間を、プレイヤーの右上に表示します。",
 		adTimerInfoLabel: "広告タイマーについて",
-		adTimerFootnote: "広告がいつ終わるかはわかりません。",
+		adTimerFootnote:
+			"Twitch が広告の長さを提供している場合は、残り時間の目安も表示します。",
 		adTimerGotIt: "わかりました",
 		autoplayBackup: "低画質フォールバック",
 		autoplayBackupInfoLabel: "低画質フォールバックについて",
@@ -1456,7 +1463,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"광고가 시작된 후 지난 시간을 플레이어 오른쪽 위에 표시합니다.",
 		adTimerInfoLabel: "광고 타이머 안내",
-		adTimerFootnote: "광고가 언제 끝날지는 알 수 없습니다.",
+		adTimerFootnote:
+			"Twitch에서 광고 시간을 제공하면 예상 남은 시간도 표시합니다.",
 		adTimerGotIt: "확인",
 		autoplayBackup: "저화질 폴백",
 		autoplayBackupInfoLabel: "저화질 폴백 안내",
@@ -1643,7 +1651,7 @@ const TRANSLATIONS = {
 		adTimer: "广告计时器",
 		adTimerDesc: "在播放器右上角显示广告时段已持续多久。",
 		adTimerInfoLabel: "关于广告计时器",
-		adTimerFootnote: "无法预知广告何时结束。",
+		adTimerFootnote: "当 Twitch 提供广告时长时，还会显示预计剩余时间。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低画质备选流",
 		autoplayBackupInfoLabel: "关于低画质备选流",
@@ -1814,7 +1822,7 @@ const TRANSLATIONS = {
 		adTimer: "廣告計時器",
 		adTimerDesc: "在播放器右上角顯示廣告時段已持續多久。",
 		adTimerInfoLabel: "關於廣告計時器",
-		adTimerFootnote: "無法預知廣告何時結束。",
+		adTimerFootnote: "當 Twitch 提供廣告長度時，也會顯示預估剩餘時間。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低畫質備選串流",
 		autoplayBackupInfoLabel: "關於低畫質備選串流",
@@ -1986,7 +1994,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Показывает в правом верхнем углу плеера, сколько уже длится рекламная пауза.",
 		adTimerInfoLabel: "О таймере рекламы",
-		adTimerFootnote: "Он не знает, когда закончится пауза.",
+		adTimerFootnote:
+			"Если Twitch сообщает длительность рекламы, таймер также показывает, сколько времени примерно осталось.",
 		adTimerGotIt: "Понятно",
 		autoplayBackup: "Резерв низкого качества",
 		autoplayBackupInfoLabel: "О резерве низкого качества",
@@ -2200,7 +2209,8 @@ const TRANSLATIONS = {
 		adTimerDesc:
 			"Показує у верхньому правому куті програвача, скільки вже триває рекламна пауза.",
 		adTimerInfoLabel: "Про таймер реклами",
-		adTimerFootnote: "Він не знає, коли закінчиться пауза.",
+		adTimerFootnote:
+			"Якщо Twitch повідомляє тривалість реклами, таймер також показує, скільки часу приблизно залишилося.",
 		adTimerGotIt: "Зрозуміло",
 		autoplayBackup: "Резерв низької якості",
 		autoplayBackupInfoLabel: "Про резерв низької якості",

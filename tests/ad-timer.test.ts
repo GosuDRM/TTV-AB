@@ -44,7 +44,11 @@ const g = globalThis as unknown as {
 			string,
 			{
 				cycleStartedAt: number;
-				adTiming?: { startsAt: number; podEndsAt: number };
+				adTiming?: {
+					startsAt: number;
+					podEndsAt: number;
+					estimatedPodEndsAt?: number;
+				};
 			}
 		>;
 	};
@@ -434,6 +438,33 @@ describe("ad break timer updates", () => {
 		state.EndedLiveAt = 0;
 		g._updateAdTimerOverlay();
 		expect(overlay()?.textContent).toBe("Ad break · 11:24");
+	});
+
+	it("counts down only during ads, keeping elapsed time and preferring the final ad end", () => {
+		const progress = g.__TTVAB_STATE__.AdPodProgressByMediaKey["live:example"];
+		progress.adTiming = {
+			startsAt: now - 83000,
+			podEndsAt: 0,
+			estimatedPodEndsAt: now + 67000,
+		};
+		toggle(true);
+		expect(overlay()?.textContent).toBe("Ad break · 1:23 · ≈1:07 left");
+		vi.advanceTimersByTime(1100);
+		expect(overlay()?.textContent).toBe("Ad break · 1:24 · ≈1:06 left");
+		progress.adTiming = { startsAt: now, podEndsAt: now + 3200 };
+		g._setPageLanguagePreference("de", "");
+		g._updateAdTimerOverlay();
+		expect(overlay()?.textContent).toBe("Werbepause · 1:24 · Noch ≈0:03");
+		g._pageAdCycleControlByMediaKey.set("live:example", {
+			cycleStartedAt: progress.cycleStartedAt,
+			checkingStream: true,
+		});
+		vi.advanceTimersToNextTimer();
+		expect(overlay()?.textContent).toBe("Stream wird geprüft · 1:25");
+		g._pageAdCycleControlByMediaKey.clear();
+		vi.advanceTimersByTime(2000);
+		expect(overlay()?.textContent).toBe("Werbepause · 1:27");
+		expect(g._broadcastWorkers).not.toHaveBeenCalled();
 	});
 
 	it("ignores an expired pod, follows native checks and falls back on renewed ads", () => {

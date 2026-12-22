@@ -682,7 +682,7 @@ describe("_notifyAdComplete", () => {
 		const ad = (offset: number, position: number, length: number) =>
 			`#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",ID="ad-${offset}",START-DATE="${new Date(startsAt + offset).toISOString()}",DURATION=15.2,X-TV-TWITCH-AD-POD-POSITION="${position}",X-TV-TWITCH-AD-POD-LENGTH="${length}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`;
 		const first = ad(0, 0, 1);
-		const second = ad(16000, 0, 2);
+		const second = `${ad(16000, 0, 2)},X-TV-TWITCH-AD-POD-FILLED-DURATION="30"`;
 		const third = ad(32000, 1, 2);
 		const capture = captureWorkerMessages();
 		(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAdSpoofing = true;
@@ -713,7 +713,11 @@ describe("_notifyAdComplete", () => {
 		}
 		expect(capture.messages.map((message) => message.adTiming)).toEqual([
 			{ startsAt, podEndsAt: startsAt + 15200 },
-			{ startsAt: startsAt + 16000, podEndsAt: 0 },
+			{
+				startsAt: startsAt + 16000,
+				podEndsAt: 0,
+				estimatedPodEndsAt: startsAt + 46000,
+			},
 			{ startsAt: startsAt + 32000, podEndsAt: startsAt + 47200 },
 			{ startsAt: startsAt + 48000, podEndsAt: 0 },
 			{ startsAt: startsAt + 64000, podEndsAt: startsAt + 79200 },

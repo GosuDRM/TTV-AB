@@ -11,7 +11,11 @@ type TTVABAdPodSnapshot = {
 
 type TTVABAdPodProgress = {
 	pod?: TTVABAdPodSnapshot | null;
-	adTiming?: { startsAt: number; podEndsAt: number } | null;
+	adTiming?: {
+		startsAt: number;
+		podEndsAt: number;
+		estimatedPodEndsAt?: number;
+	} | null;
 	adIds: string[];
 	reportedAdIds?: string[];
 	expectedPodLength: number;

@@ -448,6 +448,10 @@ function _isAdTiming(value) {
 			!Array.isArray(value) &&
 			Number.isSafeInteger(value.startsAt) &&
 			value.startsAt > 0 &&
+			(value.estimatedPodEndsAt === undefined ||
+				(Number.isSafeInteger(value.estimatedPodEndsAt) &&
+					value.estimatedPodEndsAt > value.startsAt &&
+					value.estimatedPodEndsAt - value.startsAt <= 600000)) &&
 			(value.podEndsAt === 0 ||
 				(Number.isSafeInteger(value.podEndsAt) &&
 					value.podEndsAt > value.startsAt &&
@@ -1545,8 +1549,19 @@ function _mergeAdPodProgress(value) {
 		value.adTiming === null ||
 		(value.adTiming &&
 			(!adTiming || value.adTiming.startsAt >= adTiming.startsAt))
-	)
+	) {
+		const estimate = adTiming?.estimatedPodEndsAt;
 		adTiming = value.adTiming;
+		if (
+			adTiming &&
+			!adTiming.podEndsAt &&
+			!adTiming.estimatedPodEndsAt &&
+			estimate > adTiming.startsAt &&
+			_isSameAdPod(current?.pod, value.pod) &&
+			current.pod.adIds.some((id) => value.pod.adIds.includes(id))
+		)
+			adTiming = { ...adTiming, estimatedPodEndsAt: estimate };
+	}
 	const incomingPod =
 		value.pod && !value.pod.latestStartsAt && value.adTiming?.startsAt
 			? { ...value.pod, latestStartsAt: value.adTiming.startsAt }

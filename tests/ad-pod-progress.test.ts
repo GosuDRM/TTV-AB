@@ -31,6 +31,60 @@ describe("main-owned declared ad pod progress", () => {
 		expect(merge({ ...context, adTiming: final })?.adTiming).toBeFalsy();
 	});
 
+	it("retains a known start as ads slide out, without carrying it into the next pod", () => {
+		const merge = T<
+			(value: Record<string, unknown>) => Record<string, unknown>
+		>("_mergeAdPodProgress");
+		const timing =
+			T<(attrs: Record<string, string>[]) => Record<string, number>>(
+				"_getLatestAdTiming",
+			);
+		const context = { mediaKey: "live:testchannel", cycleStartedAt: 1000 };
+		const ad = (position: number, fill = "150") => ({
+			ID: `ad-${position}`,
+			"START-DATE": new Date(1000 + position * 30235).toISOString(),
+			DURATION: "30.235",
+			"X-TV-TWITCH-AD-POD-LENGTH": "5",
+			"X-TV-TWITCH-AD-ROLL-TYPE": "MIDROLL",
+			"X-TV-TWITCH-AD-POD-POSITION": String(position),
+			"X-TV-TWITCH-AD-POD-FILLED-DURATION": fill,
+		});
+		const first = timing([ad(0)]);
+		expect(first).toEqual({
+			startsAt: 1000,
+			podEndsAt: 0,
+			estimatedPodEndsAt: 151000,
+		});
+		const second = timing([ad(1)]);
+		expect(second).toEqual({ startsAt: 31235, podEndsAt: 0 });
+		expect(timing([ad(1), ad(0)])).toEqual({
+			...second,
+			estimatedPodEndsAt: 151000,
+		});
+		for (const fill of ["", "NaN", "12s", "-25", "601", "0"])
+			expect(timing([ad(0, fill)])).toEqual({ startsAt: 1000, podEndsAt: 0 });
+		const pod = {
+			key: "midroll|5",
+			length: 5,
+			adIds: ["a"],
+			maxPosition: 0,
+			zeroPosition: true,
+		};
+		merge({ ...context, pod, adTiming: first });
+		expect(
+			merge({
+				...context,
+				pod: { ...pod, adIds: ["a", "b"], maxPosition: 1 },
+				adTiming: second,
+			}).adTiming,
+		).toEqual({ ...second, estimatedPodEndsAt: 151000 });
+		const fresh = { startsAt: 40000, podEndsAt: 0 };
+		expect(
+			merge({ ...context, pod: { ...pod, adIds: ["c"] }, adTiming: fresh })
+				.adTiming,
+		).toEqual(fresh);
+	});
+
 	it("merges different workers onto one complete pod and seeds stream info", () => {
 		const merge = T<
 			(value: Record<string, unknown>) => Record<string, unknown> | null
