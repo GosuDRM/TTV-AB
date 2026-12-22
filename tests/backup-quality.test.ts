@@ -5719,6 +5719,79 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 		expect(f.siteAsks()).toEqual(["android", "signed-out", "android"]);
 	});
 
+	async function setupMidrollAfterServedPreroll(
+		control = {},
+		authorization = "OAuth 0123456789abcdefghijklmnopqrst",
+	) {
+		const f = setupSignedInMidroll({ ps4Clean: true }, "preroll");
+		f.state.AuthorizationHeader = authorization;
+		expect(await f.pollUntil((text) => text.includes("/1080/"))).toContain(
+			"/site-ps4/1080/",
+		);
+		await f.poll();
+		Object.assign(f.control, { roll: "midroll", ps4Clean: false, ...control });
+		const asked = f.siteAsks().length;
+		const tokensAsked = f.tokens.length;
+		expect(await f.poll()).toContain("/autoplay/360/");
+		return {
+			...f,
+			cooldownEndsAt: f.info.FailedBackupPlayerTypes.get("site"),
+			laterSiteAsks: () => f.siteAsks().slice(asked),
+			laterTokens: () => f.tokens.slice(tokensAsked),
+		};
+	}
+
+	it.each([
+		["other sources are ready", ["embed", "popout", "mobile_web"]],
+		["no other source is left", []],
+	])(
+		"returns to HD through Android during the site cooldown when a midroll follows a preroll and %s",
+		async (_label, otherTypes) => {
+			const f = await setupMidrollAfterServedPreroll({ androidClean: true });
+			f.state.BackupPlayerTypes = ["site", ...otherTypes, "autoplay"];
+			const output = await f.pollUntil((text) => text.includes("/1080/"));
+			expect(output).toContain("/site-android/1080/");
+			expect(Date.now()).toBeLessThan(f.cooldownEndsAt);
+			expect(f.laterTokens()).toEqual(["site-android"]);
+		},
+	);
+
+	it("leaves the site cooldown in place when the Android session asked for during it has ads", async () => {
+		const f = await setupMidrollAfterServedPreroll();
+		await f.pollUntil(() => f.asks("android") === 1);
+		expect(f.info.FailedBackupPlayerTypes.get("site")).toBe(f.cooldownEndsAt);
+		while (Date.now() + 4000 < f.cooldownEndsAt) {
+			f.info._LastBackupSearchCompletedAt -= 15000;
+			expect(await f.poll()).toContain("/autoplay/360/");
+			expect(f.laterSiteAsks()).toEqual(["android"]);
+		}
+		f.control.androidClean = true;
+		expect(await f.pollUntil((text) => text.includes("/1080/"), 24)).toContain(
+			"/site-android/1080/",
+		);
+	});
+
+	it.each([
+		[
+			"the preroll itself reached the served session",
+			{ roll: "preroll" },
+			undefined,
+		],
+		["the viewer is signed out", {}, ""],
+	])(
+		"asks nothing of the site source during its cooldown when %s",
+		async (_label, control, authorization) => {
+			const f = await setupMidrollAfterServedPreroll(
+				{ androidClean: true, ...control },
+				authorization,
+			);
+			while (Date.now() + 4000 < f.cooldownEndsAt) {
+				await f.poll();
+				expect(f.laterSiteAsks()).toEqual([]);
+			}
+		},
+	);
+
 	it("asks for a new Android session in every site search while a hold rechecks the one with ads", async () => {
 		const f = setupSignedInMidroll({ autoplayClean: false });
 		for (let index = 0; index < 24; index++)
