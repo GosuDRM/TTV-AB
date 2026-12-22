@@ -3233,7 +3233,7 @@ describe.each(["preroll", "midroll"])(
 				expect(
 					logs.filter((message) => message.includes("Android site session")),
 				).toEqual([
-					"[Trace] Not asking for an Android site session: Twitch gives signed-out viewers the same ads there",
+					"[Trace] Not asking for an Android site session because Twitch gives signed-out viewers the same ads there",
 				]);
 			},
 		);
@@ -3306,7 +3306,7 @@ describe.each(["preroll", "midroll"])(
 			expect(await response).toContain("__ttvab_empty_hold_segment.ts");
 			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
 			expect(logs).toContain(
-				"[Trace] Not asking for a picture-by-picture session: Twitch gives signed-out viewers the same ads there",
+				"[Trace] Not asking for a picture-by-picture session because Twitch gives signed-out viewers the same ads there",
 			);
 		});
 
