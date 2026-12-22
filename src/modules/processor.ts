@@ -14150,14 +14150,30 @@ const _BackupSearchBridges = new WeakMap<
 	ReturnType<typeof _createBackupSearchBridge>
 >();
 
+const _BACKUP_SEARCH_HEAD_START_MS = 250;
+
+function _waitForBackupSearch(search: Promise<TTVABBackupSearchResult | null>) {
+	let timeoutId = null;
+	return Promise.race([
+		search,
+		new Promise<null>((resolve) => {
+			timeoutId = setTimeout(() => resolve(null), _BACKUP_SEARCH_HEAD_START_MS);
+		}),
+	]).finally(() => clearTimeout(timeoutId));
+}
+
 async function _raceBackupSearchBridge(
 	search: Promise<TTVABBackupSearchResult>,
 	refresh: Promise<string | null>,
+	waitForSearch = false,
 ): Promise<TTVABBackupSearchResult> {
-	const first = await Promise.race([search.catch(() => null), refresh]);
+	const settled = search.catch(() => null);
+	const first = await Promise.race([settled, refresh]);
 	if (typeof first !== "string" && first?.m3u8) return first;
 	const bridged = await refresh;
 	if (!bridged) return search;
+	const late = waitForSearch ? await _waitForBackupSearch(settled) : null;
+	if (late?.m3u8) return late;
 	_log(
 		"[Trace] Serving live-refreshed autoplay while HQ probe continues in background",
 		"info",
@@ -14475,14 +14491,9 @@ async function _findBackupStream(
 				return _raceBackupSearchBridge(
 					searchPromise,
 					bridge.refresh(codecOverride, searchDeadlineAt),
+					true,
 				);
-			let bridgeWaitTimeoutId = null;
-			const raced = await Promise.race([
-				searchPromise,
-				new Promise<null>((resolve) => {
-					bridgeWaitTimeoutId = setTimeout(() => resolve(null), 250);
-				}),
-			]).finally(() => clearTimeout(bridgeWaitTimeoutId));
+			const raced = await _waitForBackupSearch(searchPromise);
 			if (raced?.m3u8) return raced;
 			if (
 				pageMediaKey !==
