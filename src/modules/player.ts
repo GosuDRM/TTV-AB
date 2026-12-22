@@ -851,6 +851,9 @@ function _getPagePlayerCore(player) {
 
 function _isPlayerWorkerUnavailable(player) {
 	const worker = _getPlayerCore(player)?.worker;
+	const loadsDirectly =
+		worker && worker === _PagePlayer.worker && !_PagePlayer.hasServed;
+	if (loadsDirectly) return false;
 	return Boolean(
 		worker?.__TTVABCrashed === true ||
 			worker?.__TTVABIntentionallyTerminated === true,

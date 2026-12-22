@@ -242,6 +242,12 @@ type TTVABRecordingSegment = {
 	startsMap: boolean;
 };
 
+type TTVABServedPageMaster = {
+	url: string;
+	responseUrl: string;
+	text: string;
+};
+
 type TTVABServedPageSegment = {
 	sequence: number;
 	discontinuity: number;

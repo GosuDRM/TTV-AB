@@ -426,6 +426,11 @@ const commandPayloads = {
 	ServePagePlaylist: {
 		id: "page-1",
 		url: "https://example.invalid/media.m3u8",
+		master: {
+			url: "https://example.invalid/list.m3u8",
+			responseUrl: "https://example.invalid/list.m3u8",
+			text: "#EXTM3U",
+		},
 	},
 	CancelPagePlaylist: { id: "page-1" },
 	FetchResponse: {
@@ -530,6 +535,14 @@ describe("worker command boundary", () => {
 			value: { mediaKey: "live:buildtest" },
 		},
 		{ key: "ServePagePlaylist", value: { id: "page-1" } },
+		{
+			key: "ServePagePlaylist",
+			value: {
+				id: "page-1",
+				url: "https://a.invalid",
+				master: { url: "https://a.invalid", text: "#EXTM3U" },
+			},
+		},
 		{ key: "ServePagePlaylist", value: { id: 1, url: "https://a.invalid" } },
 		{ key: "CancelPagePlaylist", value: {} },
 		{ key: "FetchResponse", value: { id: "fetch-1", headers: { test: 1 } } },

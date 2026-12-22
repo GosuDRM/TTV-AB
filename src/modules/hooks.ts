@@ -823,8 +823,14 @@ function _hookWorkerFetch() {
 	const nativeFetch = fetch;
 	const realFetch: typeof fetch = __TTVAB_STATE__.ServesPagePlayer
 		? async (input, init) => {
-				const response = await nativeFetch(input, init);
 				const url = input instanceof Request ? input.url : String(input);
+				const restored = _restoredPageMasters.get(url);
+				if (restored)
+					return Object.defineProperties(new Response(restored.text), {
+						url: { value: restored.responseUrl },
+						redirected: { value: restored.responseUrl !== url },
+					});
+				const response = await nativeFetch(input, init);
 				if (
 					response.status !== 200 ||
 					__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
@@ -904,6 +910,11 @@ function _hookWorkerFetch() {
 			url: { value: response.url },
 			redirected: { value: response.redirected },
 		});
+	const untouchedPlaylistResponse = (body: string, response: Response) => {
+		const untouched = playlistResponse(body, response);
+		_untouchedPlaylistResponses.add(untouched);
+		return untouched;
+	};
 	const getValidatedNativeMaster = async (
 		info: TTVABStreamInfo,
 		masterText,
@@ -2863,7 +2874,7 @@ function _hookWorkerFetch() {
 							playbackRequestOwner,
 						);
 					}
-					return playlistResponse(allowedText, allowedResponse);
+					return untouchedPlaylistResponse(allowedText, allowedResponse);
 				}
 				if (!initialSmallPlayer)
 					requestStartInfo?._RecordingBackup?.checkController?.abort();
@@ -2936,7 +2947,8 @@ function _hookWorkerFetch() {
 								adFree,
 								pictureByPicture.quality,
 							);
-							if (adFree) return playlistResponse(originalText, response);
+							if (adFree)
+								return untouchedPlaylistResponse(originalText, response);
 						}
 						if (!adFree) {
 							if (!pictureByPicture.adsLogged) {
@@ -6380,6 +6392,7 @@ function _installPageSideM3U8Override() {
 			if (shouldPassThrough()) return response;
 			assertCurrent();
 			_rememberPageSideVariantCodecs(originalText, response.url || urlStr);
+			if (_PagePlayer.responses.has(response)) return response;
 			const text = _resolveRedirectedPlaylist(
 				originalText,
 				urlStr,
@@ -9294,9 +9307,15 @@ function _isPagePlayerPlaylist(url: string) {
 	}
 }
 
-function _rememberPagePlayerPlaylists(text: string, baseUrl: string) {
+function _rememberPagePlayerPlaylists(
+	text: string,
+	baseUrl: string,
+	url: string,
+	worker: Worker,
+) {
 	if (!text.includes("#EXT-X-STREAM-INF")) return;
 	const { playlists } = _PagePlayer;
+	const source = { worker, master: { url, responseUrl: baseUrl, text } };
 	for (const line of text.split("\n")) {
 		const path = line.trim();
 		if (!path || path.startsWith("#")) continue;
@@ -9307,16 +9326,16 @@ function _rememberPagePlayerPlaylists(text: string, baseUrl: string) {
 		_rememberVariantUrl(playlistUrl);
 		const key = _getMediaPlaylistSessionKey(playlistUrl);
 		playlists.delete(key);
-		playlists.add(key);
+		playlists.set(key, source);
 	}
 	while (playlists.size > _PAGE_PLAYER_PLAYLIST_LIMIT)
-		playlists.delete(playlists.values().next().value);
+		playlists.delete(playlists.keys().next().value);
 }
 
 function _failPagePlayerRequests(worker: Worker) {
 	if (worker === _PagePlayer.worker && !_PagePlayer.hasServed)
 		_log(
-			"The player on this page loads its playlists without ad blocking because its playback worker could not run",
+			"The playback worker for the player on this page could not run, so its playlists load directly and only the page-side protection can block ads",
 			"warning",
 		);
 	for (const [id, request] of _PagePlayer.requests) {
@@ -9353,20 +9372,20 @@ function _fetchPagePlaylist(url: string, signal: AbortSignal | null) {
 			}
 			_PagePlayer.hasServed = true;
 			const body = served.body || "";
-			_rememberPagePlayerPlaylists(body, served.url || url);
-			resolve(
-				Object.defineProperties(
-					new Response(body || null, {
-						status: served.status,
-						statusText: served.statusText || "",
-						headers: served.headers,
-					}),
-					{
-						url: { value: served.url || url },
-						redirected: { value: served.redirected === true },
-					},
-				),
+			_rememberPagePlayerPlaylists(body, served.url || url, url, worker);
+			const response = Object.defineProperties(
+				new Response(body || null, {
+					status: served.status,
+					statusText: served.statusText || "",
+					headers: served.headers,
+				}),
+				{
+					url: { value: served.url || url },
+					redirected: { value: served.redirected === true },
+				},
 			);
+			_PagePlayer.responses.add(response);
+			resolve(response);
 		};
 		if (signal?.aborted) {
 			cancel();
@@ -9374,9 +9393,12 @@ function _fetchPagePlaylist(url: string, signal: AbortSignal | null) {
 		}
 		signal?.addEventListener("abort", cancel, { once: true });
 		_PagePlayer.requests.set(id, { worker, settle });
+		const source = _PagePlayer.playlists.get(_getMediaPlaylistSessionKey(url));
+		const isNewToWorker = source && source.worker !== worker;
+		if (isNewToWorker) source.worker = worker;
 		_postWorkerBridgeMessage(worker, {
 			key: "ServePagePlaylist",
-			value: { id, url },
+			value: { id, url, ...(isNewToWorker ? { master: source.master } : {}) },
 		});
 	});
 }
