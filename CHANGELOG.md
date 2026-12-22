@@ -10,7 +10,7 @@ Fixed
 - **Return After Ads** - In two cases the player kept treating a finished ad as still playing, which delayed the return to the normal stream. It now sees the end of the ads sooner.
 - **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
 - **Channel History** - Channels you only opened briefly no longer push out channels where ads were blocked, so your history lasts and the channel achievements stay within reach. Statistics now keep 300 channels instead of 100.
-- **Achievement Pop-ups** - Achievements unlocked together now show one after another instead of only the last one. They also appear in fullscreen and wait until you are looking at the tab.
+- **Achievement Pop-ups** - Achievements unlocked together now show one after another, for 3 seconds each, instead of only the last one. They also appear in fullscreen and wait until you are looking at the tab.
 - **Statistics Accuracy** - Statistics keep counting after a wrong computer clock is corrected, ads saved late keep their real date, picture-in-picture watch time is no longer cut short in a background tab, and the daily average starts from your first recorded day.
 - **Statistics in the Popup** - A failed read no longer replaces your statistics with zeros; the popup tries again instead. Closing a channel's details returns keyboard focus to that channel.
 
