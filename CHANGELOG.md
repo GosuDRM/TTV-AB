@@ -16,6 +16,7 @@ Fixed
 
 Changed
 
+- **Faster Start With Prerolls** - If you are signed in and ads would play before a live stream, the video should now start a few seconds sooner.
 - **HD During Midrolls** - If you are signed in and the first HD sources have ads during a mid-stream break, the player now has more ways to find an ad-free HD stream instead of staying on 360p.
 - **Streams Already Open** - If a live stream was already playing when the extension was installed or started, its tab now refreshes once after a 5-second countdown when restarting the player is not enough to start ad blocking. You can dismiss it, and it waits while you are typing, paused, in fullscreen, or using picture-in-picture. VODs still only show the refresh button, so you keep your place.
 - **Ad Breaks Blocked** - The main counter in the popup is now named after what it has always counted, which is ad breaks. Your total is unchanged, and channel details still list individual ads.
