@@ -3514,6 +3514,59 @@ function _parsePlaylistElapsedStartMs(lines: string[]) {
 	return Math.round(Number(seconds) * 1000);
 }
 
+function _readLiveSegmentNumbers(lines: string[]) {
+	const numbers = new Map<number, number>();
+	let next = Number.NaN;
+	let title = null;
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index];
+		if (line.startsWith("#EXT-X-TWITCH-LIVE-SEQUENCE:")) {
+			const value = line.slice(28);
+			next = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
+		} else if (line.startsWith("#EXT-X-SKIP:")) {
+			next = Number.NaN;
+		} else if (line.startsWith("#EXTINF:")) {
+			title = line;
+		} else if (line && !line.startsWith("#") && title !== null) {
+			if (!title.endsWith(",live")) next = Number.NaN;
+			else if (Number.isSafeInteger(next)) numbers.set(index, next++);
+			title = null;
+		}
+	}
+	return numbers;
+}
+
+const _LIVE_NUMBER_CLOCK_LIMIT_MS = 30000;
+
+function _getLiveNumberJoin(
+	previous: TTVABLivePlaylistTimeline | null,
+	entries: {
+		uriIndex: number;
+		time: number;
+		end: number;
+		duration: number;
+	}[],
+	liveNumbers: Map<number, number>,
+) {
+	const servedLive = previous?.lastEndLive;
+	const newest = entries.at(-1);
+	const newestLive = liveNumbers.get(newest.uriIndex);
+	if (!Number.isSafeInteger(servedLive) || newestLive === undefined)
+		return null;
+	const nextIndex = entries.findIndex(
+		(entry) => liveNumbers.get(entry.uriIndex) > servedLive,
+	);
+	const next = entries[nextIndex];
+	const servedEndTime = next
+		? next.time -
+			(liveNumbers.get(next.uriIndex) - servedLive - 1) * next.duration
+		: newest.end + (servedLive - newestLive) * newest.duration;
+	const clockShift = previous.lastEndTime - servedEndTime;
+	return Math.abs(clockShift) <= _LIVE_NUMBER_CLOCK_LIMIT_MS
+		? { nextIndex, clockShift }
+		: null;
+}
+
 function _observeServedPrefetchTimeline(
 	info: Partial<TTVABStreamInfo>,
 	url,
@@ -3541,6 +3594,7 @@ function _observeServedPrefetchTimeline(
 	let hasExplicitTime = false;
 	let lastEndTime = previous.lastEndTime;
 	let lastEndSequence = previous.lastEndSequence ?? null;
+	let lastEndLive = previous.lastEndLive ?? null;
 	let elapsedEnd = previous.elapsedEnd;
 	let elapsed =
 		!previous.backup && elapsedEnd != null
@@ -3593,6 +3647,13 @@ function _observeServedPrefetchTimeline(
 			lastEndSequence = Number.isSafeInteger(pending.get(segmentUrl))
 				? pending.get(segmentUrl)
 				: null;
+			lastEndLive =
+				line.endsWith(",live") &&
+				Number.isSafeInteger(previous.lastEndLive) &&
+				Number.isSafeInteger(previous.lastEndSequence) &&
+				Number.isSafeInteger(lastEndSequence)
+					? previous.lastEndLive + lastEndSequence - previous.lastEndSequence
+					: null;
 		}
 		time += duration;
 		elapsed += duration;
@@ -3604,6 +3665,7 @@ function _observeServedPrefetchTimeline(
 			...previous,
 			lastEndTime,
 			lastEndSequence,
+			lastEndLive,
 			elapsedEnd,
 		};
 		_logServedEndAheadOfClock(
@@ -3664,6 +3726,7 @@ function _alignLivePlaylist(
 			info._LivePlaylistTimeline = { ...previous, afterHold: true };
 		return text;
 	}
+	const nativeVariant = _getNativePlaylistVariant(info, url);
 	const identity = backupMetadata
 		? JSON.stringify([
 				"backup",
@@ -3673,7 +3736,7 @@ function _alignLivePlaylist(
 				backupMetadata.sessionUrl,
 				backupMetadata.playlistUrl,
 			])
-		: `native|${_getNativePlaylistVariant(info, url)?.masterUrl || info.UsherBaseUrl || info.MediaKey}`;
+		: `native|${nativeVariant?.masterUrl || info.UsherBaseUrl || info.MediaKey}`;
 	let changedSource = previous?.identity !== identity || previous?.afterHold;
 	let minimumTime = changedSource
 		? backupMetadata || previous?.backup || previous?.afterHold
@@ -3828,14 +3891,31 @@ function _alignLivePlaylist(
 		.slice(blockStart)
 		.filter((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
 	const listsPrefetch = prefetch.length > 0;
-	let clockShift =
+	const liveNumbers = _readLiveSegmentNumbers(lines);
+	const newestLive = liveNumbers.get(newest.uriIndex) ?? null;
+	const codecFamily = _getVideoCodecFamily(
+		backupMetadata
+			? backupMetadata.codec || backupMetadata.codecFamily
+			: nativeVariant?.variant.Codecs,
+	);
+	const liveJoin =
 		previous &&
 		previous.identity !== identity &&
-		leadingEdge > 1000 &&
-		(trailingEdge <= 0 || leadingEdge - trailingEdge > 4000)
+		!previous.afterHold &&
+		previous.codecFamily === "avc" &&
+		codecFamily === "avc"
+			? _getLiveNumberJoin(previous, entries, liveNumbers)
+			: null;
+	let clockShift = liveJoin
+		? liveJoin.clockShift
+		: previous &&
+				previous.identity !== identity &&
+				leadingEdge > 1000 &&
+				(trailingEdge <= 0 || leadingEdge - trailingEdge > 4000)
 			? previousEdge - candidateEdge
 			: 0;
 	if (
+		!liveJoin &&
 		!clockShift &&
 		verifiedMidrollBackup &&
 		previous &&
@@ -3865,6 +3945,7 @@ function _alignLivePlaylist(
 			clockShift = previous.elapsedOffset - elapsedOffset;
 	}
 	if (
+		!liveJoin &&
 		!clockShift &&
 		verifiedNativeReturn &&
 		!backupMetadata &&
@@ -3906,6 +3987,8 @@ function _alignLivePlaylist(
 		minimumTime = previousEndTime;
 	if (diagnostic) {
 		diagnostic.clockShiftMs = clockShift;
+		diagnostic.liveSequence = newestLive;
+		diagnostic.cutoffLiveSequence = previous?.lastEndLive ?? null;
 		diagnostic.candidateEdgeMs = candidateEdge;
 		diagnostic.servedEdgeMs = previousEdge;
 	}
@@ -4051,13 +4134,16 @@ function _alignLivePlaylist(
 			);
 		return text;
 	}
-	let retainedIndex = entries.findIndex(
-		(entry) =>
-			entry.end > minimumTime &&
-			(entry.time >= minimumTime - handoffToleranceMs ||
-				(minimumTime - entry.time <= handoffReplayLimitMs &&
-					minimumTime - entry.time < entry.end - minimumTime)),
-	);
+	let retainedIndex =
+		liveJoin && minimumTime > 0 && minimumTime === previousEndTime
+			? liveJoin.nextIndex
+			: entries.findIndex(
+					(entry) =>
+						entry.end > minimumTime &&
+						(entry.time >= minimumTime - handoffToleranceMs ||
+							(minimumTime - entry.time <= handoffReplayLimitMs &&
+								minimumTime - entry.time < entry.end - minimumTime)),
+				);
 	const joinsAtServedEnd = Boolean(
 		retainedIndex < 0 &&
 			Number.isSafeInteger(minimumSequence) &&
@@ -4114,7 +4200,7 @@ function _alignLivePlaylist(
 			.filter(
 				(line) =>
 					line.startsWith("#") &&
-					!/^#EXT(?:INF:|-X-(?:PROGRAM-DATE-TIME:|BYTERANGE:|GAP(?:$|:)|DISCONTINUITY(?:$|:)|PART:|PRELOAD-HINT:|TWITCH-PREFETCH(?:-DISCONTINUITY)?[:]?))/.test(
+					!/^#EXT(?:INF:|-X-(?:PROGRAM-DATE-TIME:|BYTERANGE:|GAP(?:$|:)|DISCONTINUITY(?:$|:)|PART:|PRELOAD-HINT:|TWITCH-LIVE-SEQUENCE:|TWITCH-PREFETCH(?:-DISCONTINUITY)?[:]?))/.test(
 						line,
 					),
 			);
@@ -4142,8 +4228,15 @@ function _alignLivePlaylist(
 			line.startsWith("#EXT-X-MEDIA-SEQUENCE:"),
 		);
 		const sequenceLine = `#EXT-X-MEDIA-SEQUENCE:${firstSequence + retainedIndex}`;
-		if (sequenceIndex < 0) prefix.splice(1, 0, sequenceLine);
-		else prefix[sequenceIndex] = sequenceLine;
+		const retainedLive = liveNumbers.get(retained.uriIndex);
+		prefix.splice(
+			Math.max(1, sequenceIndex),
+			sequenceIndex < 0 ? 0 : 1,
+			sequenceLine,
+			...(retainedLive === undefined
+				? []
+				: [`#EXT-X-TWITCH-LIVE-SEQUENCE:${retainedLive}`]),
+		);
 		if (retained.range) {
 			if (
 				!Number.isSafeInteger(retained.range.offset) ||
@@ -4224,6 +4317,13 @@ function _alignLivePlaylist(
 			previous && lastEndTime === previousEndTime
 				? (previous.lastEndSequence ?? null)
 				: null,
+		lastEndLive:
+			lastEndTime === newestEnd
+				? newestLive
+				: previous && lastEndTime === previousEndTime
+					? (previous.lastEndLive ?? null)
+					: null,
+		codecFamily,
 	};
 	return output;
 }
@@ -4925,6 +5025,8 @@ function _logPlaylistContinuity(
 				internalGapMs: rounded(diagnostic.internalGapMs),
 				internalOverlapMs: rounded(diagnostic.internalOverlapMs),
 				clockShiftMs: rounded(diagnostic.clockShiftMs),
+				liveSequence: diagnostic.liveSequence ?? null,
+				cutoffLiveSequence: diagnostic.cutoffLiveSequence ?? null,
 				suppressed: source.suppressed,
 			})}`,
 			reason ||
@@ -5629,7 +5731,7 @@ function _getNativePlaylistReturnBlocker(
 		const catchUpMs = _getLiveCatchUpWindowMs(text) - 1000;
 		return error?.message === _LIVE_HANDOFF_BEHIND_MESSAGE
 			? !catchUp?.probeDeadlineAt &&
-				diagnostic.minimumTime - diagnostic.lastEndTime <
+				diagnostic.minimumTime - diagnostic.lastEndTime <=
 					Math.min(2000, catchUpMs)
 				? null
 				: "native behind served backup"

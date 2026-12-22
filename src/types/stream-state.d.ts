@@ -212,6 +212,8 @@ type TTVABLivePlaylistTimeline = {
 	minimumTime: number;
 	lastEndTime: number;
 	lastEndSequence?: number | null;
+	lastEndLive?: number | null;
+	codecFamily?: string | null;
 	elapsedOffset?: number;
 	elapsedEnd?: number;
 	nativeJoin?: string;
@@ -289,6 +291,8 @@ type TTVABPlaylistAlignmentDiagnostic = {
 	internalGapMs?: number;
 	internalOverlapMs?: number;
 	clockShiftMs?: number;
+	liveSequence?: number | null;
+	cutoffLiveSequence?: number | null;
 	elapsedBoundaryMs?: number;
 	candidateEdgeMs?: number;
 	servedEdgeMs?: number;

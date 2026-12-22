@@ -1008,6 +1008,12 @@ describe("compatible native playlist return", () => {
 			refetchCount: 2,
 			label: "it trails by 1.5 seconds",
 		},
+		{
+			lagMs: 4000,
+			targetDuration: 6,
+			refetchCount: 2,
+			label: "it trails by one whole segment",
+		},
 	])(
 		"waits for the next native segment instead of rebuilding when native is just short of the served HD backup ($label)",
 		async ({ lagMs, targetDuration, refetchCount }) => {
