@@ -59,6 +59,7 @@ type TTVABBackupSelection = {
 	identity: string;
 	sequence: number;
 	refreshedSequence: number;
+	adsAt?: number;
 };
 
 type TTVABBackupSearchResult = {
