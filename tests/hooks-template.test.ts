@@ -495,21 +495,13 @@ describe("worker message handler hardening", () => {
 		expect(source).toContain("JSON.stringify(workerSeed)");
 	});
 
-	it("installs the fetch hook before inlined blob worker source runs", () => {
+	it("adds the page's own worker blob after the packaged fetch hook", () => {
 		const source = hooksTs();
-		expect(source).toContain(
-			'opts?.type !== "module" && workerSourceUrl.startsWith("blob:")',
-		);
-		expect(source).toContain("? _readBlobUrlSync(workerSourceUrl)");
-		expect(source).toContain("inlinedWorkerSource ||");
 		expect(workerEntryJs()).toContain("_hookWorkerFetch();");
-		const hookAt = source.indexOf("${_PLAYBACK_WORKER_SOURCE}");
-		const originalSourceAt = source.indexOf(
-			"${originalWorkerLoadCode}",
-			hookAt,
+		expect(source).toContain("${_PLAYBACK_WORKER_SOURCE}");
+		expect(source).toContain(
+			"new Blob([packagedWorkerCode, pageWorkerBlob], {",
 		);
-		expect(hookAt).toBeGreaterThan(-1);
-		expect(originalSourceAt).toBeGreaterThan(hookAt);
 	});
 
 	it("seeds variant codec metadata before replacement media fetches", () => {

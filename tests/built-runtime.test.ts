@@ -36,9 +36,13 @@ function loadBuiltPage() {
 	let nextBlob = 0;
 	class TestBlob {
 		source: string;
+		type: string;
 
-		constructor(parts: unknown[]) {
-			this.source = parts.map(String).join("");
+		constructor(parts: unknown[], options: BlobPropertyBag = {}) {
+			this.source = parts
+				.map((part) => (part instanceof TestBlob ? part.source : String(part)))
+				.join("");
+			this.type = options.type || "";
 		}
 	}
 	class TestURL extends page.URL {
@@ -69,26 +73,13 @@ function loadBuiltPage() {
 
 		terminate() {}
 	}
-	const blobReadMimeTypes: string[] = [];
+	const requestedUrls: string[] = [];
 	class TestXMLHttpRequest {
-		responseText = "";
-		url = "";
-		mimeType = "";
-
 		open(_method: string, url: string) {
-			this.url = url;
+			requestedUrls.push(url);
 		}
 
-		overrideMimeType(mimeType: string) {
-			this.mimeType = mimeType;
-		}
-
-		send() {
-			blobReadMimeTypes.push(this.mimeType);
-			this.responseText = this.mimeType.startsWith("text/plain")
-				? sources.get(this.url) || ""
-				: "";
-		}
+		send() {}
 	}
 	const rawPageFetch = vi.fn(async () => new Response("page response"));
 	Object.assign(page, {
@@ -104,14 +95,15 @@ function loadBuiltPage() {
 		clearInterval: vi.fn(),
 	});
 	page.eval(content);
+	const createBlob = (source: string) =>
+		TestURL.createObjectURL(new TestBlob([source]));
 	return {
 		page,
 		rawPageFetch,
-		blobReadMimeTypes,
+		requestedUrls,
 		state: page.eval("__TTVAB_STATE__") as Record<string, unknown>,
-		createBlob: (source: string) =>
-			TestURL.createObjectURL(new TestBlob([source])),
-		createWorker: (url = originalWorkerUrl) =>
+		createBlob,
+		createWorker: (url = createBlob(`importScripts("${originalWorkerUrl}")`)) =>
 			page.eval(`new Worker(${JSON.stringify(url)})`) as TestWorker,
 	};
 }
@@ -319,18 +311,18 @@ describe("shipped content script and worker", () => {
 		);
 	});
 
-	it("hooks before blob bootstrap and preserves one hook when its source is copied", () => {
-		const { createBlob, createWorker, blobReadMimeTypes } = loadBuiltPage();
+	it("hooks before blob bootstrap and keeps one hook when its source is copied", () => {
+		const { createBlob, createWorker, rawPageFetch, requestedUrls } =
+			loadBuiltPage();
 		const originalUrl = createBlob(
 			'self.bootFetch = self.fetch; self.postMessage({ key: "OriginalWorkerBooted", mediaKey: __TTVAB_STATE__.PageMediaKey });',
 		);
 		const worker = createWorker(originalUrl);
 		const copiedWorker = createWorker(createBlob(worker.source));
-		expect(copiedWorker.source).toBe(worker.source);
-		expect(blobReadMimeTypes).toEqual([
-			"text/plain; charset=utf-8",
-			"text/plain; charset=utf-8",
-		]);
+		expect(copiedWorker.source.endsWith(worker.source)).toBe(true);
+		expect(copiedWorker.source).not.toBe(worker.source);
+		expect(requestedUrls).toEqual([]);
+		expect(rawPageFetch).not.toHaveBeenCalled();
 		for (const candidate of [worker, copiedWorker]) {
 			const rawFetch = vi.fn(async () => new Response("worker response"));
 			const { scope, listeners } = startBuiltWorker(candidate, rawFetch);

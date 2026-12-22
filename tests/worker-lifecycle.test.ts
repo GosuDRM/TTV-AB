@@ -76,9 +76,12 @@ beforeEach(() => {
 	(g._pageAdCycleControlByMediaKey as Map<string, unknown>).clear();
 	(g._pageAdOccurrences as Map<string, unknown>).clear();
 	(g._trackedExtensionBlobUrls as Set<string>).clear();
+	(g._pageBlobsByUrl as Map<string, Blob>).clear();
 	g._workerGeneration = 0;
 	g._workerRecoveryEpoch = 0;
-	window.history.replaceState(null, "", "/testchannel");
+	(
+		window as unknown as { happyDOM: { setURL: (url: string) => void } }
+	).happyDOM.setURL("https://www.twitch.tv/testchannel");
 });
 
 afterEach(() => {
@@ -245,6 +248,9 @@ function makeBridgePort() {
 	};
 }
 
+const TWITCH_WORKER_SOURCE =
+	"importScripts('https://static.twitchcdn.net/assets/player-worker.js')";
+
 function installWorkerMessageHarness(
 	options: {
 		preserveBlobSources?: boolean;
@@ -276,9 +282,13 @@ function installWorkerMessageHarness(
 	let blobSequence = 0;
 	class TestBlob {
 		source: string;
+		type: string;
 
-		constructor(parts: unknown[]) {
-			this.source = parts.map(String).join("");
+		constructor(parts: unknown[], blobOptions: BlobPropertyBag = {}) {
+			this.source = parts
+				.map((part) => (part instanceof TestBlob ? part.source : String(part)))
+				.join("");
+			this.type = blobOptions.type || "";
 		}
 	}
 	class TestXMLHttpRequest {
@@ -288,8 +298,6 @@ function installWorkerMessageHarness(
 		open(_method: string, url: string) {
 			this.url = url;
 		}
-
-		overrideMimeType() {}
 
 		send() {
 			this.responseText = blobSources.get(this.url) || "";
@@ -383,17 +391,17 @@ function installWorkerMessageHarness(
 				value: TestXMLHttpRequest,
 			});
 		}
+		const createObjectURL = vi.fn((blob: TestBlob) => {
+			const url = `blob:https://www.twitch.tv/ttvab-test-worker-${++blobSequence}`;
+			if (options.preserveBlobSources) {
+				blobSources.set(url, blob.source);
+			}
+			return url;
+		});
 		Object.defineProperty(URL, "createObjectURL", {
 			configurable: true,
-			value: vi.fn((blob: TestBlob) => {
-				const url = options.preserveBlobSources
-					? `blob:https://www.twitch.tv/ttvab-test-worker-${++blobSequence}`
-					: "blob:https://www.twitch.tv/ttvab-test-worker";
-				if (options.preserveBlobSources) {
-					blobSources.set(url, blob.source);
-				}
-				return url;
-			}),
+			writable: true,
+			value: createObjectURL,
 		});
 		const revokeObjectURL = vi.fn((url: string) => blobSources.delete(url));
 		Object.defineProperty(URL, "revokeObjectURL", {
@@ -408,12 +416,19 @@ function installWorkerMessageHarness(
 		});
 		if (options.hookRevokeObjectURL) T<() => void>("_hookRevokeObjectURL")();
 		T<() => void>("_hookWorker")();
-		const createWorker = () =>
-			new window.Worker(
-				"https://static.twitchcdn.net/assets/player-worker.js",
-			) as unknown as TestWorker;
+		const pageWorkerUrl = URL.createObjectURL(new Blob([TWITCH_WORKER_SOURCE]));
+		const createWorker = (url: string = pageWorkerUrl) =>
+			new window.Worker(url) as unknown as TestWorker;
 		const worker = createWorker();
-		return { worker, createWorker, restore, blobSources, revokeObjectURL };
+		return {
+			worker,
+			createWorker,
+			restore,
+			blobSources,
+			createObjectURL,
+			revokeObjectURL,
+			pageWorkerUrl,
+		};
 	} catch (error) {
 		restore();
 		throw error;
@@ -536,7 +551,7 @@ it("applies every seeded playback field in the injected worker", () => {
 			harness.worker.source
 				.slice(seedStart)
 				.split("\n")[0]
-				.replace(/\);\s*$/, ""),
+				.replace(/, "__TTVAB_WORKER_HOOK_\w+"\);\s*$/, ""),
 		) as { state: Record<string, unknown> };
 		const workerState = runtime.scope.__TTVAB_STATE__ as Record<
 			string,
@@ -1184,12 +1199,12 @@ describe("worker resource cleanup", () => {
 			expect(harness.revokeObjectURL).not.toHaveBeenCalled();
 			vi.advanceTimersByTime(3500);
 			expect(harness.revokeObjectURL).toHaveBeenCalledTimes(100);
-			expect(harness.blobSources.size).toBe(1);
+			expect(harness.blobSources.size).toBe(2);
 			expect(harness.blobSources.has(harness.worker.url)).toBe(true);
 			vi.advanceTimersByTime(29999);
 			expect(harness.blobSources.has(harness.worker.url)).toBe(true);
 			vi.advanceTimersByTime(1);
-			expect(harness.blobSources.size).toBe(0);
+			expect([...harness.blobSources.keys()]).toEqual([harness.pageWorkerUrl]);
 		} finally {
 			harness.restore();
 		}
@@ -2350,7 +2365,7 @@ describe("worker recovery lifecycle", () => {
 			const wrappedWorker = harness.createWorker();
 			const workers = (g._S as { workers: Worker[] }).workers;
 
-			expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+			expect(harness.createObjectURL).toHaveBeenCalledTimes(3);
 			expect(workers).toHaveLength(2);
 			expect(new Set(workers).size).toBe(2);
 			expect(workers[1]).toBe(wrappedWorker);
@@ -2409,10 +2424,134 @@ describe("worker recovery lifecycle", () => {
 			expect(initialHookLogs).toHaveLength(1);
 			expect(markers).toHaveLength(1);
 			expect(hookLogs).toHaveLength(1);
-			expect(URL.createObjectURL).toHaveBeenCalledTimes(3);
+			expect(harness.createObjectURL).toHaveBeenCalledTimes(4);
 			expect(workers).toHaveLength(2);
 			expect(workers[1]).toBe(wrappedWorker);
 			expect(g._workerGeneration).toBe(2);
+		} finally {
+			harness.restore();
+		}
+	});
+
+	it("keeps one playback hook when a wrapper loads the address it was given", () => {
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		try {
+			const exposedWorker = window.Worker;
+			let givenUrl = "";
+			class LoadingWorker extends exposedWorker {
+				constructor(url: string | URL, opts?: WorkerOptions) {
+					givenUrl = String(url);
+					super(
+						URL.createObjectURL(new Blob([`importScripts("${givenUrl}")`])),
+						opts,
+					);
+				}
+			}
+			window.Worker = LoadingWorker;
+
+			const wrappedWorker = harness.createWorker();
+
+			expect(wrappedWorker.source).toBe(`importScripts("${givenUrl}")`);
+			expect(
+				harness.blobSources.get(givenUrl)?.match(/__TTVAB_WORKER_HOOK_/g),
+			).toHaveLength(1);
+			expect((g._S as { workers: Worker[] }).workers).toHaveLength(2);
+			expect(g._workerGeneration).toBe(2);
+		} finally {
+			harness.restore();
+		}
+	});
+
+	it("puts its packaged code ahead of the page's unchanged worker script", () => {
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		try {
+			const source = harness.worker.source;
+			expect(source.endsWith(TWITCH_WORKER_SOURCE)).toBe(true);
+			expect(source.indexOf("Worker fetch hooked")).toBeGreaterThan(-1);
+			expect(source.indexOf("importScripts")).toBe(
+				source.length - TWITCH_WORKER_SOURCE.length,
+			);
+			expect(harness.blobSources.get(harness.pageWorkerUrl)).toBe(
+				TWITCH_WORKER_SOURCE,
+			);
+		} finally {
+			harness.restore();
+		}
+	});
+
+	it.each([
+		[
+			"a script address",
+			() => "https://static.twitchcdn.net/assets/player-worker.js",
+			"static.twitchcdn.net",
+		],
+		[
+			"a blob made before the hooks",
+			() => "blob:https://www.twitch.tv/earlier-worker",
+			"unknown blob",
+		],
+		[
+			"a revoked blob",
+			() => {
+				const url = URL.createObjectURL(new Blob([TWITCH_WORKER_SOURCE]));
+				URL.revokeObjectURL(url);
+				return url;
+			},
+			"unknown blob",
+		],
+	])(
+		"starts a worker from %s untouched and says so",
+		(_name, getUrl, reason) => {
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+				hookRevokeObjectURL: true,
+			});
+			try {
+				const log = vi.spyOn(g, "_log");
+				const url = getUrl();
+				const created = harness.createObjectURL.mock.calls.length;
+				const worker = harness.createWorker(url);
+				expect(worker.url).toBe(url);
+				expect(worker.messages).toEqual([]);
+				expect(harness.createObjectURL).toHaveBeenCalledTimes(created);
+				expect((g._S as { workers: Worker[] }).workers).toHaveLength(1);
+				expect(g._workerGeneration).toBe(1);
+				expect(log).toHaveBeenCalledWith(
+					`Worker started without the playback hook: ${reason}`,
+					"warning",
+				);
+			} finally {
+				harness.restore();
+			}
+		},
+	);
+
+	it("remembers page blobs until they are revoked, without media or more than 32", () => {
+		const harness = installWorkerMessageHarness({
+			preserveBlobSources: true,
+			hookRevokeObjectURL: true,
+		});
+		try {
+			const remembered = g._pageBlobsByUrl as Map<string, Blob>;
+			expect([...remembered.keys()]).toEqual([harness.pageWorkerUrl]);
+			for (const type of [
+				"image/png",
+				"video/mp4",
+				"audio/aac",
+				"font/woff2",
+			]) {
+				URL.createObjectURL(new Blob(["media"], { type }));
+			}
+			expect([...remembered.keys()]).toEqual([harness.pageWorkerUrl]);
+			const script = new Blob(["script"], { type: "application/javascript" });
+			const scriptUrl = URL.createObjectURL(script);
+			expect(remembered.get(scriptUrl)).toBe(script);
+			URL.revokeObjectURL(scriptUrl);
+			expect(remembered.has(scriptUrl)).toBe(false);
+			const urls = Array.from({ length: 40 }, (_, index) =>
+				URL.createObjectURL(new Blob([`script ${index}`])),
+			);
+			expect([...remembered.keys()]).toEqual(urls.slice(-32));
 		} finally {
 			harness.restore();
 		}
@@ -21436,20 +21575,6 @@ describe("_isValid worker wrapper vetting", () => {
 		const marked = () => {};
 		marked.toString = () => "function () { window.twitch.hook(); }";
 		expect(isValid(marked)).toBe(false);
-	});
-});
-
-describe("worker bootstrap source-loading self-heal invariant", () => {
-	it("either importScripts (throws on dead URL) or the empty-source guard is present", () => {
-		const hooksJs = readFileSync(
-			resolve(__dirname, "../dist/src/modules/hooks.js"),
-			"utf8",
-		);
-		const usesImportScripts = hooksJs.includes("importScripts(");
-		const usesEvalWithGuard =
-			hooksJs.includes("_getWasmJs(") &&
-			hooksJs.includes("original worker source fetch returned empty");
-		expect(usesImportScripts || usesEvalWithGuard).toBe(true);
 	});
 });
 

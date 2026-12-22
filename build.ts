@@ -332,6 +332,14 @@ function findUnsafeHtmlSinks(source) {
 	return sinks;
 }
 
+function findScriptLoaders(source) {
+	return [
+		...source.matchAll(
+			/\b(?:importScripts|import|eval)\s*\(|\bnew\s+Function\b/g,
+		),
+	].map((match) => match[0]);
+}
+
 function findMissingPopupReferences(popupHtmlSource) {
 	const popupDir = path.join(DIST_DIR, "src", "popup");
 	const references = [
@@ -1231,6 +1239,17 @@ function validateSharedDefinitions() {
 		);
 	}
 	const contentSource = fs.readFileSync(OUTPUT_FILE, "utf8");
+	for (const [name, source] of [
+		["src/scripts/content.js", contentSource],
+		...pageSideSources,
+	]) {
+		const scriptLoaders = findScriptLoaders(source);
+		if (scriptLoaders.length > 0) {
+			throw new Error(
+				`${name} must only run packaged code: ${scriptLoaders.join(" | ")}`,
+			);
+		}
+	}
 	for (const forbidden of [
 		/\b(?:chrome|browser)\s*\??\.\s*(?:runtime|storage|tabs|action|i18n|scripting|permissions)\b/,
 		/\b(?:chrome|moz)-extension:\/\//,
@@ -1396,19 +1415,6 @@ function validateSharedDefinitions() {
 				`Missing normalized parser metadata snippet: ${requiredParserSnippet}`,
 			);
 		}
-	}
-	if (hooksSource.includes("eval(wasmSource)")) {
-		throw new Error(
-			"hooks.js must not eval synchronously fetched worker source",
-		);
-	}
-	if (
-		!hooksSource.includes(
-			"await import(${JSON.stringify(workerSourceUrl)});",
-		) ||
-		!hooksSource.includes("importScripts(${JSON.stringify(workerSourceUrl)});")
-	) {
-		throw new Error("Unexpected worker bootstrap loader usage in hooks.js");
 	}
 	if (workerSource.includes("new XMLHttpRequest()")) {
 		throw new Error(

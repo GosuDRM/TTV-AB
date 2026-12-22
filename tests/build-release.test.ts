@@ -433,6 +433,37 @@ describe("build packaging contract", () => {
 	});
 });
 
+describe("packaged code only", () => {
+	const findScriptLoaders = (source: string) =>
+		(
+			loadBuildContext(temporaryRoot("script-loaders")).findScriptLoaders as (
+				source: string,
+			) => string[]
+		)(source);
+
+	it.each([
+		"scripts/content.js",
+		"scripts/bridge.js",
+		"scripts/background.js",
+		"popup/popup.js",
+	])("ships no script loader in %s", (path) => {
+		const source = readFileSync(
+			resolve(__dirname, `../dist/src/${path}`),
+			"utf8",
+		);
+		expect(findScriptLoaders(source)).toEqual([]);
+	});
+
+	it.each([
+		["importScripts(", "`importScripts(${JSON.stringify(url)});`"],
+		["import(", "`await import(${JSON.stringify(url)});`"],
+		["eval(", "eval(text)"],
+		["new Function", "new Function(text)()"],
+	])("reports %s", (expected, source) => {
+		expect(findScriptLoaders(source)).toEqual([expected]);
+	});
+});
+
 describe("helpers shared by the popup and background", () => {
 	const compiled = (path: string) =>
 		readFileSync(resolve(__dirname, `../dist/src/${path}`), "utf8");
