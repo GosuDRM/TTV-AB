@@ -22,6 +22,17 @@ const decodeEvent = (message: unknown) =>
 const eventPayloads = {
 	Pong: { value: null },
 	CancelFetchRequest: { value: { id: "fetch-1" } },
+	PagePlaylistServed: {
+		value: {
+			id: "page-1",
+			status: 200,
+			statusText: "OK",
+			redirected: false,
+			url: "https://example.invalid/media.m3u8",
+			headers: { "content-type": "application/vnd.apple.mpegurl" },
+			body: "#EXTM3U",
+		},
+	},
 	FetchRequest: {
 		value: {
 			id: "fetch-1",
@@ -271,6 +282,10 @@ describe("worker event boundary", () => {
 		{ key: "LogEntry", value: [] },
 		{ key: "WorkerErrorDiagnostic", value: "worker failed" },
 		{ key: "CancelFetchRequest", value: { id: {} } },
+		{ key: "PagePlaylistServed", value: null },
+		{ key: "PagePlaylistServed", value: { status: 200, body: "#EXTM3U" } },
+		{ key: "PagePlaylistServed", value: { id: "page-1", status: "200" } },
+		{ key: "PagePlaylistServed", value: { id: "page-1", headers: { a: 1 } } },
 		{ key: "FetchRequest", value: {} },
 		{ key: "FetchRequest", value: { id: "fetch-1", url: {} } },
 		{
@@ -404,6 +419,11 @@ const commandPayloads = {
 		preservedMediaKey: "live:pip",
 	},
 	ReleasePlaybackContext: { mediaKey: "live:retired" },
+	ServePagePlaylist: {
+		id: "page-1",
+		url: "https://example.invalid/media.m3u8",
+	},
+	CancelPagePlaylist: { id: "page-1" },
 	FetchResponse: {
 		id: "fetch-1",
 		status: 200,
@@ -499,6 +519,9 @@ describe("worker command boundary", () => {
 			key: "ReleasePostAdNativeSession",
 			value: { mediaKey: "live:buildtest" },
 		},
+		{ key: "ServePagePlaylist", value: { id: "page-1" } },
+		{ key: "ServePagePlaylist", value: { id: 1, url: "https://a.invalid" } },
+		{ key: "CancelPagePlaylist", value: {} },
 		{ key: "FetchResponse", value: { id: "fetch-1", headers: { test: 1 } } },
 		{ key: "FetchResponse", value: { id: "fetch-1", status: "200" } },
 		{ key: "FetchResponse", value: { id: "fetch-1", body: {} } },

@@ -398,6 +398,20 @@ function _replaceServerTime(m3u8, time) {
 	return m3u8.replace(/(SERVER-TIME=")[0-9.]+(")/, `$1${time}$2`);
 }
 
+function _keepNeededSessionData(m3u8) {
+	return m3u8
+		.split("\n")
+		.filter((line) => {
+			if (!line.startsWith("#EXT-X-SESSION-DATA:")) return true;
+			const id = _parseAttrs(line.slice(20))["DATA-ID"] || "";
+			return (
+				!id.startsWith("com.amazon.ivs.") ||
+				id === "com.amazon.ivs.unavailable-media"
+			);
+		})
+		.join("\n");
+}
+
 function _logOncePerAdBreak(
 	info: Partial<TTVABStreamInfo>,
 	key: string,

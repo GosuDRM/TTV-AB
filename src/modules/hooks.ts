@@ -820,7 +820,29 @@ function _isPlaylistRequest(url) {
 
 function _hookWorkerFetch() {
 	_log("Installing worker fetch hook", "info");
-	const realFetch = fetch;
+	const nativeFetch = fetch;
+	const realFetch: typeof fetch = __TTVAB_STATE__.ServesPagePlayer
+		? async (input, init) => {
+				const response = await nativeFetch(input, init);
+				const url = input instanceof Request ? input.url : String(input);
+				if (
+					response.status !== 200 ||
+					__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
+					!_isPlaylistRequest(url) ||
+					isPlaybackObservationCurrent(
+						adsAllowedPlaylists.get(_getMediaPlaylistSessionKey(url)),
+					)
+				)
+					return response;
+				return playlistResponse(
+					(await response.text()).replace(
+						/^#EXT-X-(?:TWITCH-)?PREFETCH:.*(?:\n|$)/gm,
+						"",
+					),
+					response,
+				);
+			}
+		: nativeFetch;
 	let masterRequestSequence = 0;
 	let adRequestPlaybackContext = null;
 	const committedMasterRequestByMediaKey = new Map();
@@ -2317,6 +2339,27 @@ function _hookWorkerFetch() {
 					playbackContext.MediaType === "vod"
 						? `vod ${playbackContext.VodID}`
 						: playbackContext.ChannelName;
+				const getServedMaster = (
+					text: string,
+					serverTime: string | null = null,
+					adsAllowed = false,
+				) => {
+					const master = _replaceServerTime(text, serverTime);
+					if (
+						adsAllowed ||
+						playbackContext.MediaType !== "live" ||
+						__TTVAB_STATE__.IsAdStrippingEnabled !== true
+					)
+						return master;
+					const served = _keepNeededSessionData(master);
+					const omitted = master.split("\n").length - served.split("\n").length;
+					if (omitted > 0)
+						_log(
+							`[Trace] Served the quality list without ${omitted} ${omitted === 1 ? "entry" : "entries"} the player does not need`,
+							"info",
+						);
+					return served;
+				};
 				const reportPreviewMasterRecoveryFailure = (reason, status = 0) => {
 					if (
 						__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup !== true ||
@@ -2451,7 +2494,7 @@ function _hookWorkerFetch() {
 										playbackContext,
 										playbackRequestOwner,
 									);
-									return new Response(fallback.master, {
+									return new Response(getServedMaster(fallback.master), {
 										status: 200,
 										headers: {
 											"Content-Type": "application/vnd.apple.mpegurl",
@@ -2554,7 +2597,10 @@ function _hookWorkerFetch() {
 						playbackContext,
 						playbackRequestOwner,
 					);
-					return playlistResponse(encodings, response);
+					return playlistResponse(
+						getServedMaster(encodings, null, adsAllowed),
+						response,
+					);
 				}
 				const serveMaster = await (prepared && info === initialInfo
 					? prepared
@@ -2585,7 +2631,7 @@ function _hookWorkerFetch() {
 						adsAllowed,
 					);
 					return new Response(
-						_replaceServerTime(pendingPostAdNativeMaster, serverTime),
+						getServedMaster(pendingPostAdNativeMaster, serverTime, adsAllowed),
 						getResponseInit(response),
 					);
 				}
@@ -2663,7 +2709,7 @@ function _hookWorkerFetch() {
 						adsAllowed,
 					);
 					return playlistResponse(
-						_replaceServerTime(playlist, serverTime),
+						getServedMaster(playlist, serverTime, adsAllowed),
 						response,
 					);
 				} catch (err) {
@@ -2694,7 +2740,7 @@ function _hookWorkerFetch() {
 								adsAllowed,
 							);
 							return new Response(
-								_replaceServerTime(filteredMaster, serverTime),
+								getServedMaster(filteredMaster, serverTime, adsAllowed),
 								getResponseInit(response),
 							);
 						}
@@ -2705,7 +2751,10 @@ function _hookWorkerFetch() {
 						playbackRequestOwner,
 						adsAllowed,
 					);
-					return playlistResponse(encodings, response);
+					return playlistResponse(
+						getServedMaster(encodings, null, adsAllowed),
+						response,
+					);
 				}
 			}
 
@@ -4834,6 +4883,7 @@ function _recoverCrashedWorker(
 	worker.__TTVABCrashRevivable = !worker.__TTVABIntentionallyTerminated;
 	worker.__TTVABRevivalObservedAt = 0;
 	worker.__TTVABRevivalMediaKey = null;
+	_failPagePlayerRequests(worker);
 	_probeCrashedWorker(worker);
 	_reassignPageAdCycleControlAfterWorkerRetirement(
 		recoveryContext.MediaKey,
@@ -6335,7 +6385,24 @@ function _installPageSideM3U8Override() {
 			);
 			const getContinuousResponse = (playlist) => {
 				assertCurrent();
-				if (playlist.includes("#EXT-X-STREAM-INF")) return response;
+				if (playlist.includes("#EXT-X-STREAM-INF")) {
+					const master =
+						_getPlaybackContextFromUsherUrl(urlStr)?.MediaType === "vod"
+							? originalText
+							: _keepNeededSessionData(originalText);
+					if (master === originalText) return response;
+					return Object.defineProperties(
+						new Response(master, {
+							status: response.status,
+							statusText: response.statusText,
+							headers: response.headers,
+						}),
+						{
+							url: { value: response.url },
+							redirected: { value: response.redirected },
+						},
+					);
+				}
 				const mapped = _applyPlaylistContinuity(
 					getEmptyHoldInfo(),
 					urlStr,
@@ -6881,6 +6948,7 @@ function _hookWorker() {
 						AllowPreviewEmergencyAutoplayBackup:
 							__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true,
 						KeptBackupSessions: __TTVAB_STATE__.KeptBackupSessions || null,
+						ServesPagePlayer: _PagePlayer.isStarting,
 						PagePlaybackVisibleSinceAt:
 							__TTVAB_STATE__.PagePlaybackVisibleSinceAt,
 						PreferredQualityGroup: __TTVAB_STATE__.PreferredQualityGroup,
@@ -7059,6 +7127,10 @@ function _hookWorker() {
 							: null;
 						if (requestId) this.__TTVABFetchControllers.delete(requestId);
 						controller?.abort?.();
+						return;
+					}
+					if (data.key === "PagePlaylistServed") {
+						_PagePlayer.requests.get(data.value.id)?.settle(data.value);
 						return;
 					}
 					if (data.key === "WorkerErrorDiagnostic") {
@@ -9166,6 +9238,139 @@ function _recordBlockedVodAdRequest(request) {
 	return shouldIncrement;
 }
 
+const _PAGE_PLAYER_PLAYLIST_LIMIT = 64;
+
+function _getPagePlayerWorker() {
+	const current = _PagePlayer.worker;
+	if (current) {
+		if (!current.__TTVABCrashed && !current.__TTVABIntentionallyTerminated)
+			return current;
+		if (!_PagePlayer.hasServed) return null;
+	}
+	const sourceUrl = URL.createObjectURL(
+		new Blob([""], { type: "text/javascript" }),
+	);
+	_PagePlayer.isStarting = true;
+	try {
+		const worker = new window.Worker(sourceUrl);
+		if (!(Number(worker.__TTVABGeneration) > 0)) {
+			worker.terminate();
+			return null;
+		}
+		_log(
+			`[Trace] Playlists of the player on this page go through worker #g${worker.__TTVABGeneration}`,
+			"info",
+		);
+		_PagePlayer.worker = worker;
+		_PagePlayer.hasServed = false;
+		return worker;
+	} catch {
+		return null;
+	} finally {
+		_PagePlayer.isStarting = false;
+		URL.revokeObjectURL(sourceUrl);
+	}
+}
+
+function _isPagePlayerPlaylist(url: string) {
+	if (!_isPlaylistRequest(url)) return false;
+	if (_PagePlayer.playlists.has(_getMediaPlaylistSessionKey(url))) return true;
+	if (!_getPlaybackContextFromUsherUrl(url)?.MediaKey) return false;
+	try {
+		const worker = _getPlayerCore(_getPlayerAndState().player)?.worker;
+		return !worker || worker === _PagePlayer.worker;
+	} catch {
+		return false;
+	}
+}
+
+function _rememberPagePlayerPlaylists(text: string, baseUrl: string) {
+	if (!text.includes("#EXT-X-STREAM-INF")) return;
+	const { playlists } = _PagePlayer;
+	for (const line of text.split("\n")) {
+		const path = line.trim();
+		if (!path || path.startsWith("#")) continue;
+		let playlistUrl = path;
+		try {
+			playlistUrl = new URL(path, baseUrl).href;
+		} catch {}
+		_rememberVariantUrl(playlistUrl);
+		const key = _getMediaPlaylistSessionKey(playlistUrl);
+		playlists.delete(key);
+		playlists.add(key);
+	}
+	while (playlists.size > _PAGE_PLAYER_PLAYLIST_LIMIT)
+		playlists.delete(playlists.values().next().value);
+}
+
+function _failPagePlayerRequests(worker: Worker) {
+	if (worker === _PagePlayer.worker && !_PagePlayer.hasServed)
+		_log(
+			"The player on this page loads its playlists without ad blocking because its playback worker could not run",
+			"warning",
+		);
+	for (const [id, request] of _PagePlayer.requests) {
+		if (request.worker === worker)
+			request.settle({ id, error: "Playback worker stopped" });
+	}
+}
+
+function _fetchPagePlaylist(url: string, signal: AbortSignal | null) {
+	const worker = _getPagePlayerWorker();
+	if (!worker) return null;
+	const id = `page-${++_PagePlayer.lastRequestId}`;
+	return new Promise<Response>((resolve, reject) => {
+		const release = () => {
+			_PagePlayer.requests.delete(id);
+			signal?.removeEventListener("abort", cancel);
+		};
+		const cancel = () => {
+			release();
+			_postWorkerBridgeMessage(worker, {
+				key: "CancelPagePlaylist",
+				value: { id },
+			});
+			reject(
+				signal.reason ??
+					new DOMException("The operation was aborted", "AbortError"),
+			);
+		};
+		const settle = (served: TTVABFetchResponse) => {
+			release();
+			if (served.error || !served.status) {
+				reject(new TypeError(served.error || "Playlist request failed"));
+				return;
+			}
+			_PagePlayer.hasServed = true;
+			const body = served.body || "";
+			_rememberPagePlayerPlaylists(body, served.url || url);
+			resolve(
+				Object.defineProperties(
+					new Response(body || null, {
+						status: served.status,
+						statusText: served.statusText || "",
+						headers: served.headers,
+					}),
+					{
+						url: { value: served.url || url },
+						redirected: { value: served.redirected === true },
+					},
+				),
+			);
+		};
+		if (signal?.aborted) {
+			cancel();
+			return;
+		}
+		signal?.addEventListener("abort", cancel, { once: true });
+		_PagePlayer.requests.set(id, { worker, settle });
+		_postWorkerBridgeMessage(worker, {
+			key: "ServePagePlaylist",
+			value: { id, url },
+		});
+	});
+}
+
 function _hookMainFetch() {
 	const realFetch = window.fetch;
 	window.__TTVAB_REAL_FETCH__ = realFetch;
@@ -9364,6 +9569,16 @@ function _hookMainFetch() {
 					realFetch.apply(this, args),
 					clientSideAdRequestLabel,
 				);
+			}
+			if (
+				urlStr.includes("/__ttvab_empty_hold_") &&
+				_isEmptyAdHoldSegmentUrl(urlStr)
+			) {
+				return _getEmptyAdHoldResponse(urlStr, realFetch, signal);
+			}
+			if (isGet && _isPagePlayerPlaylist(urlStr)) {
+				const served = _fetchPagePlaylist(urlStr, signal);
+				if (served) return served;
 			}
 			if (isGqlEndpointUrl(urlStr)) {
 				_syncStoredDeviceId();

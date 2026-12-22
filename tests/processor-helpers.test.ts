@@ -96,6 +96,7 @@ beforeEach(() => {
 		DisableAutoplayBackup: false,
 		AllowPreviewEmergencyAutoplayBackup: false,
 		KeptBackupSessions: null,
+		ServesPagePlayer: false,
 	};
 });
 

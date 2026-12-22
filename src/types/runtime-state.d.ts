@@ -62,6 +62,7 @@ type TTVABPlaybackState = {
 	PendingTriggeredPlayerReloadAt: number;
 	PendingTriggeredPlayerReloadCycleStartedAt: number;
 	KeptBackupSessions: TTVABKeptBackupSessions | null;
+	ServesPagePlayer: boolean;
 };
 
 type TTVABKeptBackupSession = {

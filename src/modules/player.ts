@@ -825,7 +825,28 @@ function _getLowLatencyMinRepeatDelay(playerCore = null) {
 }
 
 function _getPlayerCore(player) {
-	return player?.playerInstance?.core || player?.core || null;
+	return (
+		player?.playerInstance?.core || player?.core || _getPagePlayerCore(player)
+	);
+}
+
+function _getPagePlayerCore(player) {
+	const { worker } = _PagePlayer;
+	if (!worker || !player || "playerInstance" in player || "core" in player)
+		return null;
+	const video = player.getHTMLVideoElement?.();
+	if (!(video instanceof HTMLVideoElement)) return null;
+	const { buffered, currentTime } = video;
+	return {
+		worker,
+		state: {
+			position: currentTime,
+			bufferedPosition:
+				buffered.length > 0 ? buffered.end(buffered.length - 1) : 0,
+			lowLatencyModeEnabled: false,
+			quality: player.getQuality?.(),
+		},
+	};
 }
 
 function _isPlayerWorkerUnavailable(player) {
