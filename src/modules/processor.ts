@@ -3488,7 +3488,7 @@ function _logServedEndAheadOfClock(
 	} catch {}
 }
 
-const _ClientSideAdSlotLogs = new WeakMap<object, string[]>();
+const _ClientSideAdSlotLogs = new WeakMap<object, Map<string, boolean>>();
 
 function _logClientSideAdSlots(info: Partial<TTVABStreamInfo>, text) {
 	try {
@@ -3498,20 +3498,42 @@ function _logClientSideAdSlots(info: Partial<TTVABStreamInfo>, text) {
 			!text.includes('CLASS="twitch-maf-ad"')
 		)
 			return;
-		const logged = _ClientSideAdSlotLogs.get(info) || [];
+		const logged =
+			_ClientSideAdSlotLogs.get(info) || new Map<string, boolean>();
+		const mediaKey = _normalizeMediaKey(info.MediaKey) || "unknown media";
 		for (const match of text.matchAll(/^#EXT-X-DATERANGE:([^\r\n]*)/gm)) {
 			const attrs = _parseAttrs(match[1]);
 			const id = String(attrs.ID || attrs["START-DATE"] || "");
-			if (attrs.CLASS !== "twitch-maf-ad" || !id || logged.includes(id))
+			if (attrs.CLASS !== "twitch-maf-ad" || !id || logged.get(id)) continue;
+			const { durationMilliseconds } = _readAdDuration(attrs);
+			const declared =
+				Number.isSafeInteger(durationMilliseconds) && durationMilliseconds > 0;
+			if (logged.has(id)) {
+				if (declared) {
+					logged.set(id, true);
+					_log(
+						`[CSAI] Twitch now reports a ${durationMilliseconds / 1000}s client-side ad slot for ${mediaKey}`,
+						"info",
+					);
+				}
 				continue;
-			logged.push(id);
-			if (logged.length > 16) logged.shift();
-			const plannedSeconds = Number(attrs["PLANNED-DURATION"]);
+			}
+			logged.set(id, declared);
+			if (logged.size > 16) logged.delete(logged.keys().next().value);
+			const plan = attrs["PLANNED-DURATION"];
+			const plannedMs = /^\d+(?:\.\d+)?$/.test(plan)
+				? Math.round(Number(plan) * 1000)
+				: 0;
+			const timing = declared
+				? `slot duration ${durationMilliseconds / 1000}s`
+				: Number.isSafeInteger(plannedMs) && plannedMs > 0
+					? `Twitch estimate ${plannedMs / 1000}s, actual ad length unknown`
+					: "slot duration unknown";
 			const hasStreamAds =
 				_hasPlaylistAdMarkers(text) ||
 				_playlistHasKnownAdSegments(text, { includeCached: false });
 			_log(
-				`[CSAI] Twitch announced a client-side ad slot for ${_normalizeMediaKey(info.MediaKey) || "unknown media"}${Number.isFinite(plannedSeconds) && plannedSeconds > 0 ? ` (planned ${Math.round(plannedSeconds)}s)` : ""}: ${hasStreamAds ? "the stream also has ad markers" : info.IsShowingAd || info.IsHoldingBackupAfterAd ? "no ad segments in the stream, ad break replacement still served" : __TTVAB_STATE__?.IsAdStrippingEnabled === true ? "no ad segments in the stream, marker removed" : "no ad segments in the stream, marker reaches the player"}`,
+				`[CSAI] Twitch announced a client-side ad slot for ${mediaKey} (${timing}): ${hasStreamAds ? "the stream also has ad markers" : info.IsShowingAd || info.IsHoldingBackupAfterAd ? "no ad segments in the stream, ad break replacement still served" : __TTVAB_STATE__?.IsAdStrippingEnabled === true ? "no ad segments in the stream, marker removed" : "no ad segments in the stream, marker reaches the player"}`,
 				"info",
 			);
 		}

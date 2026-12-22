@@ -14506,10 +14506,65 @@ describe("client-side ad slot logging", () => {
 			withMarkers(slotMarker("maf-ad-first"), slotMarker("maf-ad-second")),
 		);
 		expect(logs).toEqual([
-			"[CSAI] Twitch announced a client-side ad slot for live:testchannel (planned 60s): no ad segments in the stream, marker removed",
-			"[CSAI] Twitch announced a client-side ad slot for live:testchannel (planned 60s): no ad segments in the stream, marker removed",
+			"[CSAI] Twitch announced a client-side ad slot for live:testchannel (Twitch estimate 60s, actual ad length unknown): no ad segments in the stream, marker removed",
+			"[CSAI] Twitch announced a client-side ad slot for live:testchannel (Twitch estimate 60s, actual ad length unknown): no ad segments in the stream, marker removed",
 		]);
 		expect(logs.join("\n")).not.toMatch(/secret|maf-ad-first|maf-ad-second/);
+	});
+
+	it("distinguishes each slot's estimate from a duration supplied by Twitch", () => {
+		const log = T<(info: unknown, text: string) => void>(
+			"_logClientSideAdSlots",
+		);
+		const timed = (id: string, timing: string) =>
+			slotMarker(id).replace("PLANNED-DURATION=60.000,END-ON-NEXT=YES", timing);
+		log(
+			makeInfo(),
+			withMarkers(
+				timed("a", "PLANNED-DURATION=30.000"),
+				timed("b", "PLANNED-DURATION=59.875"),
+				timed("c", "PLANNED-DURATION=60.000,DURATION=15.235"),
+				timed("d", 'END-DATE="2026-09-19T16:13:35.477Z"'),
+				timed("e", 'PLANNED-DURATION="bad-secret"'),
+				timed("f", "END-ON-NEXT=YES"),
+			),
+		);
+		expect(logs).toEqual([
+			expect.stringContaining(
+				"(Twitch estimate 30s, actual ad length unknown)",
+			),
+			expect.stringContaining(
+				"(Twitch estimate 59.875s, actual ad length unknown)",
+			),
+			expect.stringContaining("(slot duration 15.235s)"),
+			expect.stringContaining("(slot duration 45.5s)"),
+			expect.stringContaining("(slot duration unknown)"),
+			expect.stringContaining("(slot duration unknown)"),
+		]);
+		expect(logs.join("\n")).not.toMatch(/secret|60s/);
+	});
+
+	it("reports a later declared duration once without reannouncing the slot", () => {
+		const log = T<(info: unknown, text: string) => void>(
+			"_logClientSideAdSlots",
+		);
+		const info = makeInfo();
+		const planned = withMarkers(
+			slotMarker("maf-ad-later").replace(",END-ON-NEXT=YES", ""),
+		);
+		const declared = planned.replace(
+			"PLANNED-DURATION=60.000",
+			"PLANNED-DURATION=60.000,DURATION=22.500",
+		);
+		for (const text of [planned, planned, declared, planned, declared])
+			log(info, text);
+		expect(logs).toEqual([
+			expect.stringContaining(
+				"(Twitch estimate 60s, actual ad length unknown)",
+			),
+			"[CSAI] Twitch now reports a 22.5s client-side ad slot for live:testchannel",
+		]);
+		expect(logs.join("\n")).not.toMatch(/secret|maf-ad-later/);
 	});
 
 	it("says when the stream also carries ad markers or a replacement is already served", () => {
@@ -14666,7 +14721,7 @@ describe("client-side ad slot logging", () => {
 			expect(info.IsShowingAd).toBe(false);
 			expect(findBackup).not.toHaveBeenCalled();
 			expect(logs.filter((line) => line.startsWith("[CSAI]"))).toEqual([
-				"[CSAI] Twitch announced a client-side ad slot for live:testchannel (planned 60s): no ad segments in the stream, marker removed",
+				"[CSAI] Twitch announced a client-side ad slot for live:testchannel (Twitch estimate 60s, actual ad length unknown): no ad segments in the stream, marker removed",
 			]);
 		} finally {
 			Object.assign(state, previous);
