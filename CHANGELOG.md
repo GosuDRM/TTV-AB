@@ -2,6 +2,13 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [48.0.2] - 2026-12-22
+
+Changed
+
+- **Packaged Code Only** - The extension no longer loads Twitch's player script itself, in line with the Chrome Web Store's rules. Twitch's player now loads its own script, and the ad blocking that ships with the extension is added in front of it.
+- **Generate Log** - If Twitch starts its player in a way ad blocking cannot cover, the log now says so.
+
 ## [48.0.1] - 2026-12-22
 
 Fixed

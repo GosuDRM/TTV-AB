@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v48.0.2 - 2026-12-22
+
+- **Packaged Code Only** - The extension no longer loads Twitch's player script itself, in line with the Chrome Web Store's rules. Twitch's player now loads its own script, and the ad blocking that ships with the extension is added in front of it.
+- **Generate Log** - If Twitch starts its player in a way ad blocking cannot cover, the log now says so.
+
 ### v48.0.1 - 2026-12-22
 
 - **Midroll Playback** - The player now matches ad-free video to the stream by Twitch's segment numbers. After an ad, Twitch's clock can be off by up to about 2 seconds, which made a ready backup look too old and could freeze the video when the next break started. HEVC and AV1 streams keep the earlier clock check.
@@ -95,12 +100,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Break Timer** - The timer stays visible when a surrounding panel hides its overflow without cutting off the video.
 - **Time Saved** - On live streams, Time Saved now grows while an ad passes, and only when ad-free video is playing. Before, an ad's full length was added as soon as it appeared, even if the screen stayed black or you left partway. Your existing total stays the same.
 - **Shorter Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback and Ad Break Timer are about 40% shorter, with reworded translations in all 12 languages.
-
-### v47.0.1 - 2026-12-21
-
-- **Midroll Playback** - When Twitch and the 360p backup agree on how much of the stream has played but their timestamps differ, the player can switch sooner. This can prevent a pause or a short skip at the start of a break.
-- **HD Recovery** - After a slow first quality check, the player can detect ads on a backup sooner and move on to the next source.
-- **Returning to HD** - While the player checks Twitch's stream, it can switch to a verified HD backup as soon as it is ready. A slow HD check still lets the 360p stream keep playing.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
