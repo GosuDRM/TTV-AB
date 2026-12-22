@@ -26,25 +26,21 @@ const TRANSLATIONS = {
 		adSpoofing: "Ad Spoofing",
 		adSpoofingInfoLabel: "About Ad Spoofing",
 		adSpoofingDesc:
-			"Tells Twitch each blocked ad was watched, so the ad break counts as finished. Outside midrolls, it also downloads the ad in the background without playing it.",
-		adSpoofingFootnote:
-			"It doesn't block ads by itself, and turning it off doesn't affect ad blocking.",
+			"Tells Twitch that blocked ads were watched. Some ads are also downloaded in the background, but never played.",
+		adSpoofingFootnote: "Ad blocking works without it.",
 		adSpoofingGotIt: "Got it",
 		adTimer: "Ad Break Timer",
 		adTimerDesc:
-			"Shows how long the ad break has been running over the stream.",
+			"A timer in the top right of the player shows how long the ad break has lasted.",
 		adTimerInfoLabel: "About Ad Break Timer",
-		adTimerDetails:
-			"Off by default. The timer in the top right shows “Checking stream” while Twitch’s stream is being checked for ads, then “Returning to stream” until playback resumes.",
-		adTimerFootnote:
-			"It can't tell when the break will end, and it doesn't affect ad blocking or playback.",
+		adTimerFootnote: "It can't tell when the break will end.",
 		adTimerGotIt: "Got it",
 		autoplayBackup: "Low Quality Fallback",
 		autoplayBackupInfoLabel: "About Low Quality Fallback",
 		autoplayBackupDesc:
-			"On by default. Shows an ad-free 360p stream first during ad breaks so video returns sooner, then switches to higher quality once it's ad-free. If the break ends at 360p, the player reloads once for full quality.",
+			"Plays ad-free 360p first during ad breaks so video returns sooner, then switches to higher quality when it can. If a break ends in 360p, the player reloads once for full quality.",
 		autoplayBackupWarning:
-			"When off, full quality is tried first, so video can take a few seconds longer to appear during ad breaks. If no full-quality stream is ad-free, 360p can still play in the meantime.",
+			"When off, video can take a few seconds longer to return, and 360p is only a last resort.",
 		autoplayBackupGotIt: "Got it",
 		stable: "Stable",
 		updateAvailable: "Update available",
@@ -216,25 +212,21 @@ const TRANSLATIONS = {
 		adSpoofing: "Simulación de anuncios",
 		adSpoofingInfoLabel: "Acerca de la simulación de anuncios",
 		adSpoofingDesc:
-			"Le indica a Twitch que cada anuncio bloqueado se ha visto, para que la pausa publicitaria cuente como terminada. Fuera de los midrolls, también descarga el anuncio en segundo plano sin reproducirlo.",
-		adSpoofingFootnote:
-			"No bloquea anuncios por sí sola, y desactivarla no afecta al bloqueo de anuncios.",
+			"Le dice a Twitch que has visto los anuncios bloqueados. Algunos también se descargan en segundo plano, pero nunca se reproducen.",
+		adSpoofingFootnote: "El bloqueo funciona igual sin esta opción.",
 		adSpoofingGotIt: "Entendido",
 		adTimer: "Temporizador de anuncios",
 		adTimerDesc:
-			"Muestra el tiempo transcurrido de la pausa publicitaria sobre el directo.",
+			"Muestra arriba a la derecha del reproductor cuánto tiempo lleva la pausa publicitaria.",
 		adTimerInfoLabel: "Acerca del temporizador de anuncios",
-		adTimerDetails:
-			"Desactivado por defecto. El temporizador de arriba a la derecha muestra «Comprobando directo» mientras se comprueba si hay anuncios y «Volviendo al directo» hasta que se reanuda la reproducción.",
-		adTimerFootnote:
-			"No puede saber cuándo terminará la pausa y no afecta al bloqueo de anuncios ni a la reproducción.",
+		adTimerFootnote: "No puede saber cuándo terminará la pausa.",
 		adTimerGotIt: "Entendido",
 		autoplayBackup: "Respaldo de baja calidad",
 		autoplayBackupInfoLabel: "Acerca del respaldo de baja calidad",
 		autoplayBackupDesc:
-			"Activado por defecto. En las pausas publicitarias muestra primero un directo sin anuncios a 360p para que el vídeo vuelva antes, y pasa a mayor calidad en cuanto haya una sin anuncios. Si la pausa termina en 360p, el reproductor se recarga una vez para recuperar la calidad completa.",
+			"En las pausas publicitarias, pone primero 360p sin anuncios para que el vídeo vuelva antes y luego sube la calidad en cuanto puede. Si la pausa termina a 360p, el reproductor se recarga una vez para recuperar la calidad.",
 		autoplayBackupWarning:
-			"Al desactivarlo, se prueba primero la calidad completa, así que el vídeo puede tardar unos segundos más en aparecer durante las pausas publicitarias. Si no hay ningún directo en calidad completa sin anuncios, mientras tanto puede verse a 360p.",
+			"Sin esta opción, el vídeo puede tardar unos segundos más en volver y los 360p quedan como último recurso.",
 		autoplayBackupGotIt: "Entendido",
 		stable: "Estable",
 		updateAvailable: "Actualización disponible",
@@ -420,25 +412,22 @@ const TRANSLATIONS = {
 		adSpoofing: "Simulation de pubs",
 		adSpoofingInfoLabel: "À propos de la simulation de pubs",
 		adSpoofingDesc:
-			"Indique à Twitch que chaque publicité bloquée a été vue, pour que la pause publicitaire soit considérée comme terminée. Hors mid-rolls, elle télécharge aussi la publicité en arrière-plan sans la lire.",
+			"Indique à Twitch que les pubs bloquées ont été vues. Certaines sont aussi téléchargées en arrière-plan, mais ne sont jamais diffusées.",
 		adSpoofingFootnote:
-			"Elle ne bloque pas les publicités à elle seule, et la désactiver n’a aucun effet sur le blocage des publicités.",
+			"Le blocage des pubs fonctionne aussi sans cette option.",
 		adSpoofingGotIt: "Compris",
 		adTimer: "Chronomètre publicitaire",
 		adTimerDesc:
-			"Affiche le temps écoulé de la pause publicitaire sur le stream.",
+			"Affiche en haut à droite du lecteur depuis combien de temps dure la pause publicitaire.",
 		adTimerInfoLabel: "À propos du chronomètre publicitaire",
-		adTimerDetails:
-			"Désactivé par défaut. Le chrono en haut à droite affiche « Vérification du direct » pendant la recherche de pubs, puis « Retour au direct » jusqu’à la reprise de la lecture.",
-		adTimerFootnote:
-			"Il ne peut pas savoir quand la pause se terminera et n’a aucun effet sur le blocage des publicités ni sur la lecture.",
+		adTimerFootnote: "Il ne peut pas prévoir la fin de la pause.",
 		adTimerGotIt: "Compris",
 		autoplayBackup: "Secours basse qualité",
 		autoplayBackupInfoLabel: "À propos du secours basse qualité",
 		autoplayBackupDesc:
-			"Activée par défaut. Pendant les pauses publicitaires, affiche d’abord un flux sans publicité en 360p pour que la vidéo revienne plus vite, puis passe à une meilleure qualité dès qu’elle est sans publicité. Si la pause se termine en 360p, le lecteur se recharge une fois pour retrouver la qualité complète.",
+			"Pendant les pauses publicitaires, lance d’abord un flux 360p sans pub pour que la vidéo revienne plus vite, puis passe en meilleure qualité dès que possible. Si la pause se termine en 360p, le lecteur se recharge une fois pour retrouver la qualité d’origine.",
 		autoplayBackupWarning:
-			"Désactivée, la qualité complète est essayée en premier, donc la vidéo peut mettre quelques secondes de plus à apparaître pendant les pauses publicitaires. Si aucun flux en qualité complète n’est sans publicité, le 360p peut s’afficher en attendant.",
+			"Sans cette option, la vidéo peut mettre quelques secondes de plus à revenir et le 360p ne sert qu’en dernier recours.",
 		autoplayBackupGotIt: "Compris",
 		stable: "Stable",
 		updateAvailable: "Mise à jour disponible",
@@ -631,24 +620,22 @@ const TRANSLATIONS = {
 		adSpoofing: "Werbe-Spoofing",
 		adSpoofingInfoLabel: "Über Werbe-Spoofing",
 		adSpoofingDesc:
-			"Meldet Twitch jede blockierte Werbung als angesehen, damit die Werbepause als beendet gilt. Außerhalb von Mid-Rolls wird die Werbung zusätzlich im Hintergrund geladen, aber nicht abgespielt.",
+			"Meldet Twitch blockierte Werbung als angesehen. Ein Teil davon wird auch im Hintergrund geladen, aber nie abgespielt.",
 		adSpoofingFootnote:
-			"Die Funktion blockiert selbst keine Werbung. Wenn du sie ausschaltest, funktioniert die Werbeblockierung trotzdem.",
+			"Die Werbeblockierung funktioniert auch ohne diese Option.",
 		adSpoofingGotIt: "Verstanden",
 		adTimer: "Werbepausen-Timer",
-		adTimerDesc: "Zeigt die verstrichene Werbepausenzeit über dem Stream an.",
+		adTimerDesc:
+			"Zeigt oben rechts im Player, wie lange die Werbepause schon läuft.",
 		adTimerInfoLabel: "Über den Werbepausen-Timer",
-		adTimerDetails:
-			"Standardmäßig aus. Oben rechts zeigt der Timer „Stream wird geprüft“, während der Stream auf Werbung geprüft wird, und dann „Zurück zum Stream“, bis die Wiedergabe weiterläuft.",
-		adTimerFootnote:
-			"Er weiß nicht, wann die Pause endet, und hat keinen Einfluss auf Werbeblockierung oder Wiedergabe.",
+		adTimerFootnote: "Wann die Pause endet, weiß der Timer nicht.",
 		adTimerGotIt: "Verstanden",
 		autoplayBackup: "Fallback mit niedriger Qualität",
 		autoplayBackupInfoLabel: "Über den Fallback mit niedriger Qualität",
 		autoplayBackupDesc:
-			"Standardmäßig aktiviert. In Werbepausen läuft zuerst ein werbefreier 360p-Stream, damit das Video schneller zurück ist, dann wird zu höherer Qualität gewechselt, sobald diese werbefrei ist. Endet die Pause noch in 360p, lädt der Player einmal neu, um die volle Qualität wiederherzustellen.",
+			"In Werbepausen läuft zuerst werbefreies 360p, damit das Video schneller zurück ist. Danach geht es so bald wie möglich in höherer Qualität weiter. Endet die Pause in 360p, lädt der Player für die volle Qualität einmal neu.",
 		autoplayBackupWarning:
-			"Ist die Option aus, wird zuerst die volle Qualität versucht. Bei Werbepausen kann das Video dadurch einige Sekunden später erscheinen. Ist kein Stream in voller Qualität werbefrei, kann so lange 360p laufen.",
+			"Ohne diese Option kann das Video ein paar Sekunden später zurückkommen, und 360p läuft nur im Notfall.",
 		autoplayBackupGotIt: "Verstanden",
 		stable: "Stabil",
 		updateAvailable: "Update verfügbar",
@@ -849,25 +836,21 @@ const TRANSLATIONS = {
 		adSpoofing: "Simulação de anúncios",
 		adSpoofingInfoLabel: "Sobre a simulação de anúncios",
 		adSpoofingDesc:
-			"Informa à Twitch que cada anúncio bloqueado foi assistido, para que o intervalo conte como concluído. Fora dos midrolls, também baixa o anúncio em segundo plano sem reproduzi-lo.",
-		adSpoofingFootnote:
-			"Ela não bloqueia anúncios sozinha, e desativá-la não afeta o bloqueio de anúncios.",
+			"Diz à Twitch que os anúncios bloqueados foram assistidos. Alguns também são baixados em segundo plano, mas nunca são reproduzidos.",
+		adSpoofingFootnote: "O bloqueio de anúncios funciona mesmo sem esta opção.",
 		adSpoofingGotIt: "Entendi",
 		adTimer: "Temporizador de anúncios",
 		adTimerDesc:
-			"Mostra o tempo decorrido do intervalo de anúncios sobre a transmissão.",
+			"Mostra no canto superior direito do player há quanto tempo o intervalo de anúncios começou.",
 		adTimerInfoLabel: "Sobre o temporizador de anúncios",
-		adTimerDetails:
-			"Desativado por padrão. O cronômetro no canto superior direito mostra “Verificando transmissão” durante a verificação de anúncios e “Voltando à transmissão” até a reprodução ser retomada.",
-		adTimerFootnote:
-			"Ele não sabe quando o intervalo vai acabar e não afeta o bloqueio de anúncios nem a reprodução.",
+		adTimerFootnote: "Ele não sabe quando o intervalo vai acabar.",
 		adTimerGotIt: "Entendi",
 		autoplayBackup: "Reserva de baixa qualidade",
 		autoplayBackupInfoLabel: "Sobre a reserva de baixa qualidade",
 		autoplayBackupDesc:
-			"Ativado por padrão. Nos intervalos de anúncios, mostra primeiro uma transmissão sem anúncios em 360p para o vídeo voltar mais rápido e muda para uma qualidade maior assim que houver uma sem anúncios. Se o intervalo terminar em 360p, o player recarrega uma vez para voltar à qualidade total.",
+			"Nos intervalos de anúncios, mostra primeiro 360p sem anúncios para o vídeo voltar mais rápido e depois aumenta a qualidade assim que possível. Se o intervalo terminar em 360p, o player recarrega uma vez para voltar à qualidade total.",
 		autoplayBackupWarning:
-			"Quando desativado, a qualidade total é testada primeiro, então o vídeo pode levar alguns segundos a mais para aparecer nos intervalos de anúncios. Se nenhuma transmissão em qualidade total estiver sem anúncios, o 360p pode ser usado enquanto isso.",
+			"Sem esta opção, o vídeo pode levar alguns segundos a mais para voltar, e o 360p só é usado em último caso.",
 		autoplayBackupGotIt: "Entendi",
 		stable: "Estável",
 		updateAvailable: "Atualização disponível",
@@ -1052,25 +1035,22 @@ const TRANSLATIONS = {
 		adSpoofing: "Spoofing annunci",
 		adSpoofingInfoLabel: "Informazioni sullo spoofing annunci",
 		adSpoofingDesc:
-			"Comunica a Twitch che ogni annuncio bloccato è stato visto, così la pausa pubblicitaria risulta conclusa. Al di fuori dei midroll, scarica anche l'annuncio in background senza riprodurlo.",
+			"Comunica a Twitch che gli annunci bloccati sono stati visti. Alcuni vengono anche scaricati in background, ma mai riprodotti.",
 		adSpoofingFootnote:
-			"Non blocca gli annunci da sola, e disattivarla non influisce sul blocco degli annunci.",
+			"Il blocco degli annunci funziona anche senza questa opzione.",
 		adSpoofingGotIt: "Capito",
 		adTimer: "Timer pubblicità",
 		adTimerDesc:
-			"Mostra il tempo trascorso della pausa pubblicitaria sullo stream.",
+			"Mostra in alto a destra nel player da quanto tempo dura la pausa pubblicitaria.",
 		adTimerInfoLabel: "Informazioni sul timer pubblicità",
-		adTimerDetails:
-			"Disattivato per impostazione predefinita. Il timer in alto a destra mostra «Verifica della diretta» durante il controllo degli annunci e «Ritorno alla diretta» finché la riproduzione non riprende.",
-		adTimerFootnote:
-			"Non può sapere quando finirà la pausa e non influisce sul blocco degli annunci né sulla riproduzione.",
+		adTimerFootnote: "Non può sapere quando finirà la pausa.",
 		adTimerGotIt: "Capito",
 		autoplayBackup: "Riserva a bassa qualità",
 		autoplayBackupInfoLabel: "Informazioni sulla riserva a bassa qualità",
 		autoplayBackupDesc:
-			"Attivata per impostazione predefinita. Durante le pause pubblicitarie mostra subito un flusso senza pubblicità a 360p, così il video torna prima, poi passa a una qualità superiore appena ce n'è una senza pubblicità. Se la pausa finisce a 360p, il player si ricarica una volta per tornare alla qualità piena.",
+			"Durante le pause pubblicitarie mostra subito la diretta a 360p senza pubblicità, così il video torna prima, e appena può passa a una qualità superiore. Se la pausa finisce a 360p, il player si ricarica una volta per tornare alla qualità piena.",
 		autoplayBackupWarning:
-			"Quando è disattivata, viene provata prima la qualità piena, quindi durante le pause pubblicitarie il video può comparire qualche secondo più tardi. Se nessun flusso a qualità piena è senza pubblicità, nel frattempo può essere riprodotto a 360p.",
+			"Senza questa opzione il video può metterci qualche secondo in più a tornare, e i 360p si usano solo come ultima risorsa.",
 		autoplayBackupGotIt: "Capito",
 		stable: "Stabile",
 		updateAvailable: "Aggiornamento disponibile",
@@ -1256,24 +1236,21 @@ const TRANSLATIONS = {
 		adSpoofing: "広告スプーフィング",
 		adSpoofingInfoLabel: "広告スプーフィングについて",
 		adSpoofingDesc:
-			"ブロックした広告を視聴済みとして Twitch に伝え、広告ブレイクが終わったものとして扱わせます。ミッドロール以外では、広告をバックグラウンドで読み込みますが、再生はしません。",
-		adSpoofingFootnote:
-			"この機能自体は広告をブロックしません。オフにしても広告ブロックには影響しません。",
+			"ブロックした広告を視聴済みとして Twitch に伝えます。一部の広告はバックグラウンドでダウンロードしますが、再生はしません。",
+		adSpoofingFootnote: "オフにしても、広告は今までどおりブロックされます。",
 		adSpoofingGotIt: "わかりました",
 		adTimer: "広告タイマー",
-		adTimerDesc: "広告中の経過時間を配信画面に表示します。",
+		adTimerDesc:
+			"広告が始まってからの経過時間を、プレイヤーの右上に表示します。",
 		adTimerInfoLabel: "広告タイマーについて",
-		adTimerDetails:
-			"初期設定はオフです。右上のタイマーには、広告の有無を確認している間は「配信を確認中」、その後は再生が再開するまで「配信に復帰中」と表示されます。",
-		adTimerFootnote:
-			"広告がいつ終わるかはわかりません。広告ブロックや再生には影響しません。",
+		adTimerFootnote: "広告がいつ終わるかはわかりません。",
 		adTimerGotIt: "わかりました",
 		autoplayBackup: "低画質フォールバック",
 		autoplayBackupInfoLabel: "低画質フォールバックについて",
 		autoplayBackupDesc:
-			"初期設定では有効です。広告中はまず広告のない 360p の配信を再生して映像を早く戻し、広告のない高画質の配信が見つかり次第そちらに切り替えます。360p のまま広告が終わった場合は、元の画質に戻すためにプレーヤーを一度読み込み直します。",
+			"広告中はまず広告なしの 360p で映像を早く戻し、できるだけ早く高画質に切り替えます。360p のまま広告が終わった場合は、画質を戻すためにプレイヤーを一度だけ再読み込みします。",
 		autoplayBackupWarning:
-			"オフにすると高画質の配信を先に試すため、広告中に映像が表示されるまで数秒長くかかることがあります。広告のない高画質の配信がない間は、360p で再生されることがあります。",
+			"オフにすると、映像が戻るまで数秒長くかかることがあり、360p は最後の手段としてのみ使われます。",
 		autoplayBackupGotIt: "わかりました",
 		stable: "安定版",
 		updateAvailable: "アップデートあり",
@@ -1472,24 +1449,21 @@ const TRANSLATIONS = {
 		adSpoofing: "광고 스푸핑",
 		adSpoofingInfoLabel: "광고 스푸핑 안내",
 		adSpoofingDesc:
-			"차단한 광고를 시청한 것으로 Twitch에 알려 광고 시간이 끝난 것으로 처리되게 합니다. 미드롤이 아닐 때는 광고를 재생하지 않고 백그라운드에서 내려받기도 합니다.",
-		adSpoofingFootnote:
-			"이 기능 자체로는 광고를 차단하지 않으며, 꺼도 광고 차단에는 영향이 없습니다.",
+			"차단한 광고를 시청한 것으로 Twitch에 알립니다. 일부 광고는 백그라운드에서 내려받지만 재생하지는 않습니다.",
+		adSpoofingFootnote: "이 기능을 꺼도 광고는 그대로 차단됩니다.",
 		adSpoofingGotIt: "확인",
 		adTimer: "광고 타이머",
-		adTimerDesc: "방송 화면에 광고가 시작된 후 지난 시간을 표시합니다.",
+		adTimerDesc:
+			"광고가 시작된 후 지난 시간을 플레이어 오른쪽 위에 표시합니다.",
 		adTimerInfoLabel: "광고 타이머 안내",
-		adTimerDetails:
-			"기본값은 꺼짐입니다. 오른쪽 위 타이머에 광고 여부를 확인하는 동안 ‘방송 확인 중’이 표시되고, 이후 재생이 다시 시작될 때까지 ‘방송 복귀 중’이 표시됩니다.",
-		adTimerFootnote:
-			"광고가 언제 끝날지는 알 수 없으며, 광고 차단이나 재생에는 영향이 없습니다.",
+		adTimerFootnote: "광고가 언제 끝날지는 알 수 없습니다.",
 		adTimerGotIt: "확인",
 		autoplayBackup: "저화질 폴백",
 		autoplayBackupInfoLabel: "저화질 폴백 안내",
 		autoplayBackupDesc:
-			"기본적으로 켜져 있습니다. 광고 중에는 광고 없는 360p 스트림을 먼저 재생해 영상을 빨리 보여 주고, 광고 없는 고화질 스트림을 찾으면 바로 전환합니다. 360p 상태로 광고가 끝나면 원래 화질로 돌아가기 위해 플레이어를 한 번 다시 불러옵니다.",
+			"광고 중에는 광고 없는 360p를 먼저 재생해 영상을 더 빨리 보여 주고, 가능해지면 바로 고화질로 전환합니다. 360p 상태로 광고가 끝나면 화질을 되돌리기 위해 플레이어를 한 번 다시 불러옵니다.",
 		autoplayBackupWarning:
-			"끄면 고화질을 먼저 시도하므로 광고 중에 영상이 나오기까지 몇 초 더 걸릴 수 있습니다. 광고 없는 고화질 스트림이 없으면 그동안 360p로 재생될 수 있습니다.",
+			"끄면 영상이 다시 나오기까지 몇 초 더 걸릴 수 있고, 360p는 다른 방법이 없을 때만 사용됩니다.",
 		autoplayBackupGotIt: "확인",
 		stable: "안정판",
 		updateAvailable: "업데이트 있음",
@@ -1663,22 +1637,20 @@ const TRANSLATIONS = {
 		adSpoofing: "广告伪装",
 		adSpoofingInfoLabel: "关于广告伪装",
 		adSpoofingDesc:
-			"告诉 Twitch 每条被拦截的广告都已看完，让该广告时段算作已结束。在插播广告以外的时段，还会在后台下载广告，但不会播放。",
-		adSpoofingFootnote: "此功能本身不会拦截广告，关闭它也不影响广告拦截。",
+			"告诉 Twitch 被拦截的广告已看完。部分广告还会在后台下载，但不会播放。",
+		adSpoofingFootnote: "关闭后仍会照常拦截广告。",
 		adSpoofingGotIt: "知道了",
 		adTimer: "广告计时器",
-		adTimerDesc: "在直播画面上显示广告时段已持续的时间。",
+		adTimerDesc: "在播放器右上角显示广告时段已持续多久。",
 		adTimerInfoLabel: "关于广告计时器",
-		adTimerDetails:
-			"默认关闭。右上角的计时器在检查直播中是否还有广告时显示“正在检查直播”，随后显示“正在返回直播”，直到恢复播放。",
-		adTimerFootnote: "它无法得知广告何时结束，也不会影响广告拦截和播放。",
+		adTimerFootnote: "无法预知广告何时结束。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低画质备选流",
 		autoplayBackupInfoLabel: "关于低画质备选流",
 		autoplayBackupDesc:
-			"默认开启。广告时段内先播放无广告的 360p 直播，让视频更快恢复；找到无广告的更高画质后立即切换。如果广告结束时仍为 360p，播放器会重新加载一次以恢复完整画质。",
+			"广告期间先播放无广告的 360p，让视频更快恢复，再尽快切换到更高画质。如果广告结束时仍是 360p，播放器会重新加载一次以恢复画质。",
 		autoplayBackupWarning:
-			"关闭后会先尝试完整画质，因此广告时段内视频可能要多等几秒才会出现。如果没有无广告的完整画质直播，期间可能会先播放 360p。",
+			"关闭后，视频可能要多等几秒才能恢复，360p 仅在没有其他选择时使用。",
 		autoplayBackupGotIt: "知道了",
 		stable: "稳定版",
 		updateAvailable: "有可用更新",
@@ -1836,22 +1808,20 @@ const TRANSLATIONS = {
 		adSpoofing: "廣告偽裝",
 		adSpoofingInfoLabel: "關於廣告偽裝",
 		adSpoofingDesc:
-			"告訴 Twitch 每則被攔截的廣告都已看完，讓該廣告時段視為已結束。在插播廣告以外的時段，還會在背景下載廣告，但不會播放。",
-		adSpoofingFootnote: "此功能本身不會攔截廣告，停用後也不影響廣告攔截。",
+			"告訴 Twitch 被攔截的廣告已看完。部分廣告還會在背景下載，但不會播放。",
+		adSpoofingFootnote: "關閉後仍會照常攔截廣告。",
 		adSpoofingGotIt: "知道了",
 		adTimer: "廣告計時器",
-		adTimerDesc: "在實況畫面上顯示廣告時段已持續的時間。",
+		adTimerDesc: "在播放器右上角顯示廣告時段已持續多久。",
 		adTimerInfoLabel: "關於廣告計時器",
-		adTimerDetails:
-			"預設關閉。右上角的計時器在檢查實況中是否還有廣告時顯示「正在檢查實況」，接著顯示「正在返回實況」，直到恢復播放。",
-		adTimerFootnote: "它無法得知廣告何時結束，也不會影響廣告攔截和播放。",
+		adTimerFootnote: "無法預知廣告何時結束。",
 		adTimerGotIt: "知道了",
 		autoplayBackup: "低畫質備選串流",
 		autoplayBackupInfoLabel: "關於低畫質備選串流",
 		autoplayBackupDesc:
-			"預設開啟。廣告時段內先播放無廣告的 360p 實況，讓影片更快恢復；找到無廣告的更高畫質後立即切換。如果廣告結束時仍為 360p，播放器會重新載入一次以恢復完整畫質。",
+			"廣告期間先播放無廣告的 360p，讓影片更快恢復，再盡快切換到更高畫質。如果廣告結束時仍是 360p，播放器會重新載入一次以恢復畫質。",
 		autoplayBackupWarning:
-			"關閉後會先嘗試完整畫質，因此廣告時段內影片可能要多等幾秒才會出現。如果沒有無廣告的完整畫質實況，期間可能會先播放 360p。",
+			"關閉後，影片可能要多等幾秒才能恢復，360p 僅在沒有其他選擇時使用。",
 		autoplayBackupGotIt: "知道了",
 		stable: "穩定版",
 		updateAvailable: "有可用更新",
@@ -2009,25 +1979,21 @@ const TRANSLATIONS = {
 		adSpoofing: "Подмена рекламы",
 		adSpoofingInfoLabel: "О подмене рекламы",
 		adSpoofingDesc:
-			"Сообщает Twitch, что каждая заблокированная реклама просмотрена, чтобы рекламная пауза считалась завершённой. Вне мидроллов также загружает рекламу в фоне, не воспроизводя её.",
-		adSpoofingFootnote:
-			"Сама функция рекламу не блокирует, и её отключение не влияет на блокировку рекламы.",
+			"Сообщает Twitch, что заблокированная реклама просмотрена. Часть рекламы также загружается в фоне, но не воспроизводится.",
+		adSpoofingFootnote: "Реклама блокируется и без этой настройки.",
 		adSpoofingGotIt: "Понятно",
 		adTimer: "Таймер рекламы",
 		adTimerDesc:
-			"Показывает прошедшее время рекламной паузы поверх трансляции.",
+			"Показывает в правом верхнем углу плеера, сколько уже длится рекламная пауза.",
 		adTimerInfoLabel: "О таймере рекламы",
-		adTimerDetails:
-			"По умолчанию выключен. Таймер вверху справа показывает «Проверка стрима», пока идёт проверка на рекламу, затем «Возврат к стриму», пока не возобновится воспроизведение.",
-		adTimerFootnote:
-			"Он не знает, когда закончится пауза, и не влияет на блокировку рекламы и воспроизведение.",
+		adTimerFootnote: "Он не знает, когда закончится пауза.",
 		adTimerGotIt: "Понятно",
 		autoplayBackup: "Резерв низкого качества",
 		autoplayBackupInfoLabel: "О резерве низкого качества",
 		autoplayBackupDesc:
-			"По умолчанию включено. Во время рекламной паузы сначала включается поток без рекламы в 360p, чтобы видео вернулось быстрее, а как только найдётся качество выше без рекламы, плеер переключается на него. Если пауза закончится в 360p, плеер один раз перезагрузится, чтобы вернуть полное качество.",
+			"Во время рекламной паузы сначала включает 360p без рекламы, чтобы видео вернулось быстрее, а затем при первой возможности повышает качество. Если пауза закончится в 360p, плеер один раз перезагрузится, чтобы вернуть исходное качество.",
 		autoplayBackupWarning:
-			"Если настройка выключена, сначала пробуется полное качество, поэтому во время рекламы видео может появляться на несколько секунд позже. Если потока в полном качестве без рекламы нет, пока может идти 360p.",
+			"Без этой настройки видео может возвращаться на несколько секунд дольше, а 360p включается только в крайнем случае.",
 		autoplayBackupGotIt: "Понятно",
 		stable: "Стабильная",
 		updateAvailable: "Доступно обновление",
@@ -2227,25 +2193,21 @@ const TRANSLATIONS = {
 		adSpoofing: "Підміна реклами",
 		adSpoofingInfoLabel: "Про підміну реклами",
 		adSpoofingDesc:
-			"Повідомляє Twitch, що кожну заблоковану рекламу переглянуто, щоб рекламна пауза вважалася завершеною. Поза мідроллами також завантажує рекламу у фоні, не відтворюючи її.",
-		adSpoofingFootnote:
-			"Сама функція рекламу не блокує, і її вимкнення не впливає на блокування реклами.",
+			"Повідомляє Twitch, що заблоковану рекламу переглянуто. Частина реклами також завантажується у фоні, але не відтворюється.",
+		adSpoofingFootnote: "Реклама блокується й без цього налаштування.",
 		adSpoofingGotIt: "Зрозуміло",
 		adTimer: "Таймер реклами",
 		adTimerDesc:
-			"Показує час, що минув від початку рекламної паузи, поверх трансляції.",
+			"Показує у верхньому правому куті програвача, скільки вже триває рекламна пауза.",
 		adTimerInfoLabel: "Про таймер реклами",
-		adTimerDetails:
-			"За замовчуванням вимкнено. Таймер угорі праворуч показує «Перевірка стріму» під час перевірки на рекламу, а потім «Повернення до стріму», доки не відновиться відтворення.",
-		adTimerFootnote:
-			"Він не знає, коли закінчиться пауза, і не впливає на блокування реклами й відтворення.",
+		adTimerFootnote: "Він не знає, коли закінчиться пауза.",
 		adTimerGotIt: "Зрозуміло",
 		autoplayBackup: "Резерв низької якості",
 		autoplayBackupInfoLabel: "Про резерв низької якості",
 		autoplayBackupDesc:
-			"За замовчуванням увімкнено. Під час рекламної паузи спершу вмикається потік без реклами в 360p, щоб відео повернулося швидше, а щойно знайдеться вища якість без реклами, програвач перемикається на неї. Якщо пауза закінчиться в 360p, програвач один раз перезавантажиться, щоб повернути повну якість.",
+			"Під час рекламної паузи спершу вмикає 360p без реклами, щоб відео повернулося швидше, а потім за першої нагоди підвищує якість. Якщо пауза закінчиться у 360p, програвач один раз перезавантажиться, щоб повернути початкову якість.",
 		autoplayBackupWarning:
-			"Коли налаштування вимкнено, спершу пробується повна якість, тож під час реклами відео може з’являтися на кілька секунд пізніше. Якщо потоку в повній якості без реклами немає, доти може йти 360p.",
+			"Без цього налаштування відео може повертатися на кілька секунд довше, а 360p вмикається лише в крайньому разі.",
 		autoplayBackupGotIt: "Зрозуміло",
 		stable: "Стабільна",
 		updateAvailable: "Доступне оновлення",

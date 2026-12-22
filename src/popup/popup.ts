@@ -3439,7 +3439,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		);
 		adTimerToggle.title = String(
 			t.adTimerDesc ??
-				"Shows how long the ad break has been running over the stream.",
+				"A timer in the top right of the player shows how long the ad break has lasted.",
 		);
 		for (const [infoIcon, label] of [
 			[adTimerInfoIcon, t.adTimerInfoLabel ?? "About Ad Break Timer"],
