@@ -2,6 +2,19 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [48.0.1] - 2026-12-22
+
+Fixed
+
+- **Midroll Playback** - The player now matches ad-free video to the stream by Twitch's segment numbers. After an ad, Twitch's clock can be off by up to about 2 seconds, which made a ready backup look too old and could freeze the video when the next break started. HEVC and AV1 streams keep the earlier clock check.
+- **HD Recovery** - When the stream Twitch sends its Android app gets its own ad during a mid-stream break, the player can request a new one after 5 seconds. Before, it was requested only once per break, which could leave you on 360p until the break ended.
+
+Changed
+
+- **HD During Midrolls** - If you are signed in and 360p is playing during a mid-stream break, the player now checks the stream Twitch sends its Android app before other HD sources, so HD can return sooner.
+- **Returning to HD** - When HD is ready just after a 360p update, the player waits up to a quarter of a second for it instead of continuing with 360p.
+- **Generate Log** - Small clock differences and quality changes that need no attention no longer appear as warnings. When a backup is refused several times in a row, the log now keeps where the last five attempts ended.
+
 ## [48.0.0] - 2026-12-22
 
 Fixed
