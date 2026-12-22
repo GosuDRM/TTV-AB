@@ -78,9 +78,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
-### v49.0.1 - 2026-12-22
+### v49.0.1 - 2026-12-23
 
 - **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
+- **HD During Midrolls** - If you are signed in and the first HD sources have ads during a mid-stream break, the player now has more ways to find an ad-free HD stream instead of staying on 360p.
 
 ### v49.0.0 - 2026-12-22
 
