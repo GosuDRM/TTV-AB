@@ -1404,7 +1404,7 @@ function _getNextBackupTokenVariant(
 			_logOncePerAdBreak(
 				info,
 				`signed-out-token:${variant}`,
-				`[Trace] Not asking for ${signedInSession}: Twitch gives signed-out viewers the same ads there`,
+				`[Trace] Not asking for ${signedInSession} because Twitch gives signed-out viewers the same ads there`,
 				"info",
 			);
 			continue;
