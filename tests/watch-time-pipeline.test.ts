@@ -218,6 +218,25 @@ describe("watch-time delivery across Turbo boundaries", () => {
 		expect(app.stored.ttvStats.channels.testchannel.watchSeconds).toBe(720);
 	});
 
+	it("counts background picture-in-picture between slow checks but not a sleeping computer", async () => {
+		const app = setup(false);
+		runInContext(
+			"_getActivePictureInPicturePlaybackContext = () => ({element: video, MediaType: 'live', ChannelName: 'testchannel', MediaKey: 'live:testchannel'}); _trackChannelWatchTime(true)",
+			app.page,
+		);
+		const check = (seconds: number) => {
+			app.advance(seconds * 1000);
+			runInContext("_trackChannelWatchTime(true)", app.page);
+		};
+		for (let i = 0; i < 20; i++) check(6);
+		await app.flush();
+		expect(app.stored.ttvStats.channels.testchannel.watchSeconds).toBe(720);
+		check(3600);
+		for (let i = 0; i < 10; i++) check(5);
+		await app.flush();
+		expect(app.stored.ttvStats.channels.testchannel.watchSeconds).toBe(780);
+	});
+
 	it("keeps fractional watch intervals aligned across a regular flush and page exit", async () => {
 		const app = setup(false);
 		for (let i = 0; i < 101; i++) {

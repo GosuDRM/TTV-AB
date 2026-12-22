@@ -374,6 +374,7 @@ const INITIAL_STORAGE_KEYS = [
 	"ttvStatsResetAt",
 	"ttvWatchStatsSinceAt",
 ];
+const MAX_COUNTER_BOUNDARY_AHEAD_MS = 60 * 1000;
 let counterEventsSince = 0;
 let initialStorageReadGeneration = 0;
 let initialStorageReadFastRetries = 0;
@@ -410,6 +411,18 @@ let persistWorkGeneration = 0;
 let persistedFlushRecoveryTimeout = null;
 let persistedFlushRecoveryAttempt = 0;
 let extensionContextInvalidated = false;
+
+function getCounterEventsSince() {
+	if (counterEventsSince > Date.now() + MAX_COUNTER_BOUNDARY_AHEAD_MS)
+		counterEventsSince = 0;
+	return counterEventsSince;
+}
+
+function raiseCounterEventsSince(value) {
+	const since = normalizeCount(value);
+	if (since > Date.now() + MAX_COUNTER_BOUNDARY_AHEAD_MS) return;
+	counterEventsSince = Math.max(getCounterEventsSince(), since);
+}
 
 function normalizeFlushId(value) {
 	if (typeof value !== "string") return null;
@@ -1299,7 +1312,7 @@ function handleStorageChanges(changes, namespace) {
 			changes.ttvTurboMode.newValue !== true &&
 			(wasTurboMode || changes.ttvTurboMode.oldValue === true)
 		)
-			counterEventsSince = Math.max(counterEventsSince, Date.now());
+			raiseCounterEventsSince(Date.now());
 		bridgeState.turboMode = changes.ttvTurboMode.newValue === true;
 		if (bridgeStateReady && bridgeState.turboMode !== wasTurboMode) {
 			sendStatsPausedToPage();
@@ -1319,11 +1332,8 @@ function handleStorageChanges(changes, namespace) {
 		);
 		if (bridgeStateReady) sendAdsAllowedChannelsToPage();
 	}
-	counterEventsSince = Math.max(
-		counterEventsSince,
-		normalizeCount(changes.ttvStatsResetAt?.newValue),
-		normalizeCount(changes.ttvWatchStatsSinceAt?.newValue),
-	);
+	raiseCounterEventsSince(changes.ttvStatsResetAt?.newValue);
+	raiseCounterEventsSince(changes.ttvWatchStatsSinceAt?.newValue);
 	if (changes.ttvStatsResetAt) {
 		resetPendingCounters();
 	}
@@ -1461,11 +1471,8 @@ function readInitialStorageState() {
 			if (storageChangeVersions.ttvAdsBlocked === readVersions.ttvAdsBlocked) {
 				bridgeState.storedAdsCount = normalizeCount(result.ttvAdsBlocked);
 			}
-			counterEventsSince = Math.max(
-				counterEventsSince,
-				normalizeCount(result.ttvStatsResetAt),
-				normalizeCount(result.ttvWatchStatsSinceAt),
-			);
+			raiseCounterEventsSince(result.ttvStatsResetAt);
+			raiseCounterEventsSince(result.ttvWatchStatsSinceAt);
 			bridgeStateReady = true;
 
 			broadcastState();
@@ -1580,7 +1587,7 @@ function handlePageBridgeMessage(rawMessage) {
 		(message.type === "ttvab-ad-blocked" ||
 			message.type === "ttvab-ad-seconds") &&
 		typeof message.occurredAt === "number" &&
-		message.occurredAt < counterEventsSince
+		message.occurredAt < getCounterEventsSince()
 	)
 		return;
 	if (message.type === "ttvab-ad-blocked") {
@@ -1638,7 +1645,7 @@ function handlePageBridgeMessage(rawMessage) {
 			normalizeCount(detail?.savedMilliseconds),
 			600000,
 			typeof message.occurredAt === "number"
-				? message.occurredAt - counterEventsSince
+				? message.occurredAt - getCounterEventsSince()
 				: 600000,
 		);
 		if (

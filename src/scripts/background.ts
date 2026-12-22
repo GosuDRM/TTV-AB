@@ -141,12 +141,18 @@ const MAX_AD_MEASUREMENTS_PER_FLUSH = 50;
 const MAX_RECENT_AD_MEASUREMENTS = 1000;
 const RECENT_AD_MEASUREMENT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 const MAX_FUTURE_TIMESTAMP_MS = 2 * 24 * 60 * 60 * 1000;
+const MAX_STATS_BOUNDARY_AHEAD_MS = 60 * 1000;
 
 function normalizeTimestamp(value) {
 	const numericValue = Number(value);
 	if (!Number.isFinite(numericValue) || numericValue <= 0) return 0;
 	const timestamp = Math.trunc(numericValue);
 	return timestamp > Date.now() + MAX_FUTURE_TIMESTAMP_MS ? 0 : timestamp;
+}
+
+function normalizeStatsBoundary(value) {
+	const boundary = normalizeCount(value);
+	return boundary > Date.now() + MAX_STATS_BOUNDARY_AHEAD_MS ? 0 : boundary;
 }
 
 function normalizeChannelEntry(value): TTVABChannelEntry {
@@ -258,6 +264,7 @@ function normalizeChannelsMap(value) {
 		.filter(([channelName]) => !keptChannels.has(channelName))
 		.sort(
 			(a, b) =>
+				Number(b[1].ads > 0) - Number(a[1].ads > 0) ||
 				getChannelActivityAt(b[1]) - getChannelActivityAt(a[1]) ||
 				b[1].ads - a[1].ads ||
 				b[1].watchSeconds - a[1].watchSeconds ||
@@ -336,7 +343,7 @@ const ACHIEVEMENT_IDS = new Set(
 	ACHIEVEMENTS.map((achievement) => achievement.id),
 );
 
-const MAX_CHANNELS = 100;
+const MAX_CHANNELS = 300;
 const TOP_CHANNEL_COUNT = 5;
 const PROCESSED_FLUSH_STORAGE_KEY = "ttvProcessedCounterFlushes";
 const UNCONFIRMED_FLUSH_STORAGE_KEY = "ttvUnconfirmedCounterFlushes";
@@ -806,12 +813,11 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 		return createTurboCounterResponse();
 	}
 	const baseAds = normalizeCount(stored.ttvAdsBlocked);
-	const statsResetAt = normalizeCount(stored[STATS_RESET_AT_STORAGE_KEY]);
 	const createdAt = normalizeTimestamp(safeDetail?.createdAt);
 	const watchSinceAt = Math.max(
-		watchStatsSinceAt,
-		normalizeCount(stored[WATCH_STATS_SINCE_STORAGE_KEY]),
-		statsResetAt,
+		normalizeStatsBoundary(watchStatsSinceAt),
+		normalizeStatsBoundary(stored[WATCH_STATS_SINCE_STORAGE_KEY]),
+		normalizeStatsBoundary(stored[STATS_RESET_AT_STORAGE_KEY]),
 	);
 	if (createdAt > 0 && createdAt < watchSinceAt) {
 		return { ok: true, counts: { ads: baseAds }, newUnlocks: [] };
@@ -867,15 +873,16 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 		stored[RECENT_AD_MEASUREMENTS_STORAGE_KEY],
 	);
 	const now = Date.now();
+	const eventAt = createdAt > 0 ? Math.min(createdAt, now) : now;
+	const getLatestAt = (previous) => Math.max(Math.min(previous, now), eventAt);
 
 	for (const [channelName, channelDelta] of Object.entries(channelDeltas)) {
 		const entry = normalizeChannelEntry(stats.channels[channelName]);
 		entry.ads += channelDelta;
-		if (entry.firstSeen <= 0) {
-			entry.firstSeen = now;
-		}
-		entry.lastSeen = now;
-		entry.lastActive = now;
+		entry.firstSeen =
+			entry.firstSeen > 0 ? Math.min(entry.firstSeen, eventAt) : eventAt;
+		entry.lastSeen = getLatestAt(entry.lastSeen);
+		entry.lastActive = getLatestAt(entry.lastActive);
 		stats.channels[channelName] = entry;
 	}
 	let watchSecondsDelta = 0;
@@ -883,7 +890,7 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 		if (watchDelta <= 0) continue;
 		const entry = normalizeChannelEntry(stats.channels[channelName]);
 		entry.watchSeconds += watchDelta;
-		entry.lastActive = now;
+		entry.lastActive = getLatestAt(entry.lastActive);
 		stats.channels[channelName] = entry;
 		watchSecondsDelta += watchDelta;
 	}
@@ -903,14 +910,14 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 			const entry = normalizeChannelEntry(stats.channels[measurement.channel]);
 			entry.adMilliseconds += measurement.durationMilliseconds;
 			entry.measuredAds++;
-			entry.lastActive = now;
+			entry.lastActive = getLatestAt(entry.lastActive);
 			stats.channels[measurement.channel] = entry;
 		}
 	}
 	for (const [channelName, milliseconds] of Object.entries(adTimeDeltas)) {
 		const entry = normalizeChannelEntry(stats.channels[channelName]);
 		entry.adMilliseconds += milliseconds;
-		entry.lastActive = now;
+		entry.lastActive = getLatestAt(entry.lastActive);
 		stats.channels[channelName] = entry;
 		adMillisecondsDelta += milliseconds;
 	}
@@ -925,9 +932,7 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 	recentAdMeasurements = normalizeRecentAdMeasurements(recentAdMeasurements);
 	stats.adMillisecondsSaved += adMillisecondsDelta;
 	stats.measuredAds += measuredAdsDelta;
-	const eventDateKey = getDateKey(
-		new Date(createdAt > 0 ? Math.min(createdAt, now) : now),
-	);
+	const eventDateKey = getDateKey(new Date(eventAt));
 	const dailyEntry = stats.daily[eventDateKey] || {
 		ads: 0,
 		measuredAds: 0,
