@@ -87,7 +87,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it.
 - **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests. This can get you back to live sooner.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
-- **Generate Log** - Resetting the playback position while you pause the stream could trigger a false restart warning.
+- **Generate Log** - Pausing the stream no longer logs a false restart warning.
 
 ### v48.0.2 - 2026-12-22
 
