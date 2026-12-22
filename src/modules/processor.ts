@@ -3454,6 +3454,8 @@ function _getNativeReturnWait(info: Partial<TTVABStreamInfo>) {
 		: null;
 }
 
+const _SERVED_END_AHEAD_LOG_MS = 3000;
+
 function _logServedEndAheadOfClock(
 	info: Partial<TTVABStreamInfo>,
 	previousEndTime,
@@ -3468,7 +3470,7 @@ function _logServedEndAheadOfClock(
 		if (
 			info?.MediaType !== "live" ||
 			!(nextEndTime > previousEndTime) ||
-			!(leadMs > 1000)
+			!(leadMs > _SERVED_END_AHEAD_LOG_MS)
 		)
 			return;
 		const source = metadata?.playerType
@@ -4869,8 +4871,8 @@ function _logPlaylistContinuity(
 								: "";
 		const lastServedAt = request.servedSlots?.servedAt;
 		const idleMs = lastServedAt ? Date.now() - lastServedAt : 0;
-		if (
-			event === "timestamp-gap" &&
+		const resumesRendition =
+			(event === "timestamp-gap" || event === "remap") &&
 			windowGap > 50 &&
 			!(diagnostic.internalGapMs > 50) &&
 			!(diagnostic.internalOverlapMs > 50) &&
@@ -4894,8 +4896,8 @@ function _logPlaylistContinuity(
 					recent?.id === other.lastServedSourceId &&
 					recent.lastEndTime >= diagnostic.firstTime - 50
 				);
-			})
-		)
+			});
+		if (resumesRendition && event === "timestamp-gap")
 			event = "rendition-resumed";
 		const previousSource = request.lastServedSourceId || null;
 		const native = nativeVariant?.variant;
@@ -4987,6 +4989,11 @@ function _logPlaylistContinuity(
 			now - source.lastLoggedAt < 5000
 		) {
 			source.suppressed = Math.min(1000000, source.suppressed + 1);
+			if (reason)
+				source.suppressedWindowEnds = [
+					...(source.suppressedWindowEnds || []),
+					Math.round(diagnostic.lastEndTime) || null,
+				].slice(-5);
 			return;
 		}
 		const codec = _getVideoCodecIdentity(metadata?.codec || native?.Codecs);
@@ -5056,10 +5063,13 @@ function _logPlaylistContinuity(
 				liveSequence: diagnostic.liveSequence ?? null,
 				cutoffLiveSequence: diagnostic.cutoffLiveSequence ?? null,
 				suppressed: source.suppressed,
+				...(source.suppressedWindowEnds
+					? { suppressedWindowEnds: source.suppressedWindowEnds }
+					: {}),
 			})}`,
 			reason ||
 				event === "window-regression" ||
-				(event !== "rendition-resumed" && windowGap > 50) ||
+				(!resumesRendition && windowGap > 50) ||
 				Math.abs(boundary) > 50 ||
 				diagnostic.internalGapMs > 50 ||
 				diagnostic.internalOverlapMs > 50
@@ -5069,6 +5079,7 @@ function _logPlaylistContinuity(
 		source.lastEvent = eventKey;
 		source.lastLoggedAt = now;
 		source.suppressed = 0;
+		delete source.suppressedWindowEnds;
 	} catch {}
 }
 

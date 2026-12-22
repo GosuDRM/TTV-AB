@@ -534,6 +534,32 @@ describe("empty hold playlist continuity", () => {
 		expect(info._LivePlaylistTimeline.minimumTime).toBe(start + 10000);
 	});
 
+	it.each([
+		[1600, 0],
+		[2900, 0],
+		[3100, 1],
+	])(
+		"logs a served end %s ms ahead of the local clock %s times",
+		(leadMs, times) => {
+			const { context, info } = setup();
+			const log = vi.fn();
+			context._log = log;
+			context._applyPlaylistContinuity(
+				info,
+				nativeUrl,
+				playlist(400).replace(
+					"#EXTINF:",
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date(Date.now() - 6000 + leadMs).toISOString()}\n#EXTINF:`,
+				),
+			);
+			expect(
+				log.mock.calls.filter(([message]) =>
+					String(message).includes("ahead of the local clock"),
+				),
+			).toHaveLength(times);
+		},
+	);
+
 	it("logs when the served end moves ahead of the local clock, without repeating", () => {
 		const { context, info } = setup();
 		const logs: string[] = [];
@@ -3827,6 +3853,42 @@ describe("empty hold playlist continuity", () => {
 		);
 	});
 
+	it("keeps where the last five unlogged rejected windows ended", async () => {
+		const { context, info, serve } = setup();
+		useFakeClock(context);
+		const log = vi.fn();
+		context._log = log;
+		const start = Date.parse("2026-09-20T18:09:20Z");
+		const dated = (sequence: number, offset: number) =>
+			playlist(sequence).replace(
+				"#EXTINF:",
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + offset).toISOString()}\n#EXTINF:`,
+			);
+		await serve(dated(400, 0));
+		const apply = (offset: number) =>
+			context._applyPlaylistContinuity(info, nativeUrl, dated(100, offset), {
+				playerType: "site",
+				playlistUrl: "https://edge.example/backup.m3u8",
+				sessionUrl: "https://usher.example/master.m3u8",
+			});
+		for (const offset of [-8000, -7000, -6500, -6000, -5500, -5000, -4500])
+			expect(() => apply(offset)).toThrow("behind the served broadcast time");
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(log.mock.calls[0][0]).not.toContain("suppressedWindowEnds");
+		vi.advanceTimersByTime(1000);
+		apply(4000);
+		const details = JSON.parse(log.mock.calls[1][0].split("handoff ")[1]);
+		expect(details.suppressed).toBe(6);
+		expect(details.suppressedWindowEnds).toEqual(
+			[-6500, -6000, -5500, -5000, -4500].map(
+				(offset) => start + offset + 6000,
+			),
+		);
+		apply(2000);
+		expect(log.mock.calls[2][0]).toMatch(/^\[Continuity\] window-regression /);
+		expect(log.mock.calls[2][0]).not.toContain("suppressedWindowEnds");
+	});
+
 	it("summarizes repeated rejected windows and reports recovery without logging candidate probes", async () => {
 		const { context, info, serve } = setup();
 		let now = Date.now();
@@ -4011,6 +4073,45 @@ describe("empty hold playlist continuity", () => {
 			});
 		},
 	);
+
+	it("does not warn when a dormant rendition is renumbered after a break while another one played", async () => {
+		const { context, info, serve } = setup();
+		useFakeClock(context);
+		const log = vi.fn();
+		context._log = log;
+		const low = "https://edge.example/360.m3u8";
+		info.Urls[low] = { Resolution: "640x360", Codecs: codec };
+		const start = Date.now();
+		const dated = (first: number) =>
+			playlist(first + (Date.now() - start) / 2000).replace(
+				"#EXTINF:",
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(Date.now() - 6000).toISOString()}\n#EXTINF:`,
+			);
+		const serveLow = () =>
+			context._applyPlaylistContinuity(info, low, dated(400));
+		serveLow();
+		await serve(dated(400));
+		for (const session of ["one", "two"]) {
+			serveLow();
+			vi.advanceTimersByTime(6000);
+			await serve(dated(100), "site", session);
+			vi.advanceTimersByTime(6000);
+			await serve(dated(400));
+		}
+		vi.advanceTimersByTime(60_000);
+		await serve(dated(400));
+		vi.advanceTimersByTime(2000);
+		log.mockClear();
+		serveLow();
+		expect(log.mock.calls).toEqual([
+			[
+				expect.stringMatching(
+					/^\[Continuity\] remap .*"windowGapMs":\d{5},"idleMs":74000/,
+				),
+				"info",
+			],
+		]);
+	});
 
 	it.each(["overlapping", "missing", "behind", "different master"])(
 		"distinguishes a dormant rendition from a gap with another native playlist that is %s",
