@@ -29,6 +29,14 @@ type TranslationLocale = Record<string, unknown> & {
 const RUNTIME_TSCONFIGS = ["tsconfig.modules.json", "tsconfig.runtime.json"];
 const DIST_STATIC_FILES = ["manifest.json", "LICENSE", "PRIVACY.md"];
 const DIST_STATIC_DIRECTORIES = ["assets/icons", "_locales"];
+const PACKAGED_RUNTIME_FILES = [
+	"src/scripts/content.js",
+	"src/scripts/bridge.js",
+	"src/scripts/background.js",
+	"src/popup/popup.html",
+	"src/popup/popup.js",
+	"src/popup/translations.js",
+];
 const SOURCE_ARCHIVE_ENTRIES = [
 	"manifest.json",
 	"CHANGELOG.md",
@@ -150,7 +158,23 @@ function readPackageVersion() {
 	);
 }
 
-function verifyArchive(file: string, required: string[]) {
+function getPackagedFiles(manifest): string[] {
+	const locales = fs
+		.readdirSync(path.join(DIST_DIR, "_locales"), { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => `_locales/${entry.name}/messages.json`);
+	return [
+		...new Set<string>([
+			...DIST_STATIC_FILES,
+			...PACKAGED_RUNTIME_FILES,
+			...locales,
+			...Object.values<string>(manifest.icons || {}),
+			...Object.values<string>(manifest.action?.default_icon || {}),
+		]),
+	];
+}
+
+function verifyArchive(file: string, required: string[], exact = false) {
 	execFileSync(
 		PYTHON,
 		[
@@ -160,9 +184,12 @@ function verifyArchive(file: string, required: string[]) {
 				"with zipfile.ZipFile(sys.argv[1]) as archive:",
 				"    bad = archive.testzip()",
 				"    if bad is not None: raise ValueError('Damaged archive member: ' + bad)",
-				"    for name in sys.argv[2:]: archive.getinfo(name)",
+				"    for name in sys.argv[3:]: archive.getinfo(name)",
+				"    extra = sorted(set(archive.namelist()) - set(sys.argv[3:]))",
+				"    if sys.argv[2] == 'exact' and extra: raise ValueError('Unexpected files in the package: ' + ', '.join(extra))",
 			].join("\n"),
 			file,
+			exact ? "exact" : "minimum",
 			...required,
 		],
 		{ cwd: SOURCE_ROOT, stdio: "inherit" },
@@ -335,7 +362,7 @@ function findUnsafeHtmlSinks(source) {
 function findScriptLoaders(source) {
 	return [
 		...source.matchAll(
-			/\b(?:importScripts|import|eval)\s*\(|\bnew\s+Function\b/g,
+			/\bnew\s+Function\b|\b(?:importScripts|import|eval|Function)\s*\(|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\bcreateElement\s*\(\s*["'`]script\b|\bnew\s+(?:\w+\.)?(?:Shared)?Worker\s*\(\s*["'`]/g,
 		),
 	].map((match) => match[0]);
 }
@@ -344,6 +371,14 @@ function findUnpackagedScripts(htmlSource) {
 	return [...htmlSource.matchAll(/<script\b[^>]*>/gi)]
 		.map((match) => match[0])
 		.filter((tag) => !/^<script src="[\w-]+\.js">$/.test(tag));
+}
+
+function findRemotePopupResources(htmlSource) {
+	return [
+		...htmlSource.matchAll(
+			/<(?!a\b)[a-z][^>]*\b(?:src|href|srcset|data)\s*=\s*["']?\s*(?:https?:)?\/\/[^>]*>|\burl\(\s*["']?\s*(?:https?:)?\/\/[^)]*\)|@import\b[^;]*/gi,
+		),
+	].map((match) => match[0]);
 }
 
 function findMissingPopupReferences(popupHtmlSource) {
@@ -432,9 +467,13 @@ function validateSharedDefinitions() {
 			`Manifest gecko strict_min_version must be at least ${MIN_FIREFOX_MAIN_WORLD_VERSION} for MAIN-world content scripts: ${gecko.strict_min_version || "missing"}`,
 		);
 	}
-	if (!Array.isArray(gecko.data_collection_permissions?.required)) {
+	const dataCollection = gecko.data_collection_permissions;
+	if (
+		JSON.stringify([dataCollection?.required, dataCollection?.optional]) !==
+		'[["none"],[]]'
+	) {
 		throw new Error(
-			"Manifest gecko data_collection_permissions.required must be declared",
+			`Manifest gecko data_collection_permissions must stay at none, because a change prompts every Firefox user: ${JSON.stringify(dataCollection) || "missing"}`,
 		);
 	}
 	if (
@@ -812,6 +851,12 @@ function validateSharedDefinitions() {
 	if (unpackagedScripts.length > 0) {
 		throw new Error(
 			`Popup HTML must only load packaged scripts: ${unpackagedScripts.join(" | ")}`,
+		);
+	}
+	const remotePopupResources = findRemotePopupResources(popupHtmlSource);
+	if (remotePopupResources.length > 0) {
+		throw new Error(
+			`Popup HTML must not load files from other sites: ${remotePopupResources.join(" | ")}`,
 		);
 	}
 	const missingPopupReferences = findMissingPopupReferences(popupHtmlSource);
@@ -1546,17 +1591,7 @@ _init();
 				cwd: SOURCE_ROOT,
 				stdio: "inherit",
 			});
-			verifyArchive(chromeZip, [
-				"manifest.json",
-				"src/scripts/content.js",
-				"src/scripts/bridge.js",
-				"src/popup/popup.html",
-				"src/popup/popup.js",
-				"src/popup/translations.js",
-				...(manifest.background.scripts || [
-					manifest.background.service_worker,
-				]),
-			]);
+			verifyArchive(chromeZip, getPackagedFiles(manifest), true);
 			if (isFirefox) {
 				fs.renameSync(chromeZip, xpiFile);
 				console.log(`  Created ${path.basename(xpiFile)}`);
@@ -1583,6 +1618,7 @@ _init();
 			throw err;
 		}
 	} catch (err) {
+		fs.rmSync(OUTPUT_FILE, { force: true });
 		console.error("\nBuild failed:");
 		console.error(`  ${err.message}`);
 		if (err?.name !== "Error" && err?.stack) console.error(err.stack);
