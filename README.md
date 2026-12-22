@@ -58,7 +58,7 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 ## ⚙️ How It Works
 
-TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-side ad requests on VODs, and removes the marker that starts Twitch's corner-shrinking ads on live streams.
+TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-side ad requests on VODs and pause ads on live streams, and removes the marker that starts Twitch's corner-shrinking ads on live streams.
 
 <p align="center">
   <img src="assets/pipeline.svg" alt="Animated ad-blocking pipeline: the Twitch player worker passes clean playlists through unchanged, rejects ad-marked media, keeps a verified clean backup live, and restores native playback only after repeated clean checks." width="860">
@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v49.0.0 - 2026-12-22
+
+- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
+- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker.
+- **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
+- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed.
+
 ### v48.0.2 - 2026-12-22
 
 - **Packaged Code Only** - The extension no longer loads Twitch's player script itself, in line with the Chrome Web Store's rules. Twitch's player now loads its own script, and the ad blocking that ships with the extension is added in front of it.
@@ -90,16 +97,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **HD During Midrolls** - If you are signed in and 360p is playing during a mid-stream break, the player now checks the stream Twitch sends its Android app before other HD sources, so HD can return sooner.
 - **Returning to HD** - When HD is ready just after a 360p update, the player waits up to a quarter of a second for it instead of continuing with 360p.
 - **Generate Log** - Small clock differences and quality changes that need no attention no longer appear as warnings. When a backup is refused several times in a row, the log now keeps where the last five attempts ended.
-
-### v48.0.0 - 2026-12-22
-
-- **Backup Playback** - After a quality fails, the player rechecks it every 10 seconds. Before, it waited 15 seconds and then checked on every update, which could slow down the quality that was playing. Each recheck is limited to 1 second.
-- **Backup Quality** - When one quality stops responding, the player can try another on the same source before moving on. This adds at most 1 second to the search.
-- **Low Quality Fallback** - When 160p plays because the 360p backup failed, the player keeps 160p updated and rechecks 360p every 10 seconds instead of several times in a row.
-- **Midroll Playback** - The faster switch added in 47.0.1 now works with low-quality backups of any size, not just 640x360. This can prevent a pause or a short skip at the start of a break.
-- **Ad Break Timer** - The timer stays visible when a surrounding panel hides its overflow without cutting off the video.
-- **Time Saved** - On live streams, Time Saved now grows while an ad passes, and only when ad-free video is playing. Before, an ad's full length was added as soon as it appeared, even if the screen stayed black or you left partway. Your existing total stays the same.
-- **Shorter Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback and Ad Break Timer are about 40% shorter, with reworded translations in all 12 languages.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

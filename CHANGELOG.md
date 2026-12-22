@@ -2,6 +2,18 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [49.0.0] - 2026-12-22
+
+Added
+
+- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
+- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker.
+
+Changed
+
+- **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
+- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed.
+
 ## [48.0.2] - 2026-12-22
 
 Changed
