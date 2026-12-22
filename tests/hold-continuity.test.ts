@@ -1406,6 +1406,284 @@ describe("empty hold playlist continuity", () => {
 			},
 		);
 
+		describe("Twitch's live segment numbers", () => {
+			const numbered = (
+				first: number,
+				prefix: string,
+				shiftMs = 0,
+				live: number | null = first,
+			) =>
+				(
+					dated(first, prefix, first, shiftMs) + prefetch(prefix, first + 3)
+				).replace(
+					/#EXT-X-MEDIA-SEQUENCE:\d+/,
+					`#EXT-X-MEDIA-SEQUENCE:${prefix === "native" ? 40 + first - 100 : first + 5000}${live === null ? "" : `\n#EXT-X-TWITCH-LIVE-SEQUENCE:${live}`}`,
+				);
+			const adMarked = (first: number, shiftMs: number, live: number) =>
+				[
+					"#EXTM3U",
+					"#EXT-X-MEDIA-SEQUENCE:0",
+					'#EXT-X-DATERANGE:ID="preroll",CLASS="twitch-stitched-ad"',
+					"#EXT-X-DISCONTINUITY",
+					"#EXTINF:0.235,Amazon|1",
+					"https://edge.example/stitched-ad-1.ts",
+					"#EXT-X-DISCONTINUITY",
+					`#EXT-X-TWITCH-LIVE-SEQUENCE:${live}`,
+					...dated(first, "native", first, shiftMs).split("\n").slice(5),
+					'#EXT-X-DATERANGE:ID="midroll",CLASS="twitch-stitched-ad"',
+					"#EXT-X-DISCONTINUITY",
+					"#EXTINF:2.000,Amazon|1",
+					"https://edge.example/stitched-ad-2.ts",
+				].join("\n");
+			const refuse = (
+				context: ReturnType<typeof setup>["context"],
+				info: ReturnType<typeof setup>["info"],
+				text: string,
+			) => {
+				context._rememberBackupPlaylistMetadata(info, text, "avc", codec, {
+					playerType: "autoplay",
+					resolution: "640x360",
+					playlistUrl: "https://edge.example/autoplay.m3u8?session=one",
+					sessionUrl: "https://usher.ttvnw.net/master.m3u8?session=one",
+				});
+				const timeline = info._LivePlaylistTimeline;
+				expect(() =>
+					context._applyPlaylistContinuity(
+						info,
+						nativeUrl,
+						text,
+						info.BackupPlaylistMetadata.get(text),
+					),
+				).toThrow("Live handoff playlist is behind the served broadcast time");
+				expect(info._LivePlaylistTimeline).toBe(timeline);
+			};
+			const handoff = (context: ReturnType<typeof setup>["context"]) =>
+				JSON.parse(
+					String(
+						vi
+							.mocked(context._log)
+							.mock.calls.find(([message]) =>
+								String(message).startsWith("[Continuity] handoff "),
+							)?.[0],
+					).slice("[Continuity] handoff ".length),
+				);
+
+			it.each([-10000, -1765, -1000, -705, 0, 470, 1175, 1765, 10000])(
+				"starts a backup on the right segment when native's clock is %dms off",
+				async (shiftMs) => {
+					const { context, info, serve } = setup();
+					context._log = vi.fn();
+					const native = await serve(numbered(100, "native", shiftMs));
+					context._observeServedPrefetchTimeline(
+						info,
+						nativeUrl,
+						numbered(101, "native", shiftMs),
+					);
+					const backup = await serve(numbered(102, "a"), "autoplay");
+					expect(backup).not.toContain("a-103.ts");
+					expect(backup).toContain("#EXT-X-TWITCH-LIVE-SEQUENCE:104");
+					expect(numberOf(backup, "a-104")).toBe(
+						numberOf(native, "native-104"),
+					);
+					expect(numberOf(backup, "a-105")).toBe(
+						numberOf(native, "native-104") + 1,
+					);
+					expect(handoff(context)).toMatchObject({
+						clockShiftMs: shiftMs,
+						gapMs: 0,
+						overlapMs: 0,
+						liveSequence: 104,
+						cutoffLiveSequence: 103,
+					});
+				},
+			);
+
+			it.each([-1765, 705])(
+				"continues a backup level with the served end through its prefetch when native's clock is %dms off",
+				async (shiftMs) => {
+					const { info, context, serve } = setup();
+					const native = await serve(numbered(100, "native", shiftMs));
+					context._observeServedPrefetchTimeline(
+						info,
+						nativeUrl,
+						numbered(101, "native", shiftMs),
+					);
+					const backup = await serve(numbered(101, "a"), "autoplay");
+					for (const live of [103, 104])
+						expect(numberOf(backup, `a-${live}`)).toBe(
+							numberOf(native, `native-${live}`),
+						);
+					expect(backup).not.toContain("a-102.ts");
+				},
+			);
+
+			it("uses the numbers when only the retained catalog still lists the native playlist", async () => {
+				const { context, info, serve } = setup();
+				context._log = vi.fn();
+				info._NativePlaybackMaster = {
+					master: info.EncodingsM3U8,
+					masterUrl: info.UsherBaseUrl,
+					resolutionList: [
+						{ Url: nativeUrl, Resolution: "1920x1080", Codecs: codec },
+					],
+					mediaKey: info.MediaKey,
+					pageGeneration: 0,
+					observedAt: Date.now(),
+				};
+				delete info.Urls[nativeUrl];
+				await serve(numbered(100, "native", -1765));
+				const backup = await serve(numbered(101, "a"), "autoplay");
+				expect(backup).not.toContain("a-102.ts");
+				expect(backup).toContain("a-103.ts");
+				expect(handoff(context)).toMatchObject({
+					clockShiftMs: -1765,
+					gapMs: 0,
+					overlapMs: 0,
+				});
+			});
+
+			it("keeps waiting for a backup that lists older segments than the player has, whatever its clock says", async () => {
+				const { context, info, serve } = setup();
+				await serve(numbered(100, "native", -1765));
+				context._observeServedPrefetchTimeline(
+					info,
+					nativeUrl,
+					numbered(101, "native", -1765),
+				);
+				refuse(context, info, numbered(100, "a"));
+			});
+
+			it("keeps the right number when Twitch restarts it at 0 beside a second ad", async () => {
+				const { context, info, serve } = setup();
+				const native = await serve(numbered(100, "native", -1765));
+				context._observeServedPrefetchTimeline(
+					info,
+					nativeUrl,
+					adMarked(101, -1765, 0),
+				);
+				expect(info._LivePlaylistTimeline.lastEndLive).toBe(103);
+				const backup = await serve(numbered(101, "a"), "autoplay");
+				expect(numberOf(backup, "a-104")).toBe(numberOf(native, "native-104"));
+			});
+
+			it.each([
+				["the backup has no numbers", 102, null],
+				["the backup restarted its numbers", 102, 3],
+				["the backup reads 0", 102, 0],
+			] as const)(
+				"falls back to the broadcast clock when %s",
+				async (_reason, first, live) => {
+					const { context, info, serve } = setup();
+					context._log = vi.fn();
+					const native = await serve(numbered(100, "native"));
+					const backup = await serve(numbered(first, "a", 0, live), "autoplay");
+					expect(numberOf(backup, "a-103")).toBe(
+						numberOf(native, "native-103"),
+					);
+					expect(handoff(context)).toMatchObject({
+						clockShiftMs: 0,
+						liveSequence: live ? live + 2 : null,
+						cutoffLiveSequence: 102,
+					});
+					expect(info._LivePlaylistTimeline.lastEndLive).toBe(
+						live ? live + 2 : null,
+					);
+				},
+			);
+
+			it.each([
+				["hvc1.1.6.L153.B0", "hvc1.1.6.L153.B0"],
+				["hvc1.1.6.L153.B0", "avc1.64002a"],
+				["avc1.64002a", "hvc1.1.6.L153.B0"],
+				["av01.0.12M.08", "av01.0.12M.08"],
+			])(
+				"keeps the broadcast clock from %s to %s but logs both numbers",
+				(nativeCodec, backupCodec) => {
+					const { context, info } = setup();
+					context._log = vi.fn();
+					info.Urls[nativeUrl].Codecs = `${nativeCodec},mp4a.40.2`;
+					context._applyPlaylistContinuity(
+						info,
+						nativeUrl,
+						numbered(100, "native"),
+					);
+					context._applyPlaylistContinuity(
+						info,
+						nativeUrl,
+						numbered(102, "a", 0, 101),
+						{
+							playerType: "site",
+							resolution: "2560x1440",
+							codec: backupCodec,
+							playlistUrl: "https://edge.example/site.m3u8?session=one",
+							sessionUrl: "https://usher.ttvnw.net/master.m3u8?session=one",
+						},
+					);
+					expect(handoff(context)).toMatchObject({
+						clockShiftMs: 0,
+						liveSequence: 103,
+						cutoffLiveSequence: 102,
+					});
+				},
+			);
+
+			it("falls back to the broadcast clock after a silent hold", async () => {
+				const { context, info, serve } = setup();
+				context._log = vi.fn();
+				await serve(numbered(100, "native", 705));
+				const hold = await serve(
+					context._createEmptyAdHoldPlaylist(playlist(103), info),
+				);
+				const backup = await serve(numbered(102, "a"), "autoplay");
+				expect(segments(backup)[0].sequence).toBe(
+					segments(hold).at(-1).sequence + 1,
+				);
+				expect(handoff(context).clockShiftMs).toBe(0);
+			});
+
+			it.each([-1765, -705, 470, 1765])(
+				"returns to native on the right segment when its clock is %dms off after the ads",
+				async (shiftMs) => {
+					const { context, info, serve } = setup();
+					const backup = await serve(numbered(100, "site"), "site");
+					context._resetStreamAdState(info, true);
+					const native = await serve(numbered(101, "native", shiftMs));
+					expect(native).not.toContain("native-102.ts");
+					for (const live of [103, 104])
+						expect(numberOf(native, `native-${live}`)).toBe(
+							numberOf(backup, `site-${live}`),
+						);
+					const next = await serve(numbered(102, "native", shiftMs));
+					expect(numberOf(next, "native-104")).toBe(
+						numberOf(backup, "site-104"),
+					);
+				},
+			);
+
+			it("counts only the live segments that follow Twitch's number", () => {
+				const { context } = setup();
+				const read = (...lines: string[]) => [
+					...context._readLiveSegmentNumbers(lines).entries(),
+				];
+				const live = ["#EXTINF:2.000,live", "a.ts"];
+				const ad = ["#EXTINF:2.000,Amazon|1", "ad.ts"];
+				const number = "#EXT-X-TWITCH-LIVE-SEQUENCE:7";
+				expect(read(number, "#EXT-X-DISCONTINUITY", ...live, ...live)).toEqual([
+					[3, 7],
+					[5, 8],
+				]);
+				expect(read(...live, ...ad, number, ...live)).toEqual([[6, 7]]);
+				expect(read(number, ...live, ...ad, ...live)).toEqual([[2, 7]]);
+				expect(read(number, "#EXT-X-SKIP:SKIPPED-SEGMENTS=3", ...live)).toEqual(
+					[],
+				);
+				for (const value of ["0", "", "x", "-4"])
+					expect(read(`#EXT-X-TWITCH-LIVE-SEQUENCE:${value}`, ...live)).toEqual(
+						[],
+					);
+			});
+		});
+
 		it("keeps numbering after served prefetch when the backup starts a full segment after the served end", async () => {
 			const { serve } = setup();
 			const native = await serve(
