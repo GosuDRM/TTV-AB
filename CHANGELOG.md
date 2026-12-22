@@ -2,11 +2,15 @@
 
 All notable changes to TTV AB will be documented in this file.
 
-## [49.0.1] - 2026-12-22
+## [49.0.1] - 2026-12-23
 
 Fixed
 
 - **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
+
+Changed
+
+- **HD During Midrolls** - If you are signed in and the first HD sources have ads during a mid-stream break, the player now has more ways to find an ad-free HD stream instead of staying on 360p.
 
 ## [49.0.0] - 2026-12-22
 
