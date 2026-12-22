@@ -899,6 +899,7 @@ function _canRefreshUnhookedPlayer(mediaKey) {
 					mediaKey &&
 				_UnhookedPlayerState.pageGeneration ===
 					(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
+				!_isPageAdsAllowed() &&
 				_UnhookedPlayerState.workerRef?.deref() &&
 				_UnhookedPlayerState.workerRef.deref() === _getUnhookedPlayerWorker(),
 		);
@@ -907,16 +908,34 @@ function _canRefreshUnhookedPlayer(mediaKey) {
 	}
 }
 
-const _LateStartPlayerRestartState = { armed: false };
+const _LateStartPlayerRestartState = {
+	armed: false,
+	restarted: false,
+	refreshDismissed: false,
+};
+
+function _canAutoRefreshUnhookedPlayer(mediaKey) {
+	return (
+		_LateStartPlayerRestartState.restarted &&
+		!_LateStartPlayerRestartState.refreshDismissed &&
+		String(mediaKey).startsWith("live:")
+	);
+}
 
 function _restartPlayerStartedBeforeHooks() {
-	if (!_LateStartPlayerRestartState.armed) return false;
+	if (
+		!_LateStartPlayerRestartState.armed &&
+		!_LateStartPlayerRestartState.restarted
+	)
+		return false;
 	try {
 		const { player } = _getPlayerAndState();
 		if (Number(_getPlayerCore(player)?.worker?.__TTVABGeneration) > 0) {
 			_LateStartPlayerRestartState.armed = false;
+			_LateStartPlayerRestartState.restarted = false;
 			return false;
 		}
+		if (!_LateStartPlayerRestartState.armed) return false;
 		const mediaKey = _getPlaybackContextFromUrl(window.location.href).MediaKey;
 		const video = player?.getHTMLVideoElement?.();
 		if (
@@ -931,6 +950,7 @@ function _restartPlayerStartedBeforeHooks() {
 		)
 			return false;
 		_LateStartPlayerRestartState.armed = false;
+		_LateStartPlayerRestartState.restarted = true;
 		if (_UnhookedPlayerState.mediaKey) {
 			_clearWorkerRecoveryNotice(_UnhookedPlayerState.mediaKey);
 		}

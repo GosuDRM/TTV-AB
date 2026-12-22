@@ -43,6 +43,12 @@ describe("refresh recovery for a player created before interception", () => {
 	const check = () => T<() => void>("_checkUnhookedPlayer")();
 	const notice = () => document.getElementById("ttvab-worker-recovery");
 	const state = () => g.__TTVAB_STATE__ as Record<string, unknown>;
+	const resetLateStart = () =>
+		Object.assign(g._LateStartPlayerRestartState as Record<string, unknown>, {
+			armed: false,
+			restarted: false,
+			refreshDismissed: false,
+		});
 
 	beforeEach(() => {
 		vi.useFakeTimers();
@@ -73,7 +79,7 @@ describe("refresh recovery for a player created before interception", () => {
 		vi.spyOn(g, "_getPrimaryMediaElement").mockImplementation(() => video);
 		vi.spyOn(g, "_checkpointPageDiagnostics").mockReturnValue(true);
 		refresh = vi.spyOn(window.location, "reload").mockImplementation(() => {});
-		(g._LateStartPlayerRestartState as { armed: boolean }).armed = false;
+		resetLateStart();
 	});
 
 	afterEach(() => {
@@ -82,7 +88,7 @@ describe("refresh recovery for a player created before interception", () => {
 		vi.clearAllTimers();
 		vi.useRealTimers();
 		vi.restoreAllMocks();
-		(g._LateStartPlayerRestartState as { armed: boolean }).armed = false;
+		resetLateStart();
 	});
 
 	function show() {
@@ -103,7 +109,7 @@ describe("refresh recovery for a player created before interception", () => {
 		return vi.spyOn(g, "_doPlayerTask").mockReturnValue(true);
 	}
 
-	it("restarts the stream that was already playing once, then falls back to the refresh prompt", () => {
+	it("restarts the stream that was already playing once, then counts down and refreshes the tab once", () => {
 		const restart = startLate();
 		check();
 		expect(restart).toHaveBeenCalledExactlyOnceWith(false, true, {
@@ -117,10 +123,217 @@ describe("refresh recovery for a player created before interception", () => {
 		expect(notice()).toBeNull();
 		vi.advanceTimersByTime(5000);
 		check();
-		expect(notice()?.textContent).toContain("start ad blocking");
+		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
+		vi.advanceTimersByTime(4000);
+		expect(notice()?.textContent).toContain("Refreshing this tab in 1s");
+		expect(refresh).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1000);
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(window.sessionStorage.getItem("ttvab-worker-auto-refresh-at")).toBe(
+			String(Date.now()),
+		);
 		vi.advanceTimersByTime(60000);
 		check();
 		expect(restart).toHaveBeenCalledOnce();
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	function restartWithoutSuccess() {
+		startLate();
+		check();
+		show();
+		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
+	}
+
+	function openChannel(channel: string) {
+		history.replaceState(null, "", `/${channel}`);
+		state().PageMediaKey = `live:${channel}`;
+		state().PagePlaybackContextGeneration = 3;
+	}
+
+	it("still refreshes while the unblocked stream keeps playing normally", () => {
+		const media = { time: 10, bufferedEnd: 12 };
+		Object.defineProperty(video, "currentTime", { get: () => media.time });
+		Object.defineProperty(video, "buffered", {
+			get: () => ({ length: 1, start: () => 0, end: () => media.bufferedEnd }),
+		});
+		restartWithoutSuccess();
+		for (let second = 0; second < 5; second++) {
+			expect(refresh).not.toHaveBeenCalled();
+			media.time += 1;
+			media.bufferedEnd += 1;
+			vi.advanceTimersByTime(1000);
+		}
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("never refreshes by itself again after the viewer dismisses the countdown", () => {
+		restartWithoutSuccess();
+		notice()?.querySelectorAll("button")[1]?.click();
+		vi.advanceTimersByTime(60000);
+		check();
+		expect(notice()).toBeNull();
+		openChannel("otherchannel");
+		show();
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		vi.advanceTimersByTime(60000);
+		check();
+		expect(notice()).not.toBeNull();
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("respects a prompt dismissed before the restart was possible", () => {
+		const restart = startLate();
+		Object.defineProperty(video, "paused", { value: true });
+		show();
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		notice()?.querySelectorAll("button")[1]?.click();
+		Object.defineProperty(video, "paused", { value: false });
+		check();
+		expect(restart).toHaveBeenCalledOnce();
+		show();
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		vi.advanceTimersByTime(60000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it.each(["typing", "paused", "fullscreen", "picture-in-picture"])(
+		"waits while the viewer is %s and refreshes afterwards",
+		(condition) => {
+			restartWithoutSuccess();
+			vi.advanceTimersByTime(2000);
+			const chat = document.createElement("textarea");
+			const setCondition = (active: boolean) => {
+				if (condition === "typing") {
+					if (active) {
+						document.body.append(chat);
+						chat.focus();
+					} else chat.remove();
+				}
+				if (condition === "paused")
+					Object.defineProperty(video, "paused", { value: active });
+				if (condition === "fullscreen")
+					Object.defineProperty(document, "fullscreenElement", {
+						configurable: true,
+						value: active ? document.body : null,
+					});
+				if (condition === "picture-in-picture")
+					Object.defineProperty(document, "pictureInPictureElement", {
+						configurable: true,
+						value: active ? document.createElement("video") : null,
+					});
+			};
+			try {
+				setCondition(true);
+				vi.advanceTimersByTime(30000);
+				expect(refresh).not.toHaveBeenCalled();
+				expect(notice()).not.toBeNull();
+				setCondition(false);
+				vi.advanceTimersByTime(3000);
+				expect(refresh).toHaveBeenCalledOnce();
+			} finally {
+				setCondition(false);
+				for (const name of ["fullscreenElement", "pictureInPictureElement"])
+					delete (document as unknown as Record<string, unknown>)[name];
+			}
+		},
+	);
+
+	it("leaves the refresh button up after waiting a minute for the viewer", () => {
+		restartWithoutSuccess();
+		Object.defineProperty(video, "paused", { value: true });
+		vi.advanceTimersByTime(62000);
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		Object.defineProperty(video, "paused", { value: false });
+		vi.advanceTimersByTime(60000);
+		check();
+		expect(notice()).not.toBeNull();
+		expect(refresh).not.toHaveBeenCalled();
+		notice()?.querySelector("button")?.click();
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("starts the countdown over when the tab is hidden during it", () => {
+		restartWithoutSuccess();
+		vi.advanceTimersByTime(3000);
+		const hidden = vi.mocked(g._isNativeDocumentHidden as () => boolean);
+		hidden.mockReturnValue(true);
+		document.dispatchEvent(new Event("visibilitychange"));
+		vi.advanceTimersByTime(60000);
+		expect(refresh).not.toHaveBeenCalled();
+		hidden.mockReturnValue(false);
+		document.dispatchEvent(new Event("visibilitychange"));
+		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
+		vi.advanceTimersByTime(4000);
+		expect(refresh).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1000);
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it.each(["navigate", "replacement", "disable", "allowed channel"])(
+		"cancels the countdown after %s before the next watchdog tick",
+		(change) => {
+			restartWithoutSuccess();
+			vi.advanceTimersByTime(2000);
+			if (change === "navigate") openChannel("otherchannel");
+			if (change === "replacement")
+				worker = { postMessage: vi.fn(), __TTVABGeneration: 3 };
+			if (change === "disable") state().IsAdStrippingEnabled = false;
+			if (change === "allowed channel")
+				vi.spyOn(g, "_isPageAdsAllowed").mockReturnValue(true);
+			vi.advanceTimersByTime(10000);
+			expect(notice()).toBeNull();
+			expect(refresh).not.toHaveBeenCalled();
+		},
+	);
+
+	it("counts down again when the player was only briefly unavailable", () => {
+		restartWithoutSuccess();
+		Object.defineProperty(video, "readyState", { value: 0 });
+		vi.advanceTimersByTime(1000);
+		expect(notice()).toBeNull();
+		Object.defineProperty(video, "readyState", { value: 4 });
+		check();
+		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
+		vi.advanceTimersByTime(5000);
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("only prompts for a later player once the restart brought ad blocking back", () => {
+		startLate();
+		check();
+		worker = { postMessage: vi.fn(), __TTVABGeneration: 2 };
+		check();
+		worker = { postMessage: vi.fn() };
+		show();
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		vi.advanceTimersByTime(60000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("only prompts on a VOD so the viewer keeps their place", () => {
+		history.replaceState(null, "", "/videos/123456");
+		state().PageMediaKey = "vod:123456";
+		const restart = startLate();
+		check();
+		expect(restart).toHaveBeenCalledOnce();
+		show();
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		vi.advanceTimersByTime(60000);
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("only prompts when the tab already refreshed itself within ten minutes", () => {
+		vi.setSystemTime(1_000_000);
+		window.sessionStorage.setItem(
+			"ttvab-worker-auto-refresh-at",
+			String(Date.now() - 500000),
+		);
+		startLate();
+		check();
+		show();
+		expect(notice()?.textContent).toContain("Refresh this tab to start");
+		vi.advanceTimersByTime(60000);
 		expect(refresh).not.toHaveBeenCalled();
 	});
 
