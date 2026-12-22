@@ -1862,7 +1862,7 @@ function _showNextAchievement(uiFlags: UiFlags) {
 				toast.remove();
 				_showNextAchievement(uiFlags);
 			}, 500);
-		}, 5000);
+		}, 3000);
 	} catch (e) {
 		_log(`Achievement error: ${e.message}`, "error");
 	}
