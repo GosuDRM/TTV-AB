@@ -383,6 +383,79 @@ describe("achievement toast guards", () => {
 	});
 });
 
+describe("achievement toast order and place", () => {
+	const show = (id: string) =>
+		T<(id: string) => void>("_showAchievementUnlocked")(id);
+	const toast = () => document.getElementById("ttvab-achievement");
+	const shownName = () => toast()?.querySelector(".ach-name")?.textContent;
+	const setDocument = (name: string, value: unknown) =>
+		Object.defineProperty(document, name, { value, configurable: true });
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		g._log = () => {};
+		delete (window as unknown as Record<string, unknown>).__TTVAB_UI_FLAGS__;
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		T<(paused: boolean) => void>("_setPageStatsPaused")(false);
+		for (const name of ["visibilityState", "fullscreenElement"])
+			delete (document as unknown as Record<string, unknown>)[name];
+		toast()?.remove();
+	});
+
+	it("shows achievements unlocked together one after another", async () => {
+		for (const id of ["block_10", "channels_5", "channels_5"]) show(id);
+		expect(shownName()).toBe("Blocker");
+		await vi.advanceTimersByTimeAsync(5500);
+		expect(shownName()).toBe("Explorer");
+		await vi.advanceTimersByTimeAsync(5500);
+		expect(toast()).toBeNull();
+	});
+
+	it("shows the next achievement even if the page removed the last one", async () => {
+		show("block_10");
+		show("channels_5");
+		toast()?.remove();
+		await vi.advanceTimersByTimeAsync(5500);
+		expect(shownName()).toBe("Explorer");
+	});
+
+	it("waits until the tab can be seen", async () => {
+		setDocument("visibilityState", "hidden");
+		show("block_10");
+		await vi.advanceTimersByTimeAsync(60000);
+		expect(toast()).toBeNull();
+		setDocument("visibilityState", "visible");
+		document.dispatchEvent(new Event("visibilitychange"));
+		expect(shownName()).toBe("Blocker");
+	});
+
+	it("shows inside a fullscreen player and waits behind a fullscreen video", () => {
+		const player = document.body.appendChild(document.createElement("div"));
+		const video = document.createElement("video");
+		setDocument("fullscreenElement", video);
+		show("block_10");
+		expect(toast()).toBeNull();
+		setDocument("fullscreenElement", player);
+		document.dispatchEvent(new Event("fullscreenchange"));
+		expect(player.contains(toast())).toBe(true);
+		player.remove();
+	});
+
+	it("drops waiting achievements when statistics are paused", async () => {
+		show("block_10");
+		show("channels_5");
+		T<(paused: boolean) => void>("_setPageStatsPaused")(true);
+		await vi.advanceTimersByTimeAsync(5500);
+		expect(toast()).toBeNull();
+		T<(paused: boolean) => void>("_setPageStatsPaused")(false);
+		await vi.advanceTimersByTimeAsync(5500);
+		expect(toast()).toBeNull();
+	});
+});
+
 describe("achievement toast motion", () => {
 	beforeEach(() => {
 		g._log = () => {};

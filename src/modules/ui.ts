@@ -26,6 +26,8 @@ type UiFlags = {
 	welcomeDismissTimer: ReturnType<typeof setTimeout> | null;
 	achievementDismissTimer: ReturnType<typeof setTimeout> | null;
 	achievementRemoveTimer: ReturnType<typeof setTimeout> | null;
+	achievementQueue: string[];
+	achievementDisplayListener: (() => void) | null;
 };
 
 let _adTimerEnabled = false;
@@ -275,6 +277,8 @@ function _getUiFlags(): UiFlags {
 		welcomeDismissTimer: null,
 		achievementDismissTimer: null,
 		achievementRemoveTimer: null,
+		achievementQueue: [],
+		achievementDisplayListener: null,
 	};
 	window[_UI_FLAGS_KEY] = flags;
 	return flags;
@@ -1767,12 +1771,53 @@ function _showAchievementUnlocked(achievementId) {
 		)
 			return;
 		const uiFlags = _getUiFlags();
-		const ach = _ACHIEVEMENT_INFO[achievementId];
+		if (!uiFlags.achievementQueue.includes(achievementId))
+			uiFlags.achievementQueue.push(achievementId);
+		_showNextAchievement(uiFlags);
+	} catch (e) {
+		_log(`Achievement error: ${e.message}`, "error");
+	}
+}
 
-		if (!document.body) return;
+function _setAchievementDisplayListener(
+	uiFlags: UiFlags,
+	listener: (() => void) | null,
+) {
+	for (const eventName of ["visibilitychange", "fullscreenchange"]) {
+		if (uiFlags.achievementDisplayListener)
+			document.removeEventListener(
+				eventName,
+				uiFlags.achievementDisplayListener,
+			);
+		if (listener) document.addEventListener(eventName, listener);
+	}
+	uiFlags.achievementDisplayListener = listener;
+}
+
+function _showNextAchievement(uiFlags: UiFlags) {
+	try {
+		if (_pageStatsPaused) uiFlags.achievementQueue.length = 0;
+		_setAchievementDisplayListener(uiFlags, null);
+		if (
+			uiFlags.achievementQueue.length === 0 ||
+			document.getElementById("ttvab-achievement")
+		)
+			return;
+		const host = _getWorkerRecoveryNoticeHost();
+		if (
+			!host ||
+			(typeof _isNativeVisibilityHidden === "function"
+				? _isNativeVisibilityHidden()
+				: document.visibilityState === "hidden")
+		) {
+			_setAchievementDisplayListener(uiFlags, () =>
+				_showNextAchievement(uiFlags),
+			);
+			return;
+		}
+		const achievementId = String(uiFlags.achievementQueue.shift());
+		const ach = _ACHIEVEMENT_INFO[achievementId];
 		_ensureAchievementToastStyles();
-		const existing = document.getElementById("ttvab-achievement");
-		if (existing) existing.remove();
 
 		const { language, localeTag } = _getPageLanguage();
 		const achievementText =
@@ -1802,22 +1847,21 @@ function _showAchievementUnlocked(achievementId) {
 		content.append(label, name, desc);
 		toast.append(icon, content);
 
-		document.body.appendChild(toast);
+		host.appendChild(toast);
 		_log(`Achievement unlocked: ${ach.name}`, "success");
 
 		if (uiFlags.achievementDismissTimer)
 			clearTimeout(uiFlags.achievementDismissTimer);
 		uiFlags.achievementDismissTimer = setTimeout(() => {
 			uiFlags.achievementDismissTimer = null;
-			if (toast.isConnected) {
-				toast.classList.add("leaving");
-				if (uiFlags.achievementRemoveTimer)
-					clearTimeout(uiFlags.achievementRemoveTimer);
-				uiFlags.achievementRemoveTimer = setTimeout(() => {
-					uiFlags.achievementRemoveTimer = null;
-					toast.remove();
-				}, 500);
-			}
+			toast.classList.add("leaving");
+			if (uiFlags.achievementRemoveTimer)
+				clearTimeout(uiFlags.achievementRemoveTimer);
+			uiFlags.achievementRemoveTimer = setTimeout(() => {
+				uiFlags.achievementRemoveTimer = null;
+				toast.remove();
+				_showNextAchievement(uiFlags);
+			}, 500);
 		}, 5000);
 	} catch (e) {
 		_log(`Achievement error: ${e.message}`, "error");
