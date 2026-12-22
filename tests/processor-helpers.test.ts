@@ -14874,7 +14874,7 @@ describe("replacement ad pod summary", () => {
 			playlist(
 				ad("first", 1, 0).replace(
 					'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
-					'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-FORMAT="Picture By Picture",X-TV-TWITCH-AD-URL="https://ads.example/x?id=1"',
+					'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-FORMAT="Picture By Picture",X-TV-TWITCH-AD-URL="https://ads.example/x?id=1",X-TV-TWITCH-AD-POD-FILLED-DURATION="61.5"',
 				),
 			),
 		);
@@ -14884,7 +14884,7 @@ describe("replacement ad pod summary", () => {
 			entry.startsWith("[Break] ad segments"),
 		);
 		expect(line).toMatch(
-			/; Twitch's ad lists format=picturebypicture, pod-length, pod-position, roll-type=midroll, url$/,
+			/; Twitch's ad lists format=picturebypicture, pod-filled-duration=61.5, pod-length, pod-position, roll-type=midroll, url$/,
 		);
 		expect(line).not.toContain("ads.example");
 	});
