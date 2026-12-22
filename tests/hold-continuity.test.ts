@@ -3187,6 +3187,38 @@ describe("empty hold playlist continuity", () => {
 		);
 	});
 
+	it("starts a trimmed return with the header that belongs to its first segment", async () => {
+		const { serve, hold } = setup();
+		const dated = (sequence: number, seconds: number) =>
+			playlist(sequence).replace(
+				"#EXTINF:",
+				`#EXT-X-PROGRAM-DATE-TIME:2026-09-20T18:09:${seconds}.000Z\n#EXTINF:`,
+			);
+		await serve(dated(400, 20));
+		await hold();
+		const second = '#EXT-X-MAP:URI="https://edge.example/second.mp4"';
+		const lines = dated(100, 22).split("\n");
+		const firstUrl = lines.findIndex((line) => line.endsWith("clean-100.ts"));
+		lines.splice(firstUrl + 1, 0, second);
+		const output = await serve(
+			lines
+				.join("\n")
+				.replace(
+					"#EXT-X-PROGRAM-DATE-TIME:",
+					'#EXT-X-MAP:URI="https://edge.example/first.mp4"\n#EXT-X-PROGRAM-DATE-TIME:',
+				),
+			"site",
+		);
+		const served = output
+			.split("\n")
+			.filter((line) => /^#EXT-X-MAP:|^https:/.test(line));
+		expect(served.slice(-2)).toEqual([
+			second,
+			expect.stringContaining("clean-102.ts"),
+		]);
+		expect(output).not.toMatch(/clean-10[01]\.ts/);
+	});
+
 	it("keeps trimmed encrypted byte ranges, initialization data, and future prefetch media usable", async () => {
 		const { serve, hold } = setup();
 		const dated = (sequence: number, seconds: number) =>

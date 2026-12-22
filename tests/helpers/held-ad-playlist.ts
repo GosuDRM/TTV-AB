@@ -93,3 +93,45 @@ export function makeHeldAdPlaylist(options: HeldAdPlaylistOptions = {}) {
 		options.lineEnding ?? "\n",
 	);
 }
+
+export function makeReturnedLiveWindow(
+	options: {
+		first?: number;
+		mediaSequence?: number;
+		segments?: number;
+		adStartedAt?: number;
+		adSeconds?: number;
+		podLength?: number;
+		windowStartsAt?: number;
+	} = {},
+) {
+	const first = options.first ?? 8991;
+	const segments = options.segments ?? 14;
+	const adStartedAt = options.adStartedAt ?? Date.now() - 45000;
+	const adSeconds = options.adSeconds ?? 30.235;
+	const windowStartsAt = options.windowStartsAt ?? adStartedAt + 14000;
+	const iso = (time: number) => new Date(time).toISOString();
+	const lines = [
+		"#EXTM3U",
+		"#EXT-X-VERSION:3",
+		"#EXT-X-TARGETDURATION:5",
+		`#EXT-X-MEDIA-SEQUENCE:${options.mediaSequence ?? first}`,
+		`#EXT-X-TWITCH-LIVE-SEQUENCE:${first}`,
+		"#EXT-X-TWITCH-ELAPSED-SECS:17957.950",
+		`#EXT-X-DATERANGE:ID="stitched-ad-0",CLASS="twitch-stitched-ad",START-DATE="${iso(adStartedAt)}",DURATION=${adSeconds.toFixed(3)},X-TV-TWITCH-AD-POD-LENGTH="${options.podLength ?? 1}",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`,
+		`#EXT-X-DATERANGE:ID="source-live",CLASS="twitch-stream-source",START-DATE="${iso(windowStartsAt)}",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"`,
+	];
+	for (let segment = 0; segment < segments; segment++) {
+		lines.push(
+			`#EXT-X-PROGRAM-DATE-TIME:${iso(windowStartsAt + segment * 2000)}`,
+			"#EXTINF:2.000,live",
+			`${HELD_SEGMENT_HOST}/broadcast-${first + segment}.ts`,
+		);
+		if (segment === 0)
+			lines.push(
+				`#EXT-X-DATERANGE:ID="quartile-0-2",CLASS="twitch-ad-quartile",START-DATE="${iso(windowStartsAt + 1)}",DURATION=2.000`,
+			);
+	}
+	lines.push(`#EXT-X-TWITCH-PREFETCH:${HELD_SEGMENT_HOST}/broadcast-next.ts`);
+	return lines.join("\n");
+}

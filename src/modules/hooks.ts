@@ -1038,10 +1038,7 @@ function _hookWorkerFetch() {
 							break;
 						}
 						const text =
-							_releaseFinishedAdBlock(
-								probedText,
-								_getCompletedAdPodOccurrences(info),
-							)?.text ?? probedText;
+							_releaseFinishedNativeAds(info, probedText)?.text ?? probedText;
 						const sequence = _parsePlaylistFirstMediaSequence(text);
 						if (
 							_hasPlaylistAdMarkers(text) ||
