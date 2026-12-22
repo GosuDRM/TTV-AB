@@ -897,6 +897,9 @@ const _MIDROLL_LEAD_TOKEN_VARIANTS: Record<string, string> = {
 	popout: "signed-in",
 	mobile_web: "mobile_feed-signed-in",
 };
+const _PREROLL_LEAD_TOKEN_VARIANTS: Record<string, string> = {
+	autoplay: "picture-by-picture",
+};
 const _MIDROLL_LEAD_RETRY_MS = 5000;
 const _TOKEN_VARIANT_UNANSWERED = 0;
 
@@ -1433,11 +1436,15 @@ function _getLeadBackupTokenVariant(
 	cycleStartedAt: number,
 	bridgeFailed = false,
 ) {
-	const variant = _MIDROLL_LEAD_TOKEN_VARIANTS[playerType];
+	const rollType = _getIdentifiedLiveAdRollType(info);
+	const isPreroll = rollType === "preroll";
+	const variant = (
+		isPreroll ? _PREROLL_LEAD_TOKEN_VARIANTS : _MIDROLL_LEAD_TOKEN_VARIANTS
+	)[playerType];
 	const entry = info.BackupEncodingsM3U8Cache?.[playerType];
 	if (
 		!variant ||
-		_getIdentifiedLiveAdRollType(info) !== "midroll" ||
+		!rollType ||
 		!_hasSignedInViewerAuthorization() ||
 		(entry && !_isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt))
 	)
@@ -1448,6 +1455,14 @@ function _getLeadBackupTokenVariant(
 		variant,
 		cycleStartedAt,
 	);
+	const isServed =
+		info.IsUsingBackupStream && info.ActiveBackupPlayerType === playerType;
+	if (isPreroll)
+		return retryAt === undefined &&
+			!isServed &&
+			!_getPictureByPicturePlayerMaster(info, cycleStartedAt)
+			? variant
+			: null;
 	const holdsBridge = _shouldBridgeHeldAutoplayDuringSearch(info);
 	const canLead =
 		playerType === "site"
@@ -1458,9 +1473,7 @@ function _getLeadBackupTokenVariant(
 			: retryAt === undefined &&
 				(info._LastServedPlaylistKind === "hold" ||
 					(holdsBridge && !bridgeFailed)) &&
-				!(
-					info.IsUsingBackupStream && info.ActiveBackupPlayerType === playerType
-				) &&
+				!isServed &&
 				_shouldRequestSignedOutFirst(info, playerType, cycleStartedAt);
 	return canLead ? variant : null;
 }
