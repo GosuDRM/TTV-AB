@@ -358,6 +358,8 @@ const _PAGE_TEXT = {
 	en: {
 		unhooked:
 			"Refresh this tab to start ad blocking on the current player. Chat will reconnect and picture-in-picture will close.",
+		unhookedAutoRefresh:
+			"This stream was already playing when TTV AB started. Refreshing this tab in {seconds}s to start ad blocking. Chat will reconnect.",
 		postAd:
 			"Playback did not recover after ads. Refresh this tab to restart the stream. Chat will reconnect and picture-in-picture will close.",
 		crash:
@@ -386,6 +388,8 @@ const _PAGE_TEXT = {
 	es: {
 		unhooked:
 			"Actualiza esta pestaña para empezar a bloquear anuncios en el reproductor actual. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
+		unhookedAutoRefresh:
+			"Esta transmisión ya se estaba reproduciendo cuando se inició TTV AB. Esta pestaña se actualizará en {seconds} s para empezar a bloquear anuncios. El chat se volverá a conectar.",
 		postAd:
 			"La reproducción no se recuperó después de los anuncios. Actualiza esta pestaña para reiniciar la transmisión. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
 		crash:
@@ -415,6 +419,8 @@ const _PAGE_TEXT = {
 	fr: {
 		unhooked:
 			"Actualisez cet onglet pour bloquer les publicités dans le lecteur actuel. Le chat se reconnectera et le mode image dans l’image se fermera.",
+		unhookedAutoRefresh:
+			"Ce stream était déjà en cours de lecture au démarrage de TTV AB. Actualisation de l’onglet dans {seconds} s pour bloquer les publicités. Le chat se reconnectera.",
 		postAd:
 			"La lecture n’a pas repris après les publicités. Actualisez cet onglet pour relancer le stream. Le chat se reconnectera et le mode image dans l’image se fermera.",
 		crash:
@@ -444,6 +450,8 @@ const _PAGE_TEXT = {
 	de: {
 		unhooked:
 			"Lade diesen Tab neu, um Werbung im aktuellen Player zu blockieren. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
+		unhookedAutoRefresh:
+			"Dieser Stream lief bereits, als TTV AB gestartet wurde. Dieser Tab wird in {seconds} s neu geladen, um Werbung zu blockieren. Der Chat verbindet sich neu.",
 		postAd:
 			"Die Wiedergabe hat sich nach der Werbung nicht erholt. Lade diesen Tab neu, um den Stream neu zu starten. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
 		crash:
@@ -473,6 +481,8 @@ const _PAGE_TEXT = {
 	pt: {
 		unhooked:
 			"Atualize esta aba para começar a bloquear anúncios no player atual. O chat vai reconectar e o picture-in-picture será fechado.",
+		unhookedAutoRefresh:
+			"Esta transmissão já estava em reprodução quando o TTV AB foi iniciado. Esta aba será atualizada em {seconds} s para começar a bloquear anúncios. O chat será reconectado.",
 		postAd:
 			"A reprodução não se recuperou depois dos anúncios. Atualize esta aba para reiniciar a transmissão. O chat vai reconectar e o picture-in-picture será fechado.",
 		crash:
@@ -502,6 +512,8 @@ const _PAGE_TEXT = {
 	it: {
 		unhooked:
 			"Aggiorna questa scheda per bloccare la pubblicità nel player attuale. La chat si riconnetterà e il picture-in-picture verrà chiuso.",
+		unhookedAutoRefresh:
+			"Questa diretta era già in riproduzione quando TTV AB è stato avviato. Questa scheda verrà aggiornata tra {seconds} s per bloccare la pubblicità. La chat si riconnetterà.",
 		postAd:
 			"La riproduzione non è ripresa dopo la pubblicità. Aggiorna questa scheda per riavviare la diretta. La chat si riconnetterà e il picture-in-picture verrà chiuso.",
 		crash:
@@ -531,6 +543,8 @@ const _PAGE_TEXT = {
 	ja: {
 		unhooked:
 			"このタブを再読み込みすると、現在のプレイヤーで広告ブロックが始まります。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
+		unhookedAutoRefresh:
+			"TTV ABの起動時に、この配信はすでに再生中でした。広告ブロックを始めるため、{seconds}秒後にこのタブを再読み込みします。チャットは再接続されます。",
 		postAd:
 			"広告の後に再生が回復しませんでした。このタブを再読み込みして配信を再開してください。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
 		crash:
@@ -560,6 +574,8 @@ const _PAGE_TEXT = {
 	ko: {
 		unhooked:
 			"이 탭을 새로 고치면 현재 플레이어에서 광고 차단이 시작됩니다. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
+		unhookedAutoRefresh:
+			"TTV AB가 시작될 때 이 방송이 이미 재생 중이었습니다. 광고 차단을 시작하기 위해 {seconds}초 후 이 탭을 새로 고칩니다. 채팅이 다시 연결됩니다.",
 		postAd:
 			"광고 후 재생이 복구되지 않았습니다. 이 탭을 새로 고쳐 방송을 다시 시작하세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
 		crash:
@@ -589,6 +605,8 @@ const _PAGE_TEXT = {
 	zh_CN: {
 		unhooked:
 			"刷新此标签页即可在当前播放器中开始拦截广告。聊天会重新连接，画中画会关闭。",
+		unhookedAutoRefresh:
+			"TTV AB 启动时此直播已在播放。将在 {seconds} 秒后刷新此标签页以开始拦截广告。聊天将重新连接。",
 		postAd:
 			"广告结束后播放未能恢复。请刷新此标签页以重新开始直播。聊天会重新连接，画中画会关闭。",
 		crash:
@@ -616,6 +634,8 @@ const _PAGE_TEXT = {
 	zh_TW: {
 		unhooked:
 			"重新整理此分頁即可在目前的播放器中開始封鎖廣告。聊天室會重新連線，子母畫面會關閉。",
+		unhookedAutoRefresh:
+			"TTV AB 啟動時此實況已在播放。將在 {seconds} 秒後重新整理此分頁以開始封鎖廣告。聊天室將重新連線。",
 		postAd:
 			"廣告結束後播放未能恢復。請重新整理此分頁以重新開始實況。聊天室會重新連線，子母畫面會關閉。",
 		crash:
@@ -643,6 +663,8 @@ const _PAGE_TEXT = {
 	ru: {
 		unhooked:
 			"Обновите эту вкладку, чтобы начать блокировку рекламы в текущем плеере. Чат переподключится, а режим «картинка в картинке» закроется.",
+		unhookedAutoRefresh:
+			"Эта трансляция уже шла, когда запустился TTV AB. Вкладка обновится через {seconds} с, чтобы начать блокировку рекламы. Чат переподключится.",
 		postAd:
 			"Воспроизведение не восстановилось после рекламы. Обновите эту вкладку, чтобы перезапустить трансляцию. Чат переподключится, а режим «картинка в картинке» закроется.",
 		crash:
@@ -672,6 +694,8 @@ const _PAGE_TEXT = {
 	uk: {
 		unhooked:
 			"Оновіть цю вкладку, щоб почати блокування реклами в поточному програвачі. Чат перепідключиться, а режим «картинка в картинці» закриється.",
+		unhookedAutoRefresh:
+			"Ця трансляція вже відтворювалася, коли запустився TTV AB. Вкладка оновиться через {seconds} с, щоб почати блокування реклами. Чат перепідключиться.",
 		postAd:
 			"Відтворення не відновилося після реклами. Оновіть цю вкладку, щоб перезапустити трансляцію. Чат перепідключиться, а режим «картинка в картинці» закриється.",
 		crash:
@@ -1235,21 +1259,26 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 		"position:fixed;bottom:20px;right:20px;z-index:2147483647;max-width:360px;padding:16px;border:1px solid #9146ff;border-radius:8px;background:#18181b;color:#efeff1;font:14px/1.5 sans-serif;box-shadow:0 4px 16px #0008";
 	const text = _getPageText();
 	notice.lang = _getPageLanguage().localeTag;
-	let autoRefresh = !isUnhooked && !isPostAd && _canAutoRefreshWorkerTab();
+	const manualText = isUnhooked
+		? text.unhooked
+		: isPostAd
+			? text.postAd
+			: text.crash;
+	let autoRefresh =
+		!isPostAd &&
+		(!isUnhooked || _canAutoRefreshUnhookedPlayer(mediaKey)) &&
+		_canAutoRefreshWorkerTab();
 	let autoRefreshSecondsLeft = _WORKER_AUTO_REFRESH_COUNTDOWN_SECONDS;
 	let autoRefreshHeldSince = 0;
 	let autoRefreshStartSample = null;
 	const message = document.createElement("p");
 	const showAutoRefreshText = () => {
-		message.textContent = _formatPageText(text.crashAutoRefresh, {
-			seconds: autoRefreshSecondsLeft,
-		});
+		message.textContent = _formatPageText(
+			isUnhooked ? text.unhookedAutoRefresh : text.crashAutoRefresh,
+			{ seconds: autoRefreshSecondsLeft },
+		);
 	};
-	message.textContent = isUnhooked
-		? text.unhooked
-		: isPostAd
-			? text.postAd
-			: text.crash;
+	message.textContent = manualText;
 	if (autoRefresh) showAutoRefreshText();
 	message.style.margin = "0 0 12px";
 	const refresh = document.createElement("button");
@@ -1271,6 +1300,7 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 		"margin-left:8px;padding:6px 12px;border:0;border-radius:4px;background:#303036;color:#efeff1;cursor:pointer;font:inherit";
 	dismiss.onclick = () => {
 		if (autoRefresh) _log("Automatic tab refresh cancelled", "info");
+		if (isUnhooked) _LateStartPlayerRestartState.refreshDismissed = true;
 		_clearWorkerRecoveryNotice(mediaKey);
 	};
 	notice.append(message, refresh, dismiss);
@@ -1296,6 +1326,8 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 					_getActivePictureInPicturePlaybackContext()) ||
 				(typeof _hasUserPauseIntent === "function" &&
 					_hasUserPauseIntent(null, mediaKey)) ||
+				(isUnhooked &&
+					(document.fullscreenElement || _getPrimaryMediaElement()?.paused)) ||
 				(active instanceof HTMLElement &&
 					(active.isContentEditable ||
 						active instanceof HTMLInputElement ||
@@ -1305,19 +1337,24 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 	};
 	const fallBackToManualNotice = () => {
 		autoRefresh = false;
-		message.textContent = text.crash;
-		startDismissTimer();
+		message.textContent = manualText;
+		if (!isUnhooked) startDismissTimer();
 	};
 	const scheduleAutoRefreshTick = () => {
 		const timerID = setTimeout(() => {
 			if (_workerRecoveryNoticeDismissTimer !== timerID) return;
 			_workerRecoveryNoticeDismissTimer = null;
 			if (!canRefresh()) {
+				if (isUnhooked && recoveryState.noticeShownAt === noticeShownAt)
+					recoveryState.noticeShownAt = 0;
 				_clearWorkerRecoveryNotice(mediaKey);
 				return;
 			}
 			if (isHidden() || !_getWorkerRecoveryNoticeHost()) return;
-			if (_getWorkerRecoveryMediaProgress(autoRefreshStartSample).appended) {
+			if (
+				!isUnhooked &&
+				_getWorkerRecoveryMediaProgress(autoRefreshStartSample).appended
+			) {
 				_log(
 					"Playback recovered on its own; cancelling the automatic tab refresh",
 					"info",
@@ -1347,7 +1384,9 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 				return;
 			}
 			_log(
-				"Refreshing the tab to restart Twitch's stopped player worker",
+				isUnhooked
+					? "Refreshing the tab so ad blocking covers the stream that was already playing"
+					: "Refreshing the tab to restart Twitch's stopped player worker",
 				"warning",
 			);
 			window.location.reload();
@@ -1368,19 +1407,14 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 			showAutoRefreshText();
 			return;
 		}
-		if (
-			isUnhooked ||
-			!host ||
-			isHidden() ||
-			_workerRecoveryNoticeDismissTimer !== null
-		)
+		if (!host || isHidden() || _workerRecoveryNoticeDismissTimer !== null)
 			return;
 		if (autoRefresh) {
 			autoRefreshStartSample = _sampleWorkerRecoveryMedia();
 			scheduleAutoRefreshTick();
 			return;
 		}
-		startDismissTimer();
+		if (!isUnhooked) startDismissTimer();
 	};
 	_workerRecoveryNoticeDisplayListener = onDisplayChange;
 	document.addEventListener("visibilitychange", onDisplayChange);
