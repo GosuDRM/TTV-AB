@@ -13344,6 +13344,105 @@ describe("injected worker ad playlist validation", () => {
 		},
 	);
 
+	it("returns to HD through the Android site session first during a signed-in viewer's midroll, ahead of the session opened before the break", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const usher = "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+		const pictureByPictureToken = encodeURIComponent(
+			JSON.stringify({ player_type: "picture-by-picture" }),
+		);
+		const variantUrl = "https://video-weaver.example.ttvnw.net/native.m3u8";
+		const device = "0123456789abcdef0123456789abcdef";
+		const requests: string[] = [];
+		const rawFetch = vi.fn(
+			async (input: RequestInfo | URL, options?: RequestInit) => {
+				const url = new URL(String(input));
+				if (url.pathname.endsWith(".ts")) return new Response("");
+				if (url.hostname === "gql.twitch.tv") {
+					const { playerType, platform } = JSON.parse(
+						String(options?.body),
+					).variables;
+					const headers = options?.headers as Record<string, string>;
+					const value = `${playerType}-${headers["X-Device-Id"] === device ? platform : "signed-out"}`;
+					requests.push(value);
+					return Response.json({
+						data: { streamPlaybackAccessToken: { signature: "test", value } },
+					});
+				}
+				if (url.hostname === "usher.ttvnw.net") {
+					const token = url.searchParams.get("token") || "native";
+					const small = /^(?:\{|autoplay)/.test(token);
+					return new Response(
+						[
+							"#EXTM3U",
+							`#EXT-X-STREAM-INF:RESOLUTION=${small ? "640x360" : "1920x1080"},CODECS="mp4a.40.2,avc1.64002a"`,
+							token === "native"
+								? variantUrl
+								: `https://edge.example/${token.startsWith("{") ? "pbyp" : token}/index.m3u8`,
+						].join("\n"),
+					);
+				}
+				const native = url.href.startsWith(variantUrl);
+				const type = native ? "native" : url.pathname.split("/")[1];
+				if (!native) requests.push(`media ${type}`);
+				const sequence = 400 + Math.floor((Date.now() - 1_000_000) / 2000);
+				return new Response(
+					[
+						"#EXTM3U",
+						"#EXT-X-TARGETDURATION:2",
+						`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+						...(native
+							? [
+									'#EXT-X-DATERANGE:X-TV-TWITCH-AD-ROLL-TYPE="midroll",CLASS="twitch-stitched-ad",ID="stitched-ad-test"',
+								]
+							: []),
+						`#EXTINF:2.000,${native ? "stitched-ad" : "live"}`,
+						`https://edge.example/${native ? "stitched-ad" : type}/segment-${sequence}.ts`,
+					].join("\r\n"),
+				);
+			},
+		);
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+			runtime.scope.Date = Date;
+			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
+			runtime.deliverBootstrap();
+			Object.assign(runtime.scope.__TTVAB_STATE__ as Record<string, unknown>, {
+				PageMediaKey: "live:testchannel",
+				PreferredQualityGroup: "1080p60",
+				BackupPlayerTypes: ["site", "embed", "autoplay"],
+				DisableAutoplayBackup: false,
+				DisableAdSpoofing: true,
+				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				GQLDeviceID: device,
+			});
+			const workerFetch = runtime.scope.fetch as typeof fetch;
+			await workerFetch(usher);
+			await workerFetch(`${usher}?token=${pictureByPictureToken}`);
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(requests).toEqual(["site-signed-out"]);
+			const start = Date.now();
+			let output = "";
+			while (!output.includes("/site-") && Date.now() - start < 16000) {
+				const pending = workerFetch(variantUrl).then((reply) => reply.text());
+				await vi.advanceTimersByTimeAsync(2000);
+				output = await pending;
+				expect(output).not.toMatch(/stitched-ad|__ttvab_empty_hold/);
+			}
+			expect(output).toContain("/site-android/segment-");
+			expect(Date.now() - start).toBeLessThanOrEqual(14000);
+			expect(requests).not.toContain("media site-signed-out");
+			expect(requests.filter((request) => request.startsWith("site-"))).toEqual(
+				["site-signed-out", "site-android"],
+			);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+
 	it.each(["preroll", "midroll"])(
 		"asks signed out first and serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
 		async (roll) => {
