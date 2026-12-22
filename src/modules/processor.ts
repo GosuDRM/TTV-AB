@@ -1425,6 +1425,23 @@ function _getLeadBackupTokenVariant(
 		: null;
 }
 
+function _canLeadDuringSiteCooldown(
+	info: TTVABStreamInfo,
+	cycleStartedAt: number,
+) {
+	return (
+		_isBackupPlayerRetryCoolingDown(info, "site") &&
+		info.BackupAdMarkedRetries?.get("site")?.retryAt ===
+			info.FailedBackupPlayerTypes.get("site") &&
+		_getTokenVariantRetryAt(
+			info,
+			_MIDROLL_LEAD_TOKEN_VARIANT,
+			cycleStartedAt,
+		) === undefined &&
+		_getLeadBackupTokenVariant(info, "site", cycleStartedAt) !== null
+	);
+}
+
 function _isLiveAdAutoplayBackupAllowed(info: TTVABStreamInfo) {
 	return Boolean(_getIdentifiedLiveAdRollType(info));
 }
@@ -2047,6 +2064,10 @@ function _normalQualityBackupsCooling(info: TTVABStreamInfo) {
 	if (
 		retryAt <= now ||
 		_isBackupProbationCooldownExempt(info) ||
+		_canLeadDuringSiteCooldown(
+			info,
+			Math.max(0, Number(info.VisibleAdStartedAt) || 0),
+		) ||
 		(!_getPendingForegroundQualityProbeAt(info) &&
 			_getIdentifiedLiveAdRollType(info) === "preroll" &&
 			_getKeptBackupSessions(info, types).length)
@@ -14885,10 +14906,13 @@ async function _searchBackupStream(
 		!earlyRetry && _isBackupProbationCurrent(info)
 			? info._BackupProbation.type
 			: null;
-	if (probationType && playerTypes.includes(probationType)) {
+	const leadsDuringSiteCooldown =
+		!earlyRetry && _canLeadDuringSiteCooldown(info, cycleStartedAt);
+	const firstType = probationType || (leadsDuringSiteCooldown ? "site" : null);
+	if (firstType && playerTypes.includes(firstType)) {
 		playerTypes = [
-			probationType,
-			...playerTypes.filter((playerType) => playerType !== probationType),
+			firstType,
+			...playerTypes.filter((playerType) => playerType !== firstType),
 		];
 	}
 	const resolvedTargetRes =
@@ -15139,9 +15163,16 @@ async function _searchBackupStream(
 				0,
 				(__TTVAB_STATE__?.BackupPlayerTypes || []).indexOf(pt),
 			);
+			const isCooldownLead =
+				pt === "site" &&
+				!keptSession &&
+				!isExactEnhancedPass &&
+				leadsDuringSiteCooldown &&
+				_canLeadDuringSiteCooldown(info, cycleStartedAt);
 			if (
 				!keptSession &&
 				!earlyRetry &&
+				!isCooldownLead &&
 				_isBackupPlayerRetryCoolingDown(info, pt) &&
 				!_isBackupProbationCooldownExempt(info, info._BackupProbation, pt) &&
 				!(codecPass > 0 && failedExactCodecPlayerTypes.has(pt))
@@ -15206,7 +15237,7 @@ async function _searchBackupStream(
 					: _getLeadBackupTokenVariant(info, pt, cycleStartedAt);
 			if (leadTokenVariant) info.BackupEncodingsM3U8Cache[pt] = null;
 			let nextTokenVariant = leadTokenVariant;
-			let attemptLimit = leadTokenVariant ? 3 : 2;
+			let attemptLimit = isCooldownLead ? 1 : leadTokenVariant ? 3 : 2;
 			let pictureByPicturePlayerChecked = false;
 			let retryAutoplayAfterVariant = false;
 
