@@ -131,6 +131,162 @@ afterEach(() => {
 	document.body.innerHTML = "";
 });
 
+describe("popup theme", () => {
+	const dot = (value: string) =>
+		element("themeToggle").querySelector(
+			`[data-theme-value="${value}"]`,
+		) as HTMLButtonElement;
+	const shown = () => document.documentElement.getAttribute("data-theme");
+
+	it("saves the chosen theme and opens with it next time", async () => {
+		mountPopup();
+		await settle();
+		expect(shown()).toBe("retro");
+		dot("default").click();
+		expect(shown()).toBe("default");
+		expect(dot("default").getAttribute("aria-pressed")).toBe("true");
+		expect(dot("retro").getAttribute("aria-pressed")).toBe("false");
+
+		document.documentElement.removeAttribute("data-theme");
+		mountPopup();
+		await settle();
+		expect(shown()).toBe("default");
+	});
+
+	it("keeps the current theme when the choice cannot be saved", async () => {
+		mountPopup();
+		await settle();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const saved = localStorage;
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => saved.getItem(key),
+			setItem: () => {
+				throw new Error("full");
+			},
+		});
+		try {
+			dot("default").click();
+			expect(shown()).toBe("retro");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});
+
+describe("popup Turbo Mode layout", () => {
+	const root = document.documentElement;
+	const collapsed = () => root.classList.contains("turbo-layout-collapsed");
+	const setTurbo = (value: boolean) => {
+		storageData.ttvTurboMode = value;
+		for (const listener of storageListeners)
+			listener({ ttvTurboMode: { newValue: value } }, "local");
+	};
+	const transitionEnd = (target: HTMLElement, propertyName: string) => {
+		const event = new Event("transitionend", { bubbles: true });
+		Object.defineProperty(event, "propertyName", { value: propertyName });
+		target.dispatchEvent(event);
+	};
+	let frames: FrameRequestCallback[] = [];
+	const drawFrames = () => {
+		for (let count = 0; count < 2; count++)
+			for (const frame of frames.splice(0)) frame(0);
+	};
+
+	beforeEach(() => {
+		root.className = "";
+		frames = [];
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) =>
+			frames.push(frame),
+		);
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		root.className = "";
+	});
+
+	async function open(reducedMotion = false) {
+		window.matchMedia = ((query: string) => ({
+			matches: reducedMotion && query.includes("prefers-reduced-motion"),
+			media: query,
+			addEventListener() {},
+			removeEventListener() {},
+		})) as unknown as typeof window.matchMedia;
+		mountPopup();
+		await settle();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	}
+
+	it("puts the statistics out of reach and closes their panel while it is on", async () => {
+		await open();
+		element("statsToggle").click();
+		element("statsToggle").focus();
+		setTurbo(true);
+		expect(root.classList.contains("turbo-mode")).toBe(true);
+		for (const id of ["statusCounters", "turboStatsShell"]) {
+			expect(element(id).inert).toBe(true);
+			expect(element(id).getAttribute("aria-hidden")).toBe("true");
+		}
+		expect(element("statsToggle").getAttribute("aria-expanded")).toBe("false");
+		expect(document.activeElement).toBe(element("turboModeToggle"));
+		setTurbo(false);
+		expect(root.classList.contains("turbo-mode")).toBe(false);
+		for (const id of ["statusCounters", "turboStatsShell"]) {
+			expect(element(id).inert).toBe(false);
+			expect(element(id).getAttribute("aria-hidden")).toBe("false");
+		}
+	});
+
+	it("removes the statistics only after their own closing animation", async () => {
+		await open();
+		setTurbo(true);
+		transitionEnd(element("turboStatsShell"), "opacity");
+		transitionEnd(element("statsPanel"), "grid-template-rows");
+		drawFrames();
+		expect(collapsed()).toBe(false);
+		transitionEnd(element("turboStatsShell"), "grid-template-rows");
+		expect(collapsed()).toBe(false);
+		drawFrames();
+		expect(collapsed()).toBe(true);
+		setTurbo(false);
+		expect(collapsed()).toBe(false);
+	});
+
+	it.each([
+		[false, 439, 1],
+		[true, 0, 0],
+	])(
+		"removes them without an animation event, reduced motion=%s",
+		async (reducedMotion, before, after) => {
+			await open(reducedMotion);
+			setTurbo(true);
+			if (before) {
+				vi.advanceTimersByTime(before);
+				drawFrames();
+				expect(collapsed()).toBe(false);
+			}
+			vi.advanceTimersByTime(after);
+			drawFrames();
+			expect(collapsed()).toBe(true);
+		},
+	);
+
+	it("keeps the statistics when it is turned off before the animation ends", async () => {
+		await open();
+		setTurbo(true);
+		transitionEnd(element("turboStatsShell"), "grid-template-rows");
+		setTurbo(false);
+		vi.advanceTimersByTime(1000);
+		drawFrames();
+		expect(collapsed()).toBe(false);
+		setTurbo(true);
+		setTurbo(false);
+		setTurbo(true);
+		vi.advanceTimersByTime(100);
+		drawFrames();
+		expect(collapsed()).toBe(false);
+	});
+});
+
 describe("popup language", () => {
 	const selector = () => element<HTMLSelectElement>("langSelector");
 
@@ -167,6 +323,39 @@ describe("popup language", () => {
 		expect(document.querySelector('[data-i18n="last7Days"]')?.textContent).toBe(
 			(g.TRANSLATIONS as Record<string, { last7Days: string }>).ru.last7Days,
 		);
+	});
+
+	it("keeps the current language when the choice cannot be saved", async () => {
+		mountPopup();
+		await settle();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const saved = localStorage;
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => saved.getItem(key),
+			setItem: () => {
+				throw new Error("full");
+			},
+		});
+		try {
+			selector().value = "ja";
+			selector().dispatchEvent(new Event("change"));
+			expect(selector().value).toBe("en");
+			expect(document.documentElement.lang).toBe("en");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("names the switches and the bug report link in the chosen language", async () => {
+		storageData = { ttvLanguage: "de" };
+		mountPopup();
+		await settle();
+		const german = (g.TRANSLATIONS as Record<string, Record<string, string>>)
+			.de;
+		expect(element("autoplayBackupToggle").getAttribute("aria-label")).toBe(
+			german.autoplayBackup,
+		);
+		expect(element("reportBugText").textContent).toBe(german.reportBugLabel);
 	});
 
 	it("follows a language change in the open log export tab", async () => {
@@ -1192,6 +1381,30 @@ describe("bug report flow", () => {
 		expect(element<HTMLButtonElement>("logDialogGenerate").disabled).toBe(
 			false,
 		);
+	});
+
+	it("hands the log over to its own page and closes the popup", async () => {
+		const tabs = (g.chrome as { tabs: Record<string, unknown> }).tabs;
+		tabs.query = vi.fn((_query, callback) => callback([]));
+		tabs.create = vi.fn(async () => ({ id: 9 }));
+		const close = vi.spyOn(window, "close").mockImplementation(() => {});
+		mountPopup();
+		await settle();
+		element("reportBugLink").click();
+		expect(element("logDialog").getAttribute("role")).toBe("dialog");
+		element("logDialogGenerate").click();
+		await settle();
+		expect(tabs.create).toHaveBeenCalledOnce();
+		expect(element("logDialogOverlay").hidden).toBe(true);
+		expect(close).toHaveBeenCalledOnce();
+
+		window.history.replaceState(null, "", "/?ttvab-log-export=1");
+		mountPopup();
+		await settle();
+		expect(element("logDialog").getAttribute("role")).toBe("main");
+		expect(element("logDialog").hasAttribute("aria-modal")).toBe(false);
+		expect(element("logDialogClose").hidden).toBe(true);
+		expect(close).toHaveBeenCalledOnce();
 	});
 
 	it("offers retry for a failed tab and keeps ready and saved actions across language changes", async () => {

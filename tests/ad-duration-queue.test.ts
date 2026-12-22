@@ -137,6 +137,40 @@ describe("pending measured-duration bridge records", () => {
 		expect(target).toEqual(message(3500));
 	});
 
+	it("keeps every blocked ad when other messages fill the disconnected queue", () => {
+		const send = g._sendBridgeMessage as (
+			type: string,
+			detail: Record<string, unknown>,
+		) => boolean;
+		g._bridgePort = null;
+		g._pendingBridgeMessages = [];
+		const channels = Array.from(
+			{ length: 5 },
+			(_, index) => `streamer${index}`,
+		);
+		for (const channel of channels)
+			send("ttvab-ad-blocked", {
+				channel,
+				mediaKey: `live:${channel}`,
+				count: 1,
+				delta: 1,
+			});
+		for (let index = 0; index < 100; index++)
+			send("ttvab-log-checkpoint", { index });
+
+		const pending = g._pendingBridgeMessages as Array<{
+			type: string;
+			detail: { channel: string; index: number };
+		}>;
+		expect(pending).toHaveLength(64);
+		expect(
+			pending
+				.filter(({ type }) => type === "ttvab-ad-blocked")
+				.map(({ detail }) => detail.channel),
+		).toEqual(channels);
+		expect(pending.at(-1)?.detail.index).toBe(99);
+	});
+
 	it("keeps a second bounded chunk separate while the bridge is disconnected", () => {
 		const send = g._sendBridgeMessage as (
 			type: string,
