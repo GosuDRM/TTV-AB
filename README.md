@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v50.0.1 - 2026-12-23
+
+- **Freeze During Midrolls** - When the 360p stream picked at the start of a mid-stream break got ads too, the blank screen could take 8 to 11 seconds to appear while the video stood still. It now takes over sooner, and the search for an ad-free stream continues behind it.
+- **Paused During Breaks** - Twitch's player pauses when it runs out of video, and it could stay paused for several seconds after new video had arrived. The extension now resumes it. If you paused the stream yourself, it stays paused.
+- **False Second Break** - Shortly after a break, an ad that had already finished could be mistaken for a new one and interrupt the stream again.
+- **Generate Log** - Lines about skipped sources showed "[redacted]" where they should name Twitch.
+
 ### v50.0.0 - 2026-12-23
 
 - **Freeze During Midrolls** - When every stream available during a mid-stream break had ads, including the 360p one, the video could freeze for several seconds as the blank screen took over. The player now gets each part of the blank screen right away while the search for an ad-free stream continues.
@@ -105,11 +112,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Returning to HD** - If a mid-stream ad follows straight after a preroll and you are signed in, HD can return sooner. Before, 360p could stay for about 25 seconds while the player waited to check its HD source again.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
 - **Generate Log** - Pausing the stream no longer logs a false restart warning.
-
-### v48.0.2 - 2026-12-22
-
-- **Packaged Code Only** - The extension no longer loads Twitch's player script itself, in line with the Chrome Web Store's rules. Twitch's player now loads its own script, and the ad blocking that ships with the extension is added in front of it.
-- **Generate Log** - If Twitch starts its player in a way ad blocking cannot cover, the log now says so.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
