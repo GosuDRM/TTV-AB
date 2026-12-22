@@ -4730,6 +4730,7 @@ function _watchSegmentSwitch(
 	}
 	if (
 		typeof window !== "undefined" ||
+		__TTVAB_STATE__.ServesPagePlayer ||
 		(watch && watch.requestKey !== requestKey) ||
 		!previous ||
 		!(Date.now() - previous.servedAt <= _SEGMENT_SWITCH_STALE_MS) ||

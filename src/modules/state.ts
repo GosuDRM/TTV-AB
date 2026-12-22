@@ -13,6 +13,18 @@ const _S = {
 	],
 	adsBlocked: 0,
 };
+const _PagePlayer = {
+	worker: null as Worker | null,
+	isStarting: false,
+	hasServed: false,
+	lastRequestId: 0,
+	requests: new Map<
+		string,
+		{ worker: Worker; settle: (served: TTVABFetchResponse) => void }
+	>(),
+	playlists: new Set<string>(),
+};
+
 const _MAX_DORMANT_WORKER_REFS = 128;
 const _MAX_PLAYER_RELOAD_MEDIA_KEYS = 32;
 const _MAX_AD_POD_PROGRESS_MEDIA_KEYS = 32;
@@ -601,6 +613,31 @@ function _isWorkerFetchOptions(
 	);
 }
 
+function _isFetchResponse(value: unknown): value is TTVABFetchResponse {
+	return (
+		_hasWorkerMessageFields(value, {
+			id: "string",
+			status: "number",
+			statusText: "string",
+			ok: "boolean",
+			adReportSkipped: "boolean",
+			redirected: "boolean",
+			type: "string",
+			url: "string",
+			body: "string",
+			error: "string",
+		}) &&
+		typeof value.id === "string" &&
+		(value.headers === undefined ||
+			(value.headers !== null &&
+				typeof value.headers === "object" &&
+				!Array.isArray(value.headers) &&
+				Object.values(value.headers).every(
+					(entry) => typeof entry === "string",
+				)))
+	);
+}
+
 function _isAdReportRequest(value: unknown): value is TTVABAdReportRequest {
 	return (
 		_hasWorkerMessageFields(value) &&
@@ -643,6 +680,8 @@ function _isWorkerEvent(
 				_hasWorkerMessageFields(message.value) &&
 				typeof message.value.id === "string"
 			);
+		case "PagePlaylistServed":
+			return _isFetchResponse(message.value);
 		case "FetchRequest":
 			return (
 				(message.adReport === undefined ||
@@ -1800,6 +1839,7 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		PagePlaybackContextGeneration: 0,
 		AllowPreviewEmergencyAutoplayBackup: false,
 		KeptBackupSessions: null,
+		ServesPagePlayer: false,
 		PagePlaybackVisibleSinceAt: 0,
 		PreferredQualityGroup: null,
 		HasResolvedAdsCountState: false,

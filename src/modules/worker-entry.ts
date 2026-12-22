@@ -121,28 +121,15 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 				preservedMediaKey: "string",
 			});
 		case "FetchResponse":
+			return _isFetchResponse(value);
+		case "ServePagePlaylist":
 			return (
-				_hasWorkerMessageFields(value, {
-					id: "string",
-					status: "number",
-					statusText: "string",
-					ok: "boolean",
-					adReportSkipped: "boolean",
-					redirected: "boolean",
-					type: "string",
-					url: "string",
-					body: "string",
-					error: "string",
-				}) &&
+				_hasWorkerMessageFields(value) &&
 				typeof value.id === "string" &&
-				(value.headers === undefined ||
-					(value.headers !== null &&
-						typeof value.headers === "object" &&
-						!Array.isArray(value.headers) &&
-						Object.values(value.headers).every(
-							(entry) => typeof entry === "string",
-						)))
+				typeof value.url === "string"
 			);
+		case "CancelPagePlaylist":
+			return _hasWorkerMessageFields(value) && typeof value.id === "string";
 		case "ReleasePostAdNativeSession":
 			return (
 				_hasWorkerMessageFields(value, {
@@ -161,6 +148,139 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 function _getWorkerCommand(value: unknown): TTVABWorkerCommand | null {
 	const message = _getWorkerBridgeMessage(value);
 	return message && _isWorkerCommand(message) ? message : null;
+}
+
+const _PAGE_PLAYLIST_RETRY_LIMIT_MS = 8000;
+const _PAGE_PLAYLIST_KEPT_SEGMENTS = 3;
+const _pagePlaylistControllers = new Map<string, AbortController>();
+let _servedPagePlaylist: { owner: string; segments: TTVABServedPageSegment[] } =
+	{ owner: "", segments: [] };
+
+function _joinServedPagePlaylist(text: string, baseUrl: string) {
+	const firstSequence = _parsePlaylistFirstMediaSequence(text);
+	if (firstSequence == null || __TTVAB_STATE__.IsAdStrippingEnabled !== true)
+		return text;
+	const owner = `${__TTVAB_STATE__.PageMediaKey}|${__TTVAB_STATE__.PagePlaybackContextGeneration}`;
+	const served =
+		_servedPagePlaylist.owner === owner ? _servedPagePlaylist.segments : [];
+	_servedPagePlaylist = { owner, segments: [] };
+	if (
+		/^#EXT-X-(?:ENDLIST|KEY(?!:METHOD=NONE)|BYTERANGE|PART|SKIP|GAP)\b/m.test(
+			text,
+		) ||
+		_recordingHasAds(text)
+	)
+		return text;
+	const lines = _absolutizeMediaPlaylistUrls(text, baseUrl).split("\n");
+	const headDiscontinuity = _parsePlaylistDiscontinuitySequence(text);
+	const listed: TTVABServedPageSegment[] = [];
+	let discontinuity = headDiscontinuity;
+	let map = "";
+	let tags: string[] = [];
+	let bodyStart = -1;
+	lines.forEach((rawLine, index) => {
+		const line = rawLine.trimEnd();
+		const isTag = /^#EXT(?:INF|-X-PROGRAM-DATE-TIME):/.test(line);
+		const isMap = line.startsWith("#EXT-X-MAP:");
+		const isDiscontinuity = line === "#EXT-X-DISCONTINUITY";
+		if (bodyStart < 0 && (isTag || isMap || isDiscontinuity)) bodyStart = index;
+		if (isTag) tags.push(line);
+		else if (isMap) map = line;
+		else if (isDiscontinuity) discontinuity++;
+		else if (line && !line.startsWith("#")) {
+			listed.push({
+				sequence: firstSequence + listed.length,
+				discontinuity,
+				map,
+				lines: [...tags, line],
+			});
+			tags = [];
+		}
+	});
+	const earlier: TTVABServedPageSegment[] = [];
+	for (const segment of served.reverse()) {
+		const next = earlier[0] || listed[0];
+		if (!next || segment.sequence >= next.sequence) continue;
+		if (
+			segment.sequence !== next.sequence - 1 ||
+			segment.discontinuity >
+				(earlier.length ? next.discontinuity : headDiscontinuity) ||
+			!segment.map !== !next.map
+		)
+			break;
+		earlier.unshift(segment);
+	}
+	_servedPagePlaylist.segments = [...earlier, ...listed].slice(
+		-_PAGE_PLAYLIST_KEPT_SEGMENTS,
+	);
+	if (!earlier.length) return text;
+	const head = lines
+		.slice(0, bodyStart)
+		.map((line) =>
+			line.startsWith("#EXT-X-MEDIA-SEQUENCE:")
+				? `#EXT-X-MEDIA-SEQUENCE:${earlier[0].sequence}`
+				: line,
+		);
+	_setPlaylistDiscontinuitySequence(head, earlier[0].discontinuity);
+	let previous = { discontinuity: earlier[0].discontinuity, map: "" };
+	const joined = earlier.flatMap((segment) => {
+		const segmentLines = [
+			...Array(segment.discontinuity - previous.discontinuity).fill(
+				"#EXT-X-DISCONTINUITY",
+			),
+			...(segment.map === previous.map ? [] : [segment.map]),
+			...segment.lines,
+		];
+		previous = segment;
+		return segmentLines;
+	});
+	return [
+		...head,
+		...joined,
+		...Array(headDiscontinuity - previous.discontinuity).fill(
+			"#EXT-X-DISCONTINUITY",
+		),
+		...lines.slice(bodyStart),
+	].join("\n");
+}
+
+async function _servePagePlaylist({
+	id,
+	url,
+}: TTVABWorkerCommandPayloads["ServePagePlaylist"]) {
+	const controller = new AbortController();
+	const { signal } = controller;
+	const retryUntil = Date.now() + _PAGE_PLAYLIST_RETRY_LIMIT_MS;
+	let served: TTVABFetchResponse | null = null;
+	_pagePlaylistControllers.set(id, controller);
+	while (!served && !signal.aborted) {
+		try {
+			const response = await self.fetch(url, { signal });
+			const text = await response.text();
+			served = {
+				id,
+				status: response.status,
+				statusText: response.statusText,
+				redirected: response.redirected,
+				url: response.url,
+				headers: Object.fromEntries(response.headers.entries()),
+				body:
+					response.status === 200
+						? _joinServedPagePlaylist(text, response.url || url)
+						: text,
+			};
+		} catch (error) {
+			if (error?.name !== "AbortError" || Date.now() >= retryUntil)
+				served = { id, error: error?.message || String(error) };
+			else await new Promise((resolve) => setTimeout(resolve, 1000));
+		}
+	}
+	_pagePlaylistControllers.delete(id);
+	if (!signal.aborted)
+		_postWorkerBridgeMessage(self, {
+			key: "PagePlaylistServed",
+			value: served,
+		});
 }
 
 function _startPlaybackWorker(seed: TTVABWorkerSeed) {
@@ -740,6 +860,12 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 						pendingRequest.resolve(responseData);
 					}
 				}
+				break;
+			case "ServePagePlaylist":
+				void _servePagePlaylist(data.value);
+				break;
+			case "CancelPagePlaylist":
+				_pagePlaylistControllers.get(data.value.id)?.abort();
 				break;
 			case "PreparePostAdNativeReload":
 				_updatePostAdNativeMasterReload(

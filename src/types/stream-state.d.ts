@@ -242,6 +242,13 @@ type TTVABRecordingSegment = {
 	startsMap: boolean;
 };
 
+type TTVABServedPageSegment = {
+	sequence: number;
+	discontinuity: number;
+	map: string;
+	lines: string[];
+};
+
 type TTVABRecordingPlaylist = {
 	version: number;
 	targetDuration: number;

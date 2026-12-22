@@ -22590,6 +22590,99 @@ describe("redirected picture-by-picture master", () => {
 	});
 });
 
+describe("served quality lists", () => {
+	const needed =
+		'#EXT-X-SESSION-DATA:DATA-ID="NODE",VALUE="edge"\n#EXT-X-SESSION-DATA:DATA-ID="com.amazon.ivs.unavailable-media",VALUE="W10="';
+	const extra =
+		'#EXT-X-SESSION-DATA:DATA-ID="com.amazon.ivs.example",VALUE="I0VYVE0zVQ=="';
+	const list = (entries: string) =>
+		`#EXTM3U\n${entries}\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,VIDEO="1080p60",CODECS="avc1.64002a,mp4a.40.2"\nhttps://edge.example/1080.m3u8`;
+	const sent = list(`${needed}\n${extra}`);
+	const live = (type: string) =>
+		`https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=${encodeURIComponent(JSON.stringify({ player_type: type }))}`;
+	const vod = "https://usher.ttvnw.net/vod/v2/123.m3u8?sig=test";
+
+	it.each([
+		["a live stream", live("site"), {}, list(needed)],
+		["the small player", live("picture-by-picture"), {}, list(needed)],
+		["blocking off", live("site"), { IsAdStrippingEnabled: false }, sent],
+		[
+			"an allowed channel",
+			live("site"),
+			{ AdsAllowedChannels: ["testchannel"] },
+			sent,
+		],
+		[
+			"a past broadcast",
+			vod,
+			{
+				PageMediaType: "vod",
+				PageChannel: null,
+				PageVodID: "123",
+				PageMediaKey: "vod:123",
+			},
+			sent,
+		],
+	])(
+		"carry only what the player needs from the worker (%s)",
+		async (_name, url, settings, expected) => {
+			vi.useFakeTimers();
+			T<(scope: object) => void>("_declareState")(g);
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				PageMediaType: "live",
+				PageChannel: "testchannel",
+				PageMediaKey: "live:testchannel",
+				...settings,
+			});
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			try {
+				const runtime = startHarnessWorkerRuntime(
+					harness.worker,
+					vi.fn(async () => new Response(sent)),
+				);
+				runtime.deliverBootstrap();
+				const [response] = await Promise.all([
+					(runtime.scope.fetch as typeof fetch)(url),
+					vi.advanceTimersByTimeAsync(3000),
+				]);
+				expect(await response.text()).toBe(expected);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
+
+	it("carry only what the player needs from the page-side fallback", async () => {
+		const original = window.fetch;
+		const real = window.__TTVAB_REAL_FETCH__;
+		const active = window.__TTVAB_M3U8_FALLBACK_ACTIVE;
+		const edge = "https://edge.ttvnw.net/new/master.m3u8";
+		window.fetch = vi.fn(async () =>
+			Object.defineProperties(new Response(sent), {
+				url: { value: edge },
+				redirected: { value: true },
+			}),
+		);
+		window.__TTVAB_REAL_FETCH__ = null;
+		window.__TTVAB_M3U8_FALLBACK_ACTIVE = false;
+		try {
+			T<() => void>("_installPageSideM3U8Override")();
+			const response = await window.fetch(live("site"));
+			expect([response.url, response.redirected]).toEqual([edge, true]);
+			expect(await response.text()).toBe(list(needed));
+			expect(await (await window.fetch(vod)).text()).toBe(sent);
+		} finally {
+			(g._pageSideM3U8OverrideRemover as (() => void) | null)?.();
+			window.fetch = original;
+			window.__TTVAB_REAL_FETCH__ = real;
+			window.__TTVAB_M3U8_FALLBACK_ACTIVE = active;
+		}
+	});
+});
+
 describe("allowed channels in the injected worker", () => {
 	const usher = (channel: string, sig: string) =>
 		`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8?sig=${sig}&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;

@@ -104,6 +104,8 @@ type TTVABWorkerCommandPayloads = {
 	};
 	ReleasePlaybackContext: TTVABPlaybackContextInput;
 	FetchResponse: TTVABFetchResponse;
+	ServePagePlaylist: { id: string; url: string };
+	CancelPagePlaylist: { id: string };
 	PreparePostAdNativeReload: TTVABReloadContext;
 	ReleasePostAdNativeSession: {
 		mediaKey: string;
@@ -161,6 +163,7 @@ type TTVABWorkerFetchOptions = Pick<
 type TTVABWorkerEventPayloads = {
 	Pong: { value?: null };
 	CancelFetchRequest: { value: { id: string } };
+	PagePlaylistServed: { value: TTVABFetchResponse };
 	FetchRequest: {
 		adReport?: TTVABAdReportRequest;
 		value: {

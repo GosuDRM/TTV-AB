@@ -9059,3 +9059,57 @@ describe("_recordPostAdRecoveryTransition checkpoints", () => {
 		}
 	});
 });
+
+describe("a player that loads its playlists from the page", () => {
+	const record = () => g._PagePlayer as { worker: unknown };
+
+	afterEach(() => {
+		record().worker = null;
+	});
+
+	it("takes the page's playback worker and its video's position and buffer", () => {
+		const worker = { __TTVABGeneration: 3 };
+		const video = document.createElement("video");
+		Object.defineProperties(video, {
+			currentTime: { value: 12.5 },
+			buffered: {
+				value: {
+					length: 2,
+					start: () => 0,
+					end: (index: number) => [9, 18][index],
+				},
+			},
+		});
+		const player = {
+			getHTMLVideoElement: () => video,
+			getQuality: () => ({ name: "720p" }),
+		};
+		const getCore = T<(player: unknown) => unknown>("_getPlayerCore");
+		expect(getCore(player)).toBeNull();
+		record().worker = worker;
+		expect(getCore(player)).toEqual({
+			worker,
+			state: {
+				position: 12.5,
+				bufferedPosition: 18,
+				lowLatencyModeEnabled: false,
+				quality: { name: "720p" },
+			},
+		});
+		expect(getCore(null)).toBeNull();
+		expect(getCore({ getHTMLVideoElement: () => null })).toBeNull();
+	});
+
+	it("never replaces the playback worker of Twitch's own player", () => {
+		record().worker = { __TTVABGeneration: 3 };
+		const getHTMLVideoElement = () => document.createElement("video");
+		const core = { worker: { __TTVABGeneration: 1 } };
+		const getCore = T<(player: unknown) => unknown>("_getPlayerCore");
+		expect(getCore({ playerInstance: { core }, getHTMLVideoElement })).toBe(
+			core,
+		);
+		expect(getCore({ core, getHTMLVideoElement })).toBe(core);
+		expect(getCore({ core: null, getHTMLVideoElement })).toBeNull();
+		expect(getCore({ playerInstance: null, getHTMLVideoElement })).toBeNull();
+	});
+});

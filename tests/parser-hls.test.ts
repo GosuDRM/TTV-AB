@@ -352,6 +352,57 @@ describe("_replaceServerTime", () => {
 	});
 });
 
+describe("_keepNeededSessionData", () => {
+	const entry = (id: string, value = "x") =>
+		`#EXT-X-SESSION-DATA:DATA-ID="${id}",VALUE="${value}"`;
+	const variant =
+		'#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,CODECS="avc1.4d401f"\nhttps://edge.example/720.m3u8';
+
+	it("keeps every entry the player reads and the rest of the list byte for byte", () => {
+		const master = [
+			"#EXTM3U",
+			...[
+				"SERVER-TIME",
+				"NODE",
+				"MANIFEST-NODE",
+				"MANIFEST-NODE-TYPE",
+				"CLUSTER",
+				"SUPPRESS",
+				"SERVING-ID",
+				"VIDEO-SESSION-ID",
+				"BROADCAST-ID",
+				"USER-IP",
+				"TRANSCODESTACK",
+				"TRANSCODEMODE",
+				"com.amazon.ivs.unavailable-media",
+			].map((id) => entry(id)),
+			variant,
+			"",
+		].join("\n");
+		expect(T<(m: string) => string>("_keepNeededSessionData")(master)).toBe(
+			master,
+		);
+		const crlf = master.replaceAll("\n", "\r\n");
+		expect(T<(m: string) => string>("_keepNeededSessionData")(crlf)).toBe(crlf);
+	});
+
+	it("drops the player's own entries it does not need, in any attribute order", () => {
+		const fn = T<(m: string) => string>("_keepNeededSessionData");
+		for (const extra of [
+			entry("com.amazon.ivs.example", "I0VYVE0zVQ=="),
+			'#EXT-X-SESSION-DATA:VALUE="I0VYVE0zVQ==",DATA-ID="com.amazon.ivs.example"',
+			`${entry("com.amazon.ivs.example")}\r`,
+		])
+			expect(
+				fn(
+					`#EXTM3U\n${entry("NODE")}\n${extra}\n${entry("com.amazon.ivs.unavailable-media")}\n${variant}`,
+				),
+			).toBe(
+				`#EXTM3U\n${entry("NODE")}\n${entry("com.amazon.ivs.unavailable-media")}\n${variant}`,
+			);
+	});
+});
+
 describe("_stripAds (empty-playlist recovery)", () => {
 	const fn = () =>
 		T<
