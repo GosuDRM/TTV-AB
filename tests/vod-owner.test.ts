@@ -143,3 +143,25 @@ it("bounds concurrent VOD owner records", async () => {
 		window.__TTVAB_REAL_FETCH__ = orig;
 	}
 });
+it("asks for no VOD owner while statistics are paused", async () => {
+	const orig = window.__TTVAB_REAL_FETCH__;
+	const lookup = T<(key: string) => string | null>("_getVodOwnerChannel");
+	const fetchOwner = vi.fn(async () =>
+		Response.json({ data: { video: { owner: { login: "vodowner" } } } }),
+	);
+	let paused = true;
+	g._isPageStatsPaused = () => paused;
+	try {
+		window.__TTVAB_REAL_FETCH__ = fetchOwner;
+		expect(lookup("vod:55667788")).toBeNull();
+		await Promise.resolve();
+		expect(fetchOwner).not.toHaveBeenCalled();
+		paused = false;
+		lookup("vod:55667788");
+		await vi.waitFor(() => expect(lookup("vod:55667788")).toBe("vodowner"));
+		expect(fetchOwner).toHaveBeenCalledOnce();
+	} finally {
+		window.__TTVAB_REAL_FETCH__ = orig;
+		delete g._isPageStatsPaused;
+	}
+});

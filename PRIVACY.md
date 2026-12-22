@@ -1,6 +1,6 @@
 # Privacy Policy for TTV AB
 
-**Last Updated:** December 22, 2026
+**Last Updated:** December 23, 2026
 
 This Privacy Policy explains how TTV AB ("the Extension") handles data while you use Twitch.
 
@@ -20,7 +20,7 @@ To provide those features, the Extension may:
 - Read and temporarily adjust Twitch playback preferences, such as selected video quality and low-latency mode, so they can be restored after automatic player recovery.
 - Send simulated ad impression, quartile, and pod-completion events to Twitch when Ad Spoofing is enabled. These events can include Twitch ad identifiers, creative and campaign identifiers, a Twitch-provided ad-reporting token, ad duration and position, and the Twitch-provided authorization, integrity, device, client-version, and session headers already used by the Twitch page. While Ad Spoofing is enabled, the Extension also requests a blocked ad's media segments from Twitch outside midrolls, one at a time, and discards them. Ad Spoofing is enabled by default and can be disabled in the Extension popup.
 - Send a channel login to Twitch while that channel's statistics details are open, so the popup can request its profile image, current live status, published stream schedule, and the start times of its recent broadcasts, which the popup uses locally to estimate its next stream. While the details stay open, the popup repeats the status request about once a minute. The profile image is then loaded from Twitch's image delivery network.
-- Send a VOD ID to Twitch once while that VOD plays, so local statistics can credit its watch time and blocked ads to the channel that streamed it.
+- Send a VOD ID to Twitch once while that VOD plays, so local statistics can credit its watch time and blocked ads to the channel that streamed it. While Turbo Mode is on, the Extension skips this request once the page has received that setting.
 
 On channels you add to Allowed Channels, the Extension leaves Twitch's live stream and its ads unchanged and sends no simulated ad events for them.
 
