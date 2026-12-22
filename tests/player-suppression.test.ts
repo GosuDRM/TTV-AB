@@ -2376,6 +2376,38 @@ describe("_syncPrimaryMediaPlaybackIntent (unfocused pause recovery)", () => {
 		}
 	});
 
+	it.each([
+		["live:testchannel", true, false],
+		["live:testchannel", false, true],
+		["live:otherchannel", true, true],
+	] as const)(
+		"handles a pause reset for %s with explicit intent %s",
+		(key, explicit, warning) => {
+			const observe = T<(mediaKey: string) => boolean>(
+				"_observePrimaryTimelineRestart",
+			);
+			const timeline = g._PrimaryTimelineState as Record<string, unknown>;
+			Object.assign(timeline, { videoRef: null, logCount: 0 });
+			Object.assign(g._PlaybackIntentState as object, {
+				userPausedMediaKey: key,
+				userPausedHadExplicitInteraction: explicit,
+			});
+			let position = 16;
+			Object.defineProperty(video, "currentTime", { get: () => position });
+			expect(observe("live:testchannel")).toBe(false);
+			position = 0;
+			isPaused = true;
+			expect(observe("live:testchannel")).toBe(warning);
+			isPaused = false;
+			expect(observe("live:testchannel")).toBe(false);
+			expect(timeline.logCount).toBe(Number(warning));
+			position = 20;
+			observe("live:testchannel");
+			position = 1;
+			expect(observe("live:testchannel")).toBe(true);
+		},
+	);
+
 	it("logs when the live video timeline restarts on the same element, at most 20 times per page", () => {
 		const timelineState = g._PrimaryTimelineState as Record<string, unknown>;
 		Object.assign(timelineState, {

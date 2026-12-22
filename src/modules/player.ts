@@ -3079,6 +3079,10 @@ function _observePrimaryTimelineRestart(mediaKey) {
 	state.currentTime = currentTime;
 	if (
 		!isSameTimeline ||
+		(media.paused &&
+			!sourceChanged &&
+			_PlaybackIntentState.userPausedHadExplicitInteraction &&
+			_hasUserPauseIntent(null, safeMediaKey)) ||
 		previousTime - currentTime < _VIDEO_TIMELINE_RESTART_MIN_DROP_SECONDS ||
 		Date.now() - (Number(__TTVAB_STATE__?.LastPlayerReloadAt) || 0) <
 			_VIDEO_TIMELINE_RESTART_OWN_RELOAD_MS ||
