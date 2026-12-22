@@ -74,7 +74,7 @@ TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-s
 
 **Ad Spoofing** sends Twitch progress and completion signals for blocked ads and, outside midrolls, requests the blocked ad's segments in the background. Turning it off stops both and leaves ad blocking active.
 
-The optional **Ad Break Timer** is off by default. Turn it on in the popup to see how long the break has lasted. **Checking stream** means the backup is still playing while the extension checks Twitch's stream. If ads return, the label switches back to **Ad break**. **Returning to stream** means the player is switching back. The timer disappears when playback advances steadily or the stream ends.
+The optional **Ad Break Timer** is off by default. Turn it on in the popup to see how long the break has lasted. When Twitch provides enough timing information, the timer also estimates how much ad time is left. Returning to the live stream can take longer. **Checking stream** means the backup is still playing while the extension checks Twitch's stream. If ads return, the label switches back to **Ad break**. **Returning to stream** means the player is switching back. The timer disappears when playback advances steadily or the stream ends.
 
 ## 🔔 What's New
 
@@ -83,7 +83,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
 - **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker.
 - **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
+- **Ad Break Timer** - The timer now shows an estimate of the ad time left alongside the elapsed time when Twitch provides enough information.
 - **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed.
+- **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests. This can get you back to live sooner.
+- **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
+- **Generate Log** - Resetting the playback position while you pause the stream could trigger a false restart warning.
 
 ### v48.0.2 - 2026-12-22
 
