@@ -4514,10 +4514,15 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	function hideChannelModal() {
+		const opener =
+			channelList.querySelector<HTMLElement>(
+				`[data-channel="${openChannelModalName}"]`,
+			) || statsToggle;
 		openChannelModalName = null;
 		channelModalOverlay.hidden = true;
 		stopChannelLiveStatus();
 		renderChannelLiveStatus();
+		if (!opener.closest("[inert]")) opener.focus({ preventScroll: true });
 	}
 
 	function refreshOpenChannelModal() {
@@ -4689,7 +4694,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			});
 	}
 
-	const MAX_CHANNELS = 100;
+	const MAX_CHANNELS = 300;
 	const TOP_CHANNEL_COUNT = 5;
 	const MAX_FUTURE_TIMESTAMP_MS = 2 * 24 * 60 * 60 * 1000;
 
@@ -4922,6 +4927,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			.filter(([channelName]) => !keptChannels.has(channelName))
 			.sort(
 				(a, b) =>
+					Number(b[1].ads > 0) - Number(a[1].ads > 0) ||
 					getChannelActivityAt(b[1]) - getChannelActivityAt(a[1]) ||
 					b[1].ads - a[1].ads ||
 					b[1].watchSeconds - a[1].watchSeconds ||
@@ -4987,9 +4993,14 @@ document.addEventListener("DOMContentLoaded", () => {
 		const entries = days.map((dayKey) => safeDailyData[dayKey]);
 		const values = entries.map((entry) => normalizeCount(entry?.ads));
 		const max = Math.max(...values, 1);
-		const completedDayValues = values.slice(0, -1);
+		const firstRecordedDay = Object.keys(safeDailyData).sort()[0] ?? "";
+		const completedDayValues = values
+			.slice(0, -1)
+			.filter((_value, index) => days[index] >= firstRecordedDay);
+		const averagedValues =
+			completedDayValues.length > 0 ? completedDayValues : values.slice(-1);
 		const avg = Math.round(
-			completedDayValues.reduce((a, b) => a + b, 0) / completedDayValues.length,
+			averagedValues.reduce((a, b) => a + b, 0) / averagedValues.length,
 		);
 		const formatter = new Intl.DateTimeFormat(getLocaleTag(), {
 			weekday: "short",
@@ -5315,17 +5326,29 @@ document.addEventListener("DOMContentLoaded", () => {
 		};
 	}
 
+	const STATISTICS_READ_RETRY_MS = 1000;
+	const MAX_STATISTICS_READ_RETRIES = 3;
+	let statisticsReadFailures = 0;
+
 	function loadStatistics() {
 		if (!turboModeReady || turboModeEnabled) return false;
 		const generation = ++statisticsReadGeneration;
 		chrome.storage.local.get(["ttvStats", "ttvAdsBlocked"], (result) => {
 			if (generation !== statisticsReadGeneration || turboModeEnabled) return;
-			if (chrome.runtime.lastError) {
+			if (chrome.runtime.lastError || !result) {
 				console.error(
 					"[TTV AB] Popup stats read error:",
-					chrome.runtime.lastError.message,
+					chrome.runtime.lastError?.message || "Storage returned nothing",
 				);
+				if (statisticsReadFailures < MAX_STATISTICS_READ_RETRIES) {
+					statisticsReadFailures++;
+					setTimeout(() => {
+						if (generation === statisticsReadGeneration) loadStatistics();
+					}, STATISTICS_READ_RETRY_MS);
+				}
+				return;
 			}
+			statisticsReadFailures = 0;
 			const snapshot = readStatisticsSnapshot(result);
 			const {
 				daily,
