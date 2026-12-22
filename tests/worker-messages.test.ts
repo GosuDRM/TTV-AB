@@ -254,6 +254,10 @@ describe("worker event boundary", () => {
 		{ key: "AdPodProgress", expectedPodLength: "2" },
 		{ key: "AdPodProgress", adTiming: { startsAt: 1, podEndsAt: "2" } },
 		{ key: "AdPodProgress", adTiming: { startsAt: 2, podEndsAt: 1 } },
+		{
+			key: "AdPodProgress",
+			adTiming: { startsAt: 2, podEndsAt: 0, estimatedPodEndsAt: 600003 },
+		},
 		{ key: "AdPodProgress", adTiming: {} },
 		{ key: "BackupPlayerTypeSelected", value: {} },
 		{ key: "PlaybackWorkerObserved", serving: "hold" },
@@ -507,6 +511,12 @@ describe("worker command boundary", () => {
 		{
 			key: "UpdateAdPodProgress",
 			value: { adTiming: { startsAt: 1, podEndsAt: Infinity } },
+		},
+		{
+			key: "UpdateAdPodProgress",
+			value: {
+				adTiming: { startsAt: 100, podEndsAt: 0, estimatedPodEndsAt: 99 },
+			},
 		},
 		{ key: "UpdateAdPodProgress", value: { cycleStartedAt: Infinity } },
 		{ key: "ClearAdPodProgress", value: {} },

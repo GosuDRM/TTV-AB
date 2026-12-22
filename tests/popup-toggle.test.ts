@@ -909,12 +909,12 @@ describe("popup info dialogs", () => {
 });
 
 describe("popup setting explanations", () => {
-	it("explains what the timer counts and that it can't predict the end of the break", () => {
+	it("explains elapsed time and the optional estimate of remaining ad time", () => {
 		const { html, source, translations } = loadPopupExplanations();
 		const english = translations.en;
 		expect(english.adTimerDesc).toContain("how long the ad break has lasted");
 		expect(english.adTimerFootnote).toContain(
-			"can't tell when the break will end",
+			"estimates how much ad time is left",
 		);
 		for (const key of ["adTimerDesc", "adTimerFootnote"] as const) {
 			expect(english[key]).not.toMatch(/elapsed?/i);
