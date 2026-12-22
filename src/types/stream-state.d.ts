@@ -283,6 +283,7 @@ type TTVABRecordingBackup = {
 	waitLoggedCycleStartedAt: number;
 	checkController: AbortController | null;
 	nativeCheckCount: number;
+	holdCheckCount: number;
 };
 
 type TTVABPlaylistAlignmentDiagnostic = {

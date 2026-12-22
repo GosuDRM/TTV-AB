@@ -12819,7 +12819,7 @@ describe("injected worker ad playlist validation", () => {
 							(time) => time > cleanStart + 8000 && time < cleanStart + 10000,
 						),
 					).toBe(true);
-					expect(elapsed() - cleanStart).toBeLessThan(80000);
+					expect(elapsed() - cleanStart).toBeLessThan(50000);
 				} else expect(checks).toHaveLength(0);
 				const events = (runtime.scope.postMessage as Mock).mock.calls.map(
 					([value]) => value.message,

@@ -824,6 +824,109 @@ describe("checks between player requests while a recording is playing", () => {
 		expect(f.record.checkController).toBeNull();
 	});
 
+	async function holding() {
+		const f = await playing();
+		const { info, context } = f;
+		Object.assign(info, {
+			IsShowingAd: false,
+			IsHoldingBackupAfterAd: true,
+			NativeRecoveryCandidateStage: "hold",
+			LastNativeRecoveryProbeAt: 0,
+			ResolutionList: [{ ...info.Urls[nativeUrl], Url: nativeUrl }],
+		});
+		const { master, masterUrl } = context._getNativeRecoveryMaster(info);
+		const target = {
+			master,
+			masterUrl,
+			codec,
+			resolution: "1920x1080",
+			playlistUrl: nativeUrl,
+			requestUrl: nativeUrl,
+			handoffId: null,
+		};
+		const probe = (fetch: unknown) =>
+			context._canReloadNativePlayerAfterAd(info, fetch, null, false, target);
+		expect(await probe(async () => reply(f.baseline))).toBe(false);
+		return {
+			...f,
+			probe,
+			check: (fetch: unknown, signal: AbortSignal | null = null) =>
+				context._scheduleRecordingChecks(
+					info,
+					nativeUrl,
+					fetch,
+					signal,
+					target,
+				),
+		};
+	}
+
+	it("repeats the return checks between player requests and leaves the last one to the player", async () => {
+		const f = await holding();
+		let time = 1_040_000;
+		const fetch = vi.fn(async () => {
+			time += 2000;
+			return reply(nativePlaylist(time, 6));
+		});
+		const done = f.check(fetch);
+		for (let i = 0; i < 4; i++) await f.advance(2000);
+		await done;
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(f.info.NativeRecoveryCleanCount).toBe(2);
+		expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+		await f.check(fetch);
+		expect(fetch).toHaveBeenCalledTimes(2);
+		await f.advance(2000);
+		expect(await f.probe(fetch)).toBe(true);
+	});
+
+	it.each(["new ad", "repeated segments", "cancel", "loader", "new cycle"])(
+		"does not bring the return closer after a %s",
+		async (kind) => {
+			const f = await holding();
+			const controller = new AbortController();
+			const fetch = vi.fn(async () => {
+				if (kind === "loader") f.info.NativeRecoveryLoaderEpoch++;
+				if (kind === "new cycle") f.info.VisibleAdStartedAt++;
+				return reply(
+					kind === "repeated segments"
+						? f.baseline
+						: nativePlaylist(
+								1_042_000,
+								6,
+								kind === "new ad" ? "stitched-ad" : "live",
+							),
+				);
+			});
+			for (let batch = 0; batch < 3; batch++) {
+				const done = f.check(fetch, controller.signal);
+				if (kind === "cancel") controller.abort();
+				for (let i = 0; i < 4; i++) await f.advance(2000);
+				await done;
+			}
+			expect(f.info.NativeRecoveryCleanCount).toBe(0);
+			expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+			expect(fetch.mock.calls.length).toBeLessThanOrEqual(8);
+			if (kind === "cancel") expect(fetch).not.toHaveBeenCalled();
+			else expect(fetch).toHaveBeenCalled();
+		},
+	);
+
+	it("tries again after one failed request", async () => {
+		const f = await playing();
+		const fetch = vi
+			.fn()
+			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+			.mockResolvedValue(reply(nativePlaylist(1_042_000, 6)));
+		const done = f.schedule(fetch);
+		await f.advance(2000);
+		await f.advance(2000);
+		expect(f.info.NativeRecoveryCandidateCleanCount).toBe(1);
+		await f.advance(2000);
+		await f.advance(2000);
+		await done;
+	});
+
 	it("does not let an unchanged early tail delay a fresh player request", async () => {
 		const f = await playing();
 		f.state.ServesPagePlayer = true;
