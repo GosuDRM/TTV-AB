@@ -86,6 +86,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Break Timer** - The timer now shows an estimate of the ad time left alongside the elapsed time when Twitch provides enough information.
 - **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it. The readable details now come first, each break shows when it started, and format checks only mention a problem if your browser expects one.
 - **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests, up to the last check before it switches back. A check that fails is tried again. This can get you back to live sooner.
+- **Returning to HD** - If a mid-stream ad follows straight after a preroll and you are signed in, HD can return sooner. Before, 360p could stay for about 25 seconds while the player waited to check its HD source again.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
 - **Generate Log** - Pausing the stream no longer logs a false restart warning.
 
