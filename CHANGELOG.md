@@ -2,6 +2,21 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [48.0.0] - 2026-12-22
+
+Fixed
+
+- **Backup Playback** - After a quality fails, the player rechecks it every 10 seconds. Before, it waited 15 seconds and then checked on every update, which could slow down the quality that was playing. Each recheck is limited to 1 second.
+- **Backup Quality** - When one quality stops responding, the player can try another on the same source before moving on. This adds at most 1 second to the search.
+- **Low Quality Fallback** - When 160p plays because the 360p backup failed, the player keeps 160p updated and rechecks 360p every 10 seconds instead of several times in a row.
+- **Midroll Playback** - The faster switch added in 47.0.1 now works with low-quality backups of any size, not just 640x360. This can prevent a pause or a short skip at the start of a break.
+- **Ad Break Timer** - The timer stays visible when a surrounding panel hides its overflow without cutting off the video.
+- **Time Saved** - On live streams, Time Saved now grows while an ad passes, and only when ad-free video is playing. Before, an ad's full length was added as soon as it appeared, even if the screen stayed black or you left partway. Your existing total stays the same.
+
+Changed
+
+- **Shorter Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback and Ad Break Timer are about 40% shorter, with reworded translations in all 12 languages.
+
 ## [47.0.1] - 2026-12-21
 
 Fixed

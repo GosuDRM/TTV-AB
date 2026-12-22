@@ -78,6 +78,16 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v48.0.0 - 2026-12-22
+
+- **Backup Playback** - After a quality fails, the player rechecks it every 10 seconds. Before, it waited 15 seconds and then checked on every update, which could slow down the quality that was playing. Each recheck is limited to 1 second.
+- **Backup Quality** - When one quality stops responding, the player can try another on the same source before moving on. This adds at most 1 second to the search.
+- **Low Quality Fallback** - When 160p plays because the 360p backup failed, the player keeps 160p updated and rechecks 360p every 10 seconds instead of several times in a row.
+- **Midroll Playback** - The faster switch added in 47.0.1 now works with low-quality backups of any size, not just 640x360. This can prevent a pause or a short skip at the start of a break.
+- **Ad Break Timer** - The timer stays visible when a surrounding panel hides its overflow without cutting off the video.
+- **Time Saved** - On live streams, Time Saved now grows while an ad passes, and only when ad-free video is playing. Before, an ad's full length was added as soon as it appeared, even if the screen stayed black or you left partway. Your existing total stays the same.
+- **Shorter Setting Explanations** - The info pop-ups for Ad Spoofing, Low Quality Fallback and Ad Break Timer are about 40% shorter, with reworded translations in all 12 languages.
+
 ### v47.0.1 - 2026-12-21
 
 - **Midroll Playback** - When Twitch and the 360p backup agree on how much of the stream has played but their timestamps differ, the player can switch sooner. This can prevent a pause or a short skip at the start of a break.
@@ -94,10 +104,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Backup Playback** - If one quality fails to load, the player can try another on the same source. Once it finds a working quality, it skips the failed ones for 15 seconds.
 - **Ad Counts and Time Saved** - When Twitch omits start times, each ad slot counts once per break. Slots labeled `1` and `01` count as one, and the same ad can count again in a later break.
 - **Generate Log** - After a retry, the log now shows whether playback returned to Twitch's stream, stayed on the backup or continued with a silent hold.
-
-### v46.0.1 - 2026-12-20
-
-- **Playback Timing Tests** - New automated tests measure how long the player waits for the stream when Twitch is slow or not responding. An update that makes those waits longer now fails its tests before release. Playback is unchanged from 46.0.0.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
