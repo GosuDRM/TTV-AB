@@ -1616,7 +1616,7 @@ describe("worker log ingestion", () => {
 				],
 			});
 			expect(bridge).toHaveBeenCalledExactlyOnceWith("ttvab-ad-seconds", {
-				measurements: [{ ...measurement, durationMilliseconds: 30000 }],
+				measurements: [{ ...measurement, durationMilliseconds: 0 }],
 				cycleStartedAt: 1000,
 				channel: null,
 				mediaKey: "live:testchannel",
@@ -1647,7 +1647,12 @@ describe("worker log ingestion", () => {
 			});
 			expect(bridge).toHaveBeenCalledExactlyOnceWith(
 				"ttvab-ad-seconds",
-				expect.objectContaining({ measurements: slots }),
+				expect.objectContaining({
+					measurements: slots.map((slot) => ({
+						...slot,
+						durationMilliseconds: 0,
+					})),
+				}),
 			);
 		} finally {
 			restore();
@@ -1674,10 +1679,106 @@ describe("worker log ingestion", () => {
 			expect(bridge).toHaveBeenCalledExactlyOnceWith(
 				"ttvab-ad-seconds",
 				expect.objectContaining({
-					measurements: [measurement("pod-ad-renamed")],
+					measurements: [
+						{ ...measurement("pod-ad-renamed"), durationMilliseconds: 0 },
+					],
 				}),
 			);
 		} finally {
+			restore();
+		}
+	});
+
+	it("relays each saved second once even when two workers report it", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_800_000_000_000);
+		const start = Date.now();
+		const bridge = vi
+			.spyOn(g, "_sendBridgeMessage")
+			.mockImplementation(() => true);
+		const { worker, createWorker, restore } = installWorkerMessageHarness();
+		const other = createWorker();
+		const report = (
+			sender: typeof worker,
+			savedMilliseconds: number,
+			savedAt: number,
+		) =>
+			sender.emitMessage({
+				key: "AdSecondsBlocked",
+				mediaKey: "live:testchannel",
+				cycleStartedAt: start,
+				savedMilliseconds,
+				savedAt,
+			});
+		const relayed = () =>
+			bridge.mock.calls
+				.filter(([key]) => key === "ttvab-ad-seconds")
+				.map(([, detail]) => detail);
+		try {
+			vi.advanceTimersByTime(6500);
+			report(worker, 2000, start + 2000);
+			report(other, 2000, start + 3000);
+			report(worker, 2000, start + 4000);
+			report(other, 2000, start + 4000);
+			report(worker, 2000, start + 6000);
+			expect(
+				relayed().map((detail) => [
+					detail.measurements,
+					detail.savedMilliseconds,
+				]),
+			).toEqual([
+				[[], 2000],
+				[[], 1000],
+				[[], 1000],
+				[[], 2000],
+			]);
+			expect(relayed()[0]).toMatchObject({
+				cycleStartedAt: start,
+				mediaKey: "live:testchannel",
+			});
+
+			bridge.mockClear();
+			vi.setSystemTime(start - 3_600_000);
+			report(worker, 2000, Date.now());
+			report(worker, -5, Date.now() + 2000);
+			report(worker, Number.NaN, Date.now() + 2000);
+			expect(relayed().map((detail) => detail.savedMilliseconds)).toEqual([
+				2000,
+			]);
+		} finally {
+			restore();
+		}
+	});
+
+	it("keeps declared lengths for ads in videos on demand", () => {
+		const bridge = vi
+			.spyOn(g, "_sendBridgeMessage")
+			.mockImplementation(() => true);
+		const { worker, restore } = installWorkerMessageHarness();
+		const previousUrl = window.location.href;
+		window.history.replaceState(null, "", "/videos/123456");
+		const measurement = {
+			id: "stitched-ad-vod",
+			durationMilliseconds: 15000,
+			startDateMilliseconds: 1000,
+		};
+		try {
+			worker.emitMessage({
+				key: "AdSecondsBlocked",
+				mediaKey: "vod:123456",
+				cycleStartedAt: 1000,
+				measurements: [measurement],
+				savedMilliseconds: 2000,
+				savedAt: Date.now(),
+			});
+			const details = bridge.mock.calls
+				.filter(([key]) => key === "ttvab-ad-seconds")
+				.map(([, detail]) => detail);
+			expect(details).toHaveLength(1);
+			expect(details[0].measurements).toEqual([measurement]);
+			expect(details[0]).not.toHaveProperty("savedMilliseconds");
+		} finally {
+			window.history.replaceState(null, "", previousUrl);
 			restore();
 		}
 	});
@@ -21231,6 +21332,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			backupAdMarked?: boolean;
 			delayMs?: number;
 			radsToken?: string;
+			adSeconds?: number;
 		} = {},
 	) {
 		const backupDelayMs = options.delayMs ?? 150;
@@ -21273,7 +21375,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 					lines.push(
 						type === "pbp"
 							? `#EXT-X-DATERANGE:ID="stitched-ad-pbp-${sequence}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (sequence - 500) * 2000).toISOString()}",DURATION=30.000,X-TV-TWITCH-AD-POD-LENGTH="3",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-RADS-TOKEN="pbp-token",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`
-							: `#EXT-X-DATERANGE:ID="stitched-ad-${control.adFrom}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (control.adFrom - 500) * 2000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"${options.radsToken ? `,X-TV-TWITCH-AD-RADS-TOKEN="${options.radsToken}"` : ""}`,
+							: `#EXT-X-DATERANGE:ID="stitched-ad-${control.adFrom}",CLASS="twitch-stitched-ad",START-DATE="${new Date(start + (control.adFrom - 500) * 2000).toISOString()}",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"${options.adSeconds ? `,DURATION=${options.adSeconds}` : ""}${options.radsToken ? `,X-TV-TWITCH-AD-RADS-TOKEN="${options.radsToken}"` : ""}`,
 					);
 				lines.push(
 					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + (sequence - 500) * 2000).toISOString()}`,
@@ -21623,6 +21725,63 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			"[Trace] Picture-by-picture player's stream has ads; its playlist request fails so the main stream's ad state stays unchanged (640x360 avc)",
 		]);
 	});
+
+	it.each([
+		["an ad-free replacement plays", false, "12.0"],
+		["only the black hold plays", true, "0.0"],
+	])(
+		"adds Time Saved as the ad passes when %s",
+		async (_name, backupAdMarked, expected) => {
+			const f = setupServedEndJoin("avc1.64002a", 0, {
+				backupAdMarked,
+				adSeconds: 12,
+			});
+			const saved = () =>
+				f
+					.messages()
+					.filter((message) => message?.key === "AdSecondsBlocked")
+					.reduce(
+						(sum, message) => sum + (Number(message.savedMilliseconds) || 0),
+						0,
+					);
+			try {
+				await f.startBreak();
+				const startedAt = Date.now();
+				for (let index = 0; Date.now() - startedAt < 6000; index++) {
+					await f.poll();
+					if (index % 2 === 1) f.control.offset += 2000;
+				}
+				if (!backupAdMarked) {
+					expect(saved()).toBeGreaterThanOrEqual(4000);
+					expect(saved()).toBeLessThanOrEqual(Date.now() - startedAt + 1000);
+				}
+				for (let index = 0; Date.now() - startedAt < 12000; index++) {
+					await f.poll();
+					if (index % 2 === 1) f.control.offset += 2000;
+				}
+				f.control.adFrom = Number.POSITIVE_INFINITY;
+				for (
+					let index = 0;
+					index < 120 && !f.logs("[Break] ended ").length;
+					index++
+				) {
+					await f.poll();
+					if (index % 2 === 1) f.control.offset += 2000;
+				}
+				expect(f.logs("[Break] ended ")).toEqual([
+					expect.stringContaining(
+						`; measured 1 ad (12.0s), saved ${expected}s`,
+					),
+				]);
+				expect(saved()).toBe(Number(expected) * 1000);
+				for (let index = 0; index < 4; index++) await f.poll();
+				expect(saved()).toBe(Number(expected) * 1000);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		},
+	);
 
 	it("summarizes the break's ad reports after it ends", async () => {
 		const f = setupServedEndJoin("avc1.64002a", 0, { radsToken: "main-token" });

@@ -1003,6 +1003,7 @@ describe("_resetStreamAdState", () => {
 			_EmptyAdHoldProgramDateTime: 5000,
 			_EmptyAdHoldWindow: { startedAt: 1000, firstSequence: 10 },
 			_LastServedPlaylistKind: "backup",
+			_AdBreakMeasurement: { cycleStartedAt: 1000, servedAt: 2000 },
 			_PlaylistContinuityDiagnostics: {
 				nextSourceId: 2,
 				nextRequestId: 0,
@@ -1109,6 +1110,7 @@ describe("_resetStreamAdState", () => {
 		expect((info._LiveEdgeObservations as Map<string, unknown>).size).toBe(0);
 		expect(info._PlaylistContinuityDiagnostics).toBeNull();
 		expect(info._LastServedPlaylistKind).toBeNull();
+		expect(info._AdBreakMeasurement).toBeNull();
 		expect(info._LastNoBackupProbeAt).toBe(0);
 		expect(info._NoBackupRecoveryCandidates.size).toBe(0);
 		expect(info._RecordingBackup).toEqual({
@@ -10986,6 +10988,7 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 				cycleStartedAt: 5000,
 				ads: 2,
 				milliseconds: 45500,
+				savedMilliseconds: 15500,
 				unmeasuredAdIds: new Set(["5000:stitched-ad-3"]),
 				occurrences: [1, 2].map((position) => ({
 					id: "stitched-ad-repeat",
@@ -11003,7 +11006,7 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 					String(message).startsWith("[Break] ended "),
 				)?.[0],
 			).toMatch(
-				/^\[Break\] ended live:testchannel cycle 5000 \(preroll\): autoplay 640x360 @-?\d+\.\ds -> native 1920x1080 @-?\d+\.\ds; measured 2 ads \(45\.5s\), 1 repeated ID, 1 without a usable duration$/,
+				/^\[Break\] ended live:testchannel cycle 5000 \(preroll\): autoplay 640x360 @-?\d+\.\ds -> native 1920x1080 @-?\d+\.\ds; measured 2 ads \(45\.5s\), saved 15\.5s, 1 repeated ID, 1 without a usable duration$/,
 			);
 		} finally {
 			g._log = previousLog;

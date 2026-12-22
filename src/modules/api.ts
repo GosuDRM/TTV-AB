@@ -555,6 +555,9 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				cycleStartedAt,
 				ads: 0,
 				milliseconds: 0,
+				servedAt: 0,
+				passedMilliseconds: 0,
+				savedMilliseconds: 0,
 				unmeasuredAdIds: new Set(),
 				occurrences: [],
 			};
@@ -675,6 +678,45 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 			}
 		}
 	} catch {}
+}
+
+const _SERVED_PLAYLIST_PLAYABLE_MS = 10000;
+
+function _recordAdTimeSaved(
+	info: Partial<TTVABStreamInfo>,
+	servedKind: TTVABPlaylistKind,
+) {
+	const measurement = info._AdBreakMeasurement;
+	if (!measurement || info.MediaType !== "live") return;
+	const now = Date.now();
+	const servedAt = measurement.servedAt;
+	measurement.servedAt =
+		info.VisibleAdStartedAt === measurement.cycleStartedAt &&
+		(servedAt > 0 || servedKind !== "native")
+			? now
+			: 0;
+	if (servedAt <= 0) return;
+	const passed = Math.min(
+		now - servedAt,
+		measurement.milliseconds - measurement.passedMilliseconds,
+	);
+	if (passed <= 0) return;
+	measurement.passedMilliseconds += passed;
+	if (info._LastServedPlaylistKind !== "backup") return;
+	const savedMilliseconds = Math.min(passed, _SERVED_PLAYLIST_PLAYABLE_MS);
+	measurement.savedMilliseconds += savedMilliseconds;
+	if (typeof self === "undefined" || !self.postMessage) return;
+	_postWorkerBridgeMessage(
+		self,
+		_createPageScopedWorkerEvent({
+			key: "AdSecondsBlocked",
+			savedMilliseconds,
+			savedAt: now,
+			cycleStartedAt: measurement.cycleStartedAt,
+			channel: info.ChannelName || null,
+			mediaKey: info.MediaKey || null,
+		}),
+	);
 }
 
 function _reportAdCompletionFailure(reason: string) {

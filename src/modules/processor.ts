@@ -266,6 +266,7 @@ function _resetStreamAdState(
 		info._LiveEdgeObservations?.clear?.();
 		info._PlaylistContinuityDiagnostics = null;
 		info._LastServedPlaylistKind = null;
+		info._AdBreakMeasurement = null;
 		info._NativePlaybackMaster = null;
 		info._SpliceStreamId = null;
 		info._SpliceBoundarySeq = null;
@@ -5000,7 +5001,7 @@ function _logAdBreakSummary(
 	const occurrences = measurement?.occurrences || [];
 	const repeats =
 		occurrences.length - new Set(occurrences.map((ad) => ad.id)).size;
-	const measuredSummary = `measured ${measuredAds} ad${measuredAds === 1 ? "" : "s"} (${(Math.max(0, Number(measurement?.milliseconds) || 0) / 1000).toFixed(1)}s)${repeats ? `, ${repeats} repeated ID${repeats === 1 ? "" : "s"}` : ""}${unmeasuredAds > 0 ? `, ${unmeasuredAds} without a usable duration` : ""}`;
+	const measuredSummary = `measured ${measuredAds} ad${measuredAds === 1 ? "" : "s"} (${(Math.max(0, Number(measurement?.milliseconds) || 0) / 1000).toFixed(1)}s)${measuredAds > 0 ? `, saved ${(Math.max(0, Number(measurement?.savedMilliseconds) || 0) / 1000).toFixed(1)}s` : ""}${repeats ? `, ${repeats} repeated ID${repeats === 1 ? "" : "s"}` : ""}${unmeasuredAds > 0 ? `, ${unmeasuredAds} without a usable duration` : ""}`;
 	_log(
 		`[Break] ${outcome} ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}${timeline.rollType ? ` (${timeline.rollType})` : ""}: ${path || "no media served"}${timeline.dropped > 0 ? ` (${timeline.dropped} earlier steps omitted)` : ""}${timeline.nativeReturn ? `; native return by ${timeline.nativeReturn}` : ""}; ${measuredSummary}`,
 		"info",
@@ -5882,14 +5883,18 @@ function _applyPlaylistContinuity(
 				} catch {}
 			}
 		}
-		if (info && __TTVAB_STATE__?.IsAdStrippingEnabled === true)
-			info._LastServedPlaylistKind = output.includes(
+		if (info && __TTVAB_STATE__?.IsAdStrippingEnabled === true) {
+			const servedKind = output.includes(
 				"https://www.twitch.tv/__ttvab_empty_hold_segment.",
 			)
 				? "hold"
 				: backupMetadata
 					? "backup"
 					: "native";
+			if (typeof _recordAdTimeSaved === "function")
+				_recordAdTimeSaved(info, servedKind);
+			info._LastServedPlaylistKind = servedKind;
+		}
 		if (info?._BackupSelection) info._BackupSelection.served = false;
 		if (info && info._LastServedPlaylistKind !== "hold")
 			info._EmptyAdHoldWindow = null;

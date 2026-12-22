@@ -451,6 +451,200 @@ describe("_recordAdDurations", () => {
 	});
 });
 
+describe("_recordAdTimeSaved", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	function setup(info: Record<string, unknown> = {}) {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const posted: Array<Record<string, number>> = [];
+		g._postWorkerBridgeMessage = (
+			_target: unknown,
+			message: Record<string, number>,
+		) => {
+			if ("savedMilliseconds" in message) posted.push(message);
+			return true;
+		};
+		const createWorkerInfo = (): Record<string, unknown> => ({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			ChannelName: "testchannel",
+			VisibleAdStartedAt: 1_000_000,
+			_LastServedPlaylistKind: "native",
+			...info,
+		});
+		const list = (target: Record<string, unknown>, ...durations: number[]) =>
+			T<(text: string, info: unknown) => void>("_recordAdDurations")(
+				durations
+					.map(
+						(seconds, position) =>
+							`#EXT-X-DATERANGE:ID="stitched-ad-${position}",DURATION=${seconds},X-TV-TWITCH-AD-POD-POSITION="${position}"`,
+					)
+					.join("\n"),
+				target,
+			);
+		const serve = (target: Record<string, unknown>, kind: string) => {
+			T<(info: unknown, kind: string) => void>("_recordAdTimeSaved")(
+				target,
+				kind,
+			);
+			target._LastServedPlaylistKind = kind;
+		};
+		const play = (
+			target: Record<string, unknown>,
+			kind: string,
+			seconds: number,
+		) => {
+			for (let elapsed = 0; elapsed < seconds; elapsed += 2) {
+				serve(target, kind);
+				vi.advanceTimersByTime(2000);
+			}
+		};
+		const end = (target: Record<string, unknown>) => {
+			target.VisibleAdStartedAt = 0;
+			serve(target, "native");
+		};
+		const seconds = () =>
+			posted.reduce((sum, message) => sum + message.savedMilliseconds, 0) /
+			1000;
+		return { posted, createWorkerInfo, list, serve, play, end, seconds };
+	}
+
+	it.each([
+		["an ad-free replacement plays throughout", [["backup", 60]], 45],
+		["only the black hold plays", [["hold", 60]], 0],
+		[
+			"a replacement arrives partway",
+			[
+				["hold", 20],
+				["backup", 40],
+			],
+			25,
+		],
+		[
+			"the hold interrupts a replacement",
+			[
+				["backup", 10],
+				["hold", 10],
+				["backup", 40],
+			],
+			35,
+		],
+		["the break ends before the listed ads do", [["backup", 20]], 20],
+		[
+			"Twitch's last clean playlist is repeated before the hold",
+			[
+				["native", 2],
+				["hold", 60],
+			],
+			0,
+		],
+		[
+			"Twitch's last clean playlist is repeated before a replacement",
+			[
+				["native", 2],
+				["backup", 60],
+			],
+			45,
+		],
+	] as Array<[string, Array<[string, number]>, number]>)(
+		"counts the ad time that passed while ad-free video was served when %s",
+		(_name, steps, expected) => {
+			const f = setup();
+			const info = f.createWorkerInfo();
+			f.list(info, 15, 30);
+			for (const [kind, seconds] of steps) f.play(info, kind, seconds);
+			f.end(info);
+			vi.advanceTimersByTime(2000);
+			f.play(info, "native", 20);
+			expect(f.seconds()).toBe(expected);
+			expect(info._AdBreakMeasurement).toMatchObject({
+				ads: 2,
+				milliseconds: 45000,
+				savedMilliseconds: expected * 1000,
+			});
+		},
+	);
+
+	it("counts an ad listed later in the pod without exceeding its length", () => {
+		const f = setup();
+		const info = f.createWorkerInfo();
+		f.list(info, 15);
+		f.play(info, "backup", 20);
+		expect(f.seconds()).toBe(15);
+		f.list(info, 15, 30);
+		f.play(info, "backup", 60);
+		f.end(info);
+		expect(f.seconds()).toBe(45);
+	});
+
+	it("reports time as it passes, so leaving partway does not count the whole ad", () => {
+		const f = setup();
+		const info = f.createWorkerInfo();
+		f.list(info, 30);
+		f.play(info, "backup", 12);
+		expect(f.seconds()).toBe(10);
+		expect(f.posted.at(-1)).toEqual({
+			key: "AdSecondsBlocked",
+			savedMilliseconds: 2000,
+			savedAt: 1_010_000,
+			cycleStartedAt: 1_000_000,
+			channel: "testchannel",
+			mediaKey: "live:testchannel",
+		});
+	});
+
+	it("stops counting when no new playlist is served", () => {
+		const f = setup();
+		const info = f.createWorkerInfo();
+		f.list(info, 60);
+		f.serve(info, "backup");
+		vi.advanceTimersByTime(40000);
+		f.serve(info, "backup");
+		vi.advanceTimersByTime(30000);
+		f.end(info);
+		expect(f.seconds()).toBe(20);
+	});
+
+	it("starts a replacement worker's count at its own first playlist", () => {
+		const f = setup();
+		const first = f.createWorkerInfo();
+		f.list(first, 60);
+		f.play(first, "backup", 20);
+		f.serve(first, "backup");
+		vi.advanceTimersByTime(6000);
+		const second = f.createWorkerInfo();
+		second._LastServedPlaylistKind = null;
+		f.list(second, 60);
+		f.play(second, "backup", 20);
+		f.end(second);
+		expect(f.seconds()).toBe(40);
+	});
+
+	it("leaves out the stream between two parts of the same break", () => {
+		const f = setup();
+		const info = f.createWorkerInfo();
+		f.list(info, 20);
+		f.play(info, "backup", 10);
+		f.end(info);
+		vi.advanceTimersByTime(6000);
+		info.VisibleAdStartedAt = 1_000_000;
+		f.play(info, "backup", 10);
+		f.end(info);
+		expect(f.seconds()).toBe(20);
+	});
+
+	it("leaves videos on demand to their declared ad lengths", () => {
+		const f = setup({ MediaType: "vod", MediaKey: "vod:123456" });
+		const info = f.createWorkerInfo();
+		f.list(info, 30);
+		f.play(info, "native", 40);
+		expect(f.posted).toEqual([]);
+	});
+});
+
 describe("_notifyAdComplete", () => {
 	function captureWorkerMessages() {
 		const messages: Array<Record<string, unknown>> = [];

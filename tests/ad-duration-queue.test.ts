@@ -118,6 +118,25 @@ describe("pending measured-duration bridge records", () => {
 		);
 	});
 
+	it("adds up saved time when coalescing records from the same moment", () => {
+		const merge = g._mergePendingBridgeCounterMessages as (
+			target: unknown,
+			incoming: unknown,
+		) => boolean;
+		const message = (savedMilliseconds?: number) => ({
+			type: "ttvab-ad-seconds",
+			detail: {
+				measurements: [],
+				...(savedMilliseconds && { savedMilliseconds }),
+			},
+		});
+		const target = message(2000);
+		expect(merge(target, message())).toBe(true);
+		expect(target).toEqual(message(2000));
+		expect(merge(target, message(1500))).toBe(true);
+		expect(target).toEqual(message(3500));
+	});
+
 	it("keeps a second bounded chunk separate while the bridge is disconnected", () => {
 		const send = g._sendBridgeMessage as (
 			type: string,
