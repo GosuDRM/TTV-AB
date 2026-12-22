@@ -120,7 +120,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cp "chrome/ttv-ab-$VERSION-chrome-store.zip" "release/ttv-ab-$VERSION-chrome.zip"
-          cp "firefox/ttv-ab-$VERSION.xpi" "firefox/ttv-ab-$VERSION-source.zip" release/
+          cp "firefox/ttv-ab-$VERSION.xpi" release/
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
@@ -129,6 +129,14 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload Firefox source for store review
+        uses: actions/upload-artifact@v7
+        with:
+          name: firefox-source
+          path: firefox/ttv-ab-${{ steps.version.outputs.version }}-source.zip
+          if-no-files-found: error
+          retention-days: 90
 
   publish:
     needs: build
@@ -156,5 +164,4 @@ jobs:
             --title "TTV AB $TAG" \
             --notes-file release/notes.md \
             "release/ttv-ab-$version-chrome.zip" \
-            "release/ttv-ab-$version.xpi" \
-            "release/ttv-ab-$version-source.zip"
+            "release/ttv-ab-$version.xpi"
