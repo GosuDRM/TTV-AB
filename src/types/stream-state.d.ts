@@ -373,6 +373,9 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 		cycleStartedAt: number;
 		ads: number;
 		milliseconds: number;
+		servedAt: number;
+		passedMilliseconds: number;
+		savedMilliseconds: number;
 		unmeasuredAdIds: Set<string>;
 		occurrences: TTVABAdOccurrence[];
 	} | null;

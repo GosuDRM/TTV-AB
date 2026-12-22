@@ -1931,6 +1931,57 @@ describe("statistics history, eviction, and reset", () => {
 		});
 	});
 
+	it("adds passing ad time to the total, channel, and day without counting an ad again", async () => {
+		const measurement = {
+			id: "stitched-ad-live",
+			durationMilliseconds: 0,
+			startDateMilliseconds: 1000,
+			mediaKey: "live:somestreamer",
+			channel: "somestreamer",
+		};
+		const flushes = [
+			{ adMeasurements: [measurement], adTimeDeltas: { somestreamer: 2000 } },
+			{ adTimeDeltas: { somestreamer: 9000, otherstreamer: 500 } },
+			{ adMeasurements: [measurement], adTimeDeltas: { somestreamer: 1500 } },
+		].map((detail, index) => ({
+			flushId: `flush:test:ad-time-000${index}`,
+			createdAt: Date.now(),
+			...detail,
+		}));
+		for (const flush of flushes) await persist(flush);
+		await persist(flushes[1]);
+
+		expect(stats().measuredAds).toBe(1);
+		expect(stats().adMillisecondsSaved).toBe(13000);
+		expect(stats().channels.somestreamer).toMatchObject({
+			ads: 0,
+			measuredAds: 1,
+			adMilliseconds: 12500,
+		});
+		expect(stats().channels.otherstreamer).toMatchObject({
+			measuredAds: 0,
+			adMilliseconds: 500,
+		});
+		expect(stats().daily[dateKey(Date.now())]).toEqual({
+			ads: 0,
+			measuredAds: 1,
+			adMilliseconds: 13000,
+			watchSeconds: 0,
+		});
+	});
+
+	it("ignores invalid ad time and ads without a length", async () => {
+		await persist({
+			flushId: "flush:test:ad-time-invalid",
+			createdAt: Date.now(),
+			adTimeDeltas: { somestreamer: -5, "not a channel": 4000, other: "x" },
+			adMeasurements: [
+				{ id: "stitched-ad-unknown", mediaKey: "live:somestreamer" },
+			],
+		});
+		expect(stats()).toBeUndefined();
+	});
+
 	it("credits a VOD measurement to the channel it carries", async () => {
 		await persist({
 			flushId: "flush:test:measured-vod1",

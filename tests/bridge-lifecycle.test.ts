@@ -751,9 +751,14 @@ describe("settings initialization lifecycle", () => {
 		});
 		handlePageMessage({
 			type: "ttvab-ad-seconds",
-			detail: { measurements: [measurement("stitched-ad-before-turbo")] },
+			detail: {
+				mediaKey: "live:somestreamer",
+				measurements: [measurement("stitched-ad-before-turbo")],
+				savedMilliseconds: 2000,
+			},
 		});
 		expect((g.pendingAdMeasurements as Map<string, unknown>).size).toBe(1);
+		expect(g.pendingAdTime).toEqual({ somestreamer: 2000 });
 		const flush = {
 			...makeExitFlush(),
 			flushId: "flush:test:turbo-0001",
@@ -780,6 +785,7 @@ describe("settings initialization lifecycle", () => {
 		port.messages.length = 0;
 		expect(g.pendingAdsDelta).toBe(0);
 		expect(g.pendingWatchSeconds).toEqual({});
+		expect(g.pendingAdTime).toEqual({});
 		expect((g.pendingAdMeasurements as Map<string, unknown>).size).toBe(0);
 		expect(g.flushTimeout).toBeNull();
 		expect(localStorage.getItem(storageKey)).toBeNull();
@@ -790,7 +796,11 @@ describe("settings initialization lifecycle", () => {
 		});
 		handlePageMessage({
 			type: "ttvab-ad-seconds",
-			detail: { measurements: [measurement("stitched-ad-during-turbo")] },
+			detail: {
+				mediaKey: "live:somestreamer",
+				measurements: [measurement("stitched-ad-during-turbo")],
+				savedMilliseconds: 2000,
+			},
 		});
 		handlePageMessage({
 			type: "ttvab-watch-time",
@@ -799,6 +809,7 @@ describe("settings initialization lifecycle", () => {
 		handlePageMessage({ type: "ttvab-flush-counters" });
 
 		expect(g.pendingAdsDelta).toBe(0);
+		expect(g.pendingAdTime).toEqual({});
 		expect((g.pendingAdMeasurements as Map<string, unknown>).size).toBe(0);
 		expect(g.pendingWatchSeconds).toEqual({});
 		expect(runtimeMessages).toEqual([]);
@@ -1651,6 +1662,99 @@ describe("measured ad duration batching", () => {
 			}),
 		});
 		expect((g.pendingAdMeasurements as Map<string, unknown>).size).toBe(0);
+	});
+
+	it("adds up saved time per channel and keeps it through the journal", () => {
+		const report = (channel: string, savedMilliseconds: unknown) =>
+			handlePageMessage({
+				type: "ttvab-ad-seconds",
+				detail: {
+					mediaKey: `live:${channel}`,
+					cycleStartedAt: 1000,
+					measurements: [],
+					savedMilliseconds,
+				},
+			});
+		report("somestreamer", 2000);
+		report("somestreamer", 1500);
+		report("otherstreamer", 700);
+		for (const invalid of [-5, "x", null, Number.NaN])
+			report("somestreamer", invalid);
+		(g.flushCounters as (options: unknown) => void)({ fireAndForget: true });
+		const persisted = runtimeMessages.find(
+			(message) => message.type === "ttvab-persist-counters",
+		);
+		const adTimeDeltas = { somestreamer: 3500, otherstreamer: 700 };
+		expect(persisted?.detail).toMatchObject({ adTimeDeltas });
+		expect(persisted?.detail).not.toHaveProperty("adMeasurements");
+		expect(
+			(g.normalizePersistedCounterFlushEntry as (detail: unknown) => unknown)(
+				persisted?.detail,
+			),
+		).toMatchObject({ adTimeDeltas });
+		expect(g.pendingAdTime).toEqual({});
+	});
+
+	it("keeps a counted ad whose time arrives later but not one without a length", () => {
+		const context = { mediaKey: "live:somestreamer" };
+		const normalize = g.normalizeAdMeasurement as (
+			value: unknown,
+			context: unknown,
+		) => unknown;
+		expect(
+			normalize({ id: "stitched-ad-live", durationMilliseconds: 0 }, context),
+		).toMatchObject({ id: "stitched-ad-live", durationMilliseconds: 0 });
+		for (const durationMilliseconds of [undefined, null, "0", -1, Number.NaN])
+			expect(
+				normalize({ id: "stitched-ad-live", durationMilliseconds }, context),
+			).toBeNull();
+	});
+
+	it("saves passing ad time less often than a newly counted ad", () => {
+		vi.useFakeTimers();
+		try {
+			const persisted = () =>
+				runtimeMessages.filter(
+					(message) => message.type === "ttvab-persist-counters",
+				).length;
+			const report = (measurements: unknown[]) =>
+				handlePageMessage({
+					type: "ttvab-ad-seconds",
+					detail: {
+						mediaKey: "live:somestreamer",
+						measurements,
+						savedMilliseconds: 2000,
+					},
+				});
+			report([]);
+			vi.advanceTimersByTime(4000);
+			expect(persisted()).toBe(0);
+			vi.advanceTimersByTime(1000);
+			expect(persisted()).toBe(1);
+			report([{ id: "stitched-ad-next", durationMilliseconds: 0 }]);
+			vi.advanceTimersByTime(200);
+			expect(persisted()).toBe(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("saves pending ad time when the page closes", () => {
+		handlePageMessage({
+			type: "ttvab-ad-seconds",
+			detail: {
+				mediaKey: "live:somestreamer",
+				measurements: [],
+				savedMilliseconds: 2000,
+			},
+		});
+		expect(runtimeMessages).toEqual([]);
+		handlePageMessage({ type: "ttvab-flush-counters" });
+		expect(
+			runtimeMessages.find(
+				(message) => message.type === "ttvab-persist-counters",
+			)?.detail,
+		).toMatchObject({ adTimeDeltas: { somestreamer: 2000 } });
 	});
 
 	it("ignores retired aggregate seconds and keeps per-ad records", () => {

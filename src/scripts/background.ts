@@ -523,7 +523,12 @@ function normalizeAdMeasurement(value) {
 	const channel = mediaKey?.startsWith("live:")
 		? mediaKey.slice(5)
 		: normalizeChannelName(safeValue?.channel);
-	if (!id || !mediaKey || durationMilliseconds <= 0) return null;
+	if (
+		!id ||
+		!mediaKey ||
+		(durationMilliseconds <= 0 && safeValue?.durationMilliseconds !== 0)
+	)
+		return null;
 	const position =
 		typeof safeValue?.position === "string" &&
 		/^\d{1,3}$/.test(safeValue.position)
@@ -769,7 +774,17 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 		MAX_AD_MEASUREMENTS_PER_FLUSH,
 	);
 
-	if (adsDelta <= 0 && !hasWatchDeltas && adMeasurements.length === 0) {
+	const adTimeDeltas = normalizeChannelDeltaMap(
+		safeDetail?.adTimeDeltas,
+		MAX_AD_MILLISECONDS_PER_FLUSH,
+	);
+
+	if (
+		adsDelta <= 0 &&
+		!hasWatchDeltas &&
+		adMeasurements.length === 0 &&
+		Object.keys(adTimeDeltas).length === 0
+	) {
 		return { ok: true, counts: null, newUnlocks: [] };
 	}
 
@@ -892,7 +907,19 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 			stats.channels[measurement.channel] = entry;
 		}
 	}
-	if (adsDelta <= 0 && watchSecondsDelta <= 0 && measuredAdsDelta <= 0) {
+	for (const [channelName, milliseconds] of Object.entries(adTimeDeltas)) {
+		const entry = normalizeChannelEntry(stats.channels[channelName]);
+		entry.adMilliseconds += milliseconds;
+		entry.lastActive = now;
+		stats.channels[channelName] = entry;
+		adMillisecondsDelta += milliseconds;
+	}
+	if (
+		adsDelta <= 0 &&
+		watchSecondsDelta <= 0 &&
+		measuredAdsDelta <= 0 &&
+		adMillisecondsDelta <= 0
+	) {
 		return { ok: true, counts: { ads: baseAds }, newUnlocks: [] };
 	}
 	recentAdMeasurements = normalizeRecentAdMeasurements(recentAdMeasurements);

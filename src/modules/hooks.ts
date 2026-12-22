@@ -34,6 +34,7 @@ const _MAX_PAGE_SIDE_VARIANT_CODECS = 200;
 const _pageSidePlaybackOwnerByUrl = new Map();
 const _pageAdCycleControlByMediaKey = new Map();
 const _pageAdOccurrences = new Map<string, TTVABAdOccurrence[]>();
+let _lastAdTimeSavedAt = 0;
 const _trackedExtensionBlobUrls = new Set<string>();
 const _CRASHED_WORKER_RECOVERY_MESSAGE_KEYS = new Set([
 	"CancelFetchRequest",
@@ -7516,6 +7517,8 @@ function _hookWorker() {
 								data.mediaKey,
 								cycleStartedAt,
 							);
+							const countsTimeAsItPasses =
+								_normalizeMediaKey(data.mediaKey)?.startsWith("live:") === true;
 							const measurements = Array.isArray(data.measurements)
 								? data.measurements
 										.slice(0, 50)
@@ -7580,7 +7583,9 @@ function _hookWorker() {
 											}
 											return {
 												id,
-												durationMilliseconds,
+												durationMilliseconds: countsTimeAsItPasses
+													? 0
+													: durationMilliseconds,
 												...(startDateMilliseconds
 													? { startDateMilliseconds }
 													: position
@@ -7590,9 +7595,20 @@ function _hookWorker() {
 										})
 										.filter(Boolean)
 								: [];
-							if (measurements.length > 0) {
+							const now = Date.now();
+							const savedAt = Math.min(now, Number(data.savedAt) || 0);
+							if (_lastAdTimeSavedAt > now) _lastAdTimeSavedAt = 0;
+							const savedMilliseconds = countsTimeAsItPasses
+								? Math.min(
+										_normalizeCount(data.savedMilliseconds),
+										_normalizeCount(savedAt - _lastAdTimeSavedAt),
+									)
+								: 0;
+							if (savedMilliseconds > 0) _lastAdTimeSavedAt = savedAt;
+							if (measurements.length > 0 || savedMilliseconds > 0) {
 								_sendBridgeMessage("ttvab-ad-seconds", {
 									measurements,
+									...(savedMilliseconds ? { savedMilliseconds } : {}),
 									cycleStartedAt,
 									channel: data.channel || _getAdOwnerChannel(data.mediaKey),
 									mediaKey: data.mediaKey || null,

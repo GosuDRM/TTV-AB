@@ -399,6 +399,7 @@ const VOD_OWNER_WAIT_MS = 4000;
 let pendingWatchSeconds = createChannelsMap();
 let pendingWatchIntervals = createChannelsMap();
 let pendingAdMeasurements = new Map();
+let pendingAdTime = createChannelsMap();
 let flushTimeout = null;
 let flushDueAt = 0;
 let didMigrateLegacyPersistedCounterFlushes = false;
@@ -453,7 +454,12 @@ function normalizeAdMeasurement(value, fallbackContext = null) {
 		normalizeChannelName(safeValue?.channel) ||
 		normalizeChannelName(safeFallback?.channel) ||
 		(mediaKey?.startsWith("live:") ? mediaKey.slice(5) : null);
-	if (!id || !mediaKey || durationMilliseconds <= 0) return null;
+	if (
+		!id ||
+		!mediaKey ||
+		(durationMilliseconds <= 0 && safeValue?.durationMilliseconds !== 0)
+	)
+		return null;
 	const position =
 		typeof safeValue?.position === "string" &&
 		/^\d{1,3}$/.test(safeValue.position)
@@ -533,9 +539,18 @@ function normalizePersistedCounterFlushEntry(value) {
 		MAX_PENDING_AD_MEASUREMENTS,
 	);
 
+	const adTimeDeltas = mergeChannelDeltaMaps(
+		createChannelsMap(),
+		safeValue?.adTimeDeltas,
+	);
+	const hasAdTimeDeltas = Object.keys(adTimeDeltas).length > 0;
+
 	if (
 		!flushId ||
-		(adsDelta <= 0 && !hasWatchDeltas && adMeasurements.length === 0)
+		(adsDelta <= 0 &&
+			!hasWatchDeltas &&
+			!hasAdTimeDeltas &&
+			adMeasurements.length === 0)
 	) {
 		return null;
 	}
@@ -556,6 +571,7 @@ function normalizePersistedCounterFlushEntry(value) {
 	if (adMeasurements.length > 0) {
 		entry.adMeasurements = adMeasurements;
 	}
+	if (hasAdTimeDeltas) entry.adTimeDeltas = adTimeDeltas;
 	return entry;
 }
 
@@ -1026,6 +1042,7 @@ function resetPendingCounters(keepVodOwners = false) {
 	pendingWatchSeconds = createChannelsMap();
 	pendingWatchIntervals = createChannelsMap();
 	pendingAdMeasurements = new Map();
+	pendingAdTime = createChannelsMap();
 }
 
 function discardCounterWorkForTurboMode() {
@@ -1154,11 +1171,18 @@ function flushCounters(
 	const watchDeltas = pendingWatchSeconds;
 	const watchIntervals = pendingWatchIntervals;
 	const adMeasurements = Array.from(pendingAdMeasurements.values());
+	const adTimeDeltas = pendingAdTime;
 
 	resetPendingCounters(options.waitForOwners);
 
 	const hasWatchDeltas = Object.keys(watchDeltas).length > 0;
-	if (adsDelta === 0 && !hasWatchDeltas && adMeasurements.length === 0) {
+	const hasAdTimeDeltas = Object.keys(adTimeDeltas).length > 0;
+	if (
+		adsDelta === 0 &&
+		!hasWatchDeltas &&
+		!hasAdTimeDeltas &&
+		adMeasurements.length === 0
+	) {
 		return;
 	}
 
@@ -1176,6 +1200,7 @@ function flushCounters(
 	if (adMeasurements.length > 0) {
 		detail.adMeasurements = adMeasurements;
 	}
+	if (hasAdTimeDeltas) detail.adTimeDeltas = adTimeDeltas;
 	const payload = {
 		type: "ttvab-persist-counters",
 		detail,
@@ -1189,6 +1214,7 @@ function hasPendingCounters() {
 		pendingAdsDelta > 0 ||
 		pendingVodAds.size > 0 ||
 		pendingAdMeasurements.size > 0 ||
+		Object.keys(pendingAdTime).length > 0 ||
 		Object.keys(pendingWatchSeconds).length > 0
 	);
 }
@@ -1607,6 +1633,22 @@ function handlePageBridgeMessage(rawMessage) {
 			if (pendingAdMeasurements.size >= MAX_PENDING_AD_MEASUREMENTS)
 				flushCounters({ waitForOwners: true });
 			pendingAdMeasurements.set(measurementKey, measurement);
+		}
+		const savedMilliseconds = Math.min(
+			normalizeCount(detail?.savedMilliseconds),
+			600000,
+			typeof message.occurredAt === "number"
+				? message.occurredAt - counterEventsSince
+				: 600000,
+		);
+		if (
+			savedMilliseconds > 0 &&
+			measurementContext.mediaKey?.startsWith("live:")
+		) {
+			mergeChannelDeltaMaps(pendingAdTime, {
+				[measurementContext.mediaKey.slice(5)]: savedMilliseconds,
+			});
+			scheduleFlush(WATCH_FLUSH_DELAY_MS);
 		}
 		if (measurements.length > 0) {
 			scheduleFlush();

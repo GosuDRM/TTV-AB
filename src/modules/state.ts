@@ -193,10 +193,14 @@ function _mergePendingBridgeCounterMessages(target, incoming) {
 			measurements.push(measurement);
 			if (measurements.length > 50) return false;
 		}
+		const savedMilliseconds =
+			_normalizeCount(targetDetail.savedMilliseconds) +
+			_normalizeCount(incomingDetail.savedMilliseconds);
 		target.detail = {
 			...targetDetail,
 			...incomingDetail,
 			measurements,
+			...(savedMilliseconds ? { savedMilliseconds } : {}),
 		};
 		return true;
 	}
@@ -694,7 +698,10 @@ function _isWorkerEvent(
 			});
 		case "AdSecondsBlocked":
 			return (
-				_hasWorkerMessageFields(message) &&
+				_hasWorkerMessageFields(message, {
+					savedMilliseconds: "number",
+					savedAt: "number",
+				}) &&
 				(message.measurements === undefined ||
 					Array.isArray(message.measurements))
 			);

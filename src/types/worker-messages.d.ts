@@ -213,6 +213,8 @@ type TTVABWorkerEventPayloads = {
 			position?: string;
 			roll?: string;
 		}[];
+		savedMilliseconds?: number;
+		savedAt?: number;
 	};
 	AdPodProgress: Partial<TTVABAdPodProgress>;
 	AdDetected: {
@@ -277,7 +279,11 @@ type TTVABReceivedWorkerEvent = {
 					};
 				}
 			: Key extends "AdSecondsBlocked"
-				? { measurements?: unknown[] }
+				? {
+						measurements?: unknown[];
+						savedMilliseconds?: number;
+						savedAt?: number;
+					}
 				: Key extends "BackupSessionsObserved"
 					? { sessions: unknown[] }
 					: TTVABWorkerEventPayloads[Key]);

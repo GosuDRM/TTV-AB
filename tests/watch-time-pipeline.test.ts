@@ -294,6 +294,58 @@ describe("ad counters queued before the bridge connects", () => {
 	});
 
 	it.each(["reset", "turbo"])(
+		"counts only the ad time after a %s in the middle of an ad",
+		async (boundary) => {
+			const app = setup(boundary === "turbo");
+			runInContext("_bridgePort = null", app.page);
+			const send = runInContext("_sendBridgeMessage", app.page);
+			const passSeconds = (count: number) => {
+				for (let index = 0; index < count; index += 2) {
+					app.advance(2000);
+					send("ttvab-ad-seconds", {
+						mediaKey: "live:testchannel",
+						cycleStartedAt: 1000,
+						measurements: [],
+						savedMilliseconds: 2000,
+					});
+				}
+			};
+			passSeconds(10);
+			app.advance(1500);
+			if (boundary === "turbo") app.toggle(false);
+			else {
+				await runInContext("resetStatistics()", app.background);
+				runInContext(
+					"handleStorageChanges({ttvStatsResetAt:{newValue:Date.now()}},'local')",
+					app.bridge,
+				);
+			}
+			app.advance(-1500);
+			passSeconds(8);
+			await reconnect(app);
+			expect(app.stored.ttvStats).toMatchObject({
+				measuredAds: 0,
+				adMillisecondsSaved: 6500,
+			});
+			expect(app.stored.ttvStats.channels.testchannel).toMatchObject({
+				adMilliseconds: 6500,
+			});
+		},
+	);
+
+	it("adds nothing for ad time that passes while Turbo is on", async () => {
+		const app = setup();
+		runInContext("_sendBridgeMessage", app.page)("ttvab-ad-seconds", {
+			mediaKey: "live:testchannel",
+			cycleStartedAt: 1000,
+			measurements: [],
+			savedMilliseconds: 2000,
+		});
+		await app.flush();
+		expect(app.stored.ttvStats).not.toHaveProperty("adMillisecondsSaved");
+	});
+
+	it.each(["reset", "turbo"])(
 		"counts only new ads when the queue spans a %s boundary",
 		async (boundary) => {
 			const app = setup(boundary === "turbo");
