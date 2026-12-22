@@ -3103,7 +3103,7 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(15500);
+			await vi.advanceTimersByTimeAsync(17500);
 			const output = await response;
 			expect(output).toContain("/autoplay/360/");
 			expect(output).not.toContain("stitched-ad");
@@ -3111,6 +3111,7 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens).toEqual([
 				...signedInSiteTokens,
 				...signedInOtherTokens,
+				...(roll === "preroll" ? ["picture-by-picture"] : []),
 				"autoplay-signed-out",
 			]);
 			expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(1);
@@ -3259,7 +3260,7 @@ describe.each(["preroll", "midroll"])(
 			expect(f.tokens).toEqual([
 				...signedInSiteTokens,
 				...signedInOtherTokens,
-				"autoplay-signed-out",
+				...(roll === "midroll" ? ["autoplay-signed-out"] : []),
 				"picture-by-picture",
 			]);
 			expect(f.maxInFlight()).toBe(1);
@@ -6104,6 +6105,82 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 	});
 });
 
+describe("first 360p source for a signed-in viewer", () => {
+	const setupStart = (
+		roll: string,
+		authorization = `OAuth ${"a".repeat(30)}`,
+	) => {
+		const f = setupEmergencyBridge(roll);
+		f.state.DisableAutoplayBackup = false;
+		f.state.AuthorizationHeader = authorization;
+		f.control.delayMs = 300;
+		f.control.pictureByPictureClean = true;
+		return f;
+	};
+
+	it("starts a preroll on the signed-in session without asking signed out first", async () => {
+		const f = setupStart("preroll");
+		const start = Date.now();
+		expect(await settlePoll(f.poll())).toContain("/picture-by-picture/360/");
+		expect(Date.now() - start).toBeLessThanOrEqual(1000);
+		expect(f.tokens[0]).toBe("picture-by-picture");
+		expect(f.tokens).not.toContain("autoplay-signed-out");
+	});
+
+	it.each(["ad-marked", "refused"])(
+		"asks signed out in the same search when the signed-in session is %s",
+		async (condition) => {
+			const f = setupStart("preroll");
+			f.control.pictureByPictureClean = condition !== "ad-marked";
+			if (condition === "refused") {
+				const original = f.fetch.getMockImplementation();
+				if (!original) throw new Error("Missing network fixture");
+				f.fetch.mockImplementation(async (input, options) =>
+					String(input).includes("token=picture-by-picture")
+						? new Response(null, { status: 403 })
+						: original(input, options),
+				);
+			}
+			const output = await settlePoll<string>(f.poll());
+			expect(output).toContain("/autoplay/360/");
+			expect(output).not.toContain("stitched-ad");
+			expect(f.tokens.slice(0, 2)).toEqual([
+				"picture-by-picture",
+				"autoplay-signed-out",
+			]);
+			expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
+		},
+	);
+
+	it.each([
+		["a midroll", "midroll", undefined, "autoplay-signed-out"],
+		["a signed-out viewer", "preroll", "", "autoplay"],
+	])(
+		"keeps asking signed out first in %s",
+		async (_case, roll, auth, first) => {
+			const f = setupStart(roll, auth);
+			expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+			expect(f.tokens[0]).toBe(first);
+			expect(f.tokens).not.toContain("picture-by-picture");
+		},
+	);
+
+	it("keeps the served 360p session when a new preroll starts on it", async () => {
+		const f = setupStart("preroll");
+		f.control.pictureByPictureClean = false;
+		expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
+		const entry = f.info.BackupEncodingsM3U8Cache.autoplay;
+		const lead = (cycleStartedAt: number) =>
+			f.context._getLeadBackupTokenVariant(f.info, "autoplay", cycleStartedAt);
+		const nextBreak = Date.now() + 60000;
+		expect(f.info.ActiveBackupPlayerType).toBe("autoplay");
+		expect(lead(nextBreak)).toBeNull();
+		expect(f.info.BackupEncodingsM3U8Cache.autoplay).toBe(entry);
+		f.info.ActiveBackupPlayerType = "site";
+		expect(lead(nextBreak)).toBe("picture-by-picture");
+	});
+});
+
 describe("first autoplay refresh during HD confirmation", () => {
 	it.each(["clean", "ads", "replaced", "late cooldown"])(
 		"keeps the initial bridge and rechecks only its own HD candidate (%s)",
@@ -6114,7 +6191,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 				AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
 			});
 			Object.assign(f.control, {
-				delayMs: 1100,
+				delayMs: 2300,
 				autoplayClean: false,
 				pictureByPictureClean: true,
 				ps4Clean: true,
@@ -6149,7 +6226,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 			expect(first).toContain("/picture-by-picture/360/");
 			expect(log).toHaveBeenCalledWith(
 				expect.stringContaining(
-					"autoplay exhausted its 8s budget during autoplay/picture-by-picture media (2500ms on request, 8000ms total, 0ms past deadline)",
+					"autoplay exhausted its 8s budget during autoplay/picture-by-picture media (3400ms on request, 8000ms total, 0ms past deadline)",
 				),
 				"warning",
 			);
