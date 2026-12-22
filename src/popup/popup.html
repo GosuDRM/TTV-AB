@@ -3716,7 +3716,7 @@
             </div>
             <label class="toggle">
                 <input type="checkbox" id="adTimerToggle" disabled aria-label="Ad Break Timer"
-                    title="Shows how long the ad break has been running over the stream.">
+                    title="A timer in the top right of the player shows how long the ad break has lasted.">
                 <span class="slider"></span>
             </label>
         </div>
@@ -3955,8 +3955,8 @@
     <div class="modal-overlay" id="adSpoofingTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="adSpoofingModalTitle">
             <p><strong id="adSpoofingModalTitle" data-i18n="adSpoofing">Ad Spoofing</strong></p>
-            <p data-i18n="adSpoofingDesc">Tells Twitch each blocked ad was watched, so the ad break counts as finished. Outside midrolls, it also downloads the ad in the background without playing it.</p>
-            <p data-i18n="adSpoofingFootnote">It doesn't block ads by itself, and turning it off doesn't affect ad blocking.</p>
+            <p data-i18n="adSpoofingDesc">Tells Twitch that blocked ads were watched. Some ads are also downloaded in the background, but never played.</p>
+            <p data-i18n="adSpoofingFootnote">Ad blocking works without it.</p>
             <button type="button" class="modal-close" id="adSpoofingModalClose" data-i18n="adSpoofingGotIt">Got it</button>
         </div>
     </div>
@@ -3964,8 +3964,8 @@
     <div class="modal-overlay" id="autoplayBackupTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="autoplayBackupModalTitle">
             <p><strong id="autoplayBackupModalTitle" data-i18n="autoplayBackup">Low Quality Fallback</strong></p>
-            <p data-i18n="autoplayBackupDesc">On by default. Shows an ad-free 360p stream first during ad breaks so video returns sooner, then switches to higher quality once it's ad-free. If the break ends at 360p, the player reloads once for full quality.</p>
-            <p data-i18n="autoplayBackupWarning">When off, full quality is tried first, so video can take a few seconds longer to appear during ad breaks. If no full-quality stream is ad-free, 360p can still play in the meantime.</p>
+            <p data-i18n="autoplayBackupDesc">Plays ad-free 360p first during ad breaks so video returns sooner, then switches to higher quality when it can. If a break ends in 360p, the player reloads once for full quality.</p>
+            <p data-i18n="autoplayBackupWarning">When off, video can take a few seconds longer to return, and 360p is only a last resort.</p>
             <button type="button" class="modal-close" id="autoplayBackupModalClose" data-i18n="autoplayBackupGotIt">Got it</button>
         </div>
     </div>
@@ -3982,8 +3982,8 @@
     <div class="modal-overlay" id="adTimerTooltip" hidden>
         <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="adTimerModalTitle">
             <p><strong id="adTimerModalTitle" data-i18n="adTimer">Ad Break Timer</strong></p>
-            <p data-i18n="adTimerDetails">Off by default. The timer in the top right shows “Checking stream” while Twitch’s stream is being checked for ads, then “Returning to stream” until playback resumes.</p>
-            <p data-i18n="adTimerFootnote">It can't tell when the break will end, and it doesn't affect ad blocking or playback.</p>
+            <p data-i18n="adTimerDesc">A timer in the top right of the player shows how long the ad break has lasted.</p>
+            <p data-i18n="adTimerFootnote">It can't tell when the break will end.</p>
             <button type="button" class="modal-close" id="adTimerModalClose" data-i18n="adTimerGotIt">Got it</button>
         </div>
     </div>

@@ -82,7 +82,6 @@ function loadPopupExplanations() {
 			autoplayBackupInfoLabel: string;
 			adTimerInfoLabel: string;
 			adTimerDesc: string;
-			adTimerDetails: string;
 			adTimerFootnote: string;
 			autoplayBackupDesc: string;
 			autoplayBackupWarning: string;
@@ -910,20 +909,19 @@ describe("popup info dialogs", () => {
 });
 
 describe("popup setting explanations", () => {
-	it("describes the optional timer as off by default without an elapsed label", () => {
-		const { html, translations } = loadPopupExplanations();
+	it("explains what the timer counts and that it can't predict the end of the break", () => {
+		const { html, source, translations } = loadPopupExplanations();
 		const english = translations.en;
-		expect(english.adTimerDetails).toContain("Off by default.");
-		expect(english.adTimerDetails).toContain("Checking stream");
-		expect(english.adTimerDetails).toContain("Returning to stream");
-		for (const text of [
-			english.adTimerDesc,
-			english.adTimerDetails,
-			english.adTimerFootnote,
-		]) {
-			expect(text).not.toMatch(/elapsed?/i);
-			expect(html).toContain(text);
+		expect(english.adTimerDesc).toContain("how long the ad break has lasted");
+		expect(english.adTimerFootnote).toContain(
+			"can't tell when the break will end",
+		);
+		for (const key of ["adTimerDesc", "adTimerFootnote"] as const) {
+			expect(english[key]).not.toMatch(/elapsed?/i);
+			expect(html).toContain(`data-i18n="${key}">${english[key]}</p>`);
 		}
+		expect(html).toContain(`title="${english.adTimerDesc}"`);
+		expect(source).toContain(JSON.stringify(english.adTimerDesc));
 	});
 
 	it("explains Turbo Mode as pausing counters without changing ad blocking", () => {
@@ -958,13 +956,12 @@ describe("popup setting explanations", () => {
 		const { html, source, translations } = loadPopupExplanations();
 		const english = translations.en;
 
-		expect(english.adSpoofingDesc).toContain("each blocked ad was watched");
+		expect(english.adSpoofingDesc).toContain("blocked ads were watched");
 		expect(english.adSpoofingDesc).toContain(
-			"Outside midrolls, it also downloads the ad in the background without playing it.",
+			"Some ads are also downloaded in the background, but never played.",
 		);
-		expect(english.adSpoofingFootnote).toContain("doesn't block ads by itself");
 		expect(english.adSpoofingFootnote).toContain(
-			"turning it off doesn't affect ad blocking",
+			"Ad blocking works without it.",
 		);
 		expect(english.adSpoofingFootnote).not.toMatch(/signals stop/);
 		expect(html).toContain(
@@ -980,25 +977,21 @@ describe("popup setting explanations", () => {
 		const { html, translations } = loadPopupExplanations();
 		const english = translations.en;
 
-		expect(english.autoplayBackupDesc).toContain("On by default.");
 		expect(english.autoplayBackupDesc).toContain(
-			"Shows an ad-free 360p stream first",
+			"Plays ad-free 360p first during ad breaks",
 		);
 		expect(english.autoplayBackupDesc).toContain(
-			"switches to higher quality once it's ad-free",
+			"switches to higher quality when it can",
 		);
 		expect(english.autoplayBackupDesc).toContain(
-			"If the break ends at 360p, the player reloads once",
+			"If a break ends in 360p, the player reloads once",
 		);
 		expect(english.autoplayBackupDesc).not.toMatch(/autoplay/i);
 		expect(english.autoplayBackupWarning).toContain(
-			"When off, full quality is tried first",
+			"When off, video can take a few seconds longer to return",
 		);
 		expect(english.autoplayBackupWarning).toContain(
-			"video can take a few seconds longer to appear during ad breaks",
-		);
-		expect(english.autoplayBackupWarning).toContain(
-			"360p can still play in the meantime",
+			"360p is only a last resort",
 		);
 		expect(english.autoplayBackupWarning).not.toMatch(/preview/i);
 		expect(html).toContain(
