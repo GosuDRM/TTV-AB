@@ -668,6 +668,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		pictureByPicturePlayerStatus: 200,
 		preBreakClean: false,
 		keptClean: false,
+		viewerSessionClean: [] as string[],
 	};
 	const requests: string[] = [];
 	let inFlight = 0;
@@ -783,11 +784,14 @@ function setupEmergencyBridge(roll = "preroll") {
 														? !control.ps5Clean
 														: type === "mobile_feed"
 															? !control.mobileFeedClean
-															: !control.normalClean ||
-																Boolean(
-																	control.normalPlayerType &&
-																		control.normalPlayerType !== type,
-																),
+															: !control.viewerSessionClean.includes(
+																	signedOutSession ? "" : type,
+																) &&
+																(!control.normalClean ||
+																	Boolean(
+																		control.normalPlayerType &&
+																			control.normalPlayerType !== type,
+																	)),
 			),
 		);
 	});
@@ -5815,6 +5819,124 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 		expect(output).toContain("/site-android/1080/");
 		expect([f.asks("android"), f.asks("signed-out")]).toEqual([2, 1]);
 	});
+
+	const midrollSources = [
+		"site",
+		"channel_home_live",
+		"dashboard",
+		"embed",
+		"popout",
+		"mobile_web",
+		"autoplay",
+	];
+	const viewerSessions = [
+		"channel_home_live",
+		"dashboard",
+		"popout",
+		"mobile_feed-android",
+	];
+	const countOf = (values: string[], value: string) =>
+		values.filter((entry) => entry === value).length;
+
+	it.each([
+		["channel_home_live", "channel_home_live"],
+		["dashboard", "dashboard"],
+		["popout", "popout"],
+		["mobile_web", "mobile_feed-android"],
+	])(
+		"returns to HD with %s during a midroll when the site source has ads",
+		async (type, session) => {
+			const f = setupSignedInMidroll({ viewerSessionClean: [session] });
+			f.state.BackupPlayerTypes = midrollSources;
+			const output = await f.pollUntil((text) => text.includes("/1080/"), 24);
+			expect(output).toContain(`/${session}/1080/`);
+			expect(f.info.LastCleanBackupPlayerType).toBe(type);
+			expect(countOf(f.tokens, session)).toBe(1);
+			expect(f.tokens).not.toContain(`${type}-signed-out`);
+			expect(f.tokens).not.toContain("embed");
+			expect(f.info.FailedBackupPlayerTypes.has(type)).toBe(false);
+		},
+	);
+
+	it("still checks each source the usual way in the same search when its first session has ads, and does not repeat that session", async () => {
+		const f = setupSignedInMidroll();
+		f.state.BackupPlayerTypes = midrollSources;
+		await f.pollUntil(() => f.tokens.includes("mobile_feed-signed-out"), 24);
+		expect(f.tokens.slice(f.tokens.indexOf("channel_home_live"))).toEqual([
+			"channel_home_live",
+			"channel_home_live-signed-out",
+			"dashboard",
+			"dashboard-signed-out",
+			"embed-signed-out",
+			"popout",
+			"popout-signed-out",
+			"mobile_feed-android",
+			"mobile_web-signed-out",
+			"mobile_feed-signed-out",
+		]);
+		expect(f.info.BackupAdMarkedRetries.get("popout")?.count).toBe(1);
+		await f.pollUntil(() => countOf(f.tokens, "popout-signed-out") > 1, 40);
+		for (const session of viewerSessions)
+			expect(countOf(f.tokens, session)).toBe(1);
+	});
+
+	it("still checks a source the usual way when its first session gets ads before HD starts", async () => {
+		const f = setupSignedInMidroll({ viewerSessionClean: ["popout"] });
+		f.state.BackupPlayerTypes = ["site", "popout", "autoplay"];
+		await f.pollUntil(() => f.info._BackupProbation?.type === "popout", 24);
+		expect(f.tokens).not.toContain("popout-signed-out");
+		f.control.viewerSessionClean = [];
+		await f.pollUntil(() => f.info._BackupProbation === null);
+		expect(countOf(f.tokens, "popout")).toBe(1);
+		expect(countOf(f.tokens, "popout-signed-out")).toBe(1);
+		expect(f.info.BackupAdMarkedRetries.get("popout")?.count).toBe(1);
+		expect(f.info._BackupPinFlipCount || 0).toBe(0);
+	});
+
+	it("asks for each session once when Twitch refuses the usual requests during a midroll", async () => {
+		const f = setupSignedInMidroll({ signedOutUsherStatus: 403 });
+		f.state.BackupPlayerTypes = midrollSources;
+		await f.pollUntil(() => f.tokens.includes("mobile_feed-android"), 24);
+		for (const session of viewerSessions)
+			expect(countOf(f.tokens, session)).toBe(1);
+	});
+
+	it("returns to HD during a midroll when the 360p stream has ads too", async () => {
+		const f = setupSignedInMidroll({
+			autoplayClean: false,
+			viewerSessionClean: ["popout"],
+		});
+		f.state.BackupPlayerTypes = midrollSources;
+		expect(await f.pollUntil((text) => text.includes("/1080/"), 24)).toContain(
+			"/popout/1080/",
+		);
+	});
+
+	it.each([
+		["a preroll", "preroll", "OAuth 0123456789abcdefghijklmnopqrst"],
+		["a signed-out viewer's midroll", "midroll", ""],
+	])(
+		"keeps the usual source order during %s",
+		async (_label, roll, authorization) => {
+			const f = setupSignedInMidroll({}, roll);
+			f.state.AuthorizationHeader = authorization;
+			f.state.BackupPlayerTypes = midrollSources;
+			await f.pollUntil(
+				() => f.requests.some((url) => url.includes("/mobile_feed/")),
+				24,
+			);
+			const asked = f.fetch.mock.calls.flatMap(([input, options]) => {
+				if (!String(input).includes("gql.twitch.tv")) return [];
+				const { playerType } = JSON.parse(String(options?.body)).variables;
+				return midrollSources.slice(1).includes(playerType) ||
+					playerType === "mobile_feed"
+					? [tokenVariantOf(options, String(f.state.GQLDeviceID || "oauth"))]
+					: [];
+			});
+			expect(asked.length).toBeGreaterThan(5);
+			expect(new Set(asked)).toEqual(new Set(["signed-out"]));
+		},
+	);
 
 	it("does not let an Android session that never answers block the site source", async () => {
 		const f = setupSignedInMidroll({
