@@ -13,7 +13,7 @@ Changed
 
 - **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
 - **Ad Break Timer** - The timer now shows an estimate of the ad time left alongside the elapsed time when Twitch provides enough information.
-- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it.
+- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it. The readable details now come first, each break shows when it started, and format checks only mention a problem if your browser expects one.
 
 Fixed
 
