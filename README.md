@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v48.0.1 - 2026-12-22
+
+- **Midroll Playback** - The player now matches ad-free video to the stream by Twitch's segment numbers. After an ad, Twitch's clock can be off by up to about 2 seconds, which made a ready backup look too old and could freeze the video when the next break started. HEVC and AV1 streams keep the earlier clock check.
+- **HD Recovery** - When the stream Twitch sends its Android app gets its own ad during a mid-stream break, the player can request a new one after 5 seconds. Before, it was requested only once per break, which could leave you on 360p until the break ended.
+- **HD During Midrolls** - If you are signed in and 360p is playing during a mid-stream break, the player now checks the stream Twitch sends its Android app before other HD sources, so HD can return sooner.
+- **Returning to HD** - When HD is ready just after a 360p update, the player waits up to a quarter of a second for it instead of continuing with 360p.
+- **Generate Log** - Small clock differences and quality changes that need no attention no longer appear as warnings. When a backup is refused several times in a row, the log now keeps where the last five attempts ended.
+
 ### v48.0.0 - 2026-12-22
 
 - **Backup Playback** - After a quality fails, the player rechecks it every 10 seconds. Before, it waited 15 seconds and then checked on every update, which could slow down the quality that was playing. Each recheck is limited to 1 second.
@@ -93,17 +101,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Midroll Playback** - When Twitch and the 360p backup agree on how much of the stream has played but their timestamps differ, the player can switch sooner. This can prevent a pause or a short skip at the start of a break.
 - **HD Recovery** - After a slow first quality check, the player can detect ads on a backup sooner and move on to the next source.
 - **Returning to HD** - While the player checks Twitch's stream, it can switch to a verified HD backup as soon as it is ready. A slow HD check still lets the 360p stream keep playing.
-
-### v47.0.0 - 2026-12-21
-
-- **Returning After Ads** - If Twitch's stream overlaps video already played from the backup, the player can check once more for the next segment. This can shorten the wait on “Checking stream” without replaying video.
-- **Returning to the Stream** - The player now tracks consecutive ad groups separately, even when they have the same number of ads or use different numbering. This helps prevent an early switch back to the stream.
-- **Ad Order** - The player uses ad start times to identify the latest group when updates arrive late or ads are listed out of order.
-- **Repeated Ad IDs** - When two ads share an ID but have conflicting details, the player waits for clearer evidence that the break has ended.
-- **Backup Quality** - During ad breaks, the player tries compatible qualities at 360p or higher before falling back to a lower resolution.
-- **Backup Playback** - If one quality fails to load, the player can try another on the same source. Once it finds a working quality, it skips the failed ones for 15 seconds.
-- **Ad Counts and Time Saved** - When Twitch omits start times, each ad slot counts once per break. Slots labeled `1` and `01` count as one, and the same ad can count again in a later break.
-- **Generate Log** - After a retry, the log now shows whether playback returned to Twitch's stream, stayed on the backup or continued with a silent hold.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
