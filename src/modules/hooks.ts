@@ -9143,6 +9143,14 @@ function _isPauseAdRequest(urlStr) {
 	}
 }
 
+function _logBlockedPauseAd(urlStr: string) {
+	const label = _getClientSideAdRequestLogLabel(
+		urlStr,
+		__TTVAB_STATE__.PageMediaKey,
+	);
+	if (label) _log(`${label}; TTV AB answered that there is no ad`, "success");
+}
+
 function _getVodAdRequest(urlStr, mediaKeyOrResolver) {
 	if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) return null;
 	const resolveMediaKey =
@@ -9394,14 +9402,20 @@ function _hookMainFetch() {
 		const emptyVastResponseUrl =
 			"data:application/xml,%3CVAST%20version%3D%223.0%22%3E%3C%2FVAST%3E";
 		window.XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-			const blockedRequest =
+			const isBlockable =
+				__TTVAB_STATE__.IsAdStrippingEnabled === true &&
 				String(method || "")
 					.trim()
-					.toUpperCase() === "GET"
-					? _getVodAdRequest(url, _getPageVodAdMediaKey)
-					: null;
+					.toUpperCase() === "GET";
+			const blockedRequest = isBlockable
+				? _getVodAdRequest(url, _getPageVodAdMediaKey)
+				: null;
 			if (blockedRequest) {
 				_recordBlockedVodAdRequest(blockedRequest);
+				return realXhrOpen.call(this, method, emptyVastResponseUrl, ...rest);
+			}
+			if (isBlockable && _isPauseAdRequest(String(url))) {
+				_logBlockedPauseAd(String(url));
 				return realXhrOpen.call(this, method, emptyVastResponseUrl, ...rest);
 			}
 			_observeClientSideAdXhr(
@@ -9549,12 +9563,7 @@ function _hookMainFetch() {
 				if (blockedVodAdRequest) {
 					_recordBlockedVodAdRequest(blockedVodAdRequest);
 				} else {
-					const label = _getClientSideAdRequestLogLabel(
-						urlStr,
-						__TTVAB_STATE__.PageMediaKey,
-					);
-					if (label)
-						_log(`${label}; TTV AB answered that there is no ad`, "success");
+					_logBlockedPauseAd(urlStr);
 				}
 				return new Response(null, {
 					status: 204,

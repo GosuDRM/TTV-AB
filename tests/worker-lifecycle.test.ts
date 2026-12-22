@@ -9558,6 +9558,13 @@ describe("client-side ad requests on live pages", () => {
 				expect(response.status).toBe(204);
 				expect(await response.text()).toBe("");
 			}
+			for (const request of [pauseAd, new URL(pauseAd)]) {
+				new window.XMLHttpRequest().open("GET", request);
+				expect(nativeOpen).toHaveBeenLastCalledWith(
+					"GET",
+					"data:application/xml,%3CVAST%20version%3D%223.0%22%3E%3C%2FVAST%3E",
+				);
+			}
 			expect(nativeFetch).not.toHaveBeenCalled();
 			expect(increment).not.toHaveBeenCalled();
 			expect(adLogs()).toEqual([
@@ -9577,14 +9584,21 @@ describe("client-side ad requests on live pages", () => {
 	it("lets pause ads through on allowed channels and with blocking off, and leaves look-alikes alone", async () => {
 		const pauseAd = "https://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS&bp=midroll";
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		const opensUnchanged = (url: string, method = "GET") => {
+			new window.XMLHttpRequest().open(method, url);
+			expect(nativeOpen).toHaveBeenLastCalledWith(method, url);
+		};
 		for (const request of [
 			"https://edge.ads.twitch.tv/ads?afmt=HEADLINER&bp=PAUSE_ADS",
 			"https://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS_V2",
 			"https://edge.ads.twitch.tv.example/ads?afmt=PAUSE_ADS",
 			"http://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS",
 			"https://example.invalid/ads?afmt=PAUSE_ADS",
-		])
+		]) {
 			expect(await (await window.fetch(request)).text()).toBe("native");
+			opensUnchanged(request);
+		}
+		opensUnchanged(pauseAd, "POST");
 		expect(
 			await (
 				await window.fetch(pauseAd, { method: "POST", body: "{}" })
@@ -9592,9 +9606,11 @@ describe("client-side ad requests on live pages", () => {
 		).toBe("native");
 		state.AdsAllowedChannels = ["testchannel"];
 		expect(await (await window.fetch(pauseAd)).text()).toBe("native");
+		opensUnchanged(pauseAd);
 		state.AdsAllowedChannels = [];
 		state.IsAdStrippingEnabled = false;
 		expect(await (await window.fetch(pauseAd)).text()).toBe("native");
+		opensUnchanged(pauseAd);
 		expect(nativeFetch).toHaveBeenCalledTimes(8);
 		state.IsAdStrippingEnabled = true;
 		expect((await window.fetch(pauseAd)).status).toBe(204);
