@@ -408,9 +408,9 @@ describe("achievement toast order and place", () => {
 	it("shows achievements unlocked together one after another", async () => {
 		for (const id of ["block_10", "channels_5", "channels_5"]) show(id);
 		expect(shownName()).toBe("Blocker");
-		await vi.advanceTimersByTimeAsync(5500);
+		await vi.advanceTimersByTimeAsync(3500);
 		expect(shownName()).toBe("Explorer");
-		await vi.advanceTimersByTimeAsync(5500);
+		await vi.advanceTimersByTimeAsync(3500);
 		expect(toast()).toBeNull();
 	});
 
@@ -418,7 +418,7 @@ describe("achievement toast order and place", () => {
 		show("block_10");
 		show("channels_5");
 		toast()?.remove();
-		await vi.advanceTimersByTimeAsync(5500);
+		await vi.advanceTimersByTimeAsync(3500);
 		expect(shownName()).toBe("Explorer");
 	});
 
@@ -448,10 +448,10 @@ describe("achievement toast order and place", () => {
 		show("block_10");
 		show("channels_5");
 		T<(paused: boolean) => void>("_setPageStatsPaused")(true);
-		await vi.advanceTimersByTimeAsync(5500);
+		await vi.advanceTimersByTimeAsync(3500);
 		expect(toast()).toBeNull();
 		T<(paused: boolean) => void>("_setPageStatsPaused")(false);
-		await vi.advanceTimersByTimeAsync(5500);
+		await vi.advanceTimersByTimeAsync(3500);
 		expect(toast()).toBeNull();
 	});
 });
@@ -481,7 +481,9 @@ describe("achievement toast motion", () => {
 		expect(css).toContain(
 			"@media (prefers-reduced-motion:reduce){#ttvab-achievement,#ttvab-achievement .ach-icon,#ttvab-achievement .ach-name{animation:none}#ttvab-achievement.leaving{animation:none;visibility:hidden}}",
 		);
-		await vi.advanceTimersByTimeAsync(5000);
+		await vi.advanceTimersByTimeAsync(2999);
+		expect(toast?.classList.contains("leaving")).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
 		expect(toast?.classList.contains("leaving")).toBe(true);
 		expect(toast?.style.animation).toBe("");
 		expect(toast?.isConnected).toBe(true);
