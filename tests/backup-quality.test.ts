@@ -655,6 +655,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		ps4Clean: false,
 		ps4UsherStatus: 200,
 		androidClean: false,
+		androidUsherStatus: 200,
 		slowTokenPlatform: "",
 		slowTokenDelayMs: 0,
 		iosClean: false,
@@ -732,6 +733,8 @@ function setupEmergencyBridge(roll = "preroll") {
 			const type = signedOut ? token.slice(0, -"-signed-out".length) : token;
 			if (type === "site-ps4" && control.ps4UsherStatus !== 200)
 				return new Response(null, { status: control.ps4UsherStatus });
+			if (type === "site-android" && control.androidUsherStatus !== 200)
+				return new Response(null, { status: control.androidUsherStatus });
 			if (signedOut && control.signedOutUsherStatus !== 200)
 				return new Response(null, { status: control.signedOutUsherStatus });
 			const body = master(
@@ -2990,7 +2993,7 @@ describe.each(["preroll", "midroll"])(
 			expect(renewedOutput).not.toContain("stitched-ad");
 		});
 
-		it("asks for the Android site session once per break when it has ads too", async () => {
+		it("asks for an Android site session with ads again only in a later midroll search", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			const response = f.poll();
@@ -3018,9 +3021,12 @@ describe.each(["preroll", "midroll"])(
 				f.tokens.filter((type) => type === "site-signed-out").length,
 			).toBeGreaterThan(1);
 			expect(f.tokens).not.toContain("site");
-			expect(f.tokens.filter((type) => type === "site-android")).toHaveLength(
-				1,
-			);
+			const asks = (type: string) =>
+				f.tokens.filter((token) => token === type).length;
+			if (roll === "preroll") expect(asks("site-android")).toBe(1);
+			else expect(asks("site-android")).toBeGreaterThan(1);
+			expect(asks("site-android")).toBeLessThanOrEqual(asks("site-signed-out"));
+			expect([asks("site-ios"), asks("site-ps5")]).toEqual([1, 1]);
 		});
 
 		it.each([
@@ -3586,6 +3592,7 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			f.control.ps4UsherStatus = 404;
+			f.control.androidUsherStatus = 404;
 			f.control.autoplayClean = false;
 			for (let index = 0; index < 4; index++) {
 				if (index > 0) {
@@ -4057,7 +4064,6 @@ function setupProbation() {
 it("uses the next midroll poll to detect ads on a slow first site check without shortening HD probation", async () => {
 	const f = setupEmergencyBridge("midroll");
 	f.state.DisableAutoplayBackup = false;
-	f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 	f.control.delayMs = 200;
 	f.control.normalClean = true;
 	f.control.normalPlayerType = "site";
@@ -4069,6 +4075,7 @@ it("uses the next midroll poll to detect ads on a slow first site check without 
 	await vi.advanceTimersByTimeAsync(first + 2000 - Date.now());
 	expect(f.info._BackupProbation.cache.tokenVariant).toBe("signed-out");
 	expect(Date.now() - f.info._BackupProbation.at).toBeLessThan(1500);
+	f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 	f.control.normalClean = false;
 	expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
 	await vi.advanceTimersByTimeAsync(900);
@@ -4089,9 +4096,6 @@ it.each([true, false])(
 	async (signedIn) => {
 		const f = setupEmergencyBridge("midroll");
 		f.state.DisableAutoplayBackup = false;
-		f.state.AuthorizationHeader = signedIn
-			? "OAuth 0123456789abcdefghijklmnopqrst"
-			: "";
 		f.control.delayMs = 50;
 		f.control.normalClean = true;
 		f.control.normalPlayerType = "site";
@@ -4104,6 +4108,8 @@ it.each([true, false])(
 		expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe(
 			"signed-out",
 		);
+		if (signedIn)
+			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 		f.control.normalClean = false;
 		await vi.advanceTimersByTimeAsync(1700);
 		expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
@@ -4539,7 +4545,7 @@ describe("HD backup probation through playlist polling", () => {
 			expect(await f.poll()).toContain("/autoplay/360/");
 			await f.info._BackupSearchPromise;
 			expect(f.tokens).toEqual(
-				promotes ? ["site", "site-android"] : ["site", "site-ios", "site-ps5"],
+				promotes ? ["site-android"] : ["site", "site-ios", "site-ps5"],
 			);
 			let output = "";
 			for (let look = 0; look < 12; look++) {
@@ -5575,7 +5581,7 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 			iosClean: true,
 			ps5Clean: true,
 		});
-		const strikes: number[] = [];
+		const strikes: (number | undefined)[] = [];
 		f.context._log = (line: string) => {
 			for (const platform of ["android", "ios", "ps5"] as const) {
 				if (line.includes(`site/${platform} held for a second`))
@@ -5584,13 +5590,184 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 					strikes.push(f.info.BackupAdMarkedRetries.get("site")?.count);
 			}
 		};
-		for (let index = 0; index < 70 && strikes.length < 3; index++) {
+		for (let index = 0; index < 70 && strikes.length < 4; index++) {
 			expect(await settlePoll(f.poll())).not.toContain("stitched-ad");
 			await vi.advanceTimersByTimeAsync(1800);
 		}
-		expect(strikes).toEqual([1, 2, 3]);
-		expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(3);
+		expect(strikes).toEqual([undefined, 1, 1, 2]);
+		expect(f.info.BackupAdMarkedRetries.get("site")?.count).toBe(2);
 	});
+
+	function setupSignedInMidroll(control = {}, roll = "midroll") {
+		const f = setupEmergencyBridge(roll);
+		Object.assign(f.state, {
+			AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+			DisableAutoplayBackup: false,
+		});
+		Object.assign(f.control, { delayMs: 100, ...control });
+		f.context._notePreBreakBackupSession(
+			master("pre-break", "avc1.640033"),
+			"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=pre-break",
+			f.info.MediaKey,
+			f.state.PagePlaybackContextGeneration || 0,
+		);
+		vi.setSystemTime(Date.now() + 1000);
+		const start = Date.now();
+		let polls = 0;
+		const poll = async () => {
+			await vi.advanceTimersByTimeAsync(
+				Math.max(0, start + polls++ * 2000 - Date.now()),
+			);
+			const output = await settlePoll<string>(f.poll());
+			expect(output).not.toContain("stitched-ad");
+			return output;
+		};
+		const pollUntil = async (done: (output: string) => boolean, limit = 12) => {
+			for (let index = 0; index < limit; index++) {
+				const output = await poll();
+				await vi.advanceTimersByTimeAsync(900);
+				if (done(output)) return output;
+			}
+			throw new Error("the expected state was not reached");
+		};
+		const siteAsks = () =>
+			f.fetch.mock.calls.flatMap(([input, options]) =>
+				String(input).includes("gql.twitch.tv") &&
+				JSON.parse(String(options?.body)).variables.playerType === "site"
+					? [tokenVariantOf(options, String(f.state.GQLDeviceID || "oauth"))]
+					: [],
+			);
+		return {
+			...f,
+			start,
+			poll,
+			pollUntil,
+			siteAsks,
+			candidate: () => f.info._BackupProbation?.cache?.tokenVariant ?? null,
+			asks: (platform: string) =>
+				siteAsks().filter((asked) => asked === platform).length,
+		};
+	}
+
+	it("checks the Android site session first during a signed-in viewer's midroll and returns to HD with it", async () => {
+		const f = setupSignedInMidroll({
+			androidClean: true,
+			preBreakClean: true,
+			normalClean: true,
+			normalPlayerType: "site",
+		});
+		const output = await f.pollUntil((text) => text.includes("/1080/"));
+		expect(output).toContain("/site-android/1080/");
+		expect(Date.now() - f.start).toBeLessThan(14000);
+		expect(f.tokens).toEqual(["autoplay-signed-out", "site-android"]);
+		expect(f.requests.filter((url) => url.includes("/pre-break/"))).toEqual([]);
+		expect(f.info._BackupPinFlipCount || 0).toBe(0);
+	});
+
+	it.each(["at its first check", "at a later check"])(
+		"goes back to the usual order without a cooldown when the early Android session has ads %s, then asks for it again",
+		async (when) => {
+			const later = when === "at a later check";
+			const f = setupSignedInMidroll({
+				androidClean: later,
+				preBreakClean: true,
+				normalClean: true,
+				normalPlayerType: "site",
+			});
+			if (later) {
+				await f.pollUntil(() => f.candidate() === "android");
+				f.control.androidClean = false;
+			}
+			await f.pollUntil(() => f.candidate() === "pre-break");
+			const rejectedAt = Date.now();
+			expect(f.info.BackupAdMarkedRetries.get("site")).toBeUndefined();
+			expect(f.asks("android")).toBe(1);
+			f.control.preBreakClean = false;
+			await f.pollUntil(() => f.candidate() === "signed-out");
+			expect(f.asks("android")).toBe(1);
+			await f.poll();
+			f.control.androidClean = true;
+			expect(Date.now() - rejectedAt).toBeLessThan(5000);
+			await f.poll();
+			f.control.normalClean = false;
+			await f.pollUntil(() => f.candidate() === "android");
+			expect(Date.now() - rejectedAt).toBeGreaterThanOrEqual(5000);
+			expect(f.asks("android")).toBe(2);
+			expect(await f.pollUntil((text) => text.includes("/1080/"))).toContain(
+				"/site-android/1080/",
+			);
+			expect(f.asks("android")).toBe(2);
+		},
+	);
+
+	it("leaves the site source alone while it cools down when a second Android session gets ads", async () => {
+		const f = setupSignedInMidroll({
+			normalClean: true,
+			normalPlayerType: "site",
+		});
+		await f.pollUntil(() => f.candidate() === "signed-out");
+		await f.poll();
+		await f.poll();
+		Object.assign(f.control, { normalClean: false, androidClean: true });
+		await f.pollUntil(() => f.candidate() === "android");
+		f.control.androidClean = false;
+		await f.pollUntil(() => f.candidate() === null);
+		expect(f.siteAsks()).toEqual(["android", "signed-out", "android"]);
+	});
+
+	it("asks for a new Android session in every site search while a hold rechecks the one with ads", async () => {
+		const f = setupSignedInMidroll({ autoplayClean: false });
+		for (let index = 0; index < 24; index++)
+			expect(await f.poll()).toContain("__ttvab_empty_hold_segment.ts");
+		expect(f.asks("signed-out")).toBe(3);
+		expect(f.asks("android")).toBe(3);
+	});
+
+	it("asks for an Android session with ads once per search and again in the next site search", async () => {
+		const f = setupSignedInMidroll();
+		await f.pollUntil(() => f.asks("ps5") === 1);
+		expect(f.tokens.slice(0, 5)).toEqual([
+			"autoplay-signed-out",
+			"site-android",
+			"site-signed-out",
+			"site-ios",
+			"site-ps5",
+		]);
+		f.control.androidClean = true;
+		const output = await f.pollUntil((text) => text.includes("/1080/"), 24);
+		expect(output).toContain("/site-android/1080/");
+		expect([f.asks("android"), f.asks("signed-out")]).toEqual([2, 1]);
+	});
+
+	it("does not let an Android session that never answers block the site source", async () => {
+		const f = setupSignedInMidroll({
+			slowTokenPlatform: "android",
+			slowTokenDelayMs: 60000,
+		});
+		await f.pollUntil(() => f.asks("signed-out") === 1, 24);
+		expect(
+			f
+				.siteAsks()
+				.filter((platform, index, all) => platform !== all[index - 1]),
+		).toEqual(["android", "signed-out", "android"]);
+	});
+
+	it.each([
+		["a preroll", "preroll", "OAuth 0123456789abcdefghijklmnopqrst"],
+		["a signed-out viewer's midroll", "midroll", ""],
+	])(
+		"keeps the session opened before the break first during %s",
+		async (_label, roll, authorization) => {
+			const f = setupSignedInMidroll(
+				{ androidClean: true, preBreakClean: true },
+				roll,
+			);
+			f.state.AuthorizationHeader = authorization;
+			await f.pollUntil(() => f.candidate() !== null);
+			expect(f.candidate()).toBe("pre-break");
+			expect(f.asks("android")).toBe(0);
+		},
+	);
 
 	it("logs one foreground transition for repeated checks of the same candidate", async () => {
 		const f = setupEmergencyBridge("midroll");

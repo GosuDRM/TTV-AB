@@ -886,8 +886,12 @@ function _getIdentifiedLiveAdRollType(info: TTVABStreamInfo) {
 
 const _RequestedBackupTokenVariants = new WeakMap<
 	object,
-	{ cycleStartedAt: number; variants: Set<string> }
+	{ cycleStartedAt: number; variants: Map<string, number> }
 >();
+
+const _MIDROLL_LEAD_TOKEN_VARIANT = "android";
+const _MIDROLL_LEAD_RETRY_MS = 5000;
+const _TOKEN_VARIANT_UNANSWERED = 0;
 
 const _SIGNED_IN_BACKUP_TOKEN_VARIANTS: Record<string, string> = {
 	android: "an Android site session",
@@ -1345,6 +1349,17 @@ function _noteSignedOutFirstFailure(
 	);
 }
 
+function _getTokenVariantRetryAt(
+	info: TTVABStreamInfo,
+	variant: string,
+	cycleStartedAt: number,
+) {
+	const requested = _RequestedBackupTokenVariants.get(info);
+	return requested?.cycleStartedAt === cycleStartedAt
+		? requested.variants.get(variant)
+		: undefined;
+}
+
 function _getNextBackupTokenVariant(
 	info: TTVABStreamInfo,
 	playerType: string,
@@ -1353,11 +1368,11 @@ function _getNextBackupTokenVariant(
 ) {
 	if (cycleStartedAt <= 0) return null;
 	const variants = _getBackupTokenVariants(info, playerType);
-	const requested = _RequestedBackupTokenVariants.get(info);
-	const usedUp =
-		requested?.cycleStartedAt === cycleStartedAt ? requested.variants : null;
 	for (const variant of variants.slice(variants.indexOf(previousVariant) + 1)) {
-		if (usedUp?.has(variant)) continue;
+		if (
+			Date.now() < (_getTokenVariantRetryAt(info, variant, cycleStartedAt) ?? 0)
+		)
+			continue;
 		const signedInSession = _SIGNED_IN_BACKUP_TOKEN_VARIANTS[variant];
 		if (signedInSession && !_hasSignedInViewerAuthorization()) {
 			_logOncePerAdBreak(
@@ -1377,24 +1392,37 @@ function _noteRequestedBackupTokenVariant(
 	info: TTVABStreamInfo,
 	variant: string | null | undefined,
 	cycleStartedAt: number,
+	retryAt = Number.POSITIVE_INFINITY,
 ) {
 	if (typeof variant !== "string" || !variant || cycleStartedAt <= 0) return;
 	let record = _RequestedBackupTokenVariants.get(info);
 	if (record?.cycleStartedAt !== cycleStartedAt) {
-		record = { cycleStartedAt, variants: new Set() };
+		record = { cycleStartedAt, variants: new Map() };
 		_RequestedBackupTokenVariants.set(info, record);
 	}
-	record.variants.add(variant);
+	record.variants.set(variant, retryAt);
 }
 
-function _forgetRequestedBackupTokenVariant(
+function _getLeadBackupTokenVariant(
 	info: TTVABStreamInfo,
-	variant: string,
+	playerType: string,
 	cycleStartedAt: number,
 ) {
-	const record = _RequestedBackupTokenVariants.get(info);
-	if (record?.cycleStartedAt === cycleStartedAt)
-		record.variants.delete(variant);
+	const entry = info.BackupEncodingsM3U8Cache?.[playerType];
+	return playerType === "site" &&
+		_getIdentifiedLiveAdRollType(info) === "midroll" &&
+		_hasSignedInViewerAuthorization() &&
+		_shouldBridgeHeldAutoplayDuringSearch(info) &&
+		(!entry || _isBackupCacheEntryFromEarlierBreak(entry, cycleStartedAt)) &&
+		_getTokenVariantRetryAt(
+			info,
+			_MIDROLL_LEAD_TOKEN_VARIANT,
+			cycleStartedAt,
+		) !== _TOKEN_VARIANT_UNANSWERED &&
+		_getNextBackupTokenVariant(info, playerType, null, cycleStartedAt) ===
+			_MIDROLL_LEAD_TOKEN_VARIANT
+		? _MIDROLL_LEAD_TOKEN_VARIANT
+		: null;
 }
 
 function _isLiveAdAutoplayBackupAllowed(info: TTVABStreamInfo) {
@@ -14953,8 +14981,13 @@ async function _searchBackupStream(
 			let retryWithoutViewerHeaders = false;
 			let retrySignedIn = false;
 			isSignedOutFirstAttempt = false;
-			let nextTokenVariant: string | null = null;
-			let attemptLimit = 2;
+			const leadTokenVariant =
+				keptSession || earlyRetry || isExactEnhancedPass
+					? null
+					: _getLeadBackupTokenVariant(info, pt, cycleStartedAt);
+			if (leadTokenVariant) info.BackupEncodingsM3U8Cache[pt] = null;
+			let nextTokenVariant = leadTokenVariant;
+			let attemptLimit = leadTokenVariant ? 3 : 2;
 			let pictureByPicturePlayerChecked = false;
 			let retryAutoplayAfterVariant = false;
 
@@ -14982,6 +15015,7 @@ async function _searchBackupStream(
 				const tokenVariant = nextTokenVariant;
 				nextTokenVariant = null;
 				attemptTokenVariant = tokenVariant;
+				const isLeadAttempt = j === 0 && leadTokenVariant !== null;
 				_noteRequestedBackupTokenVariant(info, tokenVariant, cycleStartedAt);
 				isTokenVariantRetry = Boolean(tokenVariant);
 				const playerTypeVariant = tokenVariant
@@ -15062,6 +15096,8 @@ async function _searchBackupStream(
 				const preBreakSession =
 					pt === "site" &&
 					!keptSession &&
+					(!encCache ||
+						_isBackupCacheEntryFromEarlierBreak(encCache, cycleStartedAt)) &&
 					!earlyRetry &&
 					!omitViewerHeaders &&
 					!tokenVariant &&
@@ -15979,6 +16015,12 @@ async function _searchBackupStream(
 											null,
 											cycleStartedAt,
 										) === "android";
+									const isMidrollLeadSession =
+										pt === "site" &&
+										!earlyRetry &&
+										activeCacheEntry?.tokenVariant ===
+											_MIDROLL_LEAD_TOKEN_VARIANT &&
+										_getIdentifiedLiveAdRollType(info) === "midroll";
 									const wasCleanCandidate =
 										pt !== "autoplay" &&
 										!isFreshM3u8 &&
@@ -15992,6 +16034,10 @@ async function _searchBackupStream(
 										if (
 											wasCleanCandidate &&
 											!retrySiteProbation &&
+											!(
+												isMidrollLeadSession &&
+												!_isBackupPlayerRetryCoolingDown(info, pt)
+											) &&
 											activeCacheEntry?.tokenVariant !==
 												_PRE_BREAK_SESSION_VARIANT &&
 											activeCacheEntry?.tokenVariant !== _KEPT_SESSION_VARIANT
@@ -16028,6 +16074,13 @@ async function _searchBackupStream(
 											info.LoggedBackupAdsByType = new Set();
 										}
 										info.LoggedBackupAdsByType.add(pt);
+										if (isMidrollLeadSession)
+											_noteRequestedBackupTokenVariant(
+												info,
+												_MIDROLL_LEAD_TOKEN_VARIANT,
+												cycleStartedAt,
+												Date.now() + _MIDROLL_LEAD_RETRY_MS,
+											);
 										if (pt !== "autoplay")
 											_noteAdSegmentEvidence(info, m3u8, true);
 										if (!earlyRetry?.holdRecheck && !earlyRetry?.mappedRequest)
@@ -16069,6 +16122,7 @@ async function _searchBackupStream(
 										_getIdentifiedLiveAdRollType(info) &&
 										!_getPictureByPicturePlayerMaster(info, cycleStartedAt);
 									nextTokenVariant =
+										!isLeadAttempt &&
 										!omitViewerHeaders &&
 										(isFreshM3u8 || retryMarkedBridge || retrySiteProbation) &&
 										!isExactEnhancedPass &&
@@ -16169,6 +16223,7 @@ async function _searchBackupStream(
 				isSignedOutFirstAttempt = false;
 				if (
 					tokenVariant &&
+					!isLeadAttempt &&
 					!nextTokenVariant &&
 					!rejectedActiveAdSession &&
 					!backupM3u8
@@ -16183,6 +16238,7 @@ async function _searchBackupStream(
 					earlyRetry ||
 					rejectedActiveAdSession ||
 					(isFreshM3u8 &&
+						!isLeadAttempt &&
 						!(retryAutoplayAfterVariant && tokenVariant) &&
 						!retryWithoutViewerHeaders &&
 						!retrySignedIn &&
@@ -16191,10 +16247,11 @@ async function _searchBackupStream(
 					break;
 			}
 			if (attemptTokenVariant && typeController?.signal.aborted)
-				_forgetRequestedBackupTokenVariant(
+				_noteRequestedBackupTokenVariant(
 					info,
 					attemptTokenVariant,
 					cycleStartedAt,
+					_TOKEN_VARIANT_UNANSWERED,
 				);
 		}
 	}
