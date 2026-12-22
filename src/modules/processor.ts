@@ -2330,6 +2330,8 @@ function _isCurrentAdPodComplete(info: TTVABStreamInfo) {
 	);
 }
 
+const _NATIVE_RECOVERY_MAX_ESCALATION = 4;
+
 function _advanceExactNativeRecoveryCandidate(
 	info: TTVABStreamInfo,
 	candidateText,
@@ -2434,14 +2436,13 @@ function _advanceExactNativeRecoveryCandidate(
 			0,
 			Math.trunc(Number(info.NativeRecoveryCandidateCleanCount) || 0),
 		) + 1;
-	const maximumEscalation = 4;
 	const escalation =
 		stage === "hold" && _isCurrentAdPodComplete(info)
 			? Math.min(
-					maximumEscalation,
+					_NATIVE_RECOVERY_MAX_ESCALATION,
 					Math.max(0, Math.trunc(Number(info.AdEndConfirmEscalation) || 0)),
 				)
-			: maximumEscalation;
+			: _NATIVE_RECOVERY_MAX_ESCALATION;
 	const requiredCleanPlaylists =
 		_getResolvedAdEndMinCleanPlaylists() + escalation;
 	const requiredCleanMs = _getResolvedAdEndGraceMs() + escalation * 2500;
@@ -9129,6 +9130,7 @@ async function _processM3U8Attempt(
 	nativeCatchUp = null,
 ) {
 	const initialInfo = _getStreamInfoForPlaylist(url);
+	initialInfo?._RecordingBackup?.checkController?.abort();
 	text = _releaseFinishedNativeAdBlock(initialInfo, url, text);
 	const initialPageMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey);
 	const initialPageGeneration =
@@ -9658,6 +9660,8 @@ async function _processM3U8Attempt(
 			requestAdContext,
 			canContinueEmptyHold || canStartEmptyHold ? text : null,
 		);
+		if (resultBackupMetadata?.playerType === _RECORDING_BACKUP_TYPE)
+			_scheduleRecordingChecks(info, url, realFetch, requestSignal);
 		if (
 			returnedCachedNative &&
 			requestWasAdMarked &&
@@ -12720,6 +12724,7 @@ const _RECORDING_BACKUP_TYPE = "recording";
 const _RECORDING_BACKUP_CUSHION_SEGMENTS = 2;
 const _RECORDING_BACKUP_WINDOW_SEGMENTS = 6;
 const _RECORDING_BACKUP_STALL_MS = 30000;
+const _RECORDING_NATIVE_CHECK_LIMIT = 8;
 
 function _isServingRecordingBackup(info: Partial<TTVABStreamInfo>) {
 	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
@@ -12769,6 +12774,8 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 			joined: false,
 			failedCycleStartedAt: 0,
 			waitLoggedCycleStartedAt: 0,
+			checkController: null,
+			nativeCheckCount: 0,
 		};
 	return info._RecordingBackup;
 }
@@ -12845,6 +12852,147 @@ function _captureRecordingContext(
 		!info.IsUsingModifiedM3U8 &&
 		!info._CodecHandoffPendingId &&
 		_isBackupSearchContextCurrent(info, epoch, cycle);
+}
+
+async function _scheduleRecordingChecks(
+	info: TTVABStreamInfo,
+	url: string,
+	realFetch,
+	requestSignal: AbortSignal | null,
+) {
+	const record = info._RecordingBackup;
+	if (!record || requestSignal?.aborted) return;
+	const current = _captureRecordingContext(info, record);
+	const selection = info._BackupSelection?.sequence;
+	const variant = info.Urls?.[url];
+	const recordingVariant = record.variant;
+	const startedAt = info.NativeRecoveryCandidateStartedAt;
+	const lastBackgroundCount =
+		_getResolvedAdEndMinCleanPlaylists() + _NATIVE_RECOVERY_MAX_ESCALATION - 1;
+	const serving = () =>
+		current() &&
+		_isServingRecordingBackup(info) &&
+		info._BackupSelection?.served &&
+		info._BackupSelection.sequence === selection &&
+		record.variant === recordingVariant &&
+		__TTVAB_STATE__.StreamInfos[record.mediaKey] === info &&
+		variant &&
+		info.Urls?.[url] === variant &&
+		_getVideoCodecFamily(variant.Codecs) === "avc";
+	const canCheckNative = () =>
+		info.IsShowingAd &&
+		!info.IsHoldingBackupAfterAd &&
+		info.NativeRecoveryCandidateStage === "visible" &&
+		info.NativeRecoveryCandidateUrl === url &&
+		info.NativeRecoveryCandidateStartedAt === startedAt &&
+		info.NativeRecoveryCandidateMediaKey === record.mediaKey &&
+		info.NativeRecoveryCandidateCycleStartedAt === record.cycleStartedAt &&
+		info.NativeRecoveryCandidateCleanCount < lastBackgroundCount &&
+		_isCurrentAdPodComplete(info);
+	const earlyRefresh =
+		__TTVAB_STATE__.ServesPagePlayer &&
+		record.rangeRequests &&
+		record.parsed?.targetDuration === 10;
+	if (
+		!serving() ||
+		(!earlyRefresh &&
+			(record.nativeCheckCount >= _RECORDING_NATIVE_CHECK_LIMIT ||
+				!canCheckNative()))
+	)
+		return;
+	record.checkController?.abort();
+	const controller = new AbortController();
+	record.checkController = controller;
+	const cancel = () => controller.abort();
+	const cycleSignal = info._AdCycleRequestController?.signal;
+	requestSignal?.addEventListener("abort", cancel, { once: true });
+	cycleSignal?.addEventListener("abort", cancel, { once: true });
+	const start = Date.now();
+	try {
+		for (
+			let step = 1;
+			step <= 4 &&
+			record.nativeCheckCount < _RECORDING_NATIVE_CHECK_LIMIT &&
+			canCheckNative();
+			step++
+		) {
+			await _waitForAbortableDelay(
+				start + step * 2000 - Date.now(),
+				controller.signal,
+			);
+			if (
+				!serving() ||
+				!canCheckNative() ||
+				Date.now() > start + step * 2000 + 500
+			)
+				break;
+			const previous = info.NativeRecoveryCandidateLastMediaSequence;
+			record.nativeCheckCount++;
+			const response = await _fetchWithTimeout(
+				realFetch,
+				url,
+				{ signal: controller.signal, redirect: "error" },
+				1000,
+			).catch(() => null);
+			if (
+				response?.status !== 200 ||
+				response.redirected ||
+				response.url !== url
+			)
+				break;
+			const raw = await response.text();
+			if (
+				controller.signal.aborted ||
+				!serving() ||
+				!canCheckNative() ||
+				previous !== info.NativeRecoveryCandidateLastMediaSequence
+			)
+				break;
+			const text =
+				_releaseFinishedAdBlock(raw, _getCompletedAdPodOccurrences(info))
+					?.text ?? raw;
+			if (
+				!_playlistHasMediaSegments(text, true) ||
+				_hasPlaylistAdMarkers(text) ||
+				_playlistHasKnownAdSegments(text) ||
+				text.includes("#EXT-X-MAP:") !==
+					info.LastCleanBackupM3U8.includes("#EXT-X-MAP:")
+			) {
+				_resetNativeRecoveryCandidateState(info);
+				break;
+			}
+			_advanceExactNativeRecoveryCandidate(
+				info,
+				text,
+				url,
+				true,
+				record.mediaKey,
+				record.cycleStartedAt,
+			);
+		}
+		if (earlyRefresh) {
+			await _waitForAbortableDelay(
+				start + 8200 - Date.now(),
+				controller.signal,
+			);
+			if (!serving() || record.poll || Date.now() > start + 9500) return;
+			const previous = record.newestSequence;
+			const polledAt = record.polledAt;
+			await _pollRecordingBackupPlaylist(info, record, realFetch);
+			if (
+				!controller.signal.aborted &&
+				serving() &&
+				previous === record.newestSequence
+			)
+				record.polledAt = polledAt;
+		}
+	} catch {
+		return;
+	} finally {
+		requestSignal?.removeEventListener("abort", cancel);
+		cycleSignal?.removeEventListener("abort", cancel);
+		if (record.checkController === controller) record.checkController = null;
+	}
 }
 
 function _startRecordingBackupLookup(
@@ -13396,6 +13544,7 @@ function _takeRecordingBackupForHold(
 	if (!record) return null;
 	if (record.cycleStartedAt !== cycleStartedAt) {
 		record.cycleStartedAt = cycleStartedAt;
+		record.nativeCheckCount = 0;
 		record.waitingForSearch = null;
 		record.clockOffset = null;
 		record.joined = false;

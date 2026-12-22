@@ -2,7 +2,7 @@ import { webcrypto as crypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	nativeAt,
@@ -196,6 +196,10 @@ function setup({
 	};
 	const messages = () => log.mock.calls.map(([message]) => String(message));
 	return {
+		async advance(ms: number) {
+			now += ms;
+			await vi.advanceTimersByTimeAsync(ms);
+		},
 		flush,
 		context,
 		info,
@@ -651,6 +655,191 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 			expect(f.fetch.mock.calls.length > 0).toBe(eligible);
 		},
 	);
+});
+
+describe("checks between player requests while a recording is playing", () => {
+	afterEach(() => {
+		vi.clearAllTimers();
+		vi.useRealTimers();
+	});
+
+	async function playing() {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const f = setup();
+		await f.start();
+		f.recording.segments = 103;
+		await f.poll(2100);
+		expect(await f.poll(2100)).toContain(recordingBase);
+		const { info, context } = f;
+		Object.assign(info, {
+			ExpectedAdPodLength: 1,
+			MaxObservedAdPodPosition: 1,
+		});
+		const baseline = nativePlaylist(1_040_000, 6);
+		context._advanceExactNativeRecoveryCandidate(
+			info,
+			baseline,
+			nativeUrl,
+			true,
+			info.MediaKey,
+			info.VisibleAdStartedAt,
+		);
+		const schedule = (
+			fetch: (url: string, init: RequestInit) => Promise<Response>,
+			signal: AbortSignal | null = null,
+		) => context._scheduleRecordingChecks(info, nativeUrl, fetch, signal);
+		return { ...f, schedule, baseline, record: info._RecordingBackup };
+	}
+
+	function reply(text: string, url = nativeUrl) {
+		return Object.defineProperty(new Response(text), "url", { value: url });
+	}
+
+	it("leaves the final advance to the player and stops on cancellation", async () => {
+		const f = await playing();
+		f.info.NativeRecoveryCandidateCleanCount = 5;
+		const fetch = vi.fn(async () => reply(nativePlaylist(1_042_000, 6)));
+		const pending = f.schedule(fetch);
+		await f.advance(2000);
+		await pending;
+		expect(f.info.NativeRecoveryCandidateCleanCount).toBe(6);
+		await f.schedule(fetch);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(f.info.IsShowingAd).toBe(true);
+		f.info.NativeRecoveryCandidateCleanCount = 0;
+		const controller = new AbortController();
+		const next = f.schedule(fetch, controller.signal);
+		controller.abort();
+		await next;
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("caps background reads, never counting repeated segments or granting a return", async () => {
+		const f = await playing();
+		const fetch = vi.fn(async () => reply(f.baseline));
+		for (let batch = 0; batch < 3; batch++) {
+			const done = f.schedule(fetch);
+			for (let i = 0; i < 4; i++) await f.advance(2000);
+			await done;
+		}
+		expect(fetch).toHaveBeenCalledTimes(8);
+		expect(f.info.NativeRecoveryCandidateCleanCount).toBe(0);
+		expect(f.info.IsShowingAd).toBe(true);
+		expect(f.info.IsHoldingBackupAfterAd).toBe(false);
+	});
+
+	it.each([
+		"new ad",
+		"rewind",
+		"empty",
+		"end",
+		"container",
+		"wrong URL",
+	] as const)("rejects a %s after an advance", async (kind) => {
+		const f = await playing();
+		const live = nativePlaylist(1_044_000, 6);
+		const samples = {
+			"new ad": nativePlaylist(1_044_000, 6, "stitched-ad"),
+			rewind: f.baseline,
+			empty: "#EXTM3U",
+			end: `${live}\n#EXT-X-ENDLIST`,
+			container: nativePlaylist(1_044_000, 6, "live", true),
+			"wrong URL": live,
+		};
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(reply(nativePlaylist(1_042_000, 6)))
+			.mockResolvedValueOnce(
+				reply(
+					samples[kind],
+					kind === "wrong URL" ? `${nativeUrl}-other` : nativeUrl,
+				),
+			);
+		const done = f.schedule(fetch);
+		await f.advance(2000);
+		expect(f.info.NativeRecoveryCandidateCleanCount).toBe(1);
+		await f.advance(2000);
+		await done;
+		expect(f.info.NativeRecoveryCandidateCleanCount).toBe(
+			kind === "wrong URL" ? 1 : 0,
+		);
+		expect(f.info.IsShowingAd).toBe(true);
+		expect(f.record.checkController).toBeNull();
+	});
+
+	it.each([
+		"cancel",
+		"selection",
+		"page",
+		"loader",
+		"decoder",
+		"cycle",
+		"new request",
+		"catalog",
+	])("discards an in-flight check on a change to %s", async (kind) => {
+		const f = await playing();
+		const controller = new AbortController();
+		let finish!: (response: Response) => void;
+		const fetch = vi.fn(
+			(_url: string, _init: RequestInit) =>
+				new Promise<Response>((resolve) => {
+					finish = resolve;
+				}),
+		);
+		const pending = f.schedule(fetch, controller.signal);
+		await f.advance(2000);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		const signal = fetch.mock.calls[0][1].signal;
+		switch (kind) {
+			case "cancel":
+				controller.abort();
+				break;
+			case "selection":
+				f.info._BackupSelection.sequence++;
+				break;
+			case "page":
+				f.state.PagePlaybackContextGeneration++;
+				break;
+			case "loader":
+				f.info.NativeRecoveryLoaderEpoch++;
+				break;
+			case "decoder":
+				f.info.EnhancedDecoderCodecFamily = "hevc";
+				break;
+			case "cycle":
+				f.info.VisibleAdStartedAt++;
+				break;
+			case "new request":
+				await f.poll(0);
+				break;
+			case "catalog":
+				f.info.Urls[nativeUrl] = { ...f.info.Urls[nativeUrl] };
+				break;
+		}
+		if (kind === "cancel" || kind === "new request")
+			expect(signal?.aborted).toBe(true);
+		finish(reply(nativePlaylist(1_042_000, 6)));
+		await pending;
+		expect(f.info.NativeRecoveryCandidateCleanCount).toBe(0);
+		expect(f.record.checkController).toBeNull();
+	});
+
+	it("does not let an unchanged early tail delay a fresh player request", async () => {
+		const f = await playing();
+		f.state.ServesPagePlayer = true;
+		f.info.ExpectedAdPodLength = 3;
+		const fetches = () =>
+			f.requests.filter((r) => r.url === recordingUrl).length;
+		const before = fetches();
+		const done = f.schedule(f.fetch);
+		await f.advance(8200);
+		await done;
+		expect(fetches()).toBe(before + 1);
+		expect(f.record.nativeCheckCount).toBe(0);
+		f.recording.segments++;
+		expect(await f.poll(1800)).toContain(`${recordingBase}103.ts`);
+		expect(fetches()).toBe(before + 2);
+	});
 });
 
 describe("recording playlist handling", () => {
