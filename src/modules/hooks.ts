@@ -2865,6 +2865,8 @@ function _hookWorkerFetch() {
 					}
 					return playlistResponse(allowedText, allowedResponse);
 				}
+				if (!initialSmallPlayer)
+					requestStartInfo?._RecordingBackup?.checkController?.abort();
 				const response = await realFetch.apply(
 					this,
 					getFetchArgs(

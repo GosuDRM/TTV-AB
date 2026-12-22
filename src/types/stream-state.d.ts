@@ -281,6 +281,8 @@ type TTVABRecordingBackup = {
 	joined: boolean;
 	failedCycleStartedAt: number;
 	waitLoggedCycleStartedAt: number;
+	checkController: AbortController | null;
+	nativeCheckCount: number;
 };
 
 type TTVABPlaylistAlignmentDiagnostic = {

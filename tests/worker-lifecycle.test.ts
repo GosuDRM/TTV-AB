@@ -12634,9 +12634,13 @@ describe("injected worker VOD ad requests", () => {
 });
 
 describe("injected worker ad playlist validation", () => {
-	it.each([false, true])(
-		"joins the recording between slow ad-marked searches and returns to native with fallback disabled=%s",
-		async (disabled) => {
+	it.each([
+		[false, false],
+		[true, false],
+		[false, true],
+	])(
+		"joins the recording between slow ad-marked searches and returns to native with fallback disabled=%s and 10s page polls=%s",
+		async (disabled, pagePolls) => {
 			vi.useFakeTimers();
 			const begin = streamStart + 1_000_000;
 			vi.setSystemTime(begin);
@@ -12651,12 +12655,17 @@ describe("injected worker ad playlist validation", () => {
 				`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p60",CODECS="avc1.64002a,mp4a.40.2"\n${url}`;
 			let ads = false;
 			let lookups = 0;
+			const checks: number[] = [];
+			const tails: number[] = [];
 			let inFlight = 0;
 			let maxInFlight = 0;
 			const elapsed = () => Date.now() - begin;
 			const nativeFetch = vi.fn(
 				async (input: RequestInfo | URL, options?: RequestInit) => {
 					const url = new URL(String(input));
+					if (url.href === variantUrl && options?.redirect === "error")
+						checks.push(elapsed());
+					if (url.href === recordingUrl) tails.push(elapsed());
 					const candidate =
 						url.href !== variantUrl &&
 						url.href !== masterUrl &&
@@ -12715,14 +12724,15 @@ describe("injected worker ad playlist validation", () => {
 						6,
 						ads ? "stitched-ad" : "live",
 					);
-					return new Response(
+					const response = new Response(
 						ads
 							? media.replace(
 									"#EXTINF:",
-									`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${new Date(begin).toISOString()}",DURATION=180,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"\n#EXTINF:`,
+									`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${new Date(begin).toISOString()}",DURATION=${pagePolls ? 40 : 180},X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"\n#EXTINF:`,
 								)
 							: media,
 					);
+					return Object.defineProperty(response, "url", { value: url.href });
 				},
 			);
 			try {
@@ -12757,7 +12767,7 @@ describe("injected worker ad playlist validation", () => {
 				ads = true;
 				let output = "";
 				let firstRecording = 0;
-				while (elapsed() < 180000) {
+				while (elapsed() < (pagePolls ? 40000 : 180000)) {
 					output = await read();
 					expect(output).not.toContain("stitched-ad");
 					if (!firstRecording && output.includes(recordingBase))
@@ -12768,13 +12778,33 @@ describe("injected worker ad playlist validation", () => {
 				}
 				expect(lookups).toBe(1);
 				expect(maxInFlight).toBe(1);
-				expect(output).toContain(`${recordingBase}116.ts`);
+				if (!pagePolls) expect(output).toContain(`${recordingBase}116.ts`);
 				ads = false;
-				while (elapsed() < 225000 && output.includes(recordingBase)) {
+				expect(checks).toHaveLength(0);
+				Object.assign(runtime.scope.__TTVAB_STATE__ as object, {
+					ServesPagePlayer: pagePolls,
+				});
+				const cleanStart = elapsed();
+				while (
+					elapsed() < cleanStart + (pagePolls ? 85000 : 45000) &&
+					output.includes(recordingBase)
+				) {
+					const pollStart = elapsed();
 					output = await read();
-					await vi.advanceTimersByTimeAsync(900);
+					if (pagePolls && output.includes(recordingBase)) {
+						await vi.advanceTimersByTimeAsync(10000 - (elapsed() - pollStart));
+					} else await vi.advanceTimersByTimeAsync(900);
 				}
 				expect(output).toContain("https://edge.example/live-");
+				if (pagePolls) {
+					expect(checks).toHaveLength(6);
+					expect(
+						tails.some(
+							(time) => time > cleanStart + 8000 && time < cleanStart + 10000,
+						),
+					).toBe(true);
+					expect(elapsed() - cleanStart).toBeLessThan(80000);
+				} else expect(checks).toHaveLength(0);
 				const events = (runtime.scope.postMessage as Mock).mock.calls.map(
 					([value]) => value.message,
 				);
