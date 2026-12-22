@@ -728,10 +728,11 @@ function releaseFixture() {
 			],
 			{ cwd: root, encoding: "utf8", stdio: "pipe" },
 		).trim();
-	const commit = (value: object) => {
-		writeFileSync(join(root, "manifest.json"), JSON.stringify(value));
-		git("add", "manifest.json");
-		git("commit", "-m", "fixture");
+	const write = writer(root);
+	const commit = (value: object, message = "fixture") => {
+		write("manifest.json", JSON.stringify(value));
+		git("add", "-A");
+		git("commit", "--allow-empty", "-m", message);
 		return git("rev-parse", "HEAD");
 	};
 	git("init", "-b", "main");
@@ -741,17 +742,13 @@ function releaseFixture() {
 	git("checkout", "main");
 	const tag = `v${version}`;
 	const annotate = (text: string) => git("tag", "-a", tag, "-m", text);
-	const run = () =>
-		spawnSync(
-			process.execPath,
-			[resolve(__dirname, "../tools/resolve_firefox_release.cjs")],
-			{
-				cwd: root,
-				env: { ...process.env, RELEASE_TAG: tag },
-				encoding: "utf8",
-			},
-		);
-	return { git, commit, chrome, firefox, tag, annotate, run };
+	const run = (tool = "resolve_firefox_release") =>
+		spawnSync(process.execPath, [resolve(__dirname, `../tools/${tool}.cjs`)], {
+			cwd: root,
+			env: { ...process.env, RELEASE_TAG: tag },
+			encoding: "utf8",
+		});
+	return { git, write, commit, chrome, firefox, tag, annotate, run };
 }
 
 describe("immutable Firefox release source", () => {
@@ -788,4 +785,69 @@ describe("immutable Firefox release source", () => {
 			expect(result.stdout).toBe("");
 		},
 	);
+
+	it.each([
+		["src/shared.ts", "changed", "src/shared.ts"],
+		["tests/only-firefox.test.ts", "added", "tests/only-firefox.test.ts"],
+		["build.ts", "browser-specific", ""],
+	])("compares %s between both browsers (%s)", (file, _kind, reported) => {
+		const f = releaseFixture();
+		f.write("src/shared.ts", "same");
+		f.commit(manifest(false));
+		f.git("checkout", "firefox");
+		f.write("src/shared.ts", "same");
+		f.write(file, "firefox");
+		const firefox = f.commit(manifest(true));
+		f.git("checkout", "main");
+		f.annotate(`Firefox-Commit: ${firefox}`);
+		const result = f.run();
+		expect(result.stdout).toBe(reported ? "" : `commit=${firefox}\n`);
+		if (reported)
+			expect(result.stderr).toContain(`differ in shared files: ${reported}\n`);
+	});
+});
+
+describe("release notes", () => {
+	const changelog = (entry: string) =>
+		`# Changelog\n\n## [${version}] - 2026-01-02\n\n${entry}\n\n## [19.0.3] - 2026-01-01\n\n- Older entry\n`;
+
+	it("links every issue the commits mention once, except those already in the entry", () => {
+		const f = releaseFixture();
+		f.git("tag", "-a", "v19.0.3", "-m", "previous");
+		f.commit(manifest(false), "fix: one\n\nRefs #45, #46");
+		f.commit(manifest(false), "fix: two\n\nRefs #47 and #48\nRef #45");
+		f.write("CHANGELOG.md", changelog("- **Fix** - Works ([#47](link))."));
+		f.commit(manifest(false), "docs: notes for 3 things, #99");
+		f.annotate("Release");
+		const { stdout } = f.run("write_release_notes");
+		expect(stdout.split("\n\n## Install\n")[0]).toBe(
+			"- **Fix** - Works ([#47](link)).\n\nRefs #48, #45, #46.",
+		);
+		expect(stdout).toContain(`ttv-ab-${version}-chrome.zip`);
+		expect(stdout).toContain(`ttv-ab-${version}.xpi`);
+		expect(stdout).not.toContain("Older entry");
+	});
+
+	it("omits the issue line when no commit mentions one", () => {
+		const f = releaseFixture();
+		f.write("CHANGELOG.md", changelog("- **Fix** - Works."));
+		f.commit(manifest(false));
+		f.annotate("Release");
+		const { stdout } = f.run("write_release_notes");
+		expect(stdout.startsWith("- **Fix** - Works.\n\n## Install\n")).toBe(true);
+	});
+
+	it.each([
+		["is missing", "# Changelog\n\n## [19.0.3] - 2026-01-01\n\n- Older\n"],
+		["is empty", changelog("")],
+	])("fails when the changelog entry %s", (reason, text) => {
+		const f = releaseFixture();
+		f.write("CHANGELOG.md", text);
+		f.commit(manifest(false));
+		f.annotate("Release");
+		const result = f.run("write_release_notes");
+		expect(result.status).not.toBe(0);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain(reason);
+	});
 });

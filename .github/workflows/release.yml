@@ -6,16 +6,19 @@ on:
       - "v*.*.*"
 
 permissions:
-  actions: read
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
 
     steps:
       - name: Checkout Chrome
@@ -24,6 +27,7 @@ jobs:
           ref: ${{ github.ref }}
           path: chrome
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve Firefox release commit
         id: firefox
@@ -37,6 +41,7 @@ jobs:
         with:
           ref: ${{ steps.firefox.outputs.commit }}
           path: firefox
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -80,107 +85,76 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FIREFOX_COMMIT: ${{ steps.firefox.outputs.commit }}
         run: |
-          for commit in "$(git -C chrome rev-parse HEAD)" "$FIREFOX_COMMIT"; do
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&status=success&per_page=1" --jq .total_count)
+          require_ci() {
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$2&branch=$1&event=push&status=success&per_page=1" --jq .total_count)
             if [ "$passed" -lt 1 ]; then
-              echo "CI has not passed for $commit"
+              echo "CI has not passed on $1 for $2"
               exit 1
             fi
-          done
+          }
+          require_ci main "$(git -C chrome rev-parse HEAD)"
+          require_ci firefox "$FIREFOX_COMMIT"
 
       - name: Write release notes
         working-directory: chrome
         env:
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          const { execFileSync } = require("node:child_process");
-
-          const tag = process.env.TAG;
-          const version = process.env.VERSION;
-          const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
-          const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const header = new RegExp(`^## \\[${escapedVersion}\\][^\\n]*$`, "m").exec(changelog);
-          if (!header) {
-            throw new Error(`CHANGELOG.md is missing ${version}`);
-          }
-
-          const start = header.index + header[0].length;
-          const rest = changelog.slice(start);
-          const nextHeader = /^## \[/m.exec(rest);
-          const section = rest.slice(0, nextHeader ? nextHeader.index : undefined).trim();
-          if (!section) {
-            throw new Error(`CHANGELOG.md entry for ${version} is empty`);
-          }
-
-          let log;
-          try {
-            const previousTag = execFileSync("git", ["describe", "--tags", "--abbrev=0", `${tag}^`], {
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "ignore"],
-            }).trim();
-            log = execFileSync("git", ["log", "--format=%B", `${previousTag}..${tag}`], {
-              encoding: "utf8",
-            });
-          } catch {
-            log = execFileSync("git", ["log", "--format=%B", "--grep", `v${version}`, "-n", "20", tag], {
-              encoding: "utf8",
-            });
-          }
-
-          const refs = Array.from(
-            new Set(Array.from(log.matchAll(/\bRefs?\s+#(\d+)\b/gi), (match) => `#${match[1]}`)),
-          ).filter((ref) => !section.includes(`[${ref}]`));
-          const refsText = refs.length ? `\n\nRefs ${refs.join(", ")}.` : "";
-          const installText = [
-            "## Install",
-            "### 📦 Chrome (unpacked)",
-            `1. Download \`ttv-ab-${version}-chrome.zip\` from Assets.`,
-            "2. Unzip it somewhere you can keep, such as your Downloads folder.",
-            "3. Open `chrome://extensions`.",
-            "4. Enable `Developer mode`.",
-            "5. Click `Load unpacked` and select the unzipped folder, not the zip file.",
-            "6. Keep that folder in place. Chrome loads the extension from that folder.",
-            "",
-            "### 🦊 Firefox (`.xpi`)",
-            `1. Download \`ttv-ab-${version}.xpi\` from Assets.`,
-            "2. Open `about:debugging#/runtime/this-firefox` in Firefox.",
-            "3. Click `Load Temporary Add-on...`.",
-            "4. Select the downloaded `.xpi` file.",
-            "",
-            "Note: Firefox removes temporary add-ons when it restarts, so repeat these steps after each restart to keep TTV AB active. For a permanent install, use the signed version on [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/ttv-ab-twitch-ad-blocker/).",
-          ].join("\n");
-          fs.writeFileSync("release-notes.md", `${section}${refsText}\n\n${installText}\n`);
-          NODE
+          mkdir ../release
+          node tools/write_release_notes.cjs > ../release/notes.md
 
       - name: Build Chrome
         working-directory: chrome
         run: |
           npm ci
           npm run build
-          test -f "ttv-ab-${{ steps.version.outputs.version }}-chrome-store.zip"
-          cp "ttv-ab-${{ steps.version.outputs.version }}-chrome-store.zip" "ttv-ab-${{ steps.version.outputs.version }}-chrome.zip"
-          test -f "ttv-ab-${{ steps.version.outputs.version }}-chrome.zip"
 
       - name: Build Firefox
         working-directory: firefox
         run: |
           npm ci
           npm run build
-          test -f "ttv-ab-${{ steps.version.outputs.version }}.xpi"
+
+      - name: Collect packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cp "chrome/ttv-ab-$VERSION-chrome-store.zip" "release/ttv-ab-$VERSION-chrome.zip"
+          cp "firefox/ttv-ab-$VERSION.xpi" "firefox/ttv-ab-$VERSION-source.zip" release/
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          version="${TAG#v}"
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "TTV AB $TAG" \
-            --notes-file chrome/release-notes.md \
-            "chrome/ttv-ab-$VERSION-chrome.zip" \
-            "firefox/ttv-ab-$VERSION.xpi"
+            --notes-file release/notes.md \
+            "release/ttv-ab-$version-chrome.zip" \
+            "release/ttv-ab-$version.xpi" \
+            "release/ttv-ab-$version-source.zip"
