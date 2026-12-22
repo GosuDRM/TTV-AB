@@ -9056,6 +9056,19 @@ function _observeClientSideAdXhr(xhr, label) {
 	);
 }
 
+function _isPauseAdRequest(urlStr) {
+	if (_isPageAdsAllowed() || !urlStr.includes("PAUSE_ADS")) return false;
+	try {
+		const parsedUrl = new URL(urlStr);
+		return (
+			_isClientSideAdRequestUrl(parsedUrl) &&
+			parsedUrl.searchParams.get("afmt") === "PAUSE_ADS"
+		);
+	} catch {
+		return false;
+	}
+}
+
 function _getVodAdRequest(urlStr, mediaKeyOrResolver) {
 	if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) return null;
 	const resolveMediaKey =
@@ -9301,31 +9314,41 @@ function _hookMainFetch() {
 		const [url, opts] = args;
 		if (url) {
 			const urlStr = url instanceof Request ? url.url : url.toString();
+			const requestMethod =
+				typeof opts?.method === "string" && opts.method
+					? opts.method
+					: url instanceof Request
+						? url.method
+						: "GET";
+			const isGet = requestMethod.trim().toUpperCase() === "GET";
+			const signal =
+				opts?.signal !== undefined
+					? opts.signal
+					: url instanceof Request
+						? url.signal
+						: null;
 			let blockedVodAdRequest = null;
-			if (__TTVAB_STATE__.IsAdStrippingEnabled === true) {
-				const requestMethod =
-					typeof opts?.method === "string" && opts.method
-						? opts.method
-						: url instanceof Request
-							? url.method
-							: "GET";
-				if (requestMethod.trim().toUpperCase() === "GET") {
-					blockedVodAdRequest = _getVodAdRequest(urlStr, _getPageVodAdMediaKey);
-				}
+			let isBlockedPauseAd = false;
+			if (isGet && __TTVAB_STATE__.IsAdStrippingEnabled === true) {
+				blockedVodAdRequest = _getVodAdRequest(urlStr, _getPageVodAdMediaKey);
+				isBlockedPauseAd = !blockedVodAdRequest && _isPauseAdRequest(urlStr);
 			}
-			if (blockedVodAdRequest) {
-				const signal =
-					opts?.signal !== undefined
-						? opts.signal
-						: url instanceof Request
-							? url.signal
-							: null;
+			if (blockedVodAdRequest || isBlockedPauseAd) {
 				if (signal?.aborted)
 					throw (
 						signal.reason ??
 						new DOMException("The operation was aborted", "AbortError")
 					);
-				_recordBlockedVodAdRequest(blockedVodAdRequest);
+				if (blockedVodAdRequest) {
+					_recordBlockedVodAdRequest(blockedVodAdRequest);
+				} else {
+					const label = _getClientSideAdRequestLogLabel(
+						urlStr,
+						__TTVAB_STATE__.PageMediaKey,
+					);
+					if (label)
+						_log(`${label}; TTV AB answered that there is no ad`, "success");
+				}
 				return new Response(null, {
 					status: 204,
 					statusText: "No Content",

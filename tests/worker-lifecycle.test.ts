@@ -9540,6 +9540,67 @@ describe("client-side ad requests on live pages", () => {
 		expect(nativeFetch).toHaveBeenCalledTimes(5);
 	});
 
+	it("answers a pause ad request itself, without reaching the ad server or counting a break", async () => {
+		const pauseAd =
+			"https://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS&bp=midroll&sid=private-session";
+		const increment = vi.spyOn(
+			g as { _incrementAdsBlocked: () => void },
+			"_incrementAdsBlocked",
+		);
+		try {
+			for (const request of [
+				pauseAd,
+				new URL(pauseAd),
+				new Request(pauseAd),
+				pauseAd,
+			]) {
+				const response = await window.fetch(request);
+				expect(response.status).toBe(204);
+				expect(await response.text()).toBe("");
+			}
+			expect(nativeFetch).not.toHaveBeenCalled();
+			expect(increment).not.toHaveBeenCalled();
+			expect(adLogs()).toEqual([
+				"[CSAI] Twitch requested a client-side ad (midroll, PAUSE_ADS) from edge.ads.twitch.tv/ads for live:testchannel; TTV AB answered that there is no ad",
+			]);
+			const controller = new AbortController();
+			controller.abort();
+			await expect(
+				window.fetch(pauseAd, { signal: controller.signal }),
+			).rejects.toMatchObject({ name: "AbortError" });
+			expect(nativeFetch).not.toHaveBeenCalled();
+		} finally {
+			increment.mockRestore();
+		}
+	});
+
+	it("lets pause ads through on allowed channels and with blocking off, and leaves look-alikes alone", async () => {
+		const pauseAd = "https://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS&bp=midroll";
+		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+		for (const request of [
+			"https://edge.ads.twitch.tv/ads?afmt=HEADLINER&bp=PAUSE_ADS",
+			"https://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS_V2",
+			"https://edge.ads.twitch.tv.example/ads?afmt=PAUSE_ADS",
+			"http://edge.ads.twitch.tv/ads?afmt=PAUSE_ADS",
+			"https://example.invalid/ads?afmt=PAUSE_ADS",
+		])
+			expect(await (await window.fetch(request)).text()).toBe("native");
+		expect(
+			await (
+				await window.fetch(pauseAd, { method: "POST", body: "{}" })
+			).text(),
+		).toBe("native");
+		state.AdsAllowedChannels = ["testchannel"];
+		expect(await (await window.fetch(pauseAd)).text()).toBe("native");
+		state.AdsAllowedChannels = [];
+		state.IsAdStrippingEnabled = false;
+		expect(await (await window.fetch(pauseAd)).text()).toBe("native");
+		expect(nativeFetch).toHaveBeenCalledTimes(8);
+		state.IsAdStrippingEnabled = true;
+		expect((await window.fetch(pauseAd)).status).toBe(204);
+		expect(nativeFetch).toHaveBeenCalledTimes(8);
+	});
+
 	it("logs an XHR ad request when it ends, telling failures from cancellations", () => {
 		const url = "https://edge.ads.twitch.tv/ads?bp=midroll&afmt=HEADLINER";
 		const failedXhr = new window.XMLHttpRequest();
