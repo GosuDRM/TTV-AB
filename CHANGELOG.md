@@ -6,6 +6,8 @@ All notable changes to TTV AB will be documented in this file.
 
 Fixed
 
+- **Freeze During Midrolls** - When every stream available during a mid-stream break had ads, including the 360p one, the video could freeze for several seconds as the blank screen took over. The player now gets each part of the blank screen right away while the search for an ad-free stream continues.
+- **Return After Ads** - In two cases the player kept treating a finished ad as still playing, which delayed the return to the normal stream. It now sees the end of the ads sooner.
 - **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
 
 Changed
