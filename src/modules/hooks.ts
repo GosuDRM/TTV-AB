@@ -36,6 +36,8 @@ const _pageAdCycleControlByMediaKey = new Map();
 const _pageAdOccurrences = new Map<string, TTVABAdOccurrence[]>();
 let _lastAdTimeSavedAt = 0;
 const _trackedExtensionBlobUrls = new Set<string>();
+const _pageBlobsByUrl = new Map<string, Blob>();
+const _MAX_PAGE_BLOBS = 32;
 const _CRASHED_WORKER_RECOVERY_MESSAGE_KEYS = new Set([
 	"CancelFetchRequest",
 	"FetchRequest",
@@ -3141,26 +3143,31 @@ function _syncStoredDeviceId() {
 	return null;
 }
 
-function _readBlobUrlSync(blobUrl) {
-	try {
-		if (typeof XMLHttpRequest !== "function") return null;
-		const xhr = new XMLHttpRequest();
-		xhr.open("GET", blobUrl, false);
-		xhr.overrideMimeType("text/plain; charset=utf-8");
-		xhr.send(null);
-		return typeof xhr.responseText === "string" && xhr.responseText
-			? xhr.responseText
-			: null;
-	} catch (e) {
-		_log(`Could not inline worker source: ${e.message || e}`, "warning");
-		return null;
+function _hookCreateObjectURL() {
+	if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+		return;
 	}
+	const originalCreate = URL.createObjectURL;
+	URL.createObjectURL = function (object) {
+		const url = originalCreate.call(this, object);
+		if (
+			object instanceof Blob &&
+			!/^(?:audio|font|image|video)\//i.test(object.type)
+		) {
+			_pageBlobsByUrl.set(url, object);
+			if (_pageBlobsByUrl.size > _MAX_PAGE_BLOBS) {
+				_pageBlobsByUrl.delete(_pageBlobsByUrl.keys().next().value);
+			}
+		}
+		return url;
+	};
 }
 
 function _hookRevokeObjectURL() {
 	if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
 		const originalRevoke = URL.revokeObjectURL;
 		URL.revokeObjectURL = function (url) {
+			_pageBlobsByUrl.delete(url);
 			if (
 				typeof url === "string" &&
 				url.startsWith("blob:") &&
@@ -6604,6 +6611,7 @@ function _hookWorker() {
 	if (typeof window?.Worker !== "function") {
 		return;
 	}
+	_hookCreateObjectURL();
 	const countedBreaks = new Set<string>();
 	const adReports = new Map<
 		string,
@@ -6704,7 +6712,8 @@ function _hookWorker() {
 
 		return false;
 	};
-	const workerHookSourceMarker = `__TTVAB_WORKER_HOOK_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}__`;
+	const workerHookMarker = `__TTVAB_WORKER_HOOK_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}__`;
+	let constructingHookedWorker = false;
 	const createHookedWorkerConstructor = (BaseWorker) => {
 		const reinsertNames = _getReinsert(BaseWorker);
 		const HookedWorker = class Worker extends _cleanWorker(BaseWorker) {
@@ -6718,7 +6727,10 @@ function _hookWorker() {
 					isTwitch = false;
 				}
 
-				if (workerSourceUrl && _trackedExtensionBlobUrls.has(workerSourceUrl)) {
+				if (
+					constructingHookedWorker ||
+					(workerSourceUrl && _trackedExtensionBlobUrls.has(workerSourceUrl))
+				) {
 					_log(
 						"[Trace] Compatible worker wrapper retained the existing playback hook",
 						"info",
@@ -6728,6 +6740,16 @@ function _hookWorker() {
 				}
 
 				if (!isTwitch) {
+					super(url, opts);
+					return;
+				}
+
+				const pageWorkerBlob = _pageBlobsByUrl.get(workerSourceUrl);
+				if (!pageWorkerBlob) {
+					_log(
+						`Worker started without the playback hook: ${workerSourceUrl.startsWith("blob:") ? "unknown blob" : new URL(workerSourceUrl).hostname}`,
+						"warning",
+					);
 					super(url, opts);
 					return;
 				}
@@ -6788,26 +6810,6 @@ function _hookWorker() {
 							_getVideoCodecFamily(codec),
 					)
 					.slice(-40);
-
-				const inlinedWorkerSource =
-					opts?.type !== "module" && workerSourceUrl.startsWith("blob:")
-						? _readBlobUrlSync(workerSourceUrl)
-						: null;
-
-				if (inlinedWorkerSource?.includes(workerHookSourceMarker)) {
-					_log(
-						"[Trace] Copied worker blob retained the existing playback hook",
-						"info",
-					);
-					super(url, opts);
-					return;
-				}
-
-				const originalWorkerLoadCode =
-					inlinedWorkerSource ||
-					(opts?.type === "module"
-						? `await import(${JSON.stringify(workerSourceUrl)});`
-						: `importScripts(${JSON.stringify(workerSourceUrl)});`);
 
 				const workerSeed: TTVABWorkerSeed = {
 					constants: _C,
@@ -6899,18 +6901,22 @@ function _hookWorker() {
 						),
 					},
 				};
-				const injectedCode = `
-					${JSON.stringify(workerHookSourceMarker)};
-					(function(_TTVAB_WORKER_SEED) {
+				const packagedWorkerCode = `
+					(function(_TTVAB_WORKER_SEED, _TTVAB_HOOK_MARKER) {
+						if (self[_TTVAB_HOOK_MARKER]) return;
+						self[_TTVAB_HOOK_MARKER] = true;
 						${_PLAYBACK_WORKER_SOURCE}
-					})(${JSON.stringify(workerSeed)});
-					${originalWorkerLoadCode}
+					})(${JSON.stringify(workerSeed)}, ${JSON.stringify(workerHookMarker)});
 				`;
 
 				const blobUrl = URL.createObjectURL(
-					new Blob([injectedCode], { type: "text/javascript" }),
+					new Blob([packagedWorkerCode, pageWorkerBlob], {
+						type: "text/javascript",
+					}),
 				);
 				_trackedExtensionBlobUrls.add(blobUrl);
+				_pageBlobsByUrl.delete(blobUrl);
+				constructingHookedWorker = true;
 				try {
 					super(blobUrl, opts);
 				} catch (error) {
@@ -6919,6 +6925,8 @@ function _hookWorker() {
 					} catch {}
 					_trackedExtensionBlobUrls.delete(blobUrl);
 					throw error;
+				} finally {
+					constructingHookedWorker = false;
 				}
 				setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
 				this.__TTVABFetchControllers = new Map();
