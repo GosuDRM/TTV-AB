@@ -19,7 +19,7 @@ Fixed
 
 - **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests. This can get you back to live sooner.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
-- **Generate Log** - Resetting the playback position while you pause the stream could trigger a false restart warning.
+- **Generate Log** - Pausing the stream no longer logs a false restart warning.
 
 ## [48.0.2] - 2026-12-22
 
