@@ -1808,10 +1808,7 @@ async function _refreshNativeRecoveryMaster(
 					const probedMedia = await mediaProbe.value.text();
 					if (!isCurrent()) return;
 					const media =
-						_releaseFinishedAdBlock(
-							probedMedia,
-							_getCompletedAdPodOccurrences(info),
-						)?.text ?? probedMedia;
+						_releaseFinishedNativeAds(info, probedMedia)?.text ?? probedMedia;
 					const sequence = _parsePlaylistFirstMediaSequence(media);
 					if (
 						_hasPlaylistAdMarkers(media) ||
@@ -2359,6 +2356,14 @@ function _getCompletedAdPodOccurrences(info: TTVABStreamInfo | null) {
 			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0)
 		? prior.occurrences
 		: null;
+}
+
+function _releaseFinishedNativeAds(info: TTVABStreamInfo | null, text) {
+	return _releaseFinishedAdBlock(
+		text,
+		_getCompletedAdPodOccurrences(info),
+		info?._LivePlaylistTimeline?.lastEndLive ?? null,
+	);
 }
 
 function _isCurrentAdPodComplete(info: TTVABStreamInfo) {
@@ -3176,25 +3181,6 @@ async function _serveBounceDebouncedPlaylist(
 		return refreshed;
 	}
 	return null;
-}
-
-function _shouldReloadNativePlayerAfterAdReset({
-	wasUsingModifiedM3U8,
-	wasUsingFallbackStream,
-	wasUsingBackupStream,
-	hadStrippedAdSegments,
-}: {
-	wasUsingModifiedM3U8?: boolean;
-	wasUsingFallbackStream?: boolean;
-	wasUsingBackupStream?: boolean;
-	hadStrippedAdSegments?: boolean;
-} = {}) {
-	return Boolean(
-		wasUsingModifiedM3U8 ||
-			wasUsingFallbackStream ||
-			wasUsingBackupStream ||
-			hadStrippedAdSegments,
-	);
 }
 
 function _getPlaylistUrlAliases(url, baseUrl = null) {
@@ -7390,10 +7376,7 @@ async function _canReloadNativePlayerAfterAd(
 			return cancelProbe();
 		}
 		const nativeM3u8 = ownedNativeRecoveryTarget
-			? (_releaseFinishedAdBlock(
-					probedM3u8,
-					_getCompletedAdPodOccurrences(info),
-				)?.text ?? probedM3u8)
+			? (_releaseFinishedNativeAds(info, probedM3u8)?.text ?? probedM3u8)
 			: probedM3u8;
 		if (!_playlistHasMediaSegments(nativeM3u8, probeIsLive)) {
 			_resetNativeRecoveryReadyState(info, true);
@@ -9185,10 +9168,7 @@ function _releaseFinishedNativeAdBlock(
 		!Object.hasOwn(info.Urls, _getMediaPlaylistSessionKey(url) || "")
 	)
 		return text;
-	const released = _releaseFinishedAdBlock(
-		text,
-		_getCompletedAdPodOccurrences(info),
-	);
+	const released = _releaseFinishedNativeAds(info, text);
 	if (!released) return text;
 	if (released.releasedSegments === 0) {
 		if (_FinishedAdMarkerLogs.get(info) !== released.liveWindow.liveStartsAt) {
@@ -10156,83 +10136,7 @@ async function _processM3U8Core(
 		_recordSustainedNativeResolution(info, url);
 	}
 
-	if (!__TTVAB_STATE__.IsAdStrippingEnabled) {
-		if (
-			info.IsShowingAd ||
-			info.IsUsingModifiedM3U8 ||
-			info.IsUsingFallbackStream ||
-			info.IsUsingBackupStream
-		) {
-			const endedCodecHandoffId = _getActiveCodecHandoffIdForInfo(info);
-			const endedCycleStartedAt =
-				Math.max(0, Number(info.VisibleAdStartedAt) || 0) ||
-				_getCodecHandoffCycleStartedAt(endedCodecHandoffId);
-			const {
-				wasUsingModifiedM3U8,
-				wasUsingFallbackStream,
-				wasUsingBackupStream,
-				hadStrippedAdSegments,
-			} = _resetStreamAdState(info);
-			__TTVAB_STATE__.CurrentAdChannel = null;
-			__TTVAB_STATE__.CurrentAdMediaKey = null;
-			__TTVAB_STATE__.PinnedBackupPlayerType = null;
-			__TTVAB_STATE__.PinnedBackupPlayerChannel = null;
-			__TTVAB_STATE__.PinnedBackupPlayerMediaKey = null;
-			__TTVAB_STATE__.LastAdRecoveryReloadAt = 0;
-			_log("Ad blocking disabled - restoring native stream state", "info");
-			if (
-				(wasUsingModifiedM3U8 ||
-					wasUsingFallbackStream ||
-					wasUsingBackupStream ||
-					hadStrippedAdSegments) &&
-				typeof self !== "undefined" &&
-				self.postMessage
-			) {
-				const shouldReloadPlayer = _shouldReloadNativePlayerAfterAdReset({
-					wasUsingModifiedM3U8,
-					wasUsingFallbackStream,
-					wasUsingBackupStream,
-					hadStrippedAdSegments,
-				});
-				_postWorkerBridgeMessage(
-					self,
-					_createPageScopedWorkerEvent({
-						key: "AdEnded",
-						channel: info.ChannelName,
-						mediaKey: info.MediaKey,
-						handoffId: endedCodecHandoffId,
-						cycleStartedAt: endedCycleStartedAt,
-						endedAt: Date.now(),
-					}),
-				);
-				if (shouldReloadPlayer) {
-					info.LastPlayerReload = Date.now();
-					_postWorkerBridgeMessage(
-						self,
-						_createPageScopedWorkerEvent({
-							key: "ReloadPlayer",
-							channel: info.ChannelName,
-							mediaKey: info.MediaKey,
-							cycleStartedAt: endedCycleStartedAt,
-							refreshAccessToken: false,
-							newMediaPlayerInstance: false,
-						}),
-					);
-				} else {
-					_postWorkerBridgeMessage(
-						self,
-						_createPageScopedWorkerEvent({
-							key: "PauseResumePlayer",
-							channel: info.ChannelName,
-							mediaKey: info.MediaKey,
-							cycleStartedAt: endedCycleStartedAt,
-						}),
-					);
-				}
-			}
-		}
-		return text;
-	}
+	if (!__TTVAB_STATE__.IsAdStrippingEnabled) return text;
 
 	if (__TTVAB_STATE__.HasTriggeredPlayerReload) {
 		const pendingReloadMediaKey = _normalizeMediaKey(
@@ -11360,14 +11264,17 @@ async function _processM3U8Core(
 		) {
 			startIdx = __TTVAB_STATE__.PlayerReloadMinimalRequestsPlayerIndex;
 		}
+		const holdWindow = info._EmptyAdHoldWindow;
+		const lacksHoldBackup = () =>
+			!info.LastCleanBackupM3U8 ||
+			Number(info.LastCleanBackupAt) < Number(holdWindow?.startedAt);
 		const canHoldMidroll =
 			_getIdentifiedLiveAdRollType(info) === "midroll" &&
-			(info._LastServedPlaylistKind === "native" ||
-				(info._LastServedPlaylistKind === "hold" &&
-					info._EmptyAdHoldWindow?.cycleStartedAt ===
-						info.VisibleAdStartedAt)) &&
-			!info.LastCleanBackupM3U8 &&
-			!info.IsUsingBackupStream &&
+			(info._LastServedPlaylistKind === "native"
+				? !info.LastCleanBackupM3U8 && !info.IsUsingBackupStream
+				: info._LastServedPlaylistKind === "hold" &&
+					holdWindow?.cycleStartedAt === info.VisibleAdStartedAt &&
+					lacksHoldBackup()) &&
 			!info.IsHoldingBackupAfterAd &&
 			!info.IsUsingModifiedM3U8 &&
 			!info.EnhancedDecoderCodecFamily &&
@@ -11398,7 +11305,7 @@ async function _processM3U8Core(
 				if (
 					(result?.m3u8 ||
 						(canHoldMidroll &&
-							!info.LastCleanBackupM3U8 &&
+							lacksHoldBackup() &&
 							info._LastBackupSearchCompletedAt === previousSearchCompletedAt &&
 							_getIdentifiedLiveAdRollType(info) === "midroll")) &&
 					_isBackupSearchContextCurrent(
@@ -11993,40 +11900,6 @@ async function _processM3U8Core(
 		}
 	} else if (info.IsShowingAd) {
 		const res = _resolveAdBackupTargetResolution(info, url);
-		const isOfflinePlaylist =
-			!hasMediaSegments &&
-			typeof text === "string" &&
-			_isFinalMediaPlaylist(text);
-		if (isOfflinePlaylist) {
-			if (!info._LoggedOfflineTransition) {
-				info._LoggedOfflineTransition = true;
-				_log(
-					"[Trace] Offline playlist detected during ad break — using backup stream",
-					"warning",
-				);
-			}
-			const offlineBackupAgeMs =
-				Date.now() - (Number(info.LastCleanBackupAt) || 0);
-			if (
-				info.LastCleanBackupM3U8 &&
-				offlineBackupAgeMs >= 0 &&
-				offlineBackupAgeMs < 900 &&
-				Number(info.LastCleanBackupAt) >=
-					Math.max(0, Number(info.VisibleAdStartedAt) || 0)
-			) {
-				info.IsUsingBackupStream = true;
-				return info.LastCleanBackupM3U8;
-			}
-			info.IsUsingBackupStream = false;
-			_findBackupStream(
-				info,
-				realFetch,
-				0,
-				_resolveAdBackupTargetResolution(info, url),
-				directResolution?.Codecs || res?.Codecs || null,
-			).catch(() => {});
-			return _createEmptyAdHoldPlaylist(text, info);
-		}
 		let adEndState = "wait";
 		try {
 			adEndState = await _isAdEndStable(
@@ -13056,9 +12929,7 @@ async function _scheduleRecordingChecks(
 				previous !== info.NativeRecoveryCandidateLastMediaSequence
 			)
 				break;
-			const text =
-				_releaseFinishedAdBlock(raw, _getCompletedAdPodOccurrences(info))
-					?.text ?? raw;
+			const text = _releaseFinishedNativeAds(info, raw)?.text ?? raw;
 			if (
 				!_playlistHasMediaSegments(text, true) ||
 				_hasPlaylistAdMarkers(text) ||

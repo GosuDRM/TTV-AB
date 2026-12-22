@@ -12,6 +12,7 @@ import {
 import {
 	HELD_SEGMENT_HOST,
 	makeHeldAdPlaylist,
+	makeReturnedLiveWindow,
 } from "./helpers/held-ad-playlist";
 import { loadModule, snapshotGlobals, T } from "./helpers/runtime";
 
@@ -10745,6 +10746,11 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 				"https://edge.example/stitched-ad-100.ts",
 			]);
 			expect(requested[0]?.signal.aborted).toBe(false);
+			finishes[1]?.();
+			for (let index = 0; index < 5; index++) await Promise.resolve();
+			for (const playlist of [nextAd, adLadenNative])
+				await core(bridgeUrl, playlist, realFetch);
+			expect(requested).toHaveLength(2);
 		} finally {
 			state.DisableAdSpoofing = previousSpoofing;
 		}
@@ -15456,6 +15462,38 @@ describe("_processM3U8 finished ad block release", () => {
 		).toHaveLength(1);
 	});
 
+	it("returns to Twitch's stream when it repeats its header one segment after the ad", async () => {
+		const info = setupHeldBreak();
+		info.PendingAdEndAt = Date.now() - 1000;
+		const second = `#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/second-init.mp4"`;
+		let output = "";
+		for (
+			let liveSegments = 2;
+			liveSegments <= 7 && info.IsShowingAd;
+			liveSegments++
+		) {
+			output = await processM3U8()(
+				NATIVE_URL,
+				makeHeldAdPlaylist({ mapped: true, liveSegments }).replace(
+					/(#EXT-X-PROGRAM-DATE-TIME:[^\n]+\n#EXTINF:2\.000,live\n[^\n]+\/live-1\.mp4)/,
+					`${second}\n$1`,
+				),
+				noFetch,
+			);
+		}
+		expect(info.IsShowingAd).toBe(false);
+		expect(output).not.toMatch(/stitched|\/ad-|__ttvab_empty_hold/);
+		const lines = output.split("\n");
+		const headerAt = lines.indexOf(second);
+		expect(headerAt).toBeGreaterThan(-1);
+		expect(headerAt).toBeLessThan(
+			lines.indexOf(`${HELD_SEGMENT_HOST}/live-1.mp4`),
+		);
+		expect(
+			lines.indexOf(`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/live-init.mp4"`),
+		).toBeLessThan(headerAt);
+	});
+
 	it("keeps holding while the finished ad belongs to an unfinished pod", async () => {
 		const info = setupHeldBreak(2);
 		for (let liveSegments = 2; liveSegments <= 6; liveSegments++) {
@@ -15569,6 +15607,60 @@ describe("_processM3U8 finished ad block release", () => {
 			expect(sentKeys()).toContain("AdDetected");
 		}
 	});
+
+	it.each([true, false])(
+		"starts no second break when the returned playlist holds the broadcast already being served, numbers match=%s",
+		async (matches) => {
+			setupHeldBreak();
+			const state = getState();
+			const adStartedAt = Date.now() - 45000;
+			const returned = (first: number) =>
+				makeReturnedLiveWindow({
+					first,
+					adStartedAt,
+					windowStartsAt: adStartedAt + 14000 + (first - 8991) * 2000,
+				});
+			const attrs = T<(s: string) => Record<string, string>>("_parseAttrs")(
+				returned(8991)
+					.split("\n")
+					.find((line) => line.includes('CLASS="twitch-stitched-ad"'))
+					?.slice(17) || "",
+			);
+			const cycleStartedAt = Date.now() - 60000;
+			const info = makeInfo({
+				_LastServedPlaylistKind: "native",
+				_CompletedAdPod: {
+					mediaKey: "live:testchannel",
+					pageGeneration: Number(state.PagePlaybackContextGeneration) || 0,
+					cycleStartedAt,
+					occurrences: new Map([
+						[attrs.ID, T<(a: unknown) => string>("_adPodOccurrence")(attrs)],
+					]),
+				},
+			});
+			declareAvcPlaybackUrl(info, NATIVE_URL);
+			state.StreamInfosByUrl = { [NATIVE_URL]: info };
+			state.PageMediaKey = info.MediaKey;
+			state.LastAdEndedAt = Date.now() - 1000;
+			state.LastAdEndedChannel = info.ChannelName;
+			state.LastAdEndedMediaKey = info.MediaKey;
+			state.LastAdEndedCycleStartedAt = cycleStartedAt;
+			const served = returned(matches ? 8990 : 8960)
+				.split("\n")
+				.filter((line) => !/stitched|quartile/.test(line))
+				.join("\n");
+			await processM3U8()(NATIVE_URL, served, noFetch);
+			expect(info.IsShowingAd).toBe(false);
+
+			const output = await processM3U8()(NATIVE_URL, returned(8991), noFetch);
+			expect(output).not.toMatch(/stitched|twitch-ad-quartile/);
+			expect(info.IsShowingAd).toBe(!matches);
+			if (matches) {
+				expect(output).toContain("/broadcast-9004.ts");
+				expect(sentKeys()).not.toContain("AdDetected");
+			} else expect(sentKeys()).toContain("AdDetected");
+		},
+	);
 
 	it("releases only Twitch's own live playlists while blocking is on", () => {
 		const releaseNative = T<

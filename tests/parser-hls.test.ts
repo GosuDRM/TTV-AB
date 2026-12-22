@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
 	HELD_SEGMENT_HOST,
 	makeHeldAdPlaylist,
+	makeReturnedLiveWindow,
 } from "./helpers/held-ad-playlist";
 import { T } from "./setup";
 
@@ -1564,14 +1565,101 @@ describe("_releaseFinishedAdBlock", () => {
 				),
 			),
 		).toBeNull();
-		expect(
-			release()(
-				mapped.replace(
-					`${HELD_SEGMENT_HOST}/live-1.mp4`,
-					`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/other-init.mp4"\n${HELD_SEGMENT_HOST}/live-1.mp4`,
+	});
+
+	it("accepts the second init segment Twitch lists one segment after an ad, and no other", () => {
+		const mapped = makeHeldAdPlaylist({ mapped: true, liveSegments: 4 });
+		const withInitBefore = (text: string, segment: number, before = "") =>
+			text.replace(
+				new RegExp(
+					`(#EXT-X-PROGRAM-DATE-TIME:[^\n]+\n#EXTINF:2\\.000,live\n[^\n]+/live-${segment}\\.mp4)`,
 				),
-			),
+				`${before}#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/second-init.mp4"\n$1`,
+			);
+		const released = release()(withInitBefore(mapped, 1));
+		expect(released?.releasedSegments).toBe(3);
+		expect(
+			released?.text
+				.split("\n")
+				.filter((line) => /^#EXT-X-MAP:|^https:/.test(line))
+				.slice(0, 5),
+		).toEqual([
+			`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/live-init.mp4"`,
+			`${HELD_SEGMENT_HOST}/live-0.mp4`,
+			`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/second-init.mp4"`,
+			`${HELD_SEGMENT_HOST}/live-1.mp4`,
+			`${HELD_SEGMENT_HOST}/live-2.mp4`,
+		]);
+		expect(release()(withInitBefore(mapped, 2))).toBeNull();
+		expect(
+			release()(withInitBefore(mapped, 1, "#EXT-X-DISCONTINUITY\n")),
 		).toBeNull();
+		const rolledOut = makeHeldAdPlaylist({
+			mapped: true,
+			liveSegments: 4,
+			adSegmentsRolledOut: true,
+		});
+		expect(release()(rolledOut)).not.toBeNull();
+		expect(release()(withInitBefore(rolledOut, 1))).toBeNull();
+	});
+
+	describe("when only broadcast segments remain but their dates start inside the ad", () => {
+		const releaseServed = (text: string, served: number | null) =>
+			T<
+				(
+					text: string,
+					occurrences: Map<string, string> | null,
+					served: number | null,
+				) => Released
+			>("_releaseFinishedAdBlock")(text, null, served);
+
+		it("serves the whole window when Twitch's numbers match the video being served", () => {
+			const text = makeReturnedLiveWindow();
+			const released = releaseServed(text, 9004);
+			expect(released?.releasedSegments).toBe(0);
+			expect(segmentUrls(String(released?.text))).toEqual(
+				Array.from(
+					{ length: 14 },
+					(_, index) => `${HELD_SEGMENT_HOST}/broadcast-${8991 + index}.ts`,
+				),
+			);
+			expect(released?.text).toContain("#EXT-X-MEDIA-SEQUENCE:8991");
+			expect(released?.text).not.toMatch(/stitched|quartile/);
+		});
+
+		it.each([null, 0, 8990, 9007])(
+			"keeps it blocked while the served video is at %s",
+			(served) => {
+				expect(releaseServed(makeReturnedLiveWindow(), served)).toBeNull();
+			},
+		);
+
+		it("keeps it blocked without proof that no ad is in the window", () => {
+			const text = makeReturnedLiveWindow();
+			const adStartedAt = Date.now() - 45000;
+			for (const changed of [
+				text.replace("#EXTINF:2.000,live", "#EXTINF:2.000,DCM|0"),
+				text.replace("LIVE-SEQUENCE:8991", "LIVE-SEQUENCE:0"),
+				text.replace("#EXT-X-TWITCH-LIVE-SEQUENCE:8991\n", ""),
+				makeReturnedLiveWindow({ mediaSequence: 17 }),
+				makeReturnedLiveWindow({ podLength: 2 }),
+				makeReturnedLiveWindow({
+					adStartedAt,
+					windowStartsAt: adStartedAt + 3000,
+				}),
+				text.replace(
+					`${HELD_SEGMENT_HOST}/broadcast-8995.ts\n`,
+					`${HELD_SEGMENT_HOST}/broadcast-8995.ts\n#EXT-X-DISCONTINUITY\n`,
+				),
+				text.replace(
+					"#EXTM3U",
+					`#EXTM3U\n#EXT-X-DATERANGE:ID="later",CLASS="twitch-ad-quartile",START-DATE="${new Date().toISOString()}",DURATION=2`,
+				),
+			]) {
+				expect(changed).not.toBe(text);
+				expect(releaseServed(changed, 9004)).toBeNull();
+			}
+		});
 	});
 
 	it("declines playlists it cannot rewrite safely", () => {

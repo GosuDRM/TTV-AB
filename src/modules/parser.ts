@@ -1540,9 +1540,32 @@ function _getLatestAdTiming(matches, pod: TTVABAdPod | null = null) {
 	return { startsAt, podEndsAt };
 }
 
+function _isNumberedLiveWindowPastAds(
+	segments: { live: boolean; programDateTime: number }[],
+	mediaSequence: number,
+	firstLiveSequence: number,
+	servedLiveSequence: number | null,
+	adEndsAt: number,
+) {
+	const newestLiveSequence = firstLiveSequence + segments.length - 1;
+	return (
+		Number.isSafeInteger(servedLiveSequence) &&
+		Number.isSafeInteger(firstLiveSequence) &&
+		firstLiveSequence > 0 &&
+		firstLiveSequence === mediaSequence &&
+		servedLiveSequence >= firstLiveSequence &&
+		servedLiveSequence <=
+			newestLiveSequence + _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS &&
+		segments.every((segment) => segment.live) &&
+		segments.filter((segment) => segment.programDateTime >= adEndsAt).length >=
+			_FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS
+	);
+}
+
 function _releaseFinishedAdBlock(
 	text,
 	completedAdOccurrences: Map<string, string> | null = null,
+	servedLiveSequence: number | null = null,
 ) {
 	if (
 		typeof text !== "string" ||
@@ -1558,6 +1581,7 @@ function _releaseFinishedAdBlock(
 	const finishedTags = new Set<number>();
 	const adMarkers = [];
 	let mediaSequence = -1;
+	let firstLiveSequence = 0;
 	let discontinuitySequence = 0;
 	const segments = [];
 	let tagStart = 0;
@@ -1631,6 +1655,8 @@ function _releaseFinishedAdBlock(
 			}
 		} else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
 			mediaSequence = Number(line.slice(22));
+		} else if (line.startsWith("#EXT-X-TWITCH-LIVE-SEQUENCE:")) {
+			if (!segments.length) firstLiveSequence = Number(line.slice(28));
 		} else if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
 			discontinuitySequence = Number(line.slice(30));
 			if (!Number.isSafeInteger(discontinuitySequence)) return null;
@@ -1672,15 +1698,24 @@ function _releaseFinishedAdBlock(
 	const listedAds = Array.from(ads.values()).sort(
 		(a, b) => a.startsAt - b.startsAt,
 	);
+	const isPastAds = _isNumberedLiveWindowPastAds(
+		segments,
+		mediaSequence,
+		firstLiveSequence,
+		servedLiveSequence,
+		adEndsAt,
+	);
+	const windowStartsAt = isPastAds ? segments[0].programDateTime : liveStartsAt;
 	if (
 		durationIndex >= 0 ||
 		!Number.isSafeInteger(mediaSequence) ||
 		mediaSequence < 0 ||
 		adEndsAt <= 0 ||
-		liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt ||
+		(!isPastAds &&
+			liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt) ||
 		adMarkers.some(
 			(time) =>
-				time >= liveStartsAt ||
+				(!isPastAds && time >= liveStartsAt) ||
 				!listedAds.some((ad) => time >= ad.startsAt && time < ad.endsAt),
 		) ||
 		!(
@@ -1699,7 +1734,7 @@ function _releaseFinishedAdBlock(
 		keepFrom < segments.length &&
 		!(
 			segments[keepFrom].programDateTime >=
-			liveStartsAt - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS
+			windowStartsAt - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS
 		)
 	)
 		keepFrom++;
@@ -1717,7 +1752,7 @@ function _releaseFinishedAdBlock(
 		segments: [],
 	};
 	const seen = new Set<string>();
-	let previousEnd = liveStartsAt;
+	let previousEnd = windowStartsAt;
 	for (const segment of kept) {
 		const start = segment.programDateTime;
 		const end = start + segment.duration * 1000;
@@ -1726,7 +1761,9 @@ function _releaseFinishedAdBlock(
 			start < previousEnd - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS ||
 			end <= previousEnd ||
 			seen.has(segment.uri) ||
-			(segment !== kept[0] && (segment.discontinuity || segment.map))
+			(segment !== kept[0] &&
+				(segment.discontinuity ||
+					(segment.map && (keepFrom === 0 || segment !== kept[1]))))
 		)
 			return null;
 		seen.add(segment.uri);

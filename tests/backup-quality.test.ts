@@ -1654,6 +1654,108 @@ describe("midroll recovery when every replacement starts with ads", () => {
 	);
 
 	it.each([
+		["without segments", false],
+		["with ad segments", true],
+	])(
+		"tells the player when the stream ends during the ads, %s",
+		async (_name, ads) => {
+			const f = setupFullMidroll(false, 200);
+			f.control.normalClean = true;
+			const posted: Array<Record<string, unknown>> = [];
+			f.context._postWorkerBridgeMessage = (
+				_target: unknown,
+				message: Record<string, unknown>,
+			) => {
+				posted.push(message);
+			};
+			const url = nativeUrl(1080);
+			await f.context._processM3U8(url, media("native", 1080, 699), f.fetch);
+			let output = "";
+			for (let n = 0; n < 6; n++) {
+				output = await settlePoll<string>(
+					f.context._processM3U8(url, f.native(), f.fetch),
+				);
+				await vi.advanceTimersByTimeAsync(2000);
+			}
+			expect(output).toContain("/site/1080/");
+			const ended = `${
+				ads
+					? f.native()
+					: "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:720"
+			}\n#EXT-X-ENDLIST`;
+			for (let n = 0; n < 3 && !output.includes("#EXT-X-ENDLIST"); n++) {
+				output = await settlePoll<string>(
+					f.context._processM3U8(url, ended, f.fetch),
+				);
+				expect(output).not.toContain("stitched");
+				await vi.advanceTimersByTimeAsync(2000);
+			}
+			expect(output).toContain("#EXT-X-ENDLIST");
+			expect(
+				posted
+					.filter(({ key }) => key === "LiveStreamStatus")
+					.map((message) => message.ended),
+			).toEqual([false, true]);
+		},
+	);
+
+	it("answers every poll at once when the 360p bridge got ads and the hold took over", async () => {
+		const f = setupFullMidroll(false, 500);
+		const url = nativeUrl(1080);
+		await f.context._processM3U8(url, media("native", 1080, 699), f.fetch);
+		f.control.autoplayClean = true;
+		let bridge = "";
+		for (let n = 0; n < 4 && !bridge.includes("/autoplay/360/"); n++) {
+			bridge = await settlePoll<string>(
+				f.context._processM3U8(url, f.native(), f.fetch),
+			);
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+		expect(bridge).toContain("/autoplay/360/");
+		const bridgeAt = f.info.LastCleanBackupAt;
+		f.control.autoplayClean = false;
+		await vi.advanceTimersByTimeAsync(2000);
+		const first = f.context._processM3U8(url, f.native(), f.fetch);
+		await vi.advanceTimersByTimeAsync(20000);
+		const initial = await first;
+		expect(initial).toContain(hold);
+		expect(f.info.LastCleanBackupAt).toBe(bridgeAt);
+		let previous = newestSequence(initial);
+		let searches = 0;
+		let finishedSearchAt = 0;
+		for (let n = 0; n < 8; n++) {
+			let output: string | null = null;
+			const pending = f.context
+				._processM3U8(url, f.native(), f.fetch)
+				.then((text: string) => {
+					output = text;
+				});
+			await vi.advanceTimersByTimeAsync(600);
+			expect(output).toContain(hold);
+			await pending;
+			expect(newestSequence(output)).toBeGreaterThan(previous);
+			previous = newestSequence(output);
+			searches = Math.max(searches, f.info._BackupSearchPromises.size);
+			await vi.advanceTimersByTimeAsync(1400);
+			finishedSearchAt ||= f.info._LastBackupSearchCompletedAt;
+		}
+		expect(searches).toBe(1);
+		expect(finishedSearchAt).toBeGreaterThan(bridgeAt);
+
+		f.control.normalClean = true;
+		f.control.normalPlayerType = "embed";
+		let output = "";
+		for (let n = 0; n < 12 && !output.includes("/embed/1080/"); n++) {
+			output = await settlePoll<string>(
+				f.context._processM3U8(url, f.native(), f.fetch),
+			);
+			await vi.advanceTimersByTimeAsync(2000);
+		}
+		expect(output).toContain("/embed/1080/");
+		expect(output).not.toContain(hold);
+	});
+
+	it.each([
 		[true, 140],
 		[false, 140],
 		[true, 900],
