@@ -60,7 +60,5 @@ const installText = [
 	"4. Select the downloaded `.xpi` file.",
 	"",
 	"Note: Firefox removes temporary add-ons when it restarts, so repeat these steps after each restart to keep TTV AB active. For a permanent install, use the signed version on [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/ttv-ab-twitch-ad-blocker/).",
-	"",
-	`\`ttv-ab-${version}-source.zip\` holds the Firefox source code and is not needed to install.`,
 ].join("\n");
 process.stdout.write(`${section}${refsText}\n\n${installText}\n`);

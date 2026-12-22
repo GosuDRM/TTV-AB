@@ -825,6 +825,7 @@ describe("release notes", () => {
 		);
 		expect(stdout).toContain(`ttv-ab-${version}-chrome.zip`);
 		expect(stdout).toContain(`ttv-ab-${version}.xpi`);
+		expect(stdout).not.toContain("source.zip");
 		expect(stdout).not.toContain("Older entry");
 	});
 
