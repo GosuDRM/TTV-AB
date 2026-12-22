@@ -15608,9 +15608,13 @@ describe("_processM3U8 finished ad block release", () => {
 		}
 	});
 
-	it.each([true, false])(
-		"starts no second break when the returned playlist holds the broadcast already being served, numbers match=%s",
-		async (matches) => {
+	it.each([
+		["match", true],
+		["are missing", true],
+		["differ", false],
+	])(
+		"starts no second break when the returned playlist holds the broadcast already being served and the numbers %s",
+		async (numbers, matches) => {
 			setupHeldBreak();
 			const state = getState();
 			const adStartedAt = Date.now() - 45000;
@@ -15645,9 +15649,13 @@ describe("_processM3U8 finished ad block release", () => {
 			state.LastAdEndedChannel = info.ChannelName;
 			state.LastAdEndedMediaKey = info.MediaKey;
 			state.LastAdEndedCycleStartedAt = cycleStartedAt;
-			const served = returned(matches ? 8990 : 8960)
+			const served = returned(numbers === "differ" ? 8960 : 8990)
 				.split("\n")
-				.filter((line) => !/stitched|quartile/.test(line))
+				.filter(
+					(line) =>
+						!/stitched|quartile/.test(line) &&
+						!(numbers === "are missing" && line.includes("LIVE-SEQUENCE")),
+				)
 				.join("\n");
 			await processM3U8()(NATIVE_URL, served, noFetch);
 			expect(info.IsShowingAd).toBe(false);

@@ -1634,6 +1634,50 @@ describe("_releaseFinishedAdBlock", () => {
 			},
 		);
 
+		it("serves the window of the pod it saw finish when the served number is unknown", () => {
+			const text = makeReturnedLiveWindow();
+			const attrs = T<(s: string) => Record<string, string>>("_parseAttrs")(
+				text
+					.split("\n")
+					.find((line) => line.includes('CLASS="twitch-stitched-ad"'))
+					?.slice(17) || "",
+			);
+			const finished = new Map([
+				[attrs.ID, T<(a: unknown) => string>("_adPodOccurrence")(attrs)],
+			]);
+			const release = T<
+				(
+					text: string,
+					occurrences: Map<string, string> | null,
+					served: number | null,
+				) => Released
+			>("_releaseFinishedAdBlock");
+			const released = release(text, finished, null);
+			expect(released?.releasedSegments).toBe(0);
+			expect(segmentUrls(String(released?.text))).toHaveLength(14);
+			expect(released?.text).not.toMatch(/stitched|quartile/);
+			for (const [changed, pod, served] of [
+				[text, null, null],
+				[text, new Map(), null],
+				[text, new Map([[attrs.ID, "another ad"]]), null],
+				[text, finished, 8960],
+				[text, finished, 0],
+				[makeReturnedLiveWindow({ mediaSequence: 17 }), finished, null],
+				[text.replace("LIVE-SEQUENCE:8991", "LIVE-SEQUENCE:0"), finished, null],
+				[
+					text.replace("#EXT-X-TWITCH-LIVE-SEQUENCE:8991\n", ""),
+					finished,
+					null,
+				],
+				[
+					text.replace("#EXTINF:2.000,live", "#EXTINF:2.000,DCM|0"),
+					finished,
+					null,
+				],
+			] as const)
+				expect(release(changed, pod as never, served)).toBeNull();
+		});
+
 		it("keeps it blocked without proof that no ad is in the window", () => {
 			const text = makeReturnedLiveWindow();
 			const adStartedAt = Date.now() - 45000;
