@@ -83,8 +83,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Freeze During Midrolls** - When every stream available during a mid-stream break had ads, including the 360p one, the video could freeze for several seconds as the blank screen took over. The player now gets each part of the blank screen right away while the search for an ad-free stream continues.
 - **Return After Ads** - In two cases the player kept treating a finished ad as still playing, which delayed the return to the normal stream. It now sees the end of the ads sooner.
 - **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
+- **Channel History** - Channels you only opened briefly no longer push out channels where ads were blocked, so your history lasts and the channel achievements stay within reach. Statistics now keep 300 channels instead of 100.
+- **Achievement Pop-ups** - Achievements unlocked together now show one after another instead of only the last one. They also appear in fullscreen and wait until you are looking at the tab.
+- **Statistics Accuracy** - Statistics keep counting after a wrong computer clock is corrected, ads saved late keep their real date, picture-in-picture watch time is no longer cut short in a background tab, and the daily average starts from your first recorded day.
+- **Statistics in the Popup** - A failed read no longer replaces your statistics with zeros; the popup tries again instead. Closing a channel's details returns keyboard focus to that channel.
 - **HD During Midrolls** - If you are signed in and the first HD sources have ads during a mid-stream break, the player now has more ways to find an ad-free HD stream instead of staying on 360p.
 - **Streams Already Open** - If a live stream was already playing when the extension was installed or started, its tab now refreshes once after a 5-second countdown when restarting the player is not enough to start ad blocking. You can dismiss it, and it waits while you are typing, paused, in fullscreen, or using picture-in-picture. VODs still only show the refresh button, so you keep your place.
+- **Ad Breaks Blocked** - The main counter in the popup is now named after what it has always counted, which is ad breaks. Your total is unchanged, and channel details still list individual ads.
+- **Turbo Mode** - The extension no longer looks up who streamed a VOD while Turbo Mode has statistics paused.
 - **Release Safety Checks** - A build now stops if the package would contain an unexpected file or load code from another site, and a release stops if the Firefox and Chrome versions do not match. Each GitHub release also includes the Firefox source code.
 
 ### v49.0.0 - 2026-12-22
