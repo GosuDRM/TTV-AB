@@ -36,7 +36,7 @@ The Extension uses browser-local extension storage and bounded entries in Twitch
 - The selected language and popup theme.
 - The latest version found by the popup's update check and when it last ran.
 - Local UI data such as welcome/donation reminder dismissal timing and related presentation state.
-- The persistent "Ads Blocked" counter and recent daily totals of ad breaks, individual ads, Time Saved, and watch time.
+- The persistent "Ad Breaks Blocked" counter and recent daily totals of ad breaks, individual ads, Time Saved, and watch time.
 - Per-channel statistics, including channel login, first-seen, last-seen, and last-activity times, watch time, ad breaks and individual ads blocked, measured ad duration, and Time Saved.
 - The time statistics were last reset.
 - Unlocked achievement identifiers.

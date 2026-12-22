@@ -39,7 +39,7 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 - ✅ Optional Low Quality Fallback for faster recovery; disabling it prioritizes normal-quality sources, with a temporary clean low-quality bridge available during prerolls and midrolls
 - ✅ Optional Ad Break Timer in the stream's top-right corner, disabled by default
 - ✅ Optional Turbo Mode that pauses new statistics and achievements while preserving existing history and all ad-blocking controls
-- ✅ Persistent, live-updating Ads Blocked and Time Saved totals
+- ✅ Persistent, live-updating Ad Breaks Blocked and Time Saved totals
 - ✅ Statistics dashboard with a 7-day chart, detailed per-channel history, JSON export, reset, and **12 Achievement Badges**
 - ✅ Language selector, with 12 languages supported (EN, ES, FR, DE, PT, IT, JA, KO, ZH-CN, ZH-TW, RU, UK)
 - ✅ Built-in Generate Log tool that creates a local, privacy-filtered diagnostic file for bug reports
