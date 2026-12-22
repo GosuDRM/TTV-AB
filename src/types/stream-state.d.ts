@@ -328,6 +328,7 @@ type TTVABPlaylistContinuityDiagnostics = {
 			lastEvent: string;
 			lastLoggedAt: number;
 			suppressed: number;
+			suppressedWindowEnds?: (number | null)[];
 		}
 	>;
 	requests?: Map<
