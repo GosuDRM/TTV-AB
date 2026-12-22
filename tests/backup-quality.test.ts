@@ -5177,7 +5177,7 @@ describe("HD backup probation through playlist polling", () => {
 		},
 	);
 
-	it.each(["HD first", "360p first", "HD gets ads"])(
+	it.each(["HD first", "HD just after 360p", "360p first", "HD gets ads"])(
 		"serves the first verified response at the end of midroll probation during native checks (%s)",
 		async (mode) => {
 			const f = setupProbation();
@@ -5199,7 +5199,9 @@ describe("HD backup probation through playlist polling", () => {
 				if (isRecordingLookup(options)) return notRecordingResponse();
 				const autoplay = String(input).includes("/autoplay/");
 				requests.push(autoplay ? "autoplay" : "site");
-				if (mode !== "HD gets ads" && autoplay === (mode === "HD first"))
+				if (mode === "HD just after 360p" && !autoplay)
+					await new Promise((resolve) => setTimeout(resolve, 60));
+				else if (mode !== "HD gets ads" && autoplay === (mode === "HD first"))
 					await slow.promise;
 				return new Response(
 					autoplay
@@ -5210,7 +5212,9 @@ describe("HD backup probation through playlist polling", () => {
 			try {
 				const response = await f.poll(false);
 				expect(response).toContain(
-					mode === "HD first" ? "/site/1080/" : "/autoplay/360/",
+					mode.startsWith("HD first") || mode.startsWith("HD just")
+						? "/site/1080/"
+						: "/autoplay/360/",
 				);
 				expect(response).toContain("segment-410.ts");
 				expect(response).not.toContain("stitched-ad");
