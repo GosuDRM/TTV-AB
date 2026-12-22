@@ -78,7 +78,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
-### v49.0.1 - 2026-12-23
+### v50.0.0 - 2026-12-23
 
 - **Freeze During Midrolls** - When every stream available during a mid-stream break had ads, including the 360p one, the video could freeze for several seconds as the blank screen took over. The player now gets each part of the blank screen right away while the search for an ad-free stream continues.
 - **Return After Ads** - In two cases the player kept treating a finished ad as still playing, which delayed the return to the normal stream. It now sees the end of the ads sooner.
