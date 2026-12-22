@@ -2525,6 +2525,7 @@ async function _isAdEndStable(
 		requestAdContext.exactNativeRecoveryReady = false;
 		requestAdContext.exactNativeRecoveryOwned = false;
 		requestAdContext.verifiedNativeRecoveryTarget = null;
+		requestAdContext.holdCheckTarget = null;
 	}
 	if (!info?.IsShowingAd && !info?.IsHoldingBackupAfterAd) return "ended";
 	const candidateIsLive =
@@ -2894,6 +2895,8 @@ async function _isAdEndStable(
 			requestAdContext
 		) {
 			requestAdContext.verifiedNativeRecoveryTarget = ownedNativeRecoveryTarget;
+		} else if (info.IsHoldingBackupAfterAd && requestAdContext) {
+			requestAdContext.holdCheckTarget = ownedNativeRecoveryTarget;
 		}
 	}
 	if (!info.IsShowingAd && !info.IsHoldingBackupAfterAd) {
@@ -9293,6 +9296,7 @@ async function _processM3U8Attempt(
 		responseDeadlineAt: initialHasEnhancedDecoderOwner ? Date.now() + 10000 : 0,
 		awaitAdStartBackup: awaitAdStartBackup === true,
 		verifiedMidrollBackup: false,
+		holdCheckTarget: null,
 		nativeCatchUp,
 		nativeReturn: null,
 		backupMetadata: null,
@@ -9683,7 +9687,13 @@ async function _processM3U8Attempt(
 			canContinueEmptyHold || canStartEmptyHold ? text : null,
 		);
 		if (resultBackupMetadata?.playerType === _RECORDING_BACKUP_TYPE)
-			_scheduleRecordingChecks(info, url, realFetch, requestSignal);
+			_scheduleRecordingChecks(
+				info,
+				url,
+				realFetch,
+				requestSignal,
+				requestAdContext.holdCheckTarget,
+			);
 		if (
 			returnedCachedNative &&
 			requestWasAdMarked &&
@@ -12798,6 +12808,7 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 			waitLoggedCycleStartedAt: 0,
 			checkController: null,
 			nativeCheckCount: 0,
+			holdCheckCount: 0,
 		};
 	return info._RecordingBackup;
 }
@@ -12881,6 +12892,7 @@ async function _scheduleRecordingChecks(
 	url: string,
 	realFetch,
 	requestSignal: AbortSignal | null,
+	holdTarget: { playlistUrl: string; requestUrl: string } | null = null,
 ) {
 	const record = info._RecordingBackup;
 	if (!record || requestSignal?.aborted) return;
@@ -12891,6 +12903,8 @@ async function _scheduleRecordingChecks(
 	const startedAt = info.NativeRecoveryCandidateStartedAt;
 	const lastBackgroundCount =
 		_getResolvedAdEndMinCleanPlaylists() + _NATIVE_RECOVERY_MAX_ESCALATION - 1;
+	const lastHoldCount =
+		Math.max(1, Number(__TTVAB_STATE__.AdEndMinNativeRecoveryProbes) || 1) - 1;
 	const serving = () =>
 		current() &&
 		_isServingRecordingBackup(info) &&
@@ -12911,17 +12925,23 @@ async function _scheduleRecordingChecks(
 		info.NativeRecoveryCandidateCycleStartedAt === record.cycleStartedAt &&
 		info.NativeRecoveryCandidateCleanCount < lastBackgroundCount &&
 		_isCurrentAdPodComplete(info);
+	const canCheckHold = () =>
+		holdTarget &&
+		info.IsHoldingBackupAfterAd &&
+		info.NativeRecoveryCandidateStage === "hold" &&
+		info.NativeRecoveryCandidateUrl === holdTarget.requestUrl &&
+		info.NativeRecoveryProbeStreamUrl === holdTarget.playlistUrl &&
+		info.NativeRecoveryCleanCount < lastHoldCount &&
+		record.holdCheckCount < _RECORDING_NATIVE_CHECK_LIMIT;
+	const hasCheck = () =>
+		canCheckHold() ||
+		(record.nativeCheckCount < _RECORDING_NATIVE_CHECK_LIMIT &&
+			canCheckNative());
 	const earlyRefresh =
 		__TTVAB_STATE__.ServesPagePlayer &&
 		record.rangeRequests &&
 		record.parsed?.targetDuration === 10;
-	if (
-		!serving() ||
-		(!earlyRefresh &&
-			(record.nativeCheckCount >= _RECORDING_NATIVE_CHECK_LIMIT ||
-				!canCheckNative()))
-	)
-		return;
+	if (!serving() || (!earlyRefresh && !hasCheck())) return;
 	record.checkController?.abort();
 	const controller = new AbortController();
 	record.checkController = controller;
@@ -12931,23 +12951,26 @@ async function _scheduleRecordingChecks(
 	cycleSignal?.addEventListener("abort", cancel, { once: true });
 	const start = Date.now();
 	try {
-		for (
-			let step = 1;
-			step <= 4 &&
-			record.nativeCheckCount < _RECORDING_NATIVE_CHECK_LIMIT &&
-			canCheckNative();
-			step++
-		) {
+		for (let step = 1; step <= 4 && hasCheck(); step++) {
 			await _waitForAbortableDelay(
 				start + step * 2000 - Date.now(),
 				controller.signal,
 			);
-			if (
-				!serving() ||
-				!canCheckNative() ||
-				Date.now() > start + step * 2000 + 500
-			)
+			if (!serving() || !hasCheck() || Date.now() > start + step * 2000 + 500)
 				break;
+			if (canCheckHold()) {
+				record.holdCheckCount++;
+				await _canReloadNativePlayerAfterAd(
+					info,
+					realFetch,
+					null,
+					false,
+					holdTarget,
+					null,
+					Date.now() + 1000,
+				);
+				continue;
+			}
 			const previous = info.NativeRecoveryCandidateLastMediaSequence;
 			record.nativeCheckCount++;
 			const response = await _fetchWithTimeout(
@@ -12956,8 +12979,9 @@ async function _scheduleRecordingChecks(
 				{ signal: controller.signal, redirect: "error" },
 				1000,
 			).catch(() => null);
+			if (!response) continue;
 			if (
-				response?.status !== 200 ||
+				response.status !== 200 ||
 				response.redirected ||
 				response.url !== url
 			)
@@ -13567,6 +13591,7 @@ function _takeRecordingBackupForHold(
 	if (record.cycleStartedAt !== cycleStartedAt) {
 		record.cycleStartedAt = cycleStartedAt;
 		record.nativeCheckCount = 0;
+		record.holdCheckCount = 0;
 		record.waitingForSearch = null;
 		record.clockOffset = null;
 		record.joined = false;
