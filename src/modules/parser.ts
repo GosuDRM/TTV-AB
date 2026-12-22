@@ -1546,16 +1546,19 @@ function _isNumberedLiveWindowPastAds(
 	firstLiveSequence: number,
 	servedLiveSequence: number | null,
 	adEndsAt: number,
+	listsCompletedPod: boolean,
 ) {
 	const newestLiveSequence = firstLiveSequence + segments.length - 1;
 	return (
-		Number.isSafeInteger(servedLiveSequence) &&
 		Number.isSafeInteger(firstLiveSequence) &&
 		firstLiveSequence > 0 &&
 		firstLiveSequence === mediaSequence &&
-		servedLiveSequence >= firstLiveSequence &&
-		servedLiveSequence <=
-			newestLiveSequence + _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS &&
+		(servedLiveSequence === null
+			? listsCompletedPod
+			: Number.isSafeInteger(servedLiveSequence) &&
+				servedLiveSequence >= firstLiveSequence &&
+				servedLiveSequence <=
+					newestLiveSequence + _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS) &&
 		segments.every((segment) => segment.live) &&
 		segments.filter((segment) => segment.programDateTime >= adEndsAt).length >=
 			_FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS
@@ -1698,12 +1701,20 @@ function _releaseFinishedAdBlock(
 	const listedAds = Array.from(ads.values()).sort(
 		(a, b) => a.startsAt - b.startsAt,
 	);
+	const listsCompletedPod = Boolean(
+		completedAdOccurrences &&
+			[...ads].every(
+				([id, ad]) =>
+					ad.occurrence && completedAdOccurrences.get(id) === ad.occurrence,
+			),
+	);
 	const isPastAds = _isNumberedLiveWindowPastAds(
 		segments,
 		mediaSequence,
 		firstLiveSequence,
 		servedLiveSequence,
 		adEndsAt,
+		listsCompletedPod,
 	);
 	const windowStartsAt = isPastAds ? segments[0].programDateTime : liveStartsAt;
 	if (
@@ -1718,14 +1729,7 @@ function _releaseFinishedAdBlock(
 				(!isPastAds && time >= liveStartsAt) ||
 				!listedAds.some((ad) => time >= ad.startsAt && time < ad.endsAt),
 		) ||
-		!(
-			_isLatestListedAdPodComplete(listedAds) ||
-			(completedAdOccurrences &&
-				[...ads].every(
-					([id, ad]) =>
-						ad.occurrence && completedAdOccurrences.get(id) === ad.occurrence,
-				))
-		)
+		!(_isLatestListedAdPodComplete(listedAds) || listsCompletedPod)
 	)
 		return null;
 	let keepFrom = segments.length;
