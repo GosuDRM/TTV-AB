@@ -6,8 +6,8 @@ All notable changes to TTV AB will be documented in this file.
 
 Added
 
-- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
-- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker.
+- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked, whichever way the page requests it. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
+- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker. Twitch's small player beside an ad keeps its own stream and does not affect the main one. If that player's worker crashes, its replacement continues blocking ads without another request for the quality list.
 
 Changed
 
@@ -17,7 +17,7 @@ Changed
 
 Fixed
 
-- **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests. This can get you back to live sooner.
+- **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests, up to the last check before it switches back. A check that fails is tried again. This can get you back to live sooner.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
 - **Generate Log** - Pausing the stream no longer logs a false restart warning.
 

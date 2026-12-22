@@ -80,12 +80,12 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ### v49.0.0 - 2026-12-22
 
-- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
-- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker.
+- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked, whichever way the page requests it. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
+- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker. Twitch's small player beside an ad keeps its own stream and does not affect the main one. If that player's worker crashes, its replacement continues blocking ads without another request for the quality list.
 - **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
 - **Ad Break Timer** - The timer now shows an estimate of the ad time left alongside the elapsed time when Twitch provides enough information.
 - **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it. The readable details now come first, each break shows when it started, and format checks only mention a problem if your browser expects one.
-- **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests. This can get you back to live sooner.
+- **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests, up to the last check before it switches back. A check that fails is tried again. This can get you back to live sooner.
 - **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
 - **Generate Log** - Pausing the stream no longer logs a false restart warning.
 
