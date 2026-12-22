@@ -901,6 +901,15 @@ describe("popup statistics", () => {
 		);
 	});
 
+	it("names the main counter after ad breaks and the channel tile after ads", async () => {
+		mountPopup();
+		await settle();
+		const label = (id: string) =>
+			element(id).parentElement?.querySelector("[data-i18n]")?.textContent;
+		expect(label("adsBlockedCount")).toBe("Ad Breaks Blocked");
+		expect(label("channelModalAds")).toBe("Ads Blocked");
+	});
+
 	it("keeps the reset dialog open until the background answers", async () => {
 		storageData = { ttvAdsBlocked: 5, ttvStats: {} };
 		let answer: ((response: unknown) => void) | null = null;

@@ -753,16 +753,16 @@ function validateSharedDefinitions() {
 		}
 	}
 	if (
-		!readmeSource.includes("Ads Blocked") ||
-		!privacySource.includes("Ads Blocked")
+		!readmeSource.includes("Ad Breaks Blocked") ||
+		!privacySource.includes("Ad Breaks Blocked")
 	) {
 		throw new Error(
-			"README or PRIVACY metric wording is out of sync with Ads Blocked",
+			"README or PRIVACY metric wording is out of sync with Ad Breaks Blocked",
 		);
 	}
 	for (const requiredPrivacyPhrase of [
 		"enable/disable toggle",
-		'"Ads Blocked" counter',
+		'"Ad Breaks Blocked" counter',
 		"selected language",
 		"welcome/donation reminder dismissal timing",
 		"stays on your device",
