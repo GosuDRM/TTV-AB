@@ -773,6 +773,134 @@ describe("popup statistics", () => {
 		expect(element("weeklyChart").children[0]).toBe(firstBar);
 	});
 
+	it("keeps the shown statistics when a read fails and tries again", async () => {
+		storageData = { ttvAdsBlocked: 1234, ttvStats: {} };
+		mountPopup();
+		await settle();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const local = (
+			g.chrome as { storage: { local: { get: (...args: never[]) => void } } }
+		).storage.local;
+		const runtime = (g.chrome as { runtime: { lastError: unknown } }).runtime;
+		const read = local.get;
+		let reads = 0;
+		local.get = ((_keys: unknown, callback: (value?: unknown) => void) => {
+			reads++;
+			runtime.lastError = { message: "read failed" };
+			callback();
+			runtime.lastError = null;
+		}) as typeof read;
+		vi.useFakeTimers();
+		try {
+			updateStatistics({ ttvAdsBlocked: 1234, ttvStats: {} });
+			expect(element("adsBlockedCount").textContent).toBe("1,234");
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(reads).toBe(4);
+			expect(element("adsBlockedCount").textContent).toBe("1,234");
+
+			storageData = { ttvAdsBlocked: 1235, ttvStats: {} };
+			local.get = read;
+			updateStatistics(storageData);
+			await vi.advanceTimersByTimeAsync(0);
+			local.get = ((_keys: unknown, callback: (value?: unknown) => void) =>
+				callback()) as typeof read;
+			updateStatistics({ ttvAdsBlocked: 1236, ttvStats: {} });
+			local.get = read;
+			storageData = { ttvAdsBlocked: 1237, ttvStats: {} };
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(element("adsBlockedCount").textContent).toBe("1,237");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("ignores a statistics read that finishes after a newer one", async () => {
+		storageData = { ttvAdsBlocked: 1, ttvStats: {} };
+		mountPopup();
+		await settle();
+		const answers: Array<(value: unknown) => void> = [];
+		(g.chrome as { storage: { local: { get: unknown } } }).storage.local.get = (
+			_keys: unknown,
+			callback: (value: unknown) => void,
+		) => answers.push(callback);
+		updateStatistics({ ttvAdsBlocked: 2, ttvStats: {} });
+		updateStatistics({ ttvAdsBlocked: 3, ttvStats: {} });
+		answers[1]({ ttvAdsBlocked: 3, ttvStats: {} });
+		answers[0]({ ttvAdsBlocked: 2, ttvStats: {} });
+		expect(element("adsBlockedCount").textContent).toBe("3");
+	});
+
+	it("reloads the statistics when Turbo is turned off", async () => {
+		storageData = { ttvAdsBlocked: 5, ttvStats: {} };
+		mountPopup();
+		await settle();
+		const setTurbo = (newValue: boolean) => {
+			storageData.ttvTurboMode = newValue;
+			for (const listener of storageListeners)
+				listener({ ttvTurboMode: { newValue } }, "local");
+		};
+		setTurbo(true);
+		storageData.ttvAdsBlocked = 9;
+		await settle();
+		expect(element("adsBlockedCount").textContent).toBe("5");
+		setTurbo(false);
+		await settle();
+		expect(element("adsBlockedCount").textContent).toBe("9");
+	});
+
+	it("averages from the first recorded day", async () => {
+		const now = Date.now();
+		storageData = {
+			ttvAdsBlocked: 24,
+			ttvStats: {
+				daily: {
+					[dateKey(now)]: { ads: 3 },
+					[dateKey(now - DAY_MS)]: { ads: 12 },
+					[dateKey(now - 3 * DAY_MS)]: { ads: 12 },
+				},
+			},
+		};
+		mountPopup();
+		await settle();
+		expect(element("chartAvg").textContent).toBe("avg: 8/day");
+
+		updateStatistics({
+			ttvAdsBlocked: 3,
+			ttvStats: { daily: { [dateKey(now)]: { ads: 3 } } },
+		});
+		await settle();
+		expect(element("chartAvg").textContent).toBe("avg: 3/day");
+	});
+
+	it("returns focus to the channel when its details close", async () => {
+		storageData = statsWithChannels({
+			firststreamer: { ads: 6 },
+			secondstreamer: { ads: 4 },
+		});
+		mountPopup();
+		await settle();
+		element("statsToggle").click();
+		element("channelList")
+			.querySelector<HTMLElement>('[data-channel="secondstreamer"]')
+			?.click();
+		expect(document.activeElement).toBe(element("channelModalClose"));
+		element("channelModalClose").click();
+		expect((document.activeElement as HTMLElement).dataset.channel).toBe(
+			"secondstreamer",
+		);
+	});
+
+	it("lists every channel the background keeps", async () => {
+		const channels: Record<string, unknown> = {};
+		for (let i = 0; i < 300; i++) channels[`channel${i}`] = { ads: 1 };
+		storageData = statsWithChannels(channels);
+		mountPopup();
+		await settle();
+		expect(element("channelMoreButton").textContent).toBe(
+			"Show all 300 channels",
+		);
+	});
+
 	it("keeps the reset dialog open until the background answers", async () => {
 		storageData = { ttvAdsBlocked: 5, ttvStats: {} };
 		let answer: ((response: unknown) => void) | null = null;
