@@ -1858,10 +1858,10 @@ describe("statistics history, eviction, and reset", () => {
 		) => `moz-extension://ttvab-test/${path}`;
 	});
 
-	it("keeps a new channel and the top five by ads when evicting past 100 channels", async () => {
+	it("keeps a new channel and the top five by ads when evicting past 300 channels", async () => {
 		const now = Date.now();
 		const channels: Record<string, unknown> = {};
-		for (let i = 0; i < 100; i++) {
+		for (let i = 0; i < 300; i++) {
 			const lastSeen = now - (400 - i) * DAY_MS;
 			channels[`oldchannel${i}`] = {
 				ads: i < 5 ? 500 + i : 1,
@@ -1884,11 +1884,127 @@ describe("statistics history, eviction, and reset", () => {
 		});
 
 		const kept = stats().channels;
-		expect(Object.keys(kept)).toHaveLength(100);
+		expect(Object.keys(kept)).toHaveLength(300);
 		expect(kept).toHaveProperty("brandnewchannel");
 		for (let i = 0; i < 5; i++) expect(kept).toHaveProperty(`oldchannel${i}`);
 		expect(kept).not.toHaveProperty("oldchannel5");
 		expect(kept).toHaveProperty("oldchannel6");
+	});
+
+	it("keeps channels with blocked ads over ones that were only watched", async () => {
+		const now = Date.now();
+		const channels: Record<string, unknown> = {};
+		for (let i = 0; i < 299; i++)
+			channels[`adchannel${i}`] = { ads: 1, lastSeen: now - 90 * DAY_MS };
+		storageData = {
+			ttvAdsBlocked: 299,
+			ttvStats: { daily: {}, channels, achievements: [] },
+		};
+		for (const [index, channel] of ["watchedfirst", "watchedlast"].entries())
+			await persist({
+				flushId: `flush:test:watch-only-${index}`,
+				createdAt: now - 2000 + index * 1000,
+				watchDeltas: { [channel]: 5 },
+			});
+
+		const kept = stats().channels;
+		expect(Object.values(kept).filter((entry) => entry.ads > 0)).toHaveLength(
+			299,
+		);
+		expect(kept).toHaveProperty("watchedlast");
+		expect(kept).not.toHaveProperty("watchedfirst");
+	});
+
+	it("dates a late save by when it happened and never moves dates the wrong way", async () => {
+		const now = Date.now();
+		const late = now - 30 * 60 * 60 * 1000;
+		const save = (flushId: string, createdAt: number) =>
+			persist({
+				flushId,
+				createdAt,
+				adsDelta: 1,
+				channelDeltas: { somestreamer: 1 },
+			});
+		await save("flush:test:late-0001", late);
+		expect(stats().channels.somestreamer).toMatchObject({
+			firstSeen: late,
+			lastSeen: late,
+			lastActive: late,
+		});
+		await save("flush:test:late-0002", now - 1000);
+		expect(stats().channels.somestreamer.firstSeen).toBe(late);
+		await save("flush:test:late-0003", late - 1000);
+		expect(stats().channels.somestreamer).toMatchObject({
+			ads: 3,
+			firstSeen: late - 1000,
+			lastSeen: now - 1000,
+			lastActive: now - 1000,
+		});
+	});
+
+	it("records watching as channel activity", async () => {
+		const createdAt = Date.now() - 1000;
+		storageData = {
+			ttvStats: { channels: { somestreamer: { ads: 1, lastSeen: 1000 } } },
+		};
+		await persist({
+			flushId: "flush:test:watch-activity",
+			createdAt,
+			watchDeltas: { somestreamer: 5 },
+		});
+		expect(stats().channels.somestreamer).toMatchObject({
+			lastSeen: 1000,
+			lastActive: createdAt,
+		});
+	});
+
+	it.each(["ttvStatsResetAt", "ttvWatchStatsSinceAt"])(
+		"keeps counting when %s was set by a clock that ran ahead",
+		async (key) => {
+			const now = Date.now();
+			const save = (flushId: string) =>
+				persist({ flushId, createdAt: Date.now(), adsDelta: 1 });
+			storageData = { [key]: now + 8 * 60 * 60 * 1000 };
+			g.watchStatsSinceAt = now + 8 * 60 * 60 * 1000;
+			await save("flush:test:clock-ahead");
+			expect(storageData.ttvAdsBlocked).toBe(1);
+			g.watchStatsSinceAt = 0;
+			storageData[key] = now + 30000;
+			await save("flush:test:clock-close");
+			expect(storageData.ttvAdsBlocked).toBe(1);
+		},
+	);
+
+	it("counts a confirmed save only once when it is sent again", async () => {
+		const save = {
+			flushId: "flush:test:confirmed-again",
+			createdAt: Date.now(),
+			adsDelta: 2,
+		};
+		await persist(save);
+		await (g.confirmCounterFlush as (detail: unknown) => Promise<unknown>)({
+			flushId: save.flushId,
+		});
+		expect(storageData.ttvUnconfirmedCounterFlushes).toEqual({});
+		await persist(save);
+		expect(storageData.ttvAdsBlocked).toBe(2);
+	});
+
+	it("keeps 30 days of daily history before today", async () => {
+		const day = (offset: number) => {
+			const date = new Date();
+			date.setDate(date.getDate() - offset);
+			return dateKey(date.getTime());
+		};
+		storageData = {
+			ttvStats: { daily: { [day(30)]: { ads: 1 }, [day(31)]: { ads: 1 } } },
+		};
+		await persist({
+			flushId: "flush:test:daily-prune",
+			createdAt: Date.now(),
+			adsDelta: 1,
+		});
+		expect(Object.keys(stats().daily).sort()).toEqual([day(30), day(0)]);
 	});
 
 	it("counts each newly measured ad once per channel, in total, and per day", async () => {

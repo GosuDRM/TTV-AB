@@ -8267,7 +8267,7 @@ describe("channel watch-time tracking", () => {
 		track()(false);
 		nowValue += 60_000;
 		track()(false);
-		expect(watchState().pendingMs).toBe(5000);
+		expect(watchState().pendingMs).toBe(10000);
 	});
 
 	it("does not count while the player is paused or the tab is hidden", () => {

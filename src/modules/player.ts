@@ -8686,7 +8686,7 @@ const _WatchTimeState = {
 	pendingIntervals: [] as number[][],
 	lastTickAt: 0,
 };
-const _WATCH_TICK_MAX_GAP_MS = 5000;
+const _WATCH_TICK_MAX_GAP_MS = 10000;
 const _WATCH_FLUSH_THRESHOLD_MS = 60000;
 const _WATCH_COUNTER_FLUSH_STORAGE_KEY_PREFIX = "ttvab_pending_counter_flush:";
 const _VOD_OWNER_CACHE_LIMIT = 32;

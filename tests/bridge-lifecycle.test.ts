@@ -2585,6 +2585,39 @@ describe("statistics transport hardening", () => {
 		}
 	});
 
+	it.each(["ttvStatsResetAt", "ttvWatchStatsSinceAt"])(
+		"keeps counting when %s was set by a clock that ran ahead",
+		(key) => {
+			const now = Date.now();
+			const sendAd = (occurredAt: number) =>
+				handlePageMessage({
+					type: "ttvab-ad-blocked",
+					occurredAt,
+					detail: { count: 5, delta: 1, channel: "somestreamer" },
+				});
+			storageChangeListener?.(
+				{ [key]: { newValue: now + 8 * 60 * 60 * 1000 } },
+				"local",
+			);
+			sendAd(now);
+			expect(g.pendingAdsDelta).toBe(1);
+
+			g.counterEventsSince = now + 8 * 60 * 60 * 1000;
+			sendAd(now);
+			expect(g.pendingAdsDelta).toBe(2);
+
+			g.counterEventsSince = now + 8 * 60 * 60 * 1000;
+			storageChangeListener?.({ [key]: { newValue: now } }, "local");
+			storageChangeListener?.(
+				{ [key]: { newValue: now + 8 * 60 * 60 * 1000 } },
+				"local",
+			);
+			(g.resetPendingCounters as () => void)();
+			sendAd(now - 1);
+			expect(g.pendingAdsDelta).toBe(0);
+		},
+	);
+
 	it("drops pending counts when statistics are reset", () => {
 		handlePageMessage({
 			type: "ttvab-ad-blocked",
