@@ -1699,6 +1699,51 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		},
 	);
 
+	it.each([false, true])(
+		"keeps the first hold on time when the small player's stream gets ads before it is served, another source clean=%s",
+		async (otherClean) => {
+			const f = setupFullMidroll(false, otherClean ? 300 : 500);
+			f.context._notePictureByPicturePlayerMaster(
+				[
+					"#EXTM3U",
+					`#EXT-X-STREAM-INF:BANDWIDTH=630000,RESOLUTION=${resolution(360)},FRAME-RATE=30,CODECS="avc1.4D401F",VIDEO="360p30"`,
+					"https://cdn.example/pbyp-player/360.m3u8",
+				].join("\n"),
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?token=pbyp",
+				f.context._normalizeMediaKey(f.info.MediaKey),
+				f.state.PagePlaybackContextGeneration || 0,
+			);
+			f.control.pictureByPicturePlayerClean = true;
+			f.control.normalClean = otherClean;
+			f.control.normalPlayerType = "site";
+			const url = nativeUrl(1080);
+			const ad = () =>
+				f.native().replace("TARGETDURATION:2", "TARGETDURATION:6");
+			const fetch = f.fetch.getMockImplementation();
+			f.fetch.mockImplementation(async (address, options) =>
+				address === url ? new Response(ad()) : fetch(address, options),
+			);
+			await f.context._processM3U8(url, media("native", 1080, 699), f.fetch);
+			await vi.advanceTimersByTimeAsync(1000);
+			const start = Date.now();
+			expect(
+				await settlePoll<string>(f.context._processM3U8(url, ad(), f.fetch)),
+			).toContain("/native/1080/segment-699.ts");
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+			expect(f.info._LastServedPlaylistKind).toBe("native");
+			f.control.pictureByPicturePlayerClean = false;
+			const output = await settlePoll<string>(
+				f.context._processM3U8(url, ad(), f.fetch),
+			);
+			expect(output).not.toContain("stitched-ad");
+			expect(Date.now() - start).toBeLessThanOrEqual(6000);
+			if (otherClean) expect(output).toContain("/site/1080/");
+			else expect(output).toContain(hold);
+			expect(f.maxInFlight()).toBe(1);
+		},
+	);
+
 	it("answers every poll at once when the 360p bridge got ads and the hold took over", async () => {
 		const f = setupFullMidroll(false, 500);
 		const url = nativeUrl(1080);
@@ -1715,12 +1760,17 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		const bridgeAt = f.info.LastCleanBackupAt;
 		f.control.autoplayClean = false;
 		await vi.advanceTimersByTimeAsync(2000);
-		const first = f.context._processM3U8(url, f.native(), f.fetch);
-		await vi.advanceTimersByTimeAsync(20000);
-		const initial = await first;
+		const lostAt = Date.now();
+		const initial = await settlePoll<string>(
+			f.context._processM3U8(url, f.native(), f.fetch),
+		);
 		expect(initial).toContain(hold);
+		expect(Date.now() - lostAt).toBeLessThanOrEqual(5000);
+		expect(f.info._BackupSearchPromises.size).toBe(1);
+		expect(f.info.ActiveBackupPlayerType).toBeNull();
 		expect(f.info.LastCleanBackupAt).toBe(bridgeAt);
 		let previous = newestSequence(initial);
+		await vi.advanceTimersByTimeAsync(2000);
 		let searches = 0;
 		let finishedSearchAt = 0;
 		for (let n = 0; n < 8; n++) {
@@ -1737,7 +1787,10 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			previous = newestSequence(output);
 			searches = Math.max(searches, f.info._BackupSearchPromises.size);
 			await vi.advanceTimersByTimeAsync(1400);
-			finishedSearchAt ||= f.info._LastBackupSearchCompletedAt;
+			finishedSearchAt = Math.max(
+				finishedSearchAt,
+				f.info._LastBackupSearchCompletedAt,
+			);
 		}
 		expect(searches).toBe(1);
 		expect(finishedSearchAt).toBeGreaterThan(bridgeAt);

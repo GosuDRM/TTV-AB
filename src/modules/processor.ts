@@ -412,6 +412,31 @@ function _getBackupPlayerRetryCooldownMs(reason = "ad-marked") {
 	}
 }
 
+const _BackupAdsNotices = new WeakMap<
+	object,
+	{ promise: Promise<void>; notify: () => void }
+>();
+
+function _waitForBackupAds(info: TTVABStreamInfo) {
+	let notice = _BackupAdsNotices.get(info);
+	if (!notice) {
+		let notify = () => {};
+		const promise = new Promise<void>((resolve) => {
+			notify = resolve;
+		});
+		notice = { promise, notify };
+		_BackupAdsNotices.set(info, notice);
+	}
+	return notice.promise;
+}
+
+function _noteBackupAds(info: TTVABStreamInfo) {
+	if (!info._BackupSelection || info._BackupSelection.adsAt) return;
+	info._BackupSelection.adsAt = Date.now();
+	_BackupAdsNotices.get(info)?.notify();
+	_BackupAdsNotices.delete(info);
+}
+
 function _markBackupPlayerRetryCooldown(
 	info: TTVABStreamInfo,
 	playerType,
@@ -421,6 +446,8 @@ function _markBackupPlayerRetryCooldown(
 		return 0;
 	}
 
+	if (reason === "ad-marked" && playerType === info.LastCleanBackupPlayerType)
+		_noteBackupAds(info);
 	const now = Date.now();
 	let cooldownMs = _getBackupPlayerRetryCooldownMs(reason);
 	const previous = info.BackupAdMarkedRetries?.get(playerType);
@@ -8473,6 +8500,8 @@ function _getActiveBackupRefreshMs(info: Partial<TTVABStreamInfo>) {
 
 const _AD_START_BACKUP_WAIT_MESSAGE = "Ad start is waiting for a live backup";
 
+const _BACKUP_ADS_HOLD_DELAY_MS = 4000;
+
 function _getLiveCatchUpWindowMs(text) {
 	return Math.min(
 		6000,
@@ -11277,17 +11306,17 @@ async function _processM3U8Core(
 		) {
 			startIdx = __TTVAB_STATE__.PlayerReloadMinimalRequestsPlayerIndex;
 		}
-		const holdWindow = info._EmptyAdHoldWindow;
+		const backupGotAds = () =>
+			Number(info._BackupSelection?.adsAt) > 0 &&
+			Boolean(info.LastCleanBackupM3U8) &&
+			Number(info.LastCleanBackupAt) >= Number(info.VisibleAdStartedAt);
 		const lacksHoldBackup = () =>
 			!info.LastCleanBackupM3U8 ||
-			Number(info.LastCleanBackupAt) < Number(holdWindow?.startedAt);
-		const canHoldMidroll =
+			Number(info.LastCleanBackupAt) <
+				Number(info._EmptyAdHoldWindow?.startedAt) ||
+			backupGotAds();
+		const mayHoldMidroll = () =>
 			_getIdentifiedLiveAdRollType(info) === "midroll" &&
-			(info._LastServedPlaylistKind === "native"
-				? !info.LastCleanBackupM3U8 && !info.IsUsingBackupStream
-				: info._LastServedPlaylistKind === "hold" &&
-					holdWindow?.cycleStartedAt === info.VisibleAdStartedAt &&
-					lacksHoldBackup()) &&
 			!info.IsHoldingBackupAfterAd &&
 			!info.IsUsingModifiedM3U8 &&
 			!info.EnhancedDecoderCodecFamily &&
@@ -11296,8 +11325,19 @@ async function _processM3U8Core(
 			!isEnhancedCodec &&
 			requestCodecFamily === "avc" &&
 			(!/(?:^|\n)\s*#EXT-X-MAP:/.test(text) || _hasAvcOnlyLiveCatalog(info));
+		const canHoldMidroll = () =>
+			mayHoldMidroll() &&
+			(info._LastServedPlaylistKind === "hold"
+				? info._EmptyAdHoldWindow?.cycleStartedAt === info.VisibleAdStartedAt &&
+					lacksHoldBackup()
+				: info._LastServedPlaylistKind === "backup"
+					? backupGotAds()
+					: info._LastServedPlaylistKind === "native" &&
+						(backupGotAds() ||
+							(!info.LastCleanBackupM3U8 && !info.IsUsingBackupStream)));
 		const startPrewarmBackupSearch = () => {
-			if (info._BackupSearchStartedAt || info.IsUsingFallbackStream) return;
+			if (info._BackupSearchStartedAt || info.IsUsingFallbackStream)
+				return null;
 			const searchStartToken = {};
 			const previousSearchCompletedAt = info._LastBackupSearchCompletedAt;
 			const searchStartEpoch = Math.max(0, Number(info.BackupSearchEpoch) || 0);
@@ -11317,10 +11357,9 @@ async function _processM3U8Core(
 				info._BackupSearchStartedAt = 0;
 				if (
 					(result?.m3u8 ||
-						(canHoldMidroll &&
-							lacksHoldBackup() &&
-							info._LastBackupSearchCompletedAt === previousSearchCompletedAt &&
-							_getIdentifiedLiveAdRollType(info) === "midroll")) &&
+						(canHoldMidroll() &&
+							info._LastBackupSearchCompletedAt ===
+								previousSearchCompletedAt)) &&
 					_isBackupSearchContextCurrent(
 						info,
 						searchStartEpoch,
@@ -11329,18 +11368,20 @@ async function _processM3U8Core(
 				)
 					info._LastBackupSearchCompletedAt = Date.now();
 			};
-			_findBackupStream(
+			const search = _findBackupStream(
 				info,
 				realFetch,
 				startIdx,
 				_resolveAdBackupTargetResolution(info, url) || res,
-			).then(finishSearch, (error) => {
+			);
+			search.then(finishSearch, (error) => {
 				finishSearch();
 				_log(
 					`[Recovery] Background backup search failed: ${error?.message ?? String(error)}`,
 					"warning",
 				);
 			});
+			return search;
 		};
 
 		if (!info.CsaiOnlyThisBreak && !info.IsUsingModifiedM3U8) {
@@ -11714,12 +11755,28 @@ async function _processM3U8Core(
 			}
 		}
 
-		if (canHoldMidroll) {
-			if (!info._BackupSearchPromise && !info._BackupSearchPromises?.size)
-				startPrewarmBackupSearch();
+		const previousSelectionSequence = info._BackupSelection?.sequence || 0;
+		const isSearching = () =>
+			info._BackupSearchPromise || info._BackupSearchPromises?.size;
+		const getHoldDelayMs = () =>
+			!canHoldMidroll()
+				? Number.POSITIVE_INFINITY
+				: info._LastServedPlaylistKind === "backup"
+					? Number(info._BackupSelection?.adsAt) +
+						_BACKUP_ADS_HOLD_DELAY_MS -
+						Date.now()
+					: 0;
+		const holdMidroll = () => {
+			if (!isSearching()) startPrewarmBackupSearch();
 			_deferAdStartHold(info, text, requestAdContext);
+			info.ActiveBackupResolution = null;
+			if (info.ActiveBackupPlayerType) {
+				info.ActiveBackupPlayerType = null;
+				_log("Using backup: null", "info");
+			}
 			return _stripAds(text, false, info);
-		}
+		};
+		if (getHoldDelayMs() <= 0) return holdMidroll();
 		if (
 			__TTVAB_STATE__.DisableAutoplayBackup === true &&
 			info.MediaType === "live" &&
@@ -11783,9 +11840,34 @@ async function _processM3U8Core(
 			}
 			return _stripAds(text, false, info);
 		}
-		const previousSelectionSequence = info._BackupSelection?.sequence || 0;
+		const backupSearch =
+			(mayHoldMidroll() &&
+				info._LastServedPlaylistKind === "backup" &&
+				!isSearching() &&
+				startPrewarmBackupSearch()) ||
+			_findBackupStream(info, realFetch, startIdx, backupTargetRes);
+		let isSearchDone = !mayHoldMidroll();
+		const finishWait = () => {
+			isSearchDone = true;
+		};
+		const searchEnd = backupSearch.then(finishWait, finishWait);
+		while (!isSearchDone) {
+			const holdDelayMs = getHoldDelayMs();
+			if (holdDelayMs <= 0) return holdMidroll();
+			await _awaitM3U8RequestContext(
+				Promise.race([
+					searchEnd,
+					Number.isFinite(holdDelayMs)
+						? _waitForAbortableDelay(holdDelayMs, requestSignal)
+						: _waitForBackupAds(info),
+				]),
+				info,
+				requestAdContext,
+				requestSignal,
+			);
+		}
 		let { type: backupType, m3u8: backupM3u8 } = await _awaitM3U8RequestContext(
-			_findBackupStream(info, realFetch, startIdx, backupTargetRes),
+			backupSearch,
 			info,
 			requestAdContext,
 			requestSignal,
@@ -12621,7 +12703,10 @@ async function _refreshHeldAutoplayBackupPlaylist(
 			return fail("too slow");
 		}
 		if (!result.playable) return fail("no segments");
-		if (result.hasAds) return fail("ad-marked");
+		if (result.hasAds) {
+			_noteBackupAds(info);
+			return fail("ad-marked");
+		}
 		const committed = _commitBackupPlaylist(
 			info,
 			result.m3u8,
@@ -14039,7 +14124,11 @@ async function _refreshActiveBackupMediaPlaylist(
 			streamUrl,
 			servedUrl: selected?.servedUrl,
 		});
-		if (!current() || !result?.playable || result.hasAds) return null;
+		if (!current() || !result?.playable) return null;
+		if (result.hasAds) {
+			_noteBackupAds(info);
+			return null;
+		}
 		return _commitBackupPlaylist(
 			info,
 			result.m3u8,
