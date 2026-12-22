@@ -1,6 +1,6 @@
 # Privacy Policy for TTV AB
 
-**Last Updated:** December 12, 2026
+**Last Updated:** December 22, 2026
 
 This Privacy Policy explains how TTV AB ("the Extension") handles data while you use Twitch.
 
@@ -16,7 +16,7 @@ The Extension has access only to Twitch pages covered by its browser permissions
 
 To provide those features, the Extension may:
 
-- Request playback access tokens, playlists, and media from Twitch services and Twitch media delivery networks. These requests can include the current channel name or VOD ID, requested player type, browser language, and Twitch-provided authorization, integrity, device, client-version, and session headers already used by the Twitch page. During an ad break, the Extension first requests replacement streams as a separate signed-out viewer would, and opens one such stream at most once a minute when Twitch's player prepares its small picture-by-picture view ahead of a likely break: without your authorization, integrity, and session headers, and with a random device identifier (a new one for each ad break and after it) and playback session identifier that the Extension creates in memory and never stores. It falls back to the headers the Twitch page already uses when Twitch refuses those requests, such as on subscriber-only channels. Every other replacement stream request during an ad break also carries a random playback session identifier created the same way instead of the Twitch page's own, and leaves out the Twitch page's session header.
+- Request playback access tokens, playlists, and media from Twitch services and Twitch media delivery networks. These requests can include the current channel name or VOD ID, requested player type, browser language, and Twitch-provided authorization, integrity, device, client-version, and session headers already used by the Twitch page. During an ad break, the Extension first requests replacement streams as a separate signed-out viewer would, and opens one such stream at most once a minute when Twitch's player prepares its small picture-by-picture view ahead of a likely break: without your authorization, integrity, device, and session headers, and with a random playback session identifier that the Extension creates in memory and never stores. It falls back to the headers the Twitch page already uses when Twitch refuses those requests, such as on subscriber-only channels. Every other replacement stream request during an ad break also carries a random playback session identifier created the same way instead of the Twitch page's own, and leaves out the Twitch page's session header.
 - Read and temporarily adjust Twitch playback preferences, such as selected video quality and low-latency mode, so they can be restored after automatic player recovery.
 - Send simulated ad impression, quartile, and pod-completion events to Twitch when Ad Spoofing is enabled. These events can include Twitch ad identifiers, creative and campaign identifiers, a Twitch-provided ad-reporting token, ad duration and position, and available Twitch session headers. While Ad Spoofing is enabled, the Extension also requests a blocked ad's media segments from Twitch outside midrolls, one at a time, and discards them. Ad Spoofing is enabled by default and can be disabled in the Extension popup.
 - Send a channel login to Twitch while that channel's statistics details are open, so the popup can request its profile image, current live status, published stream schedule, and the start times of its recent broadcasts, which the popup uses locally to estimate its next stream. While the details stay open, the popup repeats the status request about once a minute. The profile image is then loaded from Twitch's image delivery network.
@@ -30,7 +30,7 @@ These requests are sent only to Twitch-related HTTPS endpoints for the functions
 
 The Extension uses browser-local extension storage and bounded entries in Twitch's local site storage. Stored data can include:
 
-- The Ad Blocking enable/disable toggle, plus the Ad Spoofing, Low Quality Fallback, and Turbo Mode settings.
+- The Ad Blocking enable/disable toggle, plus the Ad Spoofing, Low Quality Fallback, Ad Break Timer, and Turbo Mode settings.
 - The list of channels where you allow ads, kept only in extension storage on your device.
 - To resume a replacement stream after a reload, the Extension keeps up to eight entries for one channel in the Twitch tab's session storage. Each entry includes the stream type, available qualities and playlist URLs, when it was opened and last checked, and whether ads were present. The cache excludes the master URL's query string and skips variants that require a playback token, signature or playback session ID.
 - The selected language and popup theme.
@@ -47,7 +47,7 @@ Per-channel statistics reveal which Twitch channels were watched, but this data 
 
 ## 4. Diagnostic Logs
 
-While a Twitch tab is open, the Extension keeps a bounded diagnostic log in that tab's memory. When you explicitly choose **Generate Log**, the Extension collects sanitized diagnostics from a bounded number of open Twitch tabs and saves them as a text file on your device.
+While a Twitch tab is open, the Extension keeps a bounded diagnostic log in that tab's memory. It also keeps sanitized snapshots of that log in the browser's temporary extension storage, so a log can still be generated if a tab freezes or reloads. Snapshots older than 30 minutes are not used, and the browser clears them when it closes. When you explicitly choose **Generate Log**, the Extension collects sanitized diagnostics from a bounded number of open Twitch tabs and saves them as a text file on your device.
 
 The exported file can include Twitch page paths, channel or VOD identifiers, timestamps and your local time zone offset, Extension settings, whether the Extension can access twitch.tv, your browser and operating system names and versions (and, in Chromium browsers, the processor architecture), which video formats your browser can decode, ad-cycle and backup-stream state, worker and recovery status, and video playback or buffering details. The exporter removes URL query strings and is designed to redact credentials, tokens, session values, sensitive headers, blob identifiers, and oversized values.
 
@@ -74,6 +74,7 @@ Enabling Turbo Mode pauses future statistics and achievement updates, clears pen
 The Extension requests:
 
 - **Storage permission** to save the local settings and statistics described above.
+- **Scripting permission** (Chrome and other Chromium browsers only) to add the Extension's own packaged scripts to Twitch tabs that were already open when it was first installed. It is not used at any other time.
 - **Twitch host access** to run on Twitch pages and embedded Twitch frames, inspect player requests, block advertisements, and maintain playback.
 
 Information obtained through browser permissions is used only to provide and maintain the Extension features described in this policy.
