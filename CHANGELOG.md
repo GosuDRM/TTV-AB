@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [49.0.1] - 2026-12-22
+
+Fixed
+
+- **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
+
 ## [49.0.0] - 2026-12-22
 
 Added
