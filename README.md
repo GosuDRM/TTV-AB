@@ -92,7 +92,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Streams Already Open** - If a live stream was already playing when the extension was installed or started, its tab now refreshes once after a 5-second countdown when restarting the player is not enough to start ad blocking. You can dismiss it, and it waits while you are typing, paused, in fullscreen, or using picture-in-picture. VODs still only show the refresh button, so you keep your place.
 - **Ad Breaks Blocked** - The main counter in the popup is now named after what it has always counted, which is ad breaks. Your total is unchanged, and channel details still list individual ads.
 - **Turbo Mode** - The extension no longer looks up who streamed a VOD while Turbo Mode has statistics paused.
-- **Release Safety Checks** - A build now stops if the package would contain an unexpected file or load code from another site, and a release stops if the Firefox and Chrome versions do not match. Each GitHub release also includes the Firefox source code.
+- **Release Safety Checks** - A build now stops if the package would contain an unexpected file or load code from another site, and a release stops if the Firefox and Chrome versions do not match.
 
 ### v49.0.0 - 2026-12-22
 
