@@ -471,7 +471,7 @@ describe("popup log formatting", () => {
 		const decodingInfo = vi.fn(async () => ({ supported: true }));
 		expect(
 			await support({ mediaCapabilities: { decodingInfo } }, 1000, profiles),
-		).toContain(`${profile} yes`);
+		).toBe("HEVC yes | AV1 yes");
 		expect(decodingInfo).toHaveBeenCalledWith(
 			expect.objectContaining({
 				video: expect.objectContaining({
@@ -488,33 +488,43 @@ describe("popup log formatting", () => {
 				1000,
 				profiles,
 			),
-		).toContain(`${profile} unknown`);
+		).toBe("HEVC unknown | AV1 unknown");
 	});
 
-	it("reports decoder support with power efficiency when the browser describes it", async () => {
+	it("mentions only the playback limits the browser reports", async () => {
 		const support = T<(value: unknown) => Promise<string>>(
 			"_getLogExportDecoderSupport",
 		);
-		expect(
-			await support({
-				mediaSource: {
-					isTypeSupported: (type: string) => !type.includes("hev1"),
-				},
+		const check = (answers: Record<string, unknown>) =>
+			support({
+				mediaSource: { isTypeSupported: () => true },
 				mediaCapabilities: {
 					decodingInfo: async ({
 						video,
 					}: {
 						video: { contentType: string };
-					}) =>
-						video.contentType.includes("av01")
-							? Promise.reject(new Error("unsupported query"))
-							: {
-									supported: true,
-									powerEfficient: video.contentType.includes("hev1"),
-								},
+					}) => {
+						const codec = /"(....)/.exec(video.contentType)?.[1] || "";
+						if (!answers[codec]) throw new Error("unsupported query");
+						return answers[codec];
+					},
 				},
+			});
+		expect(
+			await check({
+				avc1: { supported: true, smooth: true, powerEfficient: true },
+				hev1: { supported: true, smooth: true, powerEfficient: false },
+				av01: { supported: true, smooth: false, powerEfficient: false },
 			}),
-		).toBe("AVC yes | HEVC yes (power efficient) | AV1 yes");
+		).toBe(
+			"AVC yes | HEVC yes (uses more power) | AV1 yes (may drop frames, uses more power)",
+		);
+		expect(
+			await check({
+				avc1: { supported: true },
+				hev1: { supported: false, smooth: false, powerEfficient: false },
+			}),
+		).toBe("AVC yes | HEVC no | AV1 yes");
 		expect(await support({})).toBe("AVC unknown | HEVC unknown | AV1 unknown");
 	});
 
@@ -563,22 +573,21 @@ describe("popup log formatting", () => {
 			const output = await T<() => Promise<string>>("_buildLogExport")();
 			const lines = output.split("\n");
 			expect(lines).toContain(
-				"Extension settings: Ad Break Timer enabled | Turbo disabled",
+				"Saved settings: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled | Ad Break Timer enabled | Turbo disabled",
 			);
 			expect(lines).toContain("Site access: not granted");
-			expect(lines).toContain(
-				"Saved settings: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled",
-			);
 			expect(output).toContain(
 				"Allow site access for twitch.tv in the browser's extension settings, reload Twitch, then export again.",
 			);
 			expect(lines.some((line) => line.startsWith("OS: "))).toBe(true);
 			expect(
-				lines.some((line) => line.startsWith("Decoder support: AVC ")),
+				lines.some((line) =>
+					line.startsWith("Browser can play at 1080p60: AVC "),
+				),
 			).toBe(true);
 			expect(
 				lines.some((line) =>
-					/^Local time: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC[+-]\d{2}:\d{2}$/.test(
+					/^Local time: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC[+-]\d{2}:\d{2} \(log times below are in UTC\)$/.test(
 						line,
 					),
 				),
@@ -757,7 +766,7 @@ describe("popup log formatting", () => {
 				autoplayBackupEnabled: false,
 			})[0],
 		).toBe(
-			"Settings: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled | Allowed channels 0",
+			"Settings in this tab: Ad Blocking enabled | Ad Spoofing disabled | Low Quality Fallback disabled | Allowed channels 0",
 		);
 		expect(format({ autoplayBackupEnabled: true })[0]).toContain(
 			"Low Quality Fallback enabled",
@@ -774,12 +783,38 @@ describe("popup log formatting", () => {
 		);
 	});
 
-	it("shows whether the viewer is signed in to Twitch in the page state", () => {
+	it("lists readable lines first and keeps the full state below them", () => {
 		const format = T<(value: unknown) => string[]>("_formatLogContextLines");
-		expect(format({ viewerSignedIn: true })[1]).toContain(
-			'"viewerSignedIn":true',
-		);
-		expect(format({ viewerSignedIn: "yes" })[1]).toContain(
+		const lines = format({
+			viewerSignedIn: true,
+			workers: [{ generation: 2 }],
+			workerFailures: [{ generation: 1 }],
+			workerRecovery: { phase: "idle", attempts: 0 },
+			serving: { served: "native", since: 1, catalog: "AVC only: 1920x1080" },
+			media: { selectedQuality: "1080p60", lastError: null },
+			recovery: { phase: "recovered" },
+		});
+		const labels = lines.map((line) => line.split(":")[0]);
+		const split = labels.indexOf("Details for debugging");
+		expect(labels.slice(0, split)).toEqual([
+			"Settings in this tab",
+			"Selected video quality",
+			"Playing video quality",
+			"Twitch Low Latency",
+			"Worker recovery",
+			"Serving",
+			"Stream qualities",
+		]);
+		expect(labels.slice(split + 1)).toEqual([
+			"Page state",
+			"Workers",
+			"Worker failures",
+			"Media state",
+			"Post-ad recovery",
+		]);
+		expect(lines.slice(0, split).join()).not.toMatch(/[{}[\]]/);
+		expect(lines[split + 1]).toContain('"viewerSignedIn":true');
+		expect(format({ viewerSignedIn: "yes" }).join()).toContain(
 			'"viewerSignedIn":false',
 		);
 	});
@@ -1382,7 +1417,7 @@ describe("popup log collection lifecycle", () => {
 		const summary = () =>
 			T<(value: unknown) => string[]>("_formatLogIncident")(result).join("\n");
 		expect(summary()).toContain(
-			"Latest break: live:channel cycle 100 | Worker g5",
+			"Latest break: live:channel cycle 100 | started 1970-01-01T00:00:00.100Z | Worker g5",
 		);
 		expect(summary()).toContain("autoplay -> native | Native return: playlist");
 		expect(summary()).toContain(
@@ -1395,7 +1430,7 @@ describe("popup log collection lifecycle", () => {
 		expect(summary()).toContain("Video advanced after return: unknown");
 		expect(summary()).not.toContain("unrelated");
 		expect(summary()).toContain(
-			"Earlier break: live:channel cycle 90 | Worker g4 | ended | previous | Native return: playlist | first video advance observed 17.7s into break | Rebuffering: 1 stall, 1.6s total over 70.0s visible; 1 skip ahead, 1.7s of stream skipped",
+			"Earlier break: live:channel cycle 90 | started 1970-01-01T00:00:00.090Z | Worker g4 | ended | previous | Native return: playlist | first video advance observed 17.7s into break | Rebuffering: 1 stall, 1.6s total over 70.0s visible; 1 skip ahead, 1.7s of stream skipped",
 		);
 	});
 
@@ -1430,7 +1465,9 @@ describe("popup log collection lifecycle", () => {
 		}).join("\n");
 		expect(summary.match(/Earlier break:/g)).toHaveLength(8);
 		expect(summary).toContain("2 older breaks omitted from summary");
-		expect(summary).toContain("cycle 10 | Worker g3 | ended | replacement");
+		expect(summary).toContain(
+			"cycle 10 | started 1970-01-01T00:00:00.010Z | Worker g3 | ended | replacement",
+		);
 		expect(summary).toContain(
 			"Playback: first video advance observed 1.5s into break",
 		);
