@@ -22,7 +22,11 @@ const _PagePlayer = {
 		string,
 		{ worker: Worker; settle: (served: TTVABFetchResponse) => void }
 	>(),
-	playlists: new Set<string>(),
+	playlists: new Map<
+		string,
+		{ worker: Worker | null; master: TTVABServedPageMaster }
+	>(),
+	responses: new WeakSet<Response>(),
 };
 
 const _MAX_DORMANT_WORKER_REFS = 128;

@@ -104,7 +104,11 @@ type TTVABWorkerCommandPayloads = {
 	};
 	ReleasePlaybackContext: TTVABPlaybackContextInput;
 	FetchResponse: TTVABFetchResponse;
-	ServePagePlaylist: { id: string; url: string };
+	ServePagePlaylist: {
+		id: string;
+		url: string;
+		master?: TTVABServedPageMaster;
+	};
 	CancelPagePlaylist: { id: string };
 	PreparePostAdNativeReload: TTVABReloadContext;
 	ReleasePostAdNativeSession: {

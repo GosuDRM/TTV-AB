@@ -9100,6 +9100,24 @@ describe("a player that loads its playlists from the page", () => {
 		expect(getCore({ getHTMLVideoElement: () => null })).toBeNull();
 	});
 
+	it("keeps repairing stalls after its worker failed to start, but not after a crash in use", () => {
+		const page = record() as { worker: unknown; hasServed: boolean };
+		page.worker = { __TTVABGeneration: 3, __TTVABCrashed: true };
+		const player = {
+			getHTMLVideoElement: () => document.createElement("video"),
+		};
+		const isUnavailable = T<(player: unknown) => boolean>(
+			"_isPlayerWorkerUnavailable",
+		);
+		expect(isUnavailable(player)).toBe(false);
+		page.hasServed = true;
+		expect(isUnavailable(player)).toBe(true);
+		page.hasServed = false;
+		expect(isUnavailable({ core: { worker: { __TTVABCrashed: true } } })).toBe(
+			true,
+		);
+	});
+
 	it("never replaces the playback worker of Twitch's own player", () => {
 		record().worker = { __TTVABGeneration: 3 };
 		const getHTMLVideoElement = () => document.createElement("video");

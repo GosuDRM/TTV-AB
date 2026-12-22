@@ -17,8 +17,8 @@ const content = readFileSync(
 	resolve(__dirname, "../dist/src/scripts/content.js"),
 	"utf8",
 );
-const usher = (channel: string) =>
-	`https://usher.ttvnw.net/api/v2/channel/hls/${channel}.m3u8?sig=test&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
+const usher = (channel: string, playerType = "site") =>
+	`https://usher.ttvnw.net/api/v2/channel/hls/${channel}.m3u8?sig=test&token=${encodeURIComponent(JSON.stringify({ player_type: playerType }))}`;
 const masterUrl = usher("pagetest");
 const nativeUrl = "https://playlist.example.ttvnw.net/v1/playlist/native.m3u8";
 const start = Date.parse("2026-12-22T12:00:00.000Z");
@@ -286,6 +286,12 @@ describe("a player that loads its playlists from the page", () => {
 				expect(await (await page.fetch(nativeUrl)).text()).toBe(expected);
 				await vi.advanceTimersByTimeAsync(2000);
 			}
+			for (const wait of [40000, 30000]) {
+				await vi.advanceTimersByTimeAsync(wait);
+				expect(await (await page.fetch(nativeUrl)).text()).toBe(
+					live({ from: 16, length: 8 }),
+				);
+			}
 			expect(page.workers).toHaveLength(1);
 		},
 	);
@@ -325,14 +331,28 @@ describe("a player that loads its playlists from the page", () => {
 		expect(page.workers).toHaveLength(0);
 	});
 
-	it.each(["clean replacement", "ads everywhere"])(
-		"plays through a break without ads, short lists or lost segments (%s)",
-		async (source) => {
+	it.each([
+		["clean replacement", null],
+		["clean replacement", "Twitch's small player"],
+		["clean replacement", "a preview of another channel"],
+		["ads everywhere", null],
+	])(
+		"plays through a break without ads, short lists or lost segments (%s, also playing: %s)",
+		async (source, otherPlayer) => {
+			const otherMasterUrl =
+				otherPlayer === "Twitch's small player"
+					? usher("pagetest", "picture-by-picture")
+					: usher("otherchannel");
+			const otherUrl =
+				"https://playlist.example.ttvnw.net/v1/playlist/other.m3u8";
 			const ads = { from: 23, length: 8 };
 			const backups = new Map<string, string>();
 			const page = openPage((url, init) => {
 				if (url === masterUrl) return new Response(master);
 				if (url === nativeUrl) return new Response(live(ads));
+				if (url === otherMasterUrl)
+					return new Response(master.replace(nativeUrl, otherUrl));
+				if (url === otherUrl) return new Response(live(null, "other"));
 				if (url.startsWith("https://gql.twitch.tv/")) {
 					const type = JSON.parse(String(init?.body)).variables?.playerType;
 					return type && source === "clean replacement"
@@ -359,10 +379,17 @@ describe("a player that loads its playlists from the page", () => {
 					: new Response("", { status: 503 });
 			});
 			await settle(page.fetch(masterUrl), 100);
+			if (otherPlayer) await settle(page.fetch(otherMasterUrl), 100);
 			const served = new Map<number, string>();
 			let newest = 0;
 			const isHold = (url: string) => url.includes("/__ttvab_empty_hold_");
 			for (let poll = 0; poll < 28; poll++) {
+				if (otherPlayer) {
+					const other = await settle(page.fetch(otherUrl));
+					expect(listed(await (other.value as Response).text())).toEqual(
+						listed(live(null, "other")),
+					);
+				}
 				const { value, error } = await settle(page.fetch(nativeUrl), 2000);
 				expect(error).toBeNull();
 				const text = await (value as Response).text();
@@ -492,6 +519,50 @@ describe("a player that loads its playlists from the page", () => {
 		expect(page.pageFetch).not.toHaveBeenCalled();
 	});
 
+	it("keeps showing the replacement after the worker crashes during a break", async () => {
+		const ads = { from: 23, length: 40 };
+		const backupUrl =
+			"https://playlist.example.ttvnw.net/v1/playlist/backup.m3u8";
+		const page = openPage((url) => {
+			if (url === masterUrl) return new Response(master);
+			if (url === nativeUrl) return new Response(live(ads));
+			if (url === backupUrl) return new Response(live(null, "backup"));
+			if (url.startsWith("https://gql.twitch.tv/"))
+				return Response.json({
+					data: {
+						streamPlaybackAccessToken: { value: "{}", signature: "signature" },
+					},
+				});
+			return url.startsWith("https://usher.ttvnw.net/")
+				? new Response(master.replace(nativeUrl, backupUrl))
+				: new Response("", { status: 503 });
+		});
+		const poll = async () => {
+			const { value, error } = await settle(page.fetch(nativeUrl), 2000);
+			return error ? [error.name] : listed(await (value as Response).text());
+		};
+		await settle(page.fetch(masterUrl), 100);
+		let urls: string[] = [];
+		for (let count = 0; count < 12; count++) urls = await poll();
+		expect(urls.at(-1)).toContain("/backup/");
+		expect(page.state.CurrentAdMediaKey).toBe("live:pagetest");
+		page.workers[0].dispatchEvent(
+			new page.page.ErrorEvent("error", { message: "crash" }) as never,
+		);
+		const after: string[][] = [];
+		for (let count = 0; count < 10; count++) after.push(await poll());
+		expect(page.workers).toHaveLength(2);
+		expect(after.map((list) => list.at(-1))).toEqual(
+			after.map(() => expect.stringContaining("/backup/")),
+		);
+		expect(
+			page.workerFetch.mock.calls.filter(([url]) => url === masterUrl),
+		).toHaveLength(1);
+		expect(
+			page.pageFetch.mock.calls.filter(([url]) => url === nativeUrl),
+		).toHaveLength(0);
+	});
+
 	it("lets the player load directly, with a warning, when the worker never ran", async () => {
 		const page = openPage(() => new Promise<Response>(() => {}));
 		const open = settle(page.fetch(masterUrl));
@@ -505,7 +576,7 @@ describe("a player that loads its playlists from the page", () => {
 		);
 		expect(page.workers).toHaveLength(1);
 		expect(page.logs()).toContain(
-			"The player on this page loads its playlists without ad blocking because its playback worker could not run",
+			"The playback worker for the player on this page could not run, so its playlists load directly and only the page-side protection can block ads",
 		);
 	});
 });

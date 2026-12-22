@@ -1,3 +1,12 @@
+function _isServedPageMaster(value: unknown): value is TTVABServedPageMaster {
+	const master = value as Partial<TTVABServedPageMaster> | null;
+	return (
+		typeof master?.url === "string" &&
+		typeof master.responseUrl === "string" &&
+		typeof master.text === "string"
+	);
+}
+
 function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 	if (
 		message.targetMediaKey != null &&
@@ -126,7 +135,8 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 			return (
 				_hasWorkerMessageFields(value) &&
 				typeof value.id === "string" &&
-				typeof value.url === "string"
+				typeof value.url === "string" &&
+				(value.master === undefined || _isServedPageMaster(value.master))
 			);
 		case "CancelPagePlaylist":
 			return _hasWorkerMessageFields(value) && typeof value.id === "string";
@@ -153,6 +163,7 @@ function _getWorkerCommand(value: unknown): TTVABWorkerCommand | null {
 const _PAGE_PLAYLIST_RETRY_LIMIT_MS = 8000;
 const _PAGE_PLAYLIST_KEPT_SEGMENTS = 3;
 const _pagePlaylistControllers = new Map<string, AbortController>();
+const _untouchedPlaylistResponses = new WeakSet<Response>();
 let _servedPagePlaylist: { owner: string; segments: TTVABServedPageSegment[] } =
 	{ owner: "", segments: [] };
 
@@ -244,19 +255,44 @@ function _joinServedPagePlaylist(text: string, baseUrl: string) {
 	].join("\n");
 }
 
+const _restoredPageMasters = new Map<string, TTVABServedPageMaster>();
+let _pageMasterRestore: Promise<unknown> = Promise.resolve();
+
+async function _restorePageMaster(master: TTVABServedPageMaster) {
+	_restoredPageMasters.set(master.url, master);
+	try {
+		await self.fetch(master.url);
+	} catch {
+	} finally {
+		_restoredPageMasters.delete(master.url);
+	}
+}
+
 async function _servePagePlaylist({
 	id,
 	url,
+	master,
 }: TTVABWorkerCommandPayloads["ServePagePlaylist"]) {
 	const controller = new AbortController();
 	const { signal } = controller;
 	const retryUntil = Date.now() + _PAGE_PLAYLIST_RETRY_LIMIT_MS;
 	let served: TTVABFetchResponse | null = null;
 	_pagePlaylistControllers.set(id, controller);
+	if (master)
+		_pageMasterRestore = _pageMasterRestore.then(() =>
+			_restorePageMaster(master),
+		);
+	await _pageMasterRestore;
 	while (!served && !signal.aborted) {
 		try {
 			const response = await self.fetch(url, { signal });
 			const text = await response.text();
+			const mediaKey = _normalizeMediaKey(
+				_getStreamInfoForPlaylist(url)?.MediaKey,
+			);
+			const isPageMedia =
+				!mediaKey ||
+				mediaKey === _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey);
 			served = {
 				id,
 				status: response.status,
@@ -265,7 +301,9 @@ async function _servePagePlaylist({
 				url: response.url,
 				headers: Object.fromEntries(response.headers.entries()),
 				body:
-					response.status === 200
+					response.status === 200 &&
+					isPageMedia &&
+					!_untouchedPlaylistResponses.has(response)
 						? _joinServedPagePlaylist(text, response.url || url)
 						: text,
 			};
