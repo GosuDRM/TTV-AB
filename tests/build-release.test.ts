@@ -24,8 +24,9 @@ const manifest = (firefox: boolean) => ({
 	manifest_version: 3,
 	version,
 	background: firefox
-		? { scripts: ["background.js"] }
-		: { service_worker: "background.js" },
+		? { scripts: ["src/scripts/background.js"] }
+		: { service_worker: "src/scripts/background.js" },
+	icons: { 16: "assets/icons/icon16.png" },
 });
 
 function temporaryRoot(name: string) {
@@ -68,6 +69,7 @@ function loadBuildContext(
 	options: {
 		exit?: ReturnType<typeof vi.fn>;
 		execFile?: (command: string, args: string[], options: object) => unknown;
+		readFile?: (file: string, encoding: BufferEncoding) => string;
 	} = {},
 ) {
 	const context = createContext({
@@ -89,7 +91,9 @@ function loadBuildContext(
 					}
 				: id === "node:child_process" && options.execFile
 					? { execFileSync: options.execFile }
-					: require(id),
+					: id === "node:fs" && options.readFile
+						? { ...require(id), readFileSync: options.readFile }
+						: require(id),
 	});
 	const code = readFileSync(
 		resolve(__dirname, "../build/build.js"),
@@ -110,7 +114,11 @@ function packagingFixture(
 	write("package.json", JSON.stringify({ version }));
 	write("manifest.json", JSON.stringify(manifest(firefox)));
 	write("dist/manifest.json", JSON.stringify(manifest(firefox)));
-	write("dist/background.js", "");
+	write("dist/LICENSE");
+	write("dist/PRIVACY.md");
+	write("dist/assets/icons/icon16.png");
+	write("dist/_locales/en/messages.json", "{}");
+	write("dist/src/scripts/background.js", "");
 	write("dist/src/scripts/bridge.js", "globalThis.bridgeLoaded = true;");
 	write("dist/src/popup/translations.js", "globalThis.translations = {};");
 	write(
@@ -239,11 +247,15 @@ describe("build packaging contract", () => {
 		expect(exit).not.toHaveBeenCalled();
 		const files = zipEntries(join(root, archiveNames[1]));
 		expect(files).toEqual([
-			"background.js",
+			"LICENSE",
+			"PRIVACY.md",
+			"_locales/en/messages.json",
+			"assets/icons/icon16.png",
 			"manifest.json",
 			"src/popup/popup.html",
 			"src/popup/popup.js",
 			"src/popup/translations.js",
+			"src/scripts/background.js",
 			"src/scripts/bridge.js",
 			"src/scripts/content.js",
 		]);
@@ -401,6 +413,23 @@ describe("build packaging contract", () => {
 		},
 	);
 
+	it.each([
+		"src/popup/scratch.js",
+		"src/scripts/debug.js",
+		"assets/icons/notes.txt",
+		"_locales/en/draft.json",
+	])("refuses to package a stray file: %s", (file) => {
+		const { root, exit, archiveNames } = packagingFixture(
+			false,
+			"stray-file",
+			"",
+			(write) => write(`dist/${file}`),
+		);
+		expect(exit).toHaveBeenCalledWith(1);
+		for (const name of archiveNames)
+			expect(existsSync(join(root, name))).toBe(false);
+	});
+
 	it.each([true, false])(
 		"rejects an unreadable extension archive even when packaging reports success (Firefox=%s)",
 		(firefox) => {
@@ -432,8 +461,43 @@ describe("build packaging contract", () => {
 		expect(exit).toHaveBeenCalledWith(1);
 		for (const name of archiveNames)
 			expect(existsSync(join(root, name))).toBe(false);
+		expect(existsSync(join(root, "dist/src/popup/popup.js"))).toBe(true);
+		expect(findUnbuiltSources(root)).toContain("src/source.ts");
 	});
 });
+
+it.each([
+	["the shipped setting", (required: string[]) => required, null],
+	[
+		"another category",
+		() => ["browsingActivity"],
+		"prompts every Firefox user",
+	],
+	[
+		"an extra category",
+		(required: string[]) => [...required, "browsingActivity"],
+		"prompts every Firefox user",
+	],
+] as const)(
+	"guards Firefox's data collection setting against %s",
+	(_label, change, error) => {
+		const root = resolve(__dirname, "..");
+		const context = loadBuildContext(root, {
+			readFile: (file, encoding) => {
+				const text = readFileSync(file, encoding);
+				if (resolve(file) !== join(root, "dist/manifest.json")) return text;
+				const value = JSON.parse(text);
+				const permissions =
+					value.browser_specific_settings.gecko.data_collection_permissions;
+				permissions.required = change(permissions.required);
+				return JSON.stringify(value);
+			},
+		});
+		const validate = () => context.validateSharedDefinitions();
+		if (error) expect(validate).toThrow(error);
+		else expect(validate).not.toThrow();
+	},
+);
 
 describe("packaged code only", () => {
 	const findScriptLoaders = (source: string) =>
@@ -461,8 +525,45 @@ describe("packaged code only", () => {
 		["import(", "`await import(${JSON.stringify(url)});`"],
 		["eval(", "eval(text)"],
 		["new Function", "new Function(text)()"],
+		["Function(", "Function(text)()"],
+		['setTimeout("', 'setTimeout("run()", 1)'],
+		['createElement("script', 'document.createElement("script")'],
+		['new Worker("', 'new Worker("https://cdn.example/worker.js")'],
+		[
+			"new window.Worker(`",
+			"new window.Worker(`https://cdn.example/$" + "{id}`)",
+		],
 	])("reports %s", (expected, source) => {
 		expect(findScriptLoaders(source)).toEqual([expected]);
+	});
+
+	it("allows workers and timers that take code from the package", () => {
+		expect(
+			findScriptLoaders(
+				"new window.Worker(blobUrl); setTimeout(isFunction, 1); setTimeout(() => run('x'), 1);",
+			),
+		).toEqual([]);
+	});
+
+	it("loads no style, image or font from another site in the popup page", () => {
+		const findRemotePopupResources = loadBuildContext(
+			temporaryRoot("popup-resources"),
+		).findRemotePopupResources as (source: string) => string[];
+		const popup = readFileSync(
+			resolve(__dirname, "../dist/src/popup/popup.html"),
+			"utf8",
+		);
+		expect(popup).toContain('<a href="https://');
+		expect([...findRemotePopupResources(popup)]).toEqual([]);
+		for (const resource of [
+			'<link rel="stylesheet" href="https://cdn.example/a.css">',
+			"<img src=//cdn.example/a.png>",
+			"url('https://cdn.example/a.woff2')",
+			"@import 'https://cdn.example/a.css'",
+		])
+			expect([...findRemotePopupResources(`${popup}${resource}`)]).toEqual([
+				resource,
+			]);
 	});
 
 	it("loads only packaged scripts in the popup page", () => {

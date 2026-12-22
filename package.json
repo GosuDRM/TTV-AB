@@ -27,7 +27,6 @@
 		"test:shuffle": "vitest run --sequence.shuffle --sequence.seed=8601",
 		"test:watch": "vitest",
 		"typecheck": "tsc -p tsconfig.modules.json --noEmit && tsc -p tsconfig.runtime.json --noEmit && tsc -p tsconfig.build.json --noEmit",
-		"build": "tsc -p tsconfig.build.json && node build/build.js",
-		"package:chrome": "python3 tools/package_chrome.py"
+		"build": "tsc -p tsconfig.build.json && node build/build.js"
 	}
 }

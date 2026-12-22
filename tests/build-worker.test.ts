@@ -54,6 +54,21 @@ function _entry() {
 		},
 	);
 
+	it.each([
+		"_table.extra = 2;",
+		"if (_table) _table.extra = 2;",
+		"class _Helper {}",
+	])("refuses a top-level statement the worker would lose: %s", (statement) => {
+		const build = (extra: string) =>
+			collectWorkerSource(
+				`"use strict"; const _table = { extra: 1 }; ${extra}
+function _entry() { self.result = _table.extra; }`,
+				"_entry",
+			);
+		expect(() => build("")).not.toThrow();
+		expect(() => build(statement)).toThrow("the worker would lose");
+	});
+
 	it("retains recursive helper dependencies without duplicating declarations", () => {
 		const source = collectWorkerSource(
 			`function _even(n) { return n === 0 || _odd(n - 1); }

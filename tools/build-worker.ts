@@ -84,6 +84,13 @@ export function collectWorkerSource(source: string, entry: string) {
 					declaration,
 				);
 			}
+		} else if (
+			!ts.isExpressionStatement(statement) ||
+			!ts.isStringLiteral(statement.expression)
+		) {
+			throw new Error(
+				`Modules may only declare functions and variables at the top level; the worker would lose: ${statement.getText(sourceFile).slice(0, 80)}`,
+			);
 		}
 	}
 	const root = [...declarations].find(
