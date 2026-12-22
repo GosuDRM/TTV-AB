@@ -14,6 +14,7 @@ Changed
 
 - **HD During Midrolls** - If you are signed in and the first HD sources have ads during a mid-stream break, the player now has more ways to find an ad-free HD stream instead of staying on 360p.
 - **Streams Already Open** - If a live stream was already playing when the extension was installed or started, its tab now refreshes once after a 5-second countdown when restarting the player is not enough to start ad blocking. You can dismiss it, and it waits while you are typing, paused, in fullscreen, or using picture-in-picture. VODs still only show the refresh button, so you keep your place.
+- **Release Safety Checks** - A build now stops if the package would contain an unexpected file or load code from another site, and a release stops if the Firefox and Chrome versions do not match. Each GitHub release also includes the Firefox source code.
 
 ## [49.0.0] - 2026-12-22
 
