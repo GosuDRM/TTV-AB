@@ -8708,6 +8708,8 @@ function _getVodOwnerChannel(mediaKey, reportOwner = false) {
 	const vodID = normalizedMediaKey.slice(4);
 	const cached = _VodOwnerByVodID.get(vodID);
 	if (cached?.channel) return cached.channel;
+	if (typeof _isPageStatsPaused === "function" && _isPageStatsPaused())
+		return null;
 	if (cached?.pending) {
 		if (reportOwner) cached.reportOwner = true;
 		return null;
