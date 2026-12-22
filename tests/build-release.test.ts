@@ -462,6 +462,28 @@ describe("packaged code only", () => {
 	])("reports %s", (expected, source) => {
 		expect(findScriptLoaders(source)).toEqual([expected]);
 	});
+
+	it("loads only packaged scripts in the popup page", () => {
+		const findUnpackagedScripts = loadBuildContext(
+			temporaryRoot("popup-scripts"),
+		).findUnpackagedScripts as (source: string) => string[];
+		const popup = readFileSync(
+			resolve(__dirname, "../dist/src/popup/popup.html"),
+			"utf8",
+		);
+		expect(popup).toContain('<script src="popup.js">');
+		expect([...findUnpackagedScripts(popup)]).toEqual([]);
+		for (const tag of [
+			'<script src="https://cdn.example/a.js">',
+			'<script src="//cdn.example/a.js">',
+			"<script src='https://cdn.example/a.js'>",
+			'<SCRIPT async src="http://cdn.example/a.js">',
+			"<script>",
+		])
+			expect([...findUnpackagedScripts(`${popup}${tag}</script>`)]).toEqual([
+				tag,
+			]);
+	});
 });
 
 describe("helpers shared by the popup and background", () => {

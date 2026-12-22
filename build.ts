@@ -340,6 +340,12 @@ function findScriptLoaders(source) {
 	].map((match) => match[0]);
 }
 
+function findUnpackagedScripts(htmlSource) {
+	return [...htmlSource.matchAll(/<script\b[^>]*>/gi)]
+		.map((match) => match[0])
+		.filter((tag) => !/^<script src="[\w-]+\.js">$/.test(tag));
+}
+
 function findMissingPopupReferences(popupHtmlSource) {
 	const popupDir = path.join(DIST_DIR, "src", "popup");
 	const references = [
@@ -823,6 +829,12 @@ function validateSharedDefinitions() {
 	if (!popupHtmlSource.includes(expectedPopupVersionMarkup)) {
 		throw new Error(
 			`Popup version badge must ship with a static synced fallback label/value: ${expectedPopupVersionMarkup}`,
+		);
+	}
+	const unpackagedScripts = findUnpackagedScripts(popupHtmlSource);
+	if (unpackagedScripts.length > 0) {
+		throw new Error(
+			`Popup HTML must only load packaged scripts: ${unpackagedScripts.join(" | ")}`,
 		);
 	}
 	const missingPopupReferences = findMissingPopupReferences(popupHtmlSource);
