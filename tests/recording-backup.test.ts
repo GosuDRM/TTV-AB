@@ -188,9 +188,9 @@ function setup({
 		await flush();
 		return hold;
 	};
-	const poll = async (advanceMs = 1100) => {
+	const poll = async (advanceMs = 1100, text = adPlaylist()) => {
 		now += advanceMs;
-		const output = await context._processM3U8(nativeUrl, adPlaylist(), fetch);
+		const output = await context._processM3U8(nativeUrl, text, fetch);
 		await flush();
 		return output;
 	};
@@ -492,6 +492,35 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 				request.body.includes('"operationName":"PlaybackAccessToken"'),
 			),
 		).toHaveLength(1);
+	});
+
+	it("takes over from the hold while Twitch's playlist is being confirmed", async () => {
+		const f = setup();
+		await f.start();
+		const cycleStartedAt = f.info.VisibleAdStartedAt;
+		Object.assign(f.info, {
+			AdRollContext: {
+				rollType: "midroll",
+				mediaKey: f.info.MediaKey,
+				pageGeneration: 0,
+				cycleStartedAt,
+			},
+			LastCleanBackupM3U8: nativePlaylist(996_000, 4),
+			LastCleanBackupPlayerType: "autoplay",
+			LastCleanBackupAt: cycleStartedAt,
+		});
+		const clean = () =>
+			nativePlaylist(
+				1_040_000,
+				(f.recording.segments * 10000 - 1_036_000) / 2000,
+			);
+		f.recording.segments = 104;
+		expect(await f.poll(2100, clean())).toContain("__ttvab_empty_hold_segment");
+		expect(await f.poll(2100, clean())).toContain(`${recordingBase}103.ts`);
+		f.recording.segments = 105;
+		expect(await f.poll(2100, clean())).toContain(`${recordingBase}104.ts`);
+		expect(f.info.IsShowingAd).toBe(true);
+		expect(f.info._LastServedPlaylistKind).toBe("backup");
 	});
 
 	it("goes back to the empty hold when the recording stops advancing", async () => {
