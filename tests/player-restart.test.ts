@@ -403,11 +403,20 @@ describe("first playlist after a player restart", () => {
 	);
 
 	it.each([
-		["the next segment", 2484, 4667],
-		["the last served segment", 2483, 8834],
+		["the next segment", 2484, segmentMs, 4667],
+		["the last served segment", 2483, segmentMs, 8834],
+		["the next segment of an uneven stream", 2484, 6000, 6500],
+		["the last served segment of an uneven stream", 2483, 6000, 12500],
 	])(
 		"starts from %s only if the old player had not reached it",
-		async (_case, live, needed) => {
+		async (_case, live, longestMs, needed) => {
+			const firstStart = streamStart + (live - 2) * segmentMs;
+			const text = list("360p", live)
+				.replace(
+					new Date(firstStart).toISOString(),
+					new Date(firstStart + segmentMs - longestMs).toISOString(),
+				)
+				.replace(`#EXTINF:${segmentMs / 1000}`, `#EXTINF:${longestMs / 1000}`);
 			for (const [unplayedMs, joins, rebuildDelayMs] of [
 				[needed, true, 0],
 				[needed - 1, false, 0],
@@ -418,7 +427,7 @@ describe("first playlist after a player restart", () => {
 			] as const) {
 				const f = setup({ unplayedMs, rebuildDelayMs });
 				f.lists.push(list("360p", 2486));
-				const { value } = await f.settle(f.ask(list("360p", live)));
+				const { value } = await f.settle(f.ask(text));
 				expect(segments(value)[0]).toBe(joins ? `360p-${live}` : "360p-2485");
 				expect(f.fileRequests()).toHaveLength(joins ? 2 : 0);
 				expect(f.listRequests()).toHaveLength(joins ? 0 : 1);

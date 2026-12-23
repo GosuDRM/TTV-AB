@@ -3783,9 +3783,10 @@ function _findRestartJoin(
 		: tail.some((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:")) &&
 			!tail.some((line) => line.includes("DISCONTINUITY"));
 	const clockShift = previous.lastEndTime - (next ? next.time : served.end);
+	const longestMs = Math.max(...entries.map((entry) => entry.duration));
 	return follows &&
 		Math.abs(clockShift) < first.duration &&
-		unplayedMs >= (2 - step) * served.duration + _RESTART_UNPLAYED_MARGIN_MS
+		unplayedMs >= (2 - step) * longestMs + _RESTART_UNPLAYED_MARGIN_MS
 		? {
 				timeline: previous,
 				servedUrl: previous.lastEndUrl,
