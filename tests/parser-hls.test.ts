@@ -1627,6 +1627,24 @@ describe("_releaseFinishedAdBlock", () => {
 			expect(released?.text).not.toMatch(/stitched|quartile/);
 		});
 
+		it.each([
+			[0, false],
+			[8991, false],
+			[8993, false],
+			[25000, false],
+			[8992, true],
+		])(
+			"checks Twitch's repeated number %i against the first one",
+			(liveSequence, matches) => {
+				const text = makeReturnedLiveWindow().replace(
+					"broadcast-8991.ts\n",
+					`broadcast-8991.ts\n#EXT-X-TWITCH-LIVE-SEQUENCE:${liveSequence}\n`,
+				);
+				expect(text).toContain(`LIVE-SEQUENCE:${liveSequence}\n`);
+				expect(releaseServed(text, 9004) !== null).toBe(matches);
+			},
+		);
+
 		it.each([null, 0, 8990, 9007])(
 			"keeps it blocked while the served video is at %s",
 			(served) => {
