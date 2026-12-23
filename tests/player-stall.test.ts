@@ -1795,6 +1795,7 @@ describe("_checkInAdPlayheadFreeze", () => {
 				ready: number;
 				paused?: boolean;
 				time?: number;
+				userPaused?: string | null;
 			}>,
 			{ userPaused = null, resumed = true } = {} as {
 				userPaused?: string | null;
@@ -1827,6 +1828,8 @@ describe("_checkInAdPlayheadFreeze", () => {
 			try {
 				for (const step of steps) {
 					Object.assign(state, { paused: true, time: 161 }, step);
+					if (step.userPaused !== undefined)
+						intent.userPausedMediaKey = step.userPaused;
 					now.mockReturnValue(step.at);
 					check()(player, "testchannel", "live:testchannel");
 				}
@@ -1864,6 +1867,58 @@ describe("_checkInAdPlayheadFreeze", () => {
 			},
 		);
 
+		it("resumes it after a single sample without video", () => {
+			expect(
+				run([
+					drained[0],
+					refilled(100600),
+					refilled(101200),
+					refilled(101800),
+					refilled(110000),
+				]),
+			).toEqual([101800]);
+		});
+
+		it("resumes it when the player paused as playback reached the last frame", () => {
+			const playing = { ...refilled(99400), paused: false, time: 160 };
+			for (const reached of [drained[0], drainedAt(3, 161.03)[0]])
+				expect(
+					run([
+						playing,
+						reached,
+						refilled(100600),
+						refilled(101200),
+						refilled(101800),
+						refilled(110000),
+					]),
+				).toEqual([101800]);
+		});
+
+		it.each([
+			["less than 2 s was buffered", { end: 162, ready: 4 }],
+			["the browser could not play on", { end: 165, ready: 2 }],
+		])("restarts its wait when %s in between", (_label, dip) => {
+			expect(
+				run([
+					...drained,
+					refilled(101200),
+					{ at: 101800, ...dip },
+					refilled(102400),
+					refilled(103000),
+				]),
+			).toEqual([]);
+			expect(
+				run([
+					...drained,
+					refilled(101200),
+					{ at: 101800, ...dip },
+					refilled(102400),
+					refilled(103000),
+					refilled(103600),
+				]),
+			).toEqual([103600]);
+		});
+
 		it("tries again when the first resume was not possible", () => {
 			expect(
 				run(
@@ -1888,6 +1943,40 @@ describe("_checkInAdPlayheadFreeze", () => {
 				"the viewer paused",
 				[...drained, refilled(101200), refilled(102400), refilled(110000)],
 				{ userPaused: "live:testchannel" },
+			],
+			[
+				"the viewer paused as playback reached the last frame",
+				[
+					{ ...refilled(99400), paused: false, time: 160 },
+					...drained,
+					refilled(101200),
+					refilled(102400),
+					refilled(110000),
+				],
+				{ userPaused: "live:testchannel" },
+			],
+			[
+				"the viewer's pause was only known when playback stopped",
+				[
+					{ ...refilled(99400), paused: false, time: 160 },
+					{ ...drained[0], userPaused: "live:testchannel" },
+					{ ...refilled(100600), userPaused: null },
+					refilled(101200),
+					refilled(102400),
+					refilled(110000),
+				],
+				{},
+			],
+			[
+				"it played on after running out",
+				[
+					...drained,
+					{ at: 101200, end: 161, ready: 2, paused: false },
+					refilled(101800),
+					refilled(103000),
+					refilled(110000),
+				],
+				{},
 			],
 			[
 				"too little video arrived",
