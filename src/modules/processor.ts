@@ -430,9 +430,18 @@ function _waitForBackupAds(info: TTVABStreamInfo) {
 	return notice.promise;
 }
 
-function _noteBackupAds(info: TTVABStreamInfo) {
-	if (!info._BackupSelection || info._BackupSelection.adsAt) return;
-	info._BackupSelection.adsAt = Date.now();
+function _noteBackupAds(
+	info: TTVABStreamInfo,
+	refreshSequence = Number.POSITIVE_INFINITY,
+) {
+	const selection = info._BackupSelection;
+	if (
+		!selection ||
+		selection.adsAt ||
+		refreshSequence < selection.refreshedSequence
+	)
+		return;
+	selection.adsAt = Date.now();
 	_BackupAdsNotices.get(info)?.notify();
 	_BackupAdsNotices.delete(info);
 }
@@ -12718,7 +12727,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		}
 		if (!result.playable) return fail("no segments");
 		if (result.hasAds) {
-			_noteBackupAds(info);
+			_noteBackupAds(info, selectionSequence);
 			return fail("ad-marked");
 		}
 		const committed = _commitBackupPlaylist(
@@ -14140,7 +14149,7 @@ async function _refreshActiveBackupMediaPlaylist(
 		});
 		if (!current() || !result?.playable) return null;
 		if (result.hasAds) {
-			_noteBackupAds(info);
+			_noteBackupAds(info, selectionSequence);
 			return null;
 		}
 		return _commitBackupPlaylist(
