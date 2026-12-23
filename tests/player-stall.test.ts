@@ -5399,6 +5399,7 @@ describe("_doPlayerTask (pip reload policy)", () => {
 					reloadAt,
 					reason: "post-ad",
 					preserveNativeSession: true,
+					unplayedMs: 0,
 				},
 			},
 			expect.objectContaining({
@@ -5423,6 +5424,67 @@ describe("_doPlayerTask (pip reload policy)", () => {
 			},
 		});
 	});
+
+	it.each([
+		["one range", [[10, 25.5]], 12.5, 13000],
+		[
+			"a gap before the newest video",
+			[
+				[10, 14],
+				[16, 25.5],
+			],
+			12.5,
+			13000,
+		],
+		["nothing left", [[10, 12.5]], 12.5, 0],
+		["a position past the end", [[10, 12]], 12.5, 0],
+		["no video loaded", [], 12.5, 0],
+	])(
+		"reports how much loaded video a rebuild leaves unplayed with %s",
+		(_case, ranges: number[][], currentTime, unplayedMs) => {
+			pipElement = null;
+			T<() => unknown>("_clearActivePictureInPicturePlaybackContext")();
+			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
+			state.CurrentAdMediaKey = null;
+			state.CurrentAdChannel = null;
+			const video = document.createElement("video");
+			Object.defineProperties(video, {
+				currentTime: { configurable: true, value: currentTime },
+				buffered: {
+					configurable: true,
+					value: {
+						length: ranges.length,
+						start: (index: number) => ranges[index][0],
+						end: (index: number) => {
+							if (!ranges[index]) throw new DOMException("", "IndexSizeError");
+							return ranges[index][1];
+						},
+					},
+				},
+			});
+			(
+				g._getPlayerAndState as () => {
+					player: { getHTMLVideoElement: () => HTMLVideoElement | null };
+				}
+			)().player.getHTMLVideoElement = () => video;
+			expect(
+				task()(false, true, {
+					reason: "post-ad-native-restore",
+					refreshAccessToken: false,
+					newMediaPlayerInstance: true,
+					channel: "testchannel",
+					mediaKey: "live:testchannel",
+					cycleStartedAt: 100,
+				}),
+			).toBe(true);
+			expect(workerMessages).toContainEqual(
+				expect.objectContaining({
+					key: "PreparePostAdNativeReload",
+					value: expect.objectContaining({ unplayedMs }),
+				}),
+			);
+		},
+	);
 
 	it("keeps the fresh-token soft reload from claiming the ad-free session", () => {
 		pipElement = null;

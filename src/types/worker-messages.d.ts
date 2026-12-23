@@ -17,6 +17,7 @@ type TTVABReloadContext = TTVABPlaybackContextInput & {
 	cycleStartedAt?: number;
 	reloadAt?: number;
 	preserveNativeSession?: boolean;
+	unplayedMs?: number;
 };
 
 type TTVABAdReportRequest = {

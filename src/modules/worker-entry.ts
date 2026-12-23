@@ -114,6 +114,7 @@ function _isWorkerCommand(message: PlainObject): message is TTVABWorkerCommand {
 					cycleStartedAt: "number",
 					reloadAt: "number",
 					preserveNativeSession: "boolean",
+					unplayedMs: "number",
 				})
 			);
 		case "CodecHandoffReloadFailed":
