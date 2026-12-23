@@ -1891,6 +1891,88 @@ describe("buffer holes while the player reports paused", () => {
 		]);
 	});
 
+	const confirmedReload = {
+		requiresReplacement: true,
+		initialOperationCompleted: true,
+		requiredNativeReloadAt: 1,
+		nativeReloadConfirmedAt: 2,
+	};
+
+	it.each([
+		["a hole of one segment", [50, 58], {}, ["skip"], 2100],
+		["a hole after the reload", [50, 58], confirmedReload, ["skip"], 2100],
+		[
+			"a hole the player stays stuck at",
+			[50, 58],
+			confirmedReload,
+			["skip", "reload"],
+			2100,
+		],
+		["a wider hole", [51, 58], confirmedReload, ["reload"], 1900],
+		["no later video", null, confirmedReload, ["reload"], 1900],
+		["too little later video", [50, 50.03], confirmedReload, ["reload"], 3700],
+		[
+			"a hole before the required reload",
+			[50, 58],
+			{ requiresReplacement: true },
+			["reload"],
+			1900,
+		],
+	])(
+		"reloads a restarted player again only when it cannot skip ahead (%s)",
+		async (condition, later, state, expected, withinMs) => {
+			const playback = makeHoleVideo();
+			playback.sample.paused = false;
+			vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+			const events: { name: string; after: number }[] = [];
+			let reloaded = false;
+			let from = 43.94;
+			let since = Date.now();
+			const frozenAt = since + 4000;
+			const position = () => {
+				let end = 47.94;
+				if (reloaded) end = 90;
+				else if (from > 48) end = condition.endsWith("stuck at") ? from : 58;
+				return Math.min(end, from + (Date.now() - since) / 1000);
+			};
+			vi.spyOn(g, "_requestPostAdRecoveryReload").mockImplementation(() => {
+				events.push({ name: "reload", after: Date.now() - frozenAt });
+				reloaded = true;
+				from = 60;
+				since = Date.now();
+				return true;
+			});
+			Object.defineProperties(playback.video, {
+				currentTime: {
+					get: position,
+					set: (value: number) => {
+						expect(value).toBeCloseTo(50.05, 6);
+						events.push({ name: "skip", after: Date.now() - frozenAt });
+						from = value;
+						since = Date.now();
+					},
+				},
+				readyState: { get: () => (position() === 47.94 ? 2 : 4) },
+				getVideoPlaybackQuality: {
+					value: () => ({ totalVideoFrames: Math.floor(position() * 30) }),
+				},
+				buffered: {
+					get: () => ({
+						length: later && !reloaded ? 2 : 1,
+						start: (index: number) => (reloaded ? 60 : [20, later?.[0]][index]),
+						end: (index: number) => (reloaded ? 90 : [48, later?.[1]][index]),
+					}),
+				},
+			});
+			startPostAdRecovery();
+			Object.assign(g._PostAdRecoveryTransactionState as object, state);
+			run("_monitorPlayerBuffering");
+			await vi.advanceTimersByTimeAsync(9000);
+			expect(events.map(({ name }) => name)).toEqual(expected);
+			expect(events[0].after).toBeLessThan(withinMs);
+		},
+	);
+
 	it("seeks across the hole outside post-ad recovery when the player paused itself", async () => {
 		const playback = makeHoleVideo();
 		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);

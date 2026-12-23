@@ -159,6 +159,7 @@ const _IN_AD_FREEZE_DETECT_MS = 5000;
 const _IN_AD_FREEZE_ACTION_REPEAT_MS = 5000;
 const _IN_AD_FREEZE_RELOAD_AFTER_ATTEMPTS = 2;
 const _IN_AD_HOLE_SKIP_MS = 1200;
+const _POST_AD_HOLE_WAIT_TICKS = 4;
 const _IN_AD_DRAINED_PAUSE_RESUME_SECONDS = 2;
 const _IN_AD_HOLE_EDGE_SECONDS = 0.3;
 const _LIVE_HOLE_MAX_SECONDS = 2.5;
@@ -6533,6 +6534,15 @@ function _handlePendingPostAdRecovery(
 			return true;
 		}
 	}
+	if (
+		isDeadFrame &&
+		replacementIsReady &&
+		_PostAdRecoveryTransactionState.stallTicks <= _POST_AD_HOLE_WAIT_TICKS &&
+		_PlayerBufferState.gapJumpHoleSinceAt &&
+		_getNextBufferedStart(liveVideo, liveCurrentTime) - liveCurrentTime <=
+			_LIVE_HOLE_MAX_SECONDS
+	)
+		return false;
 	if (
 		isDeadFrame &&
 		_requestPostAdRecoveryReload(
