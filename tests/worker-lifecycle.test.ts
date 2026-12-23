@@ -12775,12 +12775,13 @@ describe("injected worker VOD ad requests", () => {
 
 describe("injected worker ad playlist validation", () => {
 	it.each([
-		[false, false],
-		[true, false],
-		[false, true],
+		[false, false, false],
+		[true, false, false],
+		[false, true, false],
+		[false, false, true],
 	])(
-		"joins the recording between slow ad-marked searches and returns to native with fallback disabled=%s and 10s page polls=%s",
-		async (disabled, pagePolls) => {
+		"joins the recording between slow ad-marked searches and returns to native with fallback disabled=%s, 10s page polls=%s and segment downloads=%s",
+		async (disabled, pagePolls, downloads) => {
 			vi.useFakeTimers();
 			const begin = streamStart + 1_000_000;
 			vi.setSystemTime(begin);
@@ -12800,6 +12801,25 @@ describe("injected worker ad playlist validation", () => {
 			let inFlight = 0;
 			let maxInFlight = 0;
 			const elapsed = () => Date.now() - begin;
+			const segmentResponse = (url: URL, options?: RequestInit) => {
+				const [, live, file] =
+					/(?:live-(\d+)|\/(\d+))\.ts$/.exec(url.pathname) || [];
+				if (!downloads || !(live || file)) return new Response("");
+				const numbers = live
+					? [Number(live)]
+					: [0, 1, 2, 3, 4].map((part) => Number(file) * 5 + part);
+				const bytes = Buffer.concat(
+					numbers.map((number) => transportSegment(number, number * 180000)),
+				);
+				const [, from, to] =
+					/^bytes=(\d+)-(\d*)$/.exec(
+						new Headers(options?.headers).get("range") || "",
+					) || [];
+				return new Response(
+					bytes.subarray(Number(from || 0), to ? Number(to) + 1 : undefined),
+					{ status: from ? 206 : 200 },
+				);
+			};
 			const nativeFetch = vi.fn(
 				async (input: RequestInfo | URL, options?: RequestInit) => {
 					const url = new URL(String(input));
@@ -12858,12 +12878,26 @@ describe("injected worker ad playlist validation", () => {
 						return new Response(
 							recordingPlaylist(100 + Math.floor(elapsed() / 10000)),
 						);
-					if (!url.pathname.endsWith(".m3u8")) return new Response("");
+					if (!url.pathname.endsWith(".m3u8"))
+						return segmentResponse(url, options);
 					const media = nativePlaylist(
 						988_000 + Math.floor(elapsed() / 2000) * 2000,
 						6,
 						ads ? "stitched-ad" : "live",
 					);
+					if (downloads && !ads && url.href === variantUrl)
+						return Object.defineProperty(
+							new Response(
+								`${media}\n${[500, 501]
+									.map(
+										(number) =>
+											`#EXT-X-TWITCH-PREFETCH:https://edge.example/live-${number + Math.floor(elapsed() / 2000)}.ts`,
+									)
+									.join("\n")}`,
+							),
+							"url",
+							{ value: url.href },
+						);
 					const response = new Response(
 						ads
 							? media.replace(
@@ -12900,15 +12934,52 @@ describe("injected worker ad playlist validation", () => {
 					await pending;
 					return output as string;
 				};
+				let timed = (_list: { getEntries: () => unknown[] }) => {};
+				Object.assign(runtime.scope, {
+					performance: { now: () => Date.now() },
+					PerformanceObserver: class {
+						static supportedEntryTypes = ["resource"];
+						constructor(callback: typeof timed) {
+							timed = callback;
+						}
+						observe() {}
+						takeRecords() {
+							return [];
+						}
+					},
+				});
+				const requested = new Set<string>();
+				const played: number[] = [];
+				const play = async (playlist: string) => {
+					for (const url of playlist.match(/https:.*\.ts$/gm) || []) {
+						if (!downloads || requested.has(url)) continue;
+						requested.add(url);
+						const startTime = Date.now();
+						const pending = workerFetch(url).then((response) =>
+							response.arrayBuffer(),
+						);
+						await vi.advanceTimersByTimeAsync(600);
+						const text = Buffer.from(await pending).toString("latin1");
+						timed({
+							getEntries: () => [
+								{ name: url, startTime, responseEnd: Date.now() },
+							],
+						});
+						for (const [, number] of text.matchAll(/TRCK[\s\S]{7}(\d+)/g))
+							played.push(Number(number));
+					}
+				};
 				await read(masterUrl);
 				await vi.advanceTimersByTimeAsync(450);
-				expect(await read()).toContain("live-499.ts");
+				let output = await read();
+				expect(output).toContain("live-499.ts");
+				await play(output);
 				await vi.advanceTimersByTimeAsync(450);
 				ads = true;
-				let output = "";
 				let firstRecording = 0;
 				while (elapsed() < (pagePolls ? 40000 : 180000)) {
 					output = await read();
+					await play(output);
 					expect(output).not.toContain("stitched-ad");
 					if (!firstRecording && output.includes(recordingBase))
 						firstRecording = elapsed();
@@ -12919,6 +12990,10 @@ describe("injected worker ad playlist validation", () => {
 				expect(lookups).toBe(1);
 				expect(maxInFlight).toBe(1);
 				if (!pagePolls) expect(output).toContain(`${recordingBase}116.ts`);
+				if (downloads)
+					expect(played).toEqual(
+						Array.from({ length: 585 - 494 }, (_, index) => 494 + index),
+					);
 				ads = false;
 				expect(checks).toHaveLength(0);
 				Object.assign(runtime.scope.__TTVAB_STATE__ as object, {

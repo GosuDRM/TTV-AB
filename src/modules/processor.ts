@@ -6287,6 +6287,8 @@ function _applyPlaylistContinuity(
 			if (typeof _recordAdTimeSaved === "function")
 				_recordAdTimeSaved(info, servedKind);
 			info._LastServedPlaylistKind = servedKind;
+			if (servedKind !== "hold")
+				info._RecordingBackup?.start?.controller.abort();
 		}
 		if (info?._BackupSelection) info._BackupSelection.served = false;
 		if (info && info._LastServedPlaylistKind !== "hold")
@@ -7209,8 +7211,6 @@ async function _fetchWithTimeout(
 	}
 }
 
-const _SEGMENT_STAMP_BYTES = 4096;
-
 async function _readSegmentStamp(
 	realFetch,
 	url: string,
@@ -7261,13 +7261,10 @@ async function _confirmRestartJoin(
 		),
 	);
 	if (requestSignal?.aborted) return false;
-	const [track, start] =
-		[...(served?.starts || [])].sort((left, right) => right[1] - left[1])[0] ||
-		[];
-	const ticks = first?.starts.get(track) - start;
 	const boundaryMs =
-		(ticks - Math.round(ticks / 2 ** 33) * 2 ** 33) / served?.ticksPerMs -
-		join.startOffsetMs;
+		served && first
+			? _getSegmentStampDistanceMs(served, first) - join.startOffsetMs
+			: Number.NaN;
 	const confirmed =
 		first?.number === served?.number + join.step && Math.abs(boundaryMs) <= 50;
 	_log(
@@ -13063,6 +13060,7 @@ const _RECORDING_BACKUP_CUSHION_SEGMENTS = 2;
 const _RECORDING_BACKUP_WINDOW_SEGMENTS = 6;
 const _RECORDING_BACKUP_STALL_MS = 30000;
 const _RECORDING_NATIVE_CHECK_LIMIT = 8;
+const _RECORDING_START_RESERVE_MS = 16000;
 
 function _isServingRecordingBackup(info: Partial<TTVABStreamInfo>) {
 	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
@@ -13112,6 +13110,8 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 			joined: false,
 			failedCycleStartedAt: 0,
 			waitLoggedCycleStartedAt: 0,
+			servedLive: null,
+			start: null,
 			checkController: null,
 			nativeCheckCount: 0,
 			holdCheckCount: 0,
@@ -13611,6 +13611,7 @@ function _pollRecordingBackupPlaylist(
 		record.text = null;
 		record.parsed = null;
 		record.joined = false;
+		_cancelRecordingStart(record);
 	};
 	record.poll = _fetchRecordingPlaylistText(
 		record,
@@ -13666,6 +13667,287 @@ function _pollRecordingBackupPlaylist(
 	return record.poll;
 }
 
+function _cancelRecordingStart(record: TTVABRecordingBackup) {
+	record.start?.controller.abort();
+	record.start = null;
+}
+
+function _noteServedLiveSegments(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+) {
+	const timeline = info._LivePlaylistTimeline;
+	const lastSequence = timeline?.lastEndSequence;
+	if (
+		__TTVAB_STATE__.ServesPagePlayer ||
+		!_SegmentSwitchState.loadsMatched ||
+		!timeline?.lastEndUrl ||
+		timeline.identity.startsWith(`["backup","${_RECORDING_BACKUP_TYPE}"`) ||
+		(timeline.prefetchedSegments?.length && !Number.isSafeInteger(lastSequence))
+	) {
+		record.servedLive = null;
+		return;
+	}
+	const loaded = new Set(
+		_SegmentSwitchState.recent
+			.filter(
+				(request) =>
+					request.result === "HTTP 200" &&
+					request.loadedAfterMs >= 0 &&
+					request.cancelledAfterMs < 0,
+			)
+			.map((request) => request.timingKey),
+	);
+	const urls = [timeline.lastEndUrl];
+	for (;;) {
+		const next = timeline.prefetchedSegments?.find(
+			(segment) =>
+				segment.sequence === lastSequence + urls.length &&
+				loaded.has(segment.url),
+		);
+		if (!next) break;
+		urls.push(next.url);
+	}
+	const known = record.servedLive?.urls || [];
+	const index = known.indexOf(timeline.lastEndUrl);
+	record.servedLive = {
+		endTime: timeline.lastEndTime,
+		urls:
+			index >= 0 && known.length - index > urls.length
+				? known.slice(index)
+				: urls,
+	};
+}
+
+async function _findRecordingPart(
+	realFetch,
+	url: string,
+	served: TTVABSegmentStamp,
+	signal: AbortSignal,
+) {
+	const response = await realFetch(url, { signal });
+	if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+	const reader = response.body.getReader();
+	const scan = { position: 0, parts: [] };
+	let bytes = new Uint8Array(2 ** 20);
+	let length = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (value) {
+			if (length + value.length > bytes.length) {
+				const grown = new Uint8Array(
+					Math.max(bytes.length * 2, length + value.length),
+				);
+				grown.set(bytes.subarray(0, length));
+				bytes = grown;
+			}
+			bytes.set(value, length);
+			length += value.length;
+		}
+		const readable = _scanSegmentParts(bytes.subarray(0, length), scan, done);
+		const index = scan.parts.findIndex((part) => part.number >= served.number);
+		const isFound = index >= 0 && index + 1 < scan.parts.length;
+		if (!isFound && readable && !done) continue;
+		if (!done) void reader.cancel().catch(() => {});
+		if (!isFound && !readable) throw new Error("unreadable segment");
+		return {
+			served: scan.parts[index] || null,
+			next: scan.parts[index + 1] || null,
+		};
+	}
+}
+
+async function _findRecordingStart(
+	record: TTVABRecordingBackup,
+	start: TTVABRecordingStart,
+	realFetch,
+) {
+	const { segments } = record.parsed;
+	const { endTime, urls } = record.servedLive;
+	const newest = segments.at(-1);
+	const signal = start.controller.signal;
+	const baseUrl = record.baseUrl || record.variant.url;
+	const urlOf = (segment: TTVABRecordingSegment) =>
+		_absolutizePlaylistUrl(segment.uri, baseUrl);
+	const read = async (url: string) => {
+		const stamp = await _readSegmentStamp(realFetch, url, signal, 3000);
+		if (!stamp) throw new Error("unreadable segment");
+		return stamp;
+	};
+	if (!start.served) {
+		const [last, anchor, first] = await Promise.all([
+			read(urls.at(-1)),
+			read(urlOf(newest)),
+			urls.length > 2 ? read(urls[1]) : null,
+		]);
+		start.served = last;
+		start.servedAt = newest.elapsed + _getSegmentStampDistanceMs(anchor, last);
+		start.joinAt =
+			urls.length > 1
+				? start.servedAt + _getSegmentStampDistanceMs(last, first ?? last)
+				: null;
+	}
+	const { served, servedAt } = start;
+	if (
+		newest.elapsed + newest.duration * 2 <
+		servedAt + _RECORDING_START_RESERVE_MS + 2000
+	)
+		return null;
+	const index = segments.findIndex(
+		(segment) =>
+			servedAt >= segment.elapsed - 50 &&
+			servedAt < segment.elapsed + segment.duration - 50,
+	);
+	const file = segments[index];
+	if (!file) return "it does not list that part of the stream";
+	const following = segments[index + 1];
+	const next = following ? await read(urlOf(following)) : null;
+	let joinedAt = file.elapsed + file.duration;
+	let byteOffset = 0;
+	if (next?.number === served.number + 1) {
+		const timingError =
+			servedAt + _getSegmentStampDistanceMs(served, next) - joinedAt;
+		if (!(Math.abs(timingError) <= 50)) return "its times differ";
+	} else {
+		const part = await _findRecordingPart(
+			realFetch,
+			urlOf(file),
+			served,
+			signal,
+		);
+		if (
+			part.served?.number !== served.number ||
+			!(Math.abs(_getSegmentStampDistanceMs(served, part.served)) <= 50) ||
+			(part.next && part.next.number !== served.number + 1)
+		)
+			return "its segments differ";
+		if (part.next) {
+			joinedAt = servedAt + _getSegmentStampDistanceMs(served, part.next);
+			byteOffset = part.next.offset;
+		}
+	}
+	const skippedMs = byteOffset ? Math.round(joinedAt - file.elapsed) : 0;
+	if (
+		!(joinedAt > servedAt && joinedAt - servedAt <= 10000) ||
+		(byteOffset && !(skippedMs > 0 && skippedMs < file.duration))
+	)
+		return "its times differ";
+	if (signal.aborted) return null;
+	Object.assign(start, {
+		state: "found",
+		sequence: file.sequence + (byteOffset ? 0 : 1),
+		skippedMs,
+		clockOffset: Math.round(endTime - (start.joinAt ?? joinedAt)),
+		url: byteOffset ? urlOf(file) : null,
+		byteOffset,
+	});
+	_log(
+		`[Recovery] Found where the channel's recording continues the stream: ${(skippedMs / 1000).toFixed(1)}s into its segment ${start.sequence}, after ${urls.length - 1} low-latency segments`,
+		"info",
+	);
+	return null;
+}
+
+function _prepareRecordingStart(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+	realFetch,
+) {
+	const servedUrl = record.servedLive?.urls.at(-1);
+	const variantUrl = record.variant?.url;
+	if (
+		!servedUrl ||
+		!variantUrl ||
+		!record.parsed ||
+		!record.rangeRequests ||
+		record.joined ||
+		info._LastServedPlaylistKind !== "hold" ||
+		!_captureRecordingContext(info, record)()
+	)
+		return;
+	if (
+		record.start?.servedUrl !== servedUrl ||
+		record.start.variantUrl !== variantUrl ||
+		(record.start.state === "pending" && record.start.controller.signal.aborted)
+	) {
+		_cancelRecordingStart(record);
+		const controller = new AbortController();
+		info._AdCycleRequestController?.signal.addEventListener(
+			"abort",
+			() => controller.abort(),
+			{ once: true },
+		);
+		record.start = {
+			servedUrl,
+			variantUrl,
+			state: "pending",
+			controller,
+			search: null,
+			failures: 0,
+			waitUntil: 0,
+			served: null,
+			servedAt: 0,
+			joinAt: null,
+			sequence: -1,
+			skippedMs: 0,
+			clockOffset: 0,
+			url: null,
+			byteOffset: 0,
+		};
+	}
+	const start = record.start;
+	if (start.state !== "pending" || start.search) return;
+	start.search = _findRecordingStart(record, start, realFetch)
+		.catch(() =>
+			++start.failures < 3 ? null : "its segments could not be read",
+		)
+		.then((problem) => {
+			start.search = null;
+			if (!problem || start.controller.signal.aborted) return;
+			start.state = "unknown";
+			_log(
+				`[Recovery] Could not find where the channel's recording continues the stream (${problem}); a few seconds may repeat or be missing`,
+				"warning",
+			);
+		});
+}
+
+function _getRecordingByteOffset(mediaKey: string | null, url: string) {
+	const record = mediaKey
+		? __TTVAB_STATE__.StreamInfos?.[mediaKey]?._RecordingBackup
+		: null;
+	return record?.joined && record.start?.url === url
+		? record.start.byteOffset
+		: 0;
+}
+
+async function _fetchRecordingTail(
+	realFetch,
+	url: string,
+	byteOffset: number,
+	signal: AbortSignal | null,
+) {
+	try {
+		const response = await realFetch(url, {
+			signal,
+			headers: { Range: `bytes=${byteOffset}-` },
+		});
+		if (response.status === 206) {
+			const tail = new Response(response.body, { headers: response.headers });
+			Object.defineProperty(tail, "url", { value: response.url });
+			return tail;
+		}
+		void response.body?.cancel().catch(() => {});
+	} catch (error) {
+		if (signal?.aborted || error?.name === "AbortError") throw error;
+	}
+	_log(
+		"[Recovery] The channel's recording could not be read from the middle of a segment; a few seconds may repeat",
+		"warning",
+	);
+	return null;
+}
+
 function _getPlaylistElapsedClock(text) {
 	if (typeof text !== "string") return null;
 	let elapsed = Math.round(
@@ -13714,7 +13996,26 @@ function _getRecordingBackupWindow(
 	const newestEnd = (offset) => newest.elapsed + newest.duration + offset;
 	const nativeClock = _getPlaylistElapsedClock(nativeText);
 	const timeline = info._LivePlaylistTimeline;
-	let offset = record.joined ? record.clockOffset : null;
+	const start =
+		record.start?.state === "found" &&
+		record.start.variantUrl === variant.url &&
+		(record.joined || record.start.servedUrl === record.servedLive?.urls.at(-1))
+			? record.start
+			: null;
+	const startIndex = start ? start.sequence - segments[0].sequence : -1;
+	const startReserveMs =
+		segments[startIndex] &&
+		segments.length - startIndex <= _RECORDING_BACKUP_WINDOW_SEGMENTS
+			? newestEnd(-segments[startIndex].elapsed - start.skippedMs)
+			: 0;
+	let usesStart = record.joined
+		? Boolean(start)
+		: startReserveMs >= _RECORDING_START_RESERVE_MS;
+	let offset = record.joined
+		? record.clockOffset
+		: usesStart
+			? start.clockOffset
+			: null;
 	if (!Number.isFinite(offset))
 		offset = [timeline?.elapsedOffset, parsed.ownOffset, nativeClock?.offset]
 			.filter((candidate) => Number.isFinite(candidate))
@@ -13725,16 +14026,18 @@ function _getRecordingBackupWindow(
 					newestEnd(candidate) >= nativeClock.newestEnd - 120000,
 			);
 	if (!Number.isFinite(offset)) return { reason: "clock" };
+	const skippedOf = (segment) =>
+		usesStart && segment.sequence === start.sequence ? start.skippedMs : 0;
 	const startOf = (segment) => segment.elapsed + offset;
 	const servedEnd = Number(timeline?.lastEndTime) || 0;
-	let firstIndex = Math.max(0, segments.length - 4);
+	let firstIndex = usesStart ? startIndex : Math.max(0, segments.length - 4);
 	if (record.joined)
 		firstIndex = Math.max(
 			record.firstSequence - segments[0].sequence,
 			0,
 			segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS,
 		);
-	else if (servedEnd > 0) {
+	else if (!usesStart && servedEnd > 0) {
 		const eligible = segments.findIndex(
 			(segment) => startOf(segment) >= servedEnd - 50,
 		);
@@ -13746,10 +14049,11 @@ function _getRecordingBackupWindow(
 				reason: "behind",
 				coveredMs: newestEnd(offset) - servedEnd,
 			};
-		firstIndex = Math.max(
-			eligible,
-			segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS,
-		);
+		usesStart = startReserveMs >= newest.duration + 3500;
+		if (usesStart) offset = start.clockOffset;
+		firstIndex = usesStart
+			? startIndex
+			: Math.max(eligible, segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS);
 	}
 	const window = segments.slice(firstIndex);
 	const first = window[0];
@@ -13761,7 +14065,7 @@ function _getRecordingBackupWindow(
 		...(first.discontinuity > 0
 			? [`#EXT-X-DISCONTINUITY-SEQUENCE:${first.discontinuity}`]
 			: []),
-		`#EXT-X-TWITCH-ELAPSED-SECS:${(first.elapsed / 1000).toFixed(3)}`,
+		`#EXT-X-TWITCH-ELAPSED-SECS:${((first.elapsed + skippedOf(first)) / 1000).toFixed(3)}`,
 		...(first.map ? [first.map] : []),
 	];
 	window.forEach((segment, index) => {
@@ -13769,8 +14073,8 @@ function _getRecordingBackupWindow(
 			lines.push("#EXT-X-DISCONTINUITY");
 		if (index > 0 && segment.startsMap && segment.map) lines.push(segment.map);
 		lines.push(
-			`#EXT-X-PROGRAM-DATE-TIME:${new Date(startOf(segment)).toISOString()}`,
-			`#EXTINF:${(segment.duration / 1000).toFixed(3)},live`,
+			`#EXT-X-PROGRAM-DATE-TIME:${new Date(startOf(segment) + skippedOf(segment)).toISOString()}`,
+			`#EXTINF:${((segment.duration - skippedOf(segment)) / 1000).toFixed(3)},live`,
 			segment.uri,
 		);
 	});
@@ -13781,8 +14085,9 @@ function _getRecordingBackupWindow(
 		),
 		firstSequence: first.sequence,
 		offset,
+		usesStart,
 		behindLiveMs: Number.isFinite(nativeClock?.newestEnd)
-			? nativeClock.newestEnd - startOf(first)
+			? nativeClock.newestEnd - startOf(first) - skippedOf(first)
 			: Number.NaN,
 	};
 }
@@ -13858,7 +14163,9 @@ function _prepareRecordingBackup(
 		record.advancedAt = 0;
 		record.rangeRequests = true;
 	}
-	_pollRecordingBackupPlaylist(info, record, realFetch);
+	void _pollRecordingBackupPlaylist(info, record, realFetch)?.then(() =>
+		_prepareRecordingStart(info, record, realFetch),
+	);
 }
 
 function _takeRecordingBackupForHold(
@@ -13899,14 +14206,20 @@ function _takeRecordingBackupForHold(
 		record.waitingForSearch = null;
 		record.clockOffset = null;
 		record.joined = false;
+		record.servedLive = null;
+		_cancelRecordingStart(record);
 	}
-	if (record.joined && info._LastServedPlaylistKind === "hold")
+	if (record.joined && info._LastServedPlaylistKind === "hold") {
 		record.joined = false;
+		record.servedLive = null;
+		_cancelRecordingStart(record);
+	}
 	if (
 		record.failedCycleStartedAt === cycleStartedAt ||
 		_isBackupPlayerRetryCoolingDown(info, _RECORDING_BACKUP_TYPE)
 	)
 		return null;
+	_noteServedLiveSegments(info, record);
 	const search =
 		info._BackupSearchPromise ||
 		info._BackupSearchPromises?.values().next().value;
@@ -13955,6 +14268,10 @@ function _takeRecordingBackupForHold(
 		}
 		return null;
 	}
+	if (record.start?.search && !window.usesStart) {
+		record.start.waitUntil ||= Date.now() + 3000;
+		if (Date.now() < record.start.waitUntil) return null;
+	}
 	const hasAds =
 		_hasPlaylistAdMarkers(window.text) ||
 		_playlistHasKnownAdSegments(window.text);
@@ -13977,6 +14294,7 @@ function _takeRecordingBackupForHold(
 		true,
 	);
 	if (!committed) return null;
+	if (!window.usesStart) _cancelRecordingStart(record);
 	record.joined = true;
 	record.firstSequence = window.firstSequence;
 	record.clockOffset = window.offset;
