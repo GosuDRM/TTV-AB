@@ -7443,6 +7443,59 @@ describe("codec ordering and backup quality ownership", () => {
 		}
 	});
 
+	it.each(["site", "autoplay"])(
+		"does not mark a newer clean %s refresh with ads found by an older one",
+		async (type) => {
+			const { context, info, fetch } = setup("avc1.640033");
+			const height = type === "autoplay" ? 360 : 1080;
+			context.__TTVAB_STATE__.DisableAutoplayBackup = false;
+			context.__TTVAB_STATE__.BackupPlayerTypes = [type];
+			await context._processM3U8(
+				nativeUrl(1080),
+				media("native", 1080, 400, true),
+				fetch,
+			);
+			expect(info.LastCleanBackupPlayerType).toBe(type);
+			const refresh = (
+				text: string,
+				gate: Promise<unknown> = Promise.resolve(),
+				onRequest = () => {},
+			) => {
+				const fetchPlaylist = async () => {
+					onRequest();
+					await gate;
+					return new Response(text);
+				};
+				return type === "autoplay"
+					? context._refreshHeldAutoplayBackupPlaylist(info, fetchPlaylist)
+					: context._refreshActiveBackupMediaPlaylist(info, fetchPlaylist);
+			};
+			const started = deferred();
+			const release = deferred();
+			const older = refresh(
+				media(type, height, 401, true),
+				release.promise,
+				() => started.resolve(),
+			);
+			await started.promise;
+			expect(await refresh(media(type, height, 402))).toContain(
+				"segment-402.ts",
+			);
+			let notified = false;
+			context._waitForBackupAds(info).then(() => {
+				notified = true;
+			});
+			release.resolve();
+			expect(await older).toBeNull();
+			expect(info._BackupSelection.adsAt).toBeUndefined();
+			expect(info.LastCleanBackupM3U8).toContain("segment-402.ts");
+			expect(notified).toBe(false);
+			expect(await refresh(media(type, height, 403, true))).toBeNull();
+			expect(info._BackupSelection.adsAt).toBeGreaterThan(0);
+			expect(notified).toBe(true);
+		},
+	);
+
 	it("does not rewind the live window when an earlier same-quality refresh finishes last", async () => {
 		const { context, info, fetch } = setup("avc1.640033");
 		await context._processM3U8(
