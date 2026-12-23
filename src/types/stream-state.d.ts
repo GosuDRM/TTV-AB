@@ -290,6 +290,30 @@ type TTVABRecordingPlaylist = {
 	segments: TTVABRecordingSegment[];
 };
 
+type TTVABSegmentStamp = {
+	number: number;
+	starts: Map<number, number>;
+	ticksPerMs: number;
+};
+
+type TTVABRecordingStart = {
+	servedUrl: string;
+	variantUrl: string;
+	state: "pending" | "found" | "unknown";
+	controller: AbortController;
+	search: Promise<void> | null;
+	failures: number;
+	waitUntil: number;
+	served: TTVABSegmentStamp | null;
+	servedAt: number;
+	joinAt: number | null;
+	sequence: number;
+	skippedMs: number;
+	clockOffset: number;
+	url: string | null;
+	byteOffset: number;
+};
+
 type TTVABRecordingBackup = {
 	mediaKey: string;
 	pageGeneration: number;
@@ -315,6 +339,8 @@ type TTVABRecordingBackup = {
 	joined: boolean;
 	failedCycleStartedAt: number;
 	waitLoggedCycleStartedAt: number;
+	servedLive: { endTime: number; urls: string[] } | null;
+	start: TTVABRecordingStart | null;
 	checkController: AbortController | null;
 	nativeCheckCount: number;
 	holdCheckCount: number;

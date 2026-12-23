@@ -15,6 +15,7 @@ import {
 	streamStart,
 	videoId,
 } from "./helpers/recording-lookup";
+import { fragmentedSegment, transportSegment } from "./helpers/segment-files";
 
 const source = ["constants", "state", "parser", "api", "processor", "hooks"]
 	.map((name) =>
@@ -106,13 +107,18 @@ function setup({
 		status: 200,
 		redirect: "",
 		rewrite: (text: string) => text,
+		readFile: (
+			_url: string,
+			_range: string | null,
+			_signal: AbortSignal | null,
+		): Response | Promise<Response> => new Response("", { status: 404 }),
 	};
 	const requests: { url: string; range: string | null; body: string }[] = [];
 	const fetch = vi.fn(async (input: string, init?: RequestInit) => {
 		const url = String(input);
 		const range = new Headers(init?.headers).get("range");
 		requests.push({ url, range, body: String(init?.body || "") });
-		if (recording.ended && url === recordingUrl)
+		if (recording.ended && url.endsWith("/index-dvr.m3u8"))
 			return new Response(
 				`${recordingPlaylist(recording.segments, recordingMapped)}\n#EXT-X-ENDLIST`,
 			);
@@ -138,7 +144,7 @@ function setup({
 			return new Response(masterStatus === 200 ? recordingMaster : "", {
 				status: masterStatus,
 			});
-		if (url === recordingUrl) {
+		if (url.endsWith("/index-dvr.m3u8")) {
 			if (recording.status !== 200)
 				return new Response("", { status: recording.status });
 			const text = recording.rewrite(
@@ -156,7 +162,7 @@ function setup({
 				});
 			return response;
 		}
-		return new Response("", { status: 404 });
+		return recording.readFile(url, range, init?.signal ?? null);
 	});
 	const searches = vi.fn(async () => ({ type: null, m3u8: null }));
 	const flush = async () => {
@@ -170,14 +176,14 @@ function setup({
 			"stitched-ad",
 			mapped,
 		);
-	const start = async () => {
+	const start = async (
+		before = nativePlaylist(988_000, 6, "live", mapped),
+		play = () => {},
+	) => {
 		const core = context._processM3U8Core;
 		context._processM3U8Core = async (_url: string, text: string) => text;
-		await context._processM3U8(
-			nativeUrl,
-			nativePlaylist(988_000, 6, "live", mapped),
-			fetch,
-		);
+		await context._processM3U8(nativeUrl, before, fetch);
+		play();
 		info.IsShowingAd = true;
 		info.VisibleAdStartedAt = now;
 		context._processM3U8Core = async () =>
@@ -188,9 +194,13 @@ function setup({
 		await flush();
 		return hold;
 	};
-	const poll = async (advanceMs = 1100, text = adPlaylist()) => {
+	const poll = async (
+		advanceMs = 1100,
+		text = adPlaylist(),
+		url = nativeUrl,
+	) => {
 		now += advanceMs;
-		const output = await context._processM3U8(nativeUrl, text, fetch);
+		const output = await context._processM3U8(url, text, fetch);
 		await flush();
 		return output;
 	};
@@ -684,6 +694,550 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 			expect(f.fetch.mock.calls.length > 0).toBe(eligible);
 		},
 	);
+});
+
+describe("recording that continues the interrupted stream", () => {
+	type Part = { number: number; at: number };
+	const partsOf = (index: number): Part[] =>
+		Array.from({ length: 5 }, (_, part) => ({
+			number: index * 5 + part,
+			at: index * 10000 + part * 2000,
+		}));
+	const range = (from: number, to: number) =>
+		Array.from({ length: to - from }, (_, index) => from + index);
+
+	async function interrupted({
+		mapped = false,
+		lastEnd = 1_000_000,
+		loads = ["loaded", "loaded"],
+		shift = 0,
+		parts = partsOf,
+		prepare = (_f: ReturnType<typeof setup>) => {},
+	} = {}) {
+		const f = setup({ mapped });
+		if (mapped) f.info.ResolutionList = [f.info.Urls[nativeUrl]];
+		const type = mapped ? "mp4" : "ts";
+		const live = (sequence: number) =>
+			`https://edge.example/live-${sequence}.${type}`;
+		const bytes = ({ number, at }: Part) => {
+			const time = at + 5_000_000;
+			return mapped
+				? fragmentedSegment(number, [
+						[1, time * 1000 - 3],
+						[2, time * 1000],
+					])
+				: transportSegment(number, time * 90);
+		};
+		const reads: {
+			url: string;
+			range: string | null;
+			signal: AbortSignal | null;
+			size: number;
+			read: number;
+			cancelled: boolean;
+		}[] = [];
+		f.recording.readFile = (url, range, signal) => {
+			const name = url.split("/").at(-1);
+			const sequence = Number(/^live-(\d+)/.exec(name)?.[1]) + shift;
+			const file = Number.isFinite(sequence)
+				? bytes({ number: sequence, at: sequence * 2000 })
+				: Buffer.concat(parts(Number.parseInt(name, 10)).map(bytes));
+			const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range || "") || [];
+			const content = from
+				? file.subarray(Number(from), to ? Number(to) + 1 : undefined)
+				: file;
+			const entry = {
+				url,
+				range,
+				signal,
+				size: file.length,
+				read: 0,
+				cancelled: false,
+			};
+			reads.push(entry);
+			const body = new ReadableStream(
+				{
+					pull(controller) {
+						const chunk = content.subarray(entry.read, entry.read + 5000);
+						entry.read += chunk.length;
+						if (chunk.length) controller.enqueue(new Uint8Array(chunk));
+						else controller.close();
+					},
+					cancel() {
+						entry.cancelled = true;
+					},
+				},
+				{ highWaterMark: 0 },
+			);
+			return Object.defineProperty(
+				new Response(body, { status: from ? 206 : 200 }),
+				"url",
+				{ value: url },
+			);
+		};
+		f.context.PerformanceObserver = class {
+			static supportedEntryTypes = ["resource"];
+			observe() {}
+		};
+		const finish = (request: { startedAt: number }, sequence: number) =>
+			f.context._noteSegmentLoads([
+				{
+					name: live(sequence),
+					startTime: request.startedAt,
+					responseEnd: request.startedAt + 400,
+				},
+			]);
+		const first = lastEnd / 2000;
+		const pending: (() => void)[] = [];
+		prepare(f);
+		await f.start(
+			[
+				nativePlaylist(lastEnd - 12_000, 6, "live", mapped),
+				...loads.map(
+					(_, index) => `#EXT-X-TWITCH-PREFETCH:${live(first + index)}`,
+				),
+			].join("\n"),
+			() => {
+				for (const [index, outcome] of ["loaded", ...loads].entries()) {
+					const sequence = first - 1 + index;
+					const controller = new AbortController();
+					const request = f.context._noteSegmentRequest(
+						live(sequence),
+						controller.signal,
+					);
+					request.result = outcome === "failed" ? "HTTP 404" : "HTTP 200";
+					if (outcome === "cancelled") controller.abort();
+					if (outcome === "unfinished")
+						pending.push(() => finish(request, sequence));
+					else finish(request, sequence);
+				}
+			},
+		);
+		f.context.fetch = f.fetch;
+		f.context._hookWorkerFetch();
+		return {
+			...f,
+			reads,
+			pending,
+			record: () => f.info._RecordingBackup,
+			files: () => reads.map(({ url }) => url.split("/").at(-1)),
+			problems: () =>
+				f
+					.messages()
+					.filter((message) => message.includes("recording continues")),
+			async listed(segments: number, polls = 3) {
+				f.recording.segments = segments;
+				let output = "";
+				for (let i = 0; i < polls && !output.includes(recordingBase); i++)
+					output = await f.poll(2100);
+				return output;
+			},
+			async play(output: string) {
+				const numbers: number[] = [];
+				for (const { url } of served(output)) {
+					const response = await f.context.fetch(url);
+					expect(response.status).toBe(200);
+					expect(response.url).toBe(url);
+					const text = Buffer.from(await response.arrayBuffer()).toString(
+						"latin1",
+					);
+					expect(text.slice(mapped ? 4 : 0, mapped ? 8 : 1)).toBe(
+						mapped ? "emsg" : "G",
+					);
+					for (const [, number] of text.matchAll(/TRCK[\s\S]{7}(\d+)/g))
+						numbers.push(Number(number));
+				}
+				return numbers;
+			},
+		};
+	}
+
+	const durations = (output: string) =>
+		[...output.matchAll(/#EXTINF:([\d.]+)/g)].map(([, value]) => Number(value));
+
+	it.each([
+		[false, 1_000_000, 102],
+		[false, 1_002_000, 103],
+		[false, 1_004_000, 103],
+		[false, 1_006_000, 103],
+		[false, 1_008_000, 103],
+		[true, 1_000_000, 102],
+		[true, 1_004_000, 103],
+		[true, 1_006_000, 103],
+	])(
+		"plays every second once with fragmented=%s when the stream stopped at %i",
+		async (mapped, lastEnd, segments) => {
+			const f = await interrupted({ mapped, lastEnd });
+			const next = lastEnd / 2000 + 2;
+			const file = Math.floor(next / 5);
+			const skipped = (next % 5) * 2;
+			expect(await f.listed(segments - 1)).not.toContain(recordingBase);
+			let output = await f.listed(segments);
+			const check = async (count: number) => {
+				expect(served(output)[0]).toEqual({
+					url: `${recordingBase}${file}.${mapped ? "mp4" : "ts"}`,
+					time: nativeAt(next * 2000),
+				});
+				expect(durations(output)).toEqual([
+					10 - skipped,
+					...Array(count - file - 1).fill(10),
+				]);
+				expect(output).toContain(`#EXT-X-TWITCH-ELAPSED-SECS:${next * 2}.000`);
+				expect(await f.play(output)).toEqual(range(next, count * 5));
+			};
+			await check(segments);
+			output = await f.listed(segments + 1);
+			await check(segments + 1);
+			output = await f.listed(file + 7);
+			expect(served(output)[0]).toEqual({
+				url: `${recordingBase}${file + 1}.${mapped ? "mp4" : "ts"}`,
+				time: nativeAt((file + 1) * 10000),
+			});
+			expect(durations(output)).toEqual(Array(6).fill(10));
+			expect(f.problems()).toHaveLength(1);
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+		},
+	);
+
+	it("reads only what it needs, once", async () => {
+		const f = await interrupted();
+		await f.listed(100);
+		expect(f.files()).toEqual(["live-501.ts", "99.ts", "live-500.ts"]);
+		expect(f.reads.every((read) => read.range === "bytes=0-4095")).toBe(true);
+		await f.listed(101);
+		const [scan] = f.reads.slice(3);
+		expect(f.files().slice(3)).toEqual(["100.ts"]);
+		expect(scan).toMatchObject({ range: null, cancelled: true });
+		expect(scan.read).toBeLessThan((scan.size * 2) / 5 + 4096 + 5000);
+		await f.listed(102);
+		expect(f.reads).toHaveLength(4);
+	});
+
+	it.each([
+		[[], 500],
+		[["loaded"], 501],
+		[["loaded", "cancelled"], 501],
+		[["loaded", "failed"], 501],
+		[["loaded", "unfinished"], 501],
+		[["cancelled", "loaded"], 500],
+	])("continues after %j at %i", async (loads, next) => {
+		const f = await interrupted({ loads });
+		await f.listed(101);
+		const output = await f.listed(102);
+		expect(await f.play(output)).toEqual(range(next, 510));
+		expect(served(output)[0].time).toBe(nativeAt(next * 2000));
+	});
+
+	it("looks again after another segment finished loading", async () => {
+		const f = await interrupted({ loads: ["loaded", "unfinished"] });
+		await f.listed(101);
+		expect(f.record().start).toMatchObject({ state: "found", skippedMs: 2000 });
+		f.pending[0]();
+		expect(await f.play(await f.listed(102))).toEqual(range(502, 510));
+	});
+
+	it("remembers what was loaded through a long wait", async () => {
+		const f = await interrupted();
+		for (let index = 0; index < 30; index++)
+			f.context._noteSegmentRequest(`https://edge.example/other-${index}.ts`);
+		await f.listed(101);
+		expect(await f.play(await f.listed(102))).toEqual(range(502, 510));
+	});
+
+	it("finds the place again after a quality change", async () => {
+		const f = await interrupted();
+		await f.listed(101);
+		const lowUrl = "https://edge.example/720p.m3u8?token=owned";
+		f.info.Urls[lowUrl] = { ...f.info.Urls[nativeUrl], Resolution: "1280x720" };
+		f.state.StreamInfosByUrl[lowUrl] = f.info;
+		f.recording.segments = 102;
+		let output = "";
+		for (let i = 0; i < 4 && !output.includes("/720p60/"); i++)
+			output = await f.poll(2100, undefined, lowUrl);
+		expect(served(output)[0].url).toBe(
+			"https://vod.example/abc_testchannel/720p60/100.ts",
+		);
+		expect(await f.play(output)).toEqual(range(502, 510));
+	});
+
+	it("starts nearer to live when the place is too far back", async () => {
+		const f = await interrupted();
+		await f.listed(101);
+		expect(f.record().start.state).toBe("found");
+		const output = await f.listed(108);
+		expect(served(output)[0].url).toBe(`${recordingBase}102.ts`);
+		expect(durations(output)).toEqual(Array(6).fill(10));
+	});
+
+	it("does not start later than before when too little would be left to play", async () => {
+		const f = await interrupted({ shift: 2 });
+		expect(durations(await f.listed(102))).toEqual([10, 10]);
+		expect(f.problems()).toEqual([
+			expect.stringContaining(
+				"continues the stream: 8.0s into its segment 100",
+			),
+		]);
+	});
+
+	it.each([
+		[1, 503],
+		[-1, 501],
+	])(
+		"follows the files when the clocks are off by %i segment",
+		async (shift, next) => {
+			const f = await interrupted({ shift });
+			await f.listed(101);
+			const output = await f.listed(102);
+			expect(await f.play(output)).toEqual(range(next, 510));
+			expect(served(output)[0].time).toBe(nativeAt(1_004_000));
+		},
+	);
+
+	it("handles segments of different lengths", async () => {
+		const starts = [0, 2000, 3100, 5000, 7700];
+		const f = await interrupted({
+			parts: (index) =>
+				partsOf(index).map(({ number }, part) => ({
+					number,
+					at: index * 10000 + starts[part],
+				})),
+		});
+		await f.listed(101);
+		const output = await f.listed(102);
+		expect(await f.play(output)).toEqual(range(502, 510));
+		expect(durations(output)).toEqual([6.9, 10]);
+		expect(served(output)[0].time).toBe(nativeAt(1_003_100));
+	});
+
+	const shifted = (by: Partial<Part>, only?: number) => (index: number) =>
+		partsOf(index).map(({ number, at }) =>
+			only === undefined || only === index
+				? { number: number + (by.number || 0), at: at + (by.at || 0) }
+				: { number, at },
+		);
+
+	it.each([
+		["other numbers", 1_000_000, shifted({ number: 1 }), 501],
+		["other times", 1_000_000, shifted({ at: 500 }, 100), 500],
+		[
+			"a missing part",
+			1_000_000,
+			(index: number) => partsOf(index).filter(({ number }) => number !== 502),
+			500,
+		],
+		["another clock", 1_000_000, shifted({ at: 3_000_000 }), 500],
+		["other times in the next file", 1_006_000, shifted({ at: 500 }, 101), 505],
+	])(
+		"plays the recording as before when it has %s",
+		async (_label, lastEnd, parts, next) => {
+			const f = await interrupted({ lastEnd, parts });
+			const segments = lastEnd === 1_000_000 ? 102 : 103;
+			expect(await f.listed(segments - 1)).not.toContain(recordingBase);
+			const output = await f.listed(segments);
+			expect(served(output)[0].url).toBe(`${recordingBase}${segments - 2}.ts`);
+			expect(durations(output)).toEqual([10, 10]);
+			expect((await f.play(output))[0]).toBe(next);
+			expect(f.problems()).toEqual([
+				expect.stringContaining(
+					"Could not find where the channel's recording continues the stream",
+				),
+			]);
+		},
+	);
+
+	it.each([
+		[2, 502],
+		[3, 500],
+	])("tries again after %i failed reads", async (failures, next) => {
+		let left = failures;
+		const f = await interrupted({
+			prepare: ({ recording }) => {
+				const readFile = recording.readFile;
+				recording.readFile = (url, range, signal) =>
+					url.includes("live-501") && left-- > 0
+						? new Response("", { status: 503 })
+						: readFile(url, range, signal);
+			},
+		});
+		await f.listed(101);
+		expect((await f.play(await f.listed(102)))[0]).toBe(next);
+		expect(f.record().start?.state).toBe(next === 502 ? "found" : undefined);
+	});
+
+	it("treats a damaged file as unreadable instead of skipping ahead", async () => {
+		const f = await interrupted();
+		const readFile = f.recording.readFile;
+		f.recording.readFile = async (url, range, signal) => {
+			if (range || !url.endsWith("/100.ts"))
+				return readFile(url, range, signal);
+			const file = Buffer.from(
+				await (await readFile(url, range, signal)).arrayBuffer(),
+			);
+			file.fill(0, (file.length * 3) / 10);
+			return new Response(file);
+		};
+		await f.listed(101);
+		expect(f.record().start.state).toBe("unknown");
+		expect(durations(await f.listed(102))).toEqual([10, 10]);
+	});
+
+	describe("while the files load slowly", () => {
+		const slow = async () => {
+			const waiting: (() => void)[] = [];
+			const signals: AbortSignal[] = [];
+			const f = await interrupted({
+				prepare: ({ info, recording }) => {
+					info._AdCycleRequestController = new AbortController();
+					const readFile = recording.readFile;
+					recording.readFile = (url, range, signal) => {
+						if (!url.endsWith("/100.ts") || range)
+							return readFile(url, range, signal);
+						signals.push(signal);
+						return new Promise((resolve) =>
+							waiting.push(() => resolve(readFile(url, range, signal))),
+						);
+					};
+				},
+			});
+			f.recording.segments = 102;
+			expect(await f.poll(2100)).not.toContain(recordingBase);
+			expect(await f.poll(1000)).not.toContain(recordingBase);
+			expect(signals).toHaveLength(1);
+			return { ...f, waiting, signals };
+		};
+
+		it("waits a moment for the right place", async () => {
+			const f = await slow();
+			f.waiting[0]();
+			await f.flush();
+			expect(await f.play(await f.poll(1000))).toEqual(range(502, 510));
+		});
+
+		it("then plays the recording as before", async () => {
+			const f = await slow();
+			expect(await f.poll(1000)).not.toContain(recordingBase);
+			expect(await f.poll(1000)).not.toContain(recordingBase);
+			expect(f.signals[0].aborted).toBe(false);
+			const output = await f.poll(1000);
+			expect(durations(output)).toEqual([10, 10]);
+			expect(f.signals[0].aborted).toBe(true);
+			f.waiting[0]();
+			await f.flush();
+			const refreshed = await f.poll(2100);
+			expect(durations(refreshed)).toEqual([10, 10]);
+			expect(served(refreshed)[0]).toEqual(served(output)[0]);
+		});
+
+		it.each([
+			"another source plays",
+			"the break ends",
+			"a new break starts",
+			"the recording ends",
+		])("stops reading when %s", async (event) => {
+			const f = await slow();
+			f.recording.ended = event === "the recording ends";
+			if (event === "the break ends") f.info._AdCycleRequestController.abort();
+			if (event === "a new break starts") f.info.VisibleAdStartedAt++;
+			if (event === "another source plays") {
+				f.context._processM3U8Core = async (_url: string, text: string) => text;
+				await f.poll(1000, nativePlaylist(1_030_000, 6));
+			} else await f.poll(event === "the recording ends" ? 2100 : 0);
+			expect(f.signals[0].aborted).toBe(true);
+		});
+	});
+
+	it("keeps the usual start after the recording itself was interrupted", async () => {
+		const f = await interrupted();
+		await f.listed(101);
+		expect(await f.listed(102)).toContain(recordingBase);
+		const reads = f.reads.length;
+		f.info._LastServedPlaylistKind = "hold";
+		f.context._takeRecordingBackupForHold(
+			f.info,
+			nativeUrl,
+			nativePlaylist(1_020_000, 4, "stitched-ad"),
+			f.fetch,
+			codec,
+		);
+		await f.flush();
+		expect(f.record()).toMatchObject({ start: null, servedLive: null });
+		const output = await f.listed(104);
+		expect(durations(output)).toEqual([10, 10]);
+		expect(served(output)[0].url).toBe(`${recordingBase}102.ts`);
+		expect(f.reads).toHaveLength(reads);
+	});
+
+	it.each(["the page plays the video", "downloads cannot be timed"])(
+		"keeps the usual start when %s",
+		async (reason) => {
+			const f = await interrupted({
+				prepare: ({ state, context }) => {
+					if (reason === "the page plays the video")
+						state.ServesPagePlayer = true;
+					else context._noteSegmentLoads = () => {};
+				},
+			});
+			await f.listed(101);
+			expect(durations(await f.listed(102))).toEqual([10, 10]);
+			expect(f.reads).toHaveLength(0);
+			expect(f.problems()).toHaveLength(0);
+		},
+	);
+
+	it("keeps the usual start when the browser refuses partial reads", async () => {
+		const f = await interrupted({
+			prepare: ({ context, fetch }) => {
+				const answer = fetch.getMockImplementation();
+				fetch.mockImplementation(async (url, init) => {
+					if (new Headers(init?.headers).has("range"))
+						throw new TypeError("Failed to fetch");
+					return answer(url, init);
+				});
+				context.fetch = fetch;
+			},
+		});
+		await f.listed(101);
+		const output = await f.listed(102);
+		expect(await f.play(output)).toEqual(range(500, 510));
+		expect(f.record().rangeRequests).toBe(false);
+	});
+
+	it.each(["answers with the whole file", "refuses the request"])(
+		"plays the whole first file when the server %s",
+		async (answer) => {
+			const f = await interrupted();
+			await f.listed(101);
+			const output = await f.listed(102);
+			const readFile = f.recording.readFile;
+			f.recording.readFile = (url, range, signal) => {
+				if (range && answer === "refuses the request")
+					throw new TypeError("Failed to fetch");
+				return readFile(url, null, signal);
+			};
+			expect(await f.play(output)).toEqual(range(500, 510));
+			expect(
+				f.messages().filter((message) => message.includes("from the middle")),
+			).toHaveLength(1);
+		},
+	);
+
+	it("cancels the first file with the player's request", async () => {
+		const f = await interrupted();
+		await f.listed(101);
+		await f.listed(102);
+		const controller = new AbortController();
+		f.recording.readFile = (_url, _range, signal) =>
+			new Promise((_, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason));
+			});
+		const calls = f.fetch.mock.calls.length;
+		const request = f.context.fetch(`${recordingBase}100.ts`, {
+			signal: controller.signal,
+		});
+		controller.abort();
+		await expect(request).rejects.toMatchObject({ name: "AbortError" });
+		expect(f.fetch.mock.calls.length).toBe(calls + 1);
+	});
 });
 
 describe("checks between player requests while a recording is playing", () => {

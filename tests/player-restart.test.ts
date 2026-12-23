@@ -1225,6 +1225,53 @@ describe("segment file stamps", () => {
 		});
 	});
 
+	it.each([false, true])(
+		"finds every segment in a longer file however it arrives (fragmented=%s)",
+		(mapped) => {
+			const { context } = setup();
+			const pieces = [7, 8, 9].map((number) =>
+				mapped
+					? fragmentedSegment(number, [[2, number * 2_000_000]])
+					: transportSegment(number, number * 180_000),
+			);
+			const file = Buffer.concat(pieces);
+			const expected = pieces.map((_, index) => ({
+				number: 7 + index,
+				offset: Buffer.concat(pieces.slice(0, index)).length,
+				starts: [
+					[mapped ? 2 : 0, (7 + index) * (mapped ? 2_000_000 : 180_000)],
+				],
+			}));
+			for (const chunk of [100, 1000, 4096, file.length]) {
+				const scan = { position: 0, parts: [] };
+				for (let size = chunk; ; size += chunk) {
+					const isComplete = size >= file.length;
+					expect(
+						context._scanSegmentParts(
+							new Uint8Array(file.subarray(0, size)),
+							scan,
+							isComplete,
+						),
+					).toBe(true);
+					if (isComplete) break;
+				}
+				expect(
+					scan.parts.map(({ number, offset, starts }) => ({
+						number,
+						offset,
+						starts: [...starts],
+					})),
+				).toEqual(expected);
+			}
+			file.fill(0, pieces[0].length, pieces[0].length + 200);
+			const scan = { position: 0, parts: [] };
+			expect(context._scanSegmentParts(new Uint8Array(file), scan, true)).toBe(
+				false,
+			);
+			expect(scan.parts).toHaveLength(1);
+		},
+	);
+
 	it("returns nothing for truncated or foreign bytes", () => {
 		const transport = transportSegment(7, 90000);
 		const fragmented = fragmentedSegment(7, [[2, 38518044000]]);

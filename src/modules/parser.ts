@@ -613,7 +613,9 @@ function _absolutizePlaylistUrl(
 	}
 }
 
-function _parseSegmentStamp(bytes: Uint8Array) {
+const _SEGMENT_STAMP_BYTES = 4096;
+
+function _parseSegmentStamp(bytes: Uint8Array): TTVABSegmentStamp | null {
 	const head = String.fromCharCode(...bytes);
 	const number = Number(head.match(/TRCK[\s\S]{7}(\d{1,15})/)?.[1]);
 	const starts = new Map<number, number>();
@@ -667,6 +669,46 @@ function _parseSegmentStamp(bytes: Uint8Array) {
 	return Number.isSafeInteger(number) && starts.size
 		? { number, starts, ticksPerMs: isTransport ? 90 : 1000 }
 		: null;
+}
+
+function _getSegmentStampDistanceMs(
+	from: TTVABSegmentStamp,
+	to: TTVABSegmentStamp,
+) {
+	const [track, start] = [...from.starts].sort(
+		(left, right) => right[1] - left[1],
+	)[0];
+	const ticks = to.starts.get(track) - start;
+	return (ticks - Math.round(ticks / 2 ** 33) * 2 ** 33) / from.ticksPerMs;
+}
+
+function _scanSegmentParts(
+	bytes: Uint8Array,
+	scan: { position: number; parts: (TTVABSegmentStamp & { offset: number })[] },
+	isComplete: boolean,
+) {
+	const isTransport = bytes[0] === 0x47;
+	while (scan.position + 188 <= bytes.length) {
+		const at = scan.position;
+		const size = isTransport
+			? 188
+			: bytes[at] * 2 ** 24 +
+				((bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]);
+		if (size < 8 || (isTransport && bytes[at] !== 0x47)) return false;
+		if (
+			isTransport
+				? (bytes[at + 1] & 0x5f) === 0x40 && bytes[at + 2] === 0
+				: String.fromCharCode(...bytes.subarray(at + 4, at + 8)) === "emsg"
+		) {
+			if (!isComplete && at + _SEGMENT_STAMP_BYTES > bytes.length) return true;
+			const stamp = _parseSegmentStamp(
+				bytes.subarray(at, at + _SEGMENT_STAMP_BYTES),
+			);
+			if (stamp) scan.parts.push({ offset: at, ...stamp });
+		}
+		scan.position += size;
+	}
+	return true;
 }
 
 function _resolveRedirectedPlaylist(text, requestedUrl, responseUrl) {

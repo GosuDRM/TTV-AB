@@ -3132,9 +3132,21 @@ function _hookWorkerFetch() {
 				url,
 				playbackRequestOwner.signal,
 			);
+			const recordingByteOffset = _getRecordingByteOffset(
+				playbackRequestOwner.pageMediaKey,
+				url,
+			);
 			let response: Response;
 			try {
-				response = await realFetch.apply(this, args);
+				response =
+					(recordingByteOffset > 0 &&
+						(await _fetchRecordingTail(
+							realFetch,
+							url,
+							recordingByteOffset,
+							playbackRequestOwner.signal,
+						))) ||
+					(await realFetch.apply(this, args));
 			} catch (error) {
 				if (segmentRequest) {
 					segmentRequest.respondedAt = Date.now();
