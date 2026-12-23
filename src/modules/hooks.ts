@@ -3138,15 +3138,14 @@ function _hookWorkerFetch() {
 			);
 			let response: Response;
 			try {
-				response =
-					(recordingByteOffset > 0 &&
-						(await _fetchRecordingTail(
+				response = await (recordingByteOffset > 0
+					? _fetchRecordingTail(
 							realFetch,
 							url,
 							recordingByteOffset,
 							playbackRequestOwner.signal,
-						))) ||
-					(await realFetch.apply(this, args));
+						)
+					: realFetch.apply(this, args));
 			} catch (error) {
 				if (segmentRequest) {
 					segmentRequest.respondedAt = Date.now();

@@ -13927,25 +13927,39 @@ async function _fetchRecordingTail(
 	byteOffset: number,
 	signal: AbortSignal | null,
 ) {
+	let response: Response | null = null;
 	try {
-		const response = await realFetch(url, {
+		response = await realFetch(url, {
 			signal,
 			headers: { Range: `bytes=${byteOffset}-` },
 		});
-		if (response.status === 206) {
-			const tail = new Response(response.body, { headers: response.headers });
-			Object.defineProperty(tail, "url", { value: response.url });
-			return tail;
-		}
-		void response.body?.cancel().catch(() => {});
 	} catch (error) {
 		if (signal?.aborted || error?.name === "AbortError") throw error;
 	}
-	_log(
-		"[Recovery] The channel's recording could not be read from the middle of a segment; a few seconds may repeat",
-		"warning",
-	);
-	return null;
+	if (response?.status !== 206 && response?.status !== 200) {
+		void response?.body?.cancel().catch(() => {});
+		response = await realFetch(url, { signal });
+		if (response.status !== 200) return response;
+	}
+	const headers = new Headers(response.headers);
+	let body = response.body;
+	if (response.status === 200) {
+		let remaining = byteOffset;
+		headers.delete("Content-Length");
+		body = body.pipeThrough(
+			new TransformStream({
+				transform(chunk, controller) {
+					const skipped = Math.min(remaining, chunk.length);
+					remaining -= skipped;
+					if (skipped < chunk.length)
+						controller.enqueue(chunk.subarray(skipped));
+				},
+			}),
+		);
+	}
+	const tail = new Response(body, { headers });
+	Object.defineProperty(tail, "url", { value: response.url });
+	return tail;
 }
 
 function _getPlaylistElapsedClock(text) {
