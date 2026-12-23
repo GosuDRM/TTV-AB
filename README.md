@@ -85,6 +85,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Paused During Breaks** - Twitch's player pauses when it runs out of video, and it could stay paused for several seconds after new video had arrived. The extension now resumes it. If you paused the stream yourself, it stays paused.
 - **False Second Break** - Shortly after a break, an ad that had already finished could be mistaken for a new one and interrupt the stream again.
 - **Slow Start After Breaks** - After some breaks, the reloaded player took 5 to 10 seconds to show the stream again. It now starts right away when several checks agree that no video would repeat. Otherwise it waits as before.
+- **Second Reload After Breaks** - A short gap in the stream just after a break could make the player freeze and reload again. It now skips the gap instead.
 - **Blank Screen Before Streams** - If you are signed in and Twitch answered slowly, ads before a live stream could leave you on a blank screen even though an ad-free 360p stream was available. That stream now gets its own time to load.
 - **Streams Already Open** - The automatic refresh now only applies to the stream whose player was restarted. Before, it could also refresh the next channel you opened.
 - **Statistics Accuracy** - If you reset statistics or switched Turbo Mode while the computer clock was ahead, up to a minute of statistics could be lost later, when the real time caught up. The wrong time is now cleared the next time statistics are saved.
