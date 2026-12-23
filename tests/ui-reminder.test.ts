@@ -444,6 +444,20 @@ describe("achievement toast order and place", () => {
 		player.remove();
 	});
 
+	it("drops achievements a hidden tab was holding when Turbo is turned on and off again", () => {
+		setDocument("visibilityState", "hidden");
+		show("block_10");
+		show("channels_5");
+		T<(paused: boolean) => void>("_setPageStatsPaused")(true);
+		T<(paused: boolean) => void>("_setPageStatsPaused")(false);
+		setDocument("visibilityState", "visible");
+		document.dispatchEvent(new Event("visibilitychange"));
+		expect(toast()).toBeNull();
+		show("block_100");
+		expect(toast()).not.toBeNull();
+		expect(["Blocker", "Explorer"]).not.toContain(shownName());
+	});
+
 	it("drops waiting achievements when statistics are paused", async () => {
 		show("block_10");
 		show("channels_5");

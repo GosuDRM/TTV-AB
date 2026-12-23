@@ -1080,6 +1080,7 @@ function _matchLanguageCode(language, supported) {
 
 function _setPageStatsPaused(paused) {
 	_pageStatsPaused = paused === true;
+	if (_pageStatsPaused) _showNextAchievement(_getUiFlags());
 }
 
 function _isPageStatsPaused() {
