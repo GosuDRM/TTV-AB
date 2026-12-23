@@ -917,12 +917,17 @@ const _LateStartPlayerRestartState = {
 	armed: false,
 	restarted: false,
 	refreshDismissed: false,
+	mediaKey: null as string | null,
+	pageGeneration: 0,
 };
 
 function _canAutoRefreshUnhookedPlayer(mediaKey) {
 	return (
 		_LateStartPlayerRestartState.restarted &&
 		!_LateStartPlayerRestartState.refreshDismissed &&
+		_LateStartPlayerRestartState.mediaKey === mediaKey &&
+		_LateStartPlayerRestartState.pageGeneration ===
+			(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
 		String(mediaKey).startsWith("live:")
 	);
 }
@@ -956,6 +961,9 @@ function _restartPlayerStartedBeforeHooks() {
 			return false;
 		_LateStartPlayerRestartState.armed = false;
 		_LateStartPlayerRestartState.restarted = true;
+		_LateStartPlayerRestartState.mediaKey = mediaKey;
+		_LateStartPlayerRestartState.pageGeneration =
+			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
 		if (_UnhookedPlayerState.mediaKey) {
 			_clearWorkerRecoveryNotice(_UnhookedPlayerState.mediaKey);
 		}
