@@ -23,7 +23,14 @@ const segmentUrl = (quality: string, live: number) =>
 function list(
 	quality: string,
 	lastLive: number,
-	{ shift = 0, count = 3, offset = 0, live = true, mapped = false } = {},
+	{
+		shift = 0,
+		count = 3,
+		offset = 0,
+		live = true,
+		mapped = false,
+		breaks = 0,
+	} = {},
 ) {
 	const first = lastLive - count + 1;
 	return [
@@ -31,6 +38,7 @@ function list(
 		"#EXT-X-VERSION:6",
 		"#EXT-X-TARGETDURATION:6",
 		`#EXT-X-MEDIA-SEQUENCE:${first + offset}`,
+		...(breaks ? [`#EXT-X-DISCONTINUITY-SEQUENCE:${breaks}`] : []),
 		...(live ? [`#EXT-X-TWITCH-LIVE-SEQUENCE:${first}`] : []),
 		...(mapped ? [`#EXT-X-MAP:URI="https://edge.example/${quality}.mp4"`] : []),
 		...Array.from({ length: count }, (_, index) => [
@@ -77,6 +85,9 @@ function setup({
 	unplayedMs = 15000 as number | null,
 	rebuildDelayMs = 0,
 	shift = shiftMs,
+	offset = 5,
+	backupEnd = 2480,
+	breaks = 0,
 } = {}) {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 	vi.setSystemTime(streamStart + 2486 * segmentMs);
@@ -137,7 +148,7 @@ function setup({
 	context._applyPlaylistContinuity(
 		info,
 		hdUrl,
-		list("backup", 2480, { offset: 900, mapped }),
+		list("backup", backupEnd, { offset: 900, mapped }),
 		{
 			playerType: "site",
 			resolution: "1280x720",
@@ -150,7 +161,7 @@ function setup({
 	const served = context._applyPlaylistContinuity(
 		info,
 		hdUrl,
-		list("720p", 2483, { shift, offset: 5, mapped }),
+		list("720p", 2483, { shift, offset, mapped, breaks }),
 	);
 	info._PendingPostAdNativeMaster = context._createPostAdNativeSession(
 		info,
@@ -500,13 +511,15 @@ describe("first playlist after a player restart", () => {
 	);
 
 	it.each([
-		["after a restart", {}, 0],
-		["after a restart", {}, 9],
-		["without a restart", { restarted: false, shift: 0 }, 0],
-		["without a restart", { restarted: false, shift: 0 }, 9],
+		["after a restart", {}, 0, 2500],
+		["after a restart", {}, 9, 2500],
+		["after a restart", {}, 0, 2490],
+		["without a restart", { restarted: false, shift: 0 }, 0, 2500],
+		["without a restart", { restarted: false, shift: 0 }, 9, 2500],
+		["without a restart", { restarted: false, shift: 0 }, 0, 2490],
 	])(
-		"gives a returning quality the places of the one being watched after Twitch renumbered it (%s, %j, offset %i)",
-		async (_case, options, offset) => {
+		"gives a returning quality the places of the one being watched after Twitch renumbered it (%s, %j, offset %i, at %i)",
+		async (_case, options, offset, at) => {
 			const f = setup(options);
 			const low = async (last: number) =>
 				positions((await f.settle(f.ask(list("360p", last)))).value);
@@ -521,11 +534,11 @@ describe("first playlist after a player restart", () => {
 			const end = positions(f.served).get(2483);
 			await low(2484);
 			await low(2486);
-			await low(2500);
+			await low(at);
 			for (const [places, last] of [
-				[await high(2500), 2500],
-				[await high(2501), 2501],
-				[await low(2502), 2502],
+				[await high(at), at],
+				[await high(at + 1), at + 1],
+				[await low(at + 2), at + 2],
 			] as const) {
 				expect([...places.keys()]).toEqual(
 					[-2, -1, 0, 1, 2].map((step) => last + step),
@@ -570,6 +583,75 @@ describe("first playlist after a player restart", () => {
 			f.ask(list("720p", 2485, { offset: 5 }), { url: hdUrl }),
 		);
 		expect(positions(value).get(2485).sequence).toBe(end.sequence + 2);
+	});
+
+	it.each([
+		["after a restart", {}, [2483], {}],
+		["after a restart, without numbers", {}, [2483], { live: false }],
+		["after a restart, with a new break", {}, [2483], { breaks: 1 }],
+		["after a restart, without its break", { breaks: 1 }, [2483, 2485], {}],
+		["after a restart from the next segment", {}, [2484], {}],
+		["without a restart", { restarted: false, shift: 300 }, [], {}],
+		[
+			"without a restart or numbers",
+			{ restarted: false, shift: 300 },
+			[],
+			{ live: false },
+		],
+	])(
+		"keeps following a quality when Twitch moves its dates %s",
+		async (_case, before, lows, after) => {
+			const f = setup({ offset: 1, backupEnd: 2482, ...before });
+			const end = positions(f.served).get(2483);
+			expect(segments(f.served)).toEqual(["720p-2483"]);
+			for (const last of lows) await f.settle(f.ask(list("360p", last)));
+			for (const last of [2483, 2485, 2487]) {
+				const { value } = await f.settle(
+					f.ask(
+						list("720p", last, {
+							offset: 1,
+							shift: segmentMs,
+							count: 6,
+							...after,
+						}),
+						{ url: hdUrl },
+					),
+				);
+				expect(segments(value)[0]).toBe("720p-2483");
+				expect(segments(value).at(-1)).toBe(`720p-${last}`);
+				for (const [number, place] of positions(value))
+					expect(place.sequence).toBe(end.sequence + number - 2483);
+			}
+			expect(f.listRequests()).toEqual([]);
+		},
+	);
+
+	it.each([
+		["an older list", 2483, {}],
+		["a list that names other files", 2486, { other: true }],
+	])("still refuses %s with moved dates", async (_case, last, options) => {
+		const f = setup({
+			restarted: false,
+			offset: 1,
+			backupEnd: 2482,
+			shift: 300,
+		});
+		for (const next of [2484, 2485])
+			await f.settle(
+				f.ask(list("720p", next, { offset: 1, shift: 300 }), { url: hdUrl }),
+			);
+		const text = list("720p", last, {
+			offset: 1,
+			shift: segmentMs,
+			count: 6,
+		});
+		await expect(
+			f.settle(
+				f.ask("other" in options ? text.replaceAll("720p-", "480p-") : text, {
+					url: hdUrl,
+				}),
+			),
+		).rejects.toThrow("Retired empty hold recovery playlist");
 	});
 
 	it("checks a next segment that is only listed later", async () => {
