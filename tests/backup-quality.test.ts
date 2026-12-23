@@ -1808,6 +1808,167 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		expect(output).not.toContain(hold);
 	});
 
+	async function setupHoldAtAdEnd(delayMs: number) {
+		const f = setupFullMidroll(false, delayMs);
+		const url = nativeUrl(1080);
+		const adStartedAt = Date.now();
+		const ad = f
+			.native()
+			.replace("TARGETDURATION:2", "TARGETDURATION:6")
+			.replace(
+				'ID="stitched-ad-test"',
+				`ID="stitched-ad-test",START-DATE="${new Date(adStartedAt).toISOString()}",DURATION=16.000,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"`,
+			);
+		const finishedAd = makeHeldAdPlaylist({
+			sequence: 700,
+			adStartedAt,
+			ads: [{ position: 0, length: 1, segments: 8, id: "stitched-ad-test" }],
+			liveSegments: 2,
+		});
+		const fetch = f.fetch.getMockImplementation();
+		f.fetch.mockImplementation(async (address, options) =>
+			address === url ? new Response(ad) : fetch(address, options),
+		);
+		const poll = async (text: string) => {
+			const start = Date.now();
+			const output = await settlePoll<string>(
+				f.context._processM3U8(url, text, f.fetch),
+			);
+			expect(output).not.toMatch(/stitched-ad|\/ad-0-/);
+			expect(f.info._BackupSearchPromises.size).toBeLessThanOrEqual(1);
+			return { output, waited: Date.now() - start };
+		};
+		const pollAtOnce = async (text: string) => {
+			let output = "";
+			const pending = f.context
+				._processM3U8(url, text, f.fetch)
+				.then((result: string) => {
+					output = result;
+				});
+			await vi.advanceTimersByTimeAsync(0);
+			expect(output).toContain(hold);
+			await pending;
+			return newestSequence(output);
+		};
+		await f.context._processM3U8(url, media("native", 1080, 699), f.fetch);
+		f.control.autoplayClean = true;
+		let served = "";
+		for (let n = 0; n < 5 && !served.includes("/autoplay/360/"); n++) {
+			served = (await poll(ad)).output;
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+		expect(served).toContain("/autoplay/360/");
+		f.control.autoplayClean = false;
+		await vi.advanceTimersByTimeAsync(2000);
+		while (Date.now() - adStartedAt < 19000) {
+			served = (await poll(ad)).output;
+			await vi.advanceTimersByTimeAsync(2000);
+		}
+		expect(served).toContain(hold);
+		expect(f.info.LastCleanBackupPlayerType).toBe("autoplay");
+		return { ...f, ad, finishedAd, poll, pollAtOnce };
+	}
+
+	it.each([200, 400, 750])(
+		"keeps the hold advancing without waiting when Twitch's playlist first looks clean, %i ms per request",
+		async (delay) => {
+			const f = await setupHoldAtAdEnd(delay);
+			let previous = await f.pollAtOnce(f.finishedAd);
+			expect(f.info.PendingAdEndAt).toBeGreaterThan(0);
+			for (let n = 0; n < 3; n++) {
+				await vi.advanceTimersByTimeAsync(2000);
+				const next = await f.pollAtOnce(f.finishedAd);
+				expect(next).toBeGreaterThan(previous);
+				previous = next;
+			}
+			await vi.advanceTimersByTimeAsync(2000);
+			const renewed = await f.poll(f.ad);
+			expect(renewed.output).toContain(hold);
+			expect(newestSequence(renewed.output)).toBeGreaterThan(previous);
+			await vi.advanceTimersByTimeAsync(2000);
+			await f.pollAtOnce(f.finishedAd);
+			expect(f.info.IsShowingAd).toBe(true);
+		},
+	);
+
+	it("serves a clean replacement found while Twitch's playlist is being confirmed", async () => {
+		const f = await setupHoldAtAdEnd(400);
+		await f.pollAtOnce(f.finishedAd);
+		f.control.normalClean = true;
+		f.control.normalPlayerType = "embed";
+		let result = { output: "", waited: 0 };
+		for (let n = 0; n < 20 && !result.output.includes("/embed/1080/"); n++) {
+			await vi.advanceTimersByTimeAsync(1000);
+			result = await f.poll(f.finishedAd);
+			expect(result.waited).toBeLessThanOrEqual(500);
+		}
+		expect(result.output).toContain("/embed/1080/");
+		expect(f.info._LastServedPlaylistKind).toBe("backup");
+	});
+
+	it("returns to the hold at once when a replacement found during it stops answering", async () => {
+		const f = await setupHoldAtAdEnd(400);
+		f.control.normalClean = true;
+		f.control.normalPlayerType = "embed";
+		for (
+			let n = 0;
+			n < 40 && f.info.LastCleanBackupPlayerType !== "embed";
+			n++
+		) {
+			await f.pollAtOnce(f.finishedAd);
+			await vi.advanceTimersByTimeAsync(500);
+		}
+		expect(f.info.LastCleanBackupPlayerType).toBe("embed");
+		expect(f.info._LastServedPlaylistKind).toBe("hold");
+		const fetch = f.fetch.getMockImplementation();
+		f.fetch.mockImplementation(async (address, options) => {
+			const response = await fetch(address, options);
+			return new URL(address).pathname.startsWith("/embed/")
+				? new Response(null, { status: 503 })
+				: response;
+		});
+		await vi.advanceTimersByTimeAsync(1000);
+		const { output, waited } = await f.poll(f.finishedAd);
+		expect(output).toContain(hold);
+		expect(waited).toBeLessThanOrEqual(900);
+	});
+
+	it("does not hold a stall report during the hold against the replaced 360p source", async () => {
+		const f = await setupHoldAtAdEnd(400);
+		expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
+		const retryAt = f.info.FailedBackupPlayerTypes.get("autoplay");
+		f.state.BackupSearchForceRefreshAt = Date.now();
+		await f.pollAtOnce(f.finishedAd);
+		expect(f.info.FailedBackupPlayerTypes.get("autoplay")).toBe(retryAt);
+		expect(f.state.BackupSearchForceRefreshAt).toBe(0);
+	});
+
+	it.each(["reset", "generation"])(
+		"keeps searching during that confirmation and ignores a search that ends after a %s",
+		async (change) => {
+			const f = await setupHoldAtAdEnd(400);
+			const isSearching = () => f.info._BackupSearchPromises.size > 0;
+			for (let n = 0; n < 100 && isSearching(); n++)
+				await vi.advanceTimersByTimeAsync(100);
+			expect(isSearching()).toBe(false);
+			const completedAt = f.info._LastBackupSearchCompletedAt;
+			const tokens = f.tokens.length;
+			await vi.advanceTimersByTimeAsync(11000);
+			expect(Date.now() - completedAt).toBeLessThan(15000);
+			await f.pollAtOnce(f.finishedAd);
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(isSearching()).toBe(true);
+			expect(f.tokens.length).toBeGreaterThan(tokens);
+			if (change === "reset") f.context._resetStreamAdState(f.info);
+			else f.state.PagePlaybackContextGeneration++;
+			const backup = f.info.LastCleanBackupM3U8;
+			f.control.normalClean = true;
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(isSearching()).toBe(false);
+			expect(f.info.LastCleanBackupM3U8).toBe(backup);
+		},
+	);
+
 	it.each([
 		[true, 140],
 		[false, 140],

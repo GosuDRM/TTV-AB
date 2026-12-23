@@ -11206,6 +11206,30 @@ async function _processM3U8Core(
 		return text;
 	}
 
+	const backupGotAds = () =>
+		Number(info._BackupSelection?.adsAt) > 0 &&
+		Boolean(info.LastCleanBackupM3U8) &&
+		Number(info.LastCleanBackupAt) >= Number(info.VisibleAdStartedAt);
+	const lacksHoldBackup = () =>
+		!info.LastCleanBackupM3U8 ||
+		Number(info.LastCleanBackupAt) <
+			Number(info._EmptyAdHoldWindow?.startedAt) ||
+		backupGotAds();
+	const mayHoldMidroll = () =>
+		_getIdentifiedLiveAdRollType(info) === "midroll" &&
+		!info.IsHoldingBackupAfterAd &&
+		!info.IsUsingModifiedM3U8 &&
+		!info.EnhancedDecoderCodecFamily &&
+		!info.EnhancedDecoderCodec &&
+		!info._CodecHandoffPendingId &&
+		!isEnhancedCodec &&
+		requestCodecFamily === "avc" &&
+		(!/(?:^|\n)\s*#EXT-X-MAP:/.test(text) || _hasAvcOnlyLiveCatalog(info));
+	const isPlayingMidrollHold = () =>
+		mayHoldMidroll() &&
+		info._LastServedPlaylistKind === "hold" &&
+		info._EmptyAdHoldWindow?.cycleStartedAt === info.VisibleAdStartedAt;
+
 	if (hasAds) {
 		const hadNativeRecoveryEvidence =
 			Boolean(info.PendingAdEndAt) ||
@@ -11306,30 +11330,10 @@ async function _processM3U8Core(
 		) {
 			startIdx = __TTVAB_STATE__.PlayerReloadMinimalRequestsPlayerIndex;
 		}
-		const backupGotAds = () =>
-			Number(info._BackupSelection?.adsAt) > 0 &&
-			Boolean(info.LastCleanBackupM3U8) &&
-			Number(info.LastCleanBackupAt) >= Number(info.VisibleAdStartedAt);
-		const lacksHoldBackup = () =>
-			!info.LastCleanBackupM3U8 ||
-			Number(info.LastCleanBackupAt) <
-				Number(info._EmptyAdHoldWindow?.startedAt) ||
-			backupGotAds();
-		const mayHoldMidroll = () =>
-			_getIdentifiedLiveAdRollType(info) === "midroll" &&
-			!info.IsHoldingBackupAfterAd &&
-			!info.IsUsingModifiedM3U8 &&
-			!info.EnhancedDecoderCodecFamily &&
-			!info.EnhancedDecoderCodec &&
-			!info._CodecHandoffPendingId &&
-			!isEnhancedCodec &&
-			requestCodecFamily === "avc" &&
-			(!/(?:^|\n)\s*#EXT-X-MAP:/.test(text) || _hasAvcOnlyLiveCatalog(info));
 		const canHoldMidroll = () =>
 			mayHoldMidroll() &&
 			(info._LastServedPlaylistKind === "hold"
-				? info._EmptyAdHoldWindow?.cycleStartedAt === info.VisibleAdStartedAt &&
-					lacksHoldBackup()
+				? isPlayingMidrollHold() && lacksHoldBackup()
 				: info._LastServedPlaylistKind === "backup"
 					? backupGotAds()
 					: info._LastServedPlaylistKind === "native" &&
@@ -12016,6 +12020,8 @@ async function _processM3U8Core(
 			adEndState = "wait";
 		}
 		if (adEndState === "wait") {
+			if (isPlayingMidrollHold())
+				__TTVAB_STATE__.BackupSearchForceRefreshAt = 0;
 			const backupAgeMs = Date.now() - (Number(info.LastCleanBackupAt) || 0);
 			const backupIsFromCurrentCycle =
 				Number(info.LastCleanBackupAt) >= Number(info.VisibleAdStartedAt);
@@ -12050,6 +12056,7 @@ async function _processM3U8Core(
 				_getPendingForegroundQualityProbeAt(info);
 			if (
 				info.LastCleanBackupM3U8 &&
+				!(isPlayingMidrollHold() && lacksHoldBackup()) &&
 				(stalledDuringWait || backupAgeMs >= _getActiveBackupRefreshMs(info))
 			) {
 				const finishPromotion =
@@ -12098,7 +12105,10 @@ async function _processM3U8Core(
 					info.IsUsingBackupStream = true;
 					return refreshed;
 				}
-				if (stalledDuringWait || backupIsFromCurrentCycle) {
+				if (
+					!isPlayingMidrollHold() &&
+					(stalledDuringWait || backupIsFromCurrentCycle)
+				) {
 					try {
 						const refreshedBackup = await _awaitM3U8RequestContext(
 							_findBackupStream(
@@ -12199,7 +12209,11 @@ async function _processM3U8Core(
 					_isBackupProbationDue(info) ||
 					lastBackupSearchCompletedAt <= 0 ||
 					now - lastBackupSearchCompletedAt >= 15000 ||
-					forceRefreshAt > lastBackupSearchCompletedAt)
+					forceRefreshAt > lastBackupSearchCompletedAt ||
+					(isPlayingMidrollHold() &&
+						info.LastCleanBackupM3U8 &&
+						backupIsFromCurrentCycle &&
+						_hasBackupSearchWork(info, 0, now)))
 			) {
 				const backupSearchEpoch = Math.max(
 					0,
