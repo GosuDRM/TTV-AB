@@ -6366,6 +6366,177 @@ describe("first 360p source for a signed-in viewer", () => {
 		},
 	);
 
+	const slowSignedIn = (
+		f: ReturnType<typeof setupStart>,
+		delays: { token?: number; master?: number; media?: number },
+	) => {
+		const original = f.fetch.getMockImplementation();
+		if (!original) throw new Error("Missing network fixture");
+		const normalDelay = f.control.delayMs;
+		f.fetch.mockImplementation(async (input, options) => {
+			const url = new URL(String(input));
+			const isToken =
+				url.hostname === "gql.twitch.tv" &&
+				String(options?.body).includes('"picture-by-picture"');
+			f.control.delayMs =
+				(isToken
+					? delays.token
+					: url.searchParams.get("token") === "picture-by-picture"
+						? delays.master
+						: url.pathname.startsWith("/picture-by-picture/")
+							? delays.media
+							: undefined) ?? normalDelay;
+			return original(input, options);
+		});
+	};
+
+	it.each([
+		["answers late with ads", { token: 2300, master: 2300, media: 2900 }, 7500],
+		["never finishes", { token: 2300, master: 2300, media: 3900 }, 8000],
+		["is ad-marked at once", {}, 900],
+	])(
+		"gives the signed-out 360p session its own time when the signed-in one %s",
+		async (_case, delays, signedInMs) => {
+			const f = setupStart("preroll");
+			f.control.pictureByPictureClean = false;
+			f.control.delayMs = 300;
+			slowSignedIn(f, delays);
+			const original = f.fetch.getMockImplementation();
+			if (!original) throw new Error("Missing network fixture");
+			let signedOutStartedAt = 0;
+			f.fetch.mockImplementation(async (input, options) => {
+				if (
+					String(options?.body).includes('"autoplay"') &&
+					!signedOutStartedAt
+				) {
+					signedOutStartedAt = Date.now();
+					f.control.delayMs = 2500;
+				}
+				return original(input, options);
+			});
+			const start = Date.now();
+			const output = await settlePoll<string>(f.poll());
+			expect(output).toContain("/autoplay/360/");
+			expect(signedOutStartedAt - start).toBeLessThanOrEqual(signedInMs + 100);
+			expect(f.tokens.slice(0, 2)).toEqual([
+				"picture-by-picture",
+				"autoplay-signed-out",
+			]);
+			expect(f.tokens).toHaveLength(2);
+			expect(f.maxInFlight()).toBe(1);
+		},
+	);
+
+	it("rechecks the signed-in 360p session it already opened when the signed-out one has ads", async () => {
+		const f = setupStart("preroll");
+		f.control.autoplayClean = false;
+		slowSignedIn(f, { token: 2300, master: 2300, media: 3450 });
+		const slow = f.fetch.getMockImplementation();
+		if (!slow) throw new Error("Missing network fixture");
+		let signedInPlaylists = 0;
+		f.fetch.mockImplementation(async (input, options) => {
+			if (
+				new URL(String(input)).pathname.startsWith("/picture-by-picture/") &&
+				++signedInPlaylists === 2
+			)
+				slowSignedIn(f, {});
+			return slow(input, options);
+		});
+		const start = Date.now();
+		expect(await settlePoll(f.poll())).toContain("/picture-by-picture/360/");
+		expect(Date.now() - start).toBeLessThanOrEqual(12500);
+		expect(signedInPlaylists).toBe(2);
+		expect(f.tokens).toEqual(["picture-by-picture", "autoplay-signed-out"]);
+		expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
+		expect(f.maxInFlight()).toBe(1);
+	});
+
+	const hangToken = (
+		f: ReturnType<typeof setupStart>,
+		playerType = "picture-by-picture",
+	) => {
+		const original = f.fetch.getMockImplementation();
+		if (!original) throw new Error("Missing network fixture");
+		const requests = { count: 0, answered: false };
+		f.fetch.mockImplementation(async (input, options) => {
+			if (
+				!requests.answered &&
+				String(options?.body).includes(`"${playerType}"`)
+			) {
+				requests.count++;
+				return new Promise<Response>((_, reject) =>
+					options?.signal?.addEventListener(
+						"abort",
+						() => reject(new DOMException("aborted", "AbortError")),
+						{ once: true },
+					),
+				);
+			}
+			return original(input, options);
+		});
+		return requests;
+	};
+
+	it("keeps the signed-in 360p session it already opened when the signed-out one never answers", async () => {
+		const f = setupStart("preroll");
+		f.state.BackupPlayerTypes = ["embed", "autoplay"];
+		f.control.autoplayClean = false;
+		slowSignedIn(f, { token: 2300, master: 2300, media: 3450 });
+		const signedOut = hangToken(f, "autoplay");
+		expect(await settlePoll(f.poll())).toContain(
+			"__ttvab_empty_hold_segment.ts",
+		);
+		expect(signedOut.count).toBeGreaterThan(0);
+		slowSignedIn(f, {});
+		const asked = signedOut.count;
+		let output = "";
+		for (let n = 0; n < 20 && !output.includes("/360/"); n++) {
+			await vi.advanceTimersByTimeAsync(2000);
+			output = await settlePoll<string>(f.poll());
+		}
+		expect(output).toContain("/picture-by-picture/360/");
+		expect(signedOut.count).toBe(asked);
+		expect(
+			f.tokens.filter((type) => type === "picture-by-picture"),
+		).toHaveLength(1);
+	});
+
+	it("moves on to HD without asking for an unanswered signed-in 360p session twice in one search", async () => {
+		const f = setupStart("preroll");
+		Object.assign(f.control, { autoplayClean: false, ps4Clean: true });
+		const signedIn = hangToken(f);
+		let countAtSignedOut = 0;
+		const original = f.fetch.getMockImplementation();
+		if (!original) throw new Error("Missing network fixture");
+		f.fetch.mockImplementation(async (input, options) => {
+			if (String(options?.body).includes('"autoplay"'))
+				countAtSignedOut = signedIn.count;
+			return original(input, options);
+		});
+		const start = Date.now();
+		expect(await settlePoll(f.poll())).toContain("/site-ps4/1080/");
+		expect(Date.now() - start).toBeLessThanOrEqual(11000);
+		expect(countAtSignedOut).toBeGreaterThan(0);
+		expect(signedIn.count).toBe(countAtSignedOut);
+		expect(f.tokens[0]).toBe("autoplay-signed-out");
+	});
+
+	it("asks for an unanswered signed-in 360p session again in a later search", async () => {
+		const f = setupStart("preroll");
+		f.control.autoplayClean = false;
+		const signedIn = hangToken(f);
+		expect(await settlePoll(f.poll())).toContain(
+			"__ttvab_empty_hold_segment.ts",
+		);
+		signedIn.answered = true;
+		let output = "";
+		for (let n = 0; n < 40 && !output.includes("/360/"); n++) {
+			await vi.advanceTimersByTimeAsync(2000);
+			output = await settlePoll<string>(f.poll());
+		}
+		expect(output).toContain("/picture-by-picture/360/");
+	});
+
 	it.each([
 		["a midroll", "midroll", undefined, "autoplay-signed-out"],
 		["a signed-out viewer", "preroll", "", "autoplay"],
@@ -6418,8 +6589,8 @@ describe("first autoplay refresh during HD confirmation", () => {
 			f.fetch.mockImplementation(async (input, options) => {
 				const url = String(input);
 				if (url.includes("/picture-by-picture/")) {
-					f.control.delayMs = 400;
-					if (++attempts === 1)
+					f.control.delayMs = ++attempts === 1 ? 1600 : 400;
+					if (attempts <= 2)
 						return new Promise<Response>((_, reject) =>
 							options?.signal?.addEventListener(
 								"abort",
@@ -6427,11 +6598,11 @@ describe("first autoplay refresh during HD confirmation", () => {
 								{ once: true },
 							),
 						);
-					if (attempts === 2 && condition === "replaced")
+					if (attempts === 3 && condition === "replaced")
 						f.info.BackupEncodingsM3U8Cache.site = {
 							...f.info.BackupEncodingsM3U8Cache.site,
 						};
-					if (attempts === 2 && condition === "late cooldown")
+					if (attempts === 3 && condition === "late cooldown")
 						f.info.FailedBackupPlayerTypes.set("autoplay", Date.now() + 10000);
 				}
 				return original(input, options);

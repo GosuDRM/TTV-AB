@@ -15178,6 +15178,7 @@ async function _searchBackupStream(
 				"info",
 			);
 
+		let unansweredLeadSession = null;
 		for (let pi = 0; !backupM3u8 && pi < passPlayerTypes.length; pi++) {
 			if (!searchIsCurrent() || searchDeadlineExceeded()) {
 				return stopSearch();
@@ -15269,8 +15270,11 @@ async function _searchBackupStream(
 							Boolean(bridge.outcome.reason),
 						);
 			if (leadTokenVariant) info.BackupEncodingsM3U8Cache[pt] = null;
+			const isPrerollLead = pt === "autoplay" && leadTokenVariant !== null;
+			if (isPrerollLead) passPlayerTypes.splice(pi + 1, 0, pt);
 			let nextTokenVariant = leadTokenVariant;
-			let attemptLimit = isCooldownLead ? 1 : leadTokenVariant ? 3 : 2;
+			let attemptLimit =
+				isCooldownLead || isPrerollLead ? 1 : leadTokenVariant ? 3 : 2;
 			let pictureByPicturePlayerChecked = false;
 			let retryAutoplayAfterVariant = false;
 
@@ -15298,6 +15302,10 @@ async function _searchBackupStream(
 				const tokenVariant = nextTokenVariant;
 				nextTokenVariant = null;
 				attemptTokenVariant = tokenVariant;
+				if (tokenVariant && pt === "autoplay" && unansweredLeadSession) {
+					info.BackupEncodingsM3U8Cache[pt] = unansweredLeadSession;
+					unansweredLeadSession = null;
+				}
 				const isLeadAttempt = j === 0 && leadTokenVariant !== null;
 				_noteRequestedBackupTokenVariant(
 					info,
@@ -16543,8 +16551,17 @@ async function _searchBackupStream(
 					pt,
 					attemptTokenVariant,
 					cycleStartedAt,
-					_TOKEN_VARIANT_UNANSWERED,
+					isPrerollLead && !info.BackupEncodingsM3U8Cache[pt]
+						? Date.now() + _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS
+						: _TOKEN_VARIANT_UNANSWERED,
 				);
+			if (isPrerollLead && !backupM3u8) {
+				unansweredLeadSession = info.BackupEncodingsM3U8Cache[pt];
+				info.BackupEncodingsM3U8Cache[pt] = null;
+			} else if (pt === "autoplay" && unansweredLeadSession) {
+				info.BackupEncodingsM3U8Cache[pt] ||= unansweredLeadSession;
+				unansweredLeadSession = null;
+			}
 		}
 	}
 
