@@ -6867,6 +6867,7 @@ function _applyEmptyHoldPlaylistContinuity(
 			: null;
 	const overlapsPreviousNativeWindow =
 		previous?.identity === identity &&
+		!(sharedTimeline?.lastDiscontinuity > previous.lastDiscontinuity) &&
 		nativeAnchors.some((anchor) =>
 			previous.nativeAnchors?.some(
 				(expected) =>
