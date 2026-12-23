@@ -78,7 +78,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
-### v50.0.1 - 2026-12-23
+### v51.0.0 - 2026-12-24
 
 - **Freeze During Midrolls** - When the 360p stream picked at the start of a mid-stream break got ads too, the blank screen could take 8 to 11 seconds to appear while the video stood still. It now takes over sooner, and the search for an ad-free stream continues behind it.
 - **Freeze When Midrolls End** - When Twitch's stream first looked ad-free again after a blank screen, the player could stop for several seconds while the extension was still searching for another stream. The blank screen now keeps going until the return is confirmed.
