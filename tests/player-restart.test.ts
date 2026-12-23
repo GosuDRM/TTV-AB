@@ -586,6 +586,50 @@ describe("first playlist after a player restart", () => {
 	});
 
 	it.each([
+		["after a restart", {}],
+		["without a restart", { restarted: false }],
+	])(
+		"gives a quality the newer places of the one being watched when Twitch moved the dates of both %s",
+		async (_case, options) => {
+			const f = setup({ offset: 1, backupEnd: 2482, shift: 434, ...options });
+			const moved = { shift: segmentMs, count: 6 };
+			const low = async (last: number) =>
+				positions(
+					(await f.settle(f.ask(list("360p", last, { ...moved, offset: 0 }))))
+						.value,
+				);
+			const high = async (last: number) =>
+				positions(
+					(
+						await f.settle(
+							f.ask(list("720p", last, { ...moved, offset: 1 }), {
+								url: hdUrl,
+							}),
+						)
+					).value,
+				);
+			const old = positions(f.served).get(2483);
+			const first = (await low(2484)).get(2483);
+			expect(first.sequence).toBeGreaterThan(old.sequence + 1);
+			expect(first.discontinuity).toBeGreaterThan(old.discontinuity);
+			for (const [places, last] of [
+				[await high(2485), 2485],
+				[await high(2486), 2486],
+				[await low(2487), 2487],
+				[await high(2488), 2488],
+			] as const) {
+				expect([...places.keys()].at(-1)).toBe(last + 2);
+				for (const [live, place] of places)
+					expect(place).toEqual({
+						sequence: first.sequence + live - 2483,
+						discontinuity: first.discontinuity,
+					});
+			}
+			expect(f.listRequests()).toEqual([]);
+		},
+	);
+
+	it.each([
 		["after a restart", {}, [2483], {}],
 		["after a restart, without numbers", {}, [2483], { live: false }],
 		["after a restart, with a new break", {}, [2483], { breaks: 1 }],
