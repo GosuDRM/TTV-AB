@@ -6704,7 +6704,8 @@ function _applyEmptyHoldPlaylistContinuity(
 	let segmentDuration = 0;
 	let segmentSequence = null;
 	let hasExplicitTime = false;
-	for (const line of lines) {
+	const liveNumbers = _readLiveSegmentNumbers(lines);
+	for (const [index, line] of lines.entries()) {
 		if (line === "#EXT-X-DISCONTINUITY") {
 			discontinuity++;
 			if (!hasExplicitTime) segmentTime = Number.NaN;
@@ -6724,6 +6725,7 @@ function _applyEmptyHoldPlaylistContinuity(
 					duration: segmentDuration,
 					sequence: segmentSequence,
 					discontinuity,
+					live: liveNumbers.get(index) ?? null,
 				});
 			segmentTime += segmentDuration;
 			segmentSequence = null;
@@ -6891,6 +6893,11 @@ function _applyEmptyHoldPlaylistContinuity(
 		sharedTimeline = null;
 		changedSource = true;
 	}
+	const returnsAtSharedSegment = Boolean(
+		sharedNativeAnchor?.live &&
+			sharedNativeAnchor.live === matchingNativeAnchor.live &&
+			!overlapsPreviousNativeWindow,
+	);
 	const continued =
 		continuedSequence === null
 			? null
@@ -6913,7 +6920,7 @@ function _applyEmptyHoldPlaylistContinuity(
 							firstDiscontinuity,
 						lastRawFirstSequence: firstSequence,
 					}
-				: changedSource && sharedNativeAnchor
+				: sharedNativeAnchor && (changedSource || returnsAtSharedSegment)
 					? {
 							...sharedTimeline,
 							mediaOffset:
