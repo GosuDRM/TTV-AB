@@ -165,6 +165,7 @@ type TTVABNativeTimelineAnchor = {
 	duration: number;
 	sequence: number;
 	discontinuity: number;
+	live: number | null;
 };
 
 type TTVABPlaylistKind = "hold" | "backup" | "native";

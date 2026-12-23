@@ -704,7 +704,7 @@ _streamContract._PendingNativeReloadConfirmation.confirmed = true;
 _streamContract._BackupSearchPromise = Promise.resolve({ type: "site", m3u8: "#EXTM3U" });
 _streamContract._BackupSearchPromises.set("cycle-1", _streamContract._BackupSearchPromise);
 _streamContract._EmptyAdHoldWindow = { cycleStartedAt: 1000, startedAt: 1000, firstSequence: 10, discontinuity: 2, programDateTime: 1000 };
-_streamContract._EmptyHoldTimelineByUrl.set(_streamVariant.Url, { kind: "native", identity: "native-session", generation: 1, boundarySequence: 10, addBoundary: true, mediaOffset: 1, discontinuityOffset: 2, lastSequence: 12, lastDiscontinuity: 3, lastRawFirstSequence: 10, nativeAnchors: [{ time: 1000, duration: 2000, sequence: 10, discontinuity: 2 }] });
+_streamContract._EmptyHoldTimelineByUrl.set(_streamVariant.Url, { kind: "native", identity: "native-session", generation: 1, boundarySequence: 10, addBoundary: true, mediaOffset: 1, discontinuityOffset: 2, lastSequence: 12, lastDiscontinuity: 3, lastRawFirstSequence: 10, nativeAnchors: [{ time: 1000, duration: 2000, sequence: 10, discontinuity: 2, live: 12 }] });
 _streamContract._LivePlaylistTimeline = { identity: "native-session", backup: false, afterHold: false, minimumTime: 1000, lastEndTime: 3000, prefetchedSegments: [{ sourceUrl: _streamVariant.Url, url: "https://example.invalid/next.ts" }] };
 _commitBackupPlaylist(_streamContract, "#EXTM3U", 2, { playerType: "site", playlistUrl: "https://example.invalid/backup.m3u8", sessionUrl: "https://example.invalid/master.m3u8", resolution: "1920x1080", codecFamily: "avc", codec: "avc1" });
 _isBackupProbationCurrent(_streamContract, _streamContract._BackupProbation);

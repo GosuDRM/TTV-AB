@@ -499,6 +499,79 @@ describe("first playlist after a player restart", () => {
 		},
 	);
 
+	it.each([
+		["after a restart", {}, 0],
+		["after a restart", {}, 9],
+		["without a restart", { restarted: false, shift: 0 }, 0],
+		["without a restart", { restarted: false, shift: 0 }, 9],
+	])(
+		"gives a returning quality the places of the one being watched after Twitch renumbered it (%s, %j, offset %i)",
+		async (_case, options, offset) => {
+			const f = setup(options);
+			const low = async (last: number) =>
+				positions((await f.settle(f.ask(list("360p", last)))).value);
+			const high = async (last: number) =>
+				positions(
+					(
+						await f.settle(
+							f.ask(list("720p", last, { offset }), { url: hdUrl }),
+						)
+					).value,
+				);
+			const end = positions(f.served).get(2483);
+			await low(2484);
+			await low(2486);
+			await low(2500);
+			for (const [places, last] of [
+				[await high(2500), 2500],
+				[await high(2501), 2501],
+				[await low(2502), 2502],
+			] as const) {
+				expect([...places.keys()]).toEqual(
+					[-2, -1, 0, 1, 2].map((step) => last + step),
+				);
+				for (const [live, place] of places)
+					expect(place).toEqual({
+						sequence: end.sequence + live - 2483,
+						discontinuity: end.discontinuity,
+					});
+			}
+		},
+	);
+
+	it.each([
+		["its dates belong to other segments", 2495, { shift: 5 * segmentMs }, 0],
+		["Twitch lists no numbers for it", 2500, { offset: 0, live: false }, 5],
+		["Twitch lists no numbers at all", 2500, { offset: 0, live: false }, 5],
+	])(
+		"keeps the places of a returning quality when %s",
+		async (reason, last, options, behind) => {
+			const f = setup({ shift: 0 });
+			const end = positions(f.served).get(2483);
+			await f.settle(f.ask(list("360p", 2484)));
+			await f.settle(
+				f.ask(list("360p", 2500, { live: !reason.endsWith("at all") })),
+			);
+			const { value } = await f.settle(
+				f.ask(list("720p", last, { offset: 5, ...options }), { url: hdUrl }),
+			);
+			expect(positions(value).get(last).sequence).toBe(
+				end.sequence + last - 2483 - behind,
+			);
+		},
+	);
+
+	it("keeps the places of a quality the player is still following", async () => {
+		const f = setup({ shift: 0 });
+		const end = positions(f.served).get(2483);
+		await f.settle(f.ask(list("360p", 2484)));
+		f.info._EmptyHoldTimelineByUrl.get(lowUrl).mediaOffset += 3;
+		const { value } = await f.settle(
+			f.ask(list("720p", 2485, { offset: 5 }), { url: hdUrl }),
+		);
+		expect(positions(value).get(2485).sequence).toBe(end.sequence + 2);
+	});
+
 	it("checks a next segment that is only listed later", async () => {
 		const f = setup();
 		const served = withoutLowLatency(list("360p", 2483));
