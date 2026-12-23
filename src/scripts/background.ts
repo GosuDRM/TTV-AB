@@ -155,6 +155,10 @@ function normalizeStatsBoundary(value) {
 	return boundary > Date.now() + MAX_STATS_BOUNDARY_AHEAD_MS ? 0 : boundary;
 }
 
+function isDiscardedStatsBoundary(value) {
+	return normalizeCount(value) > 0 && normalizeStatsBoundary(value) === 0;
+}
+
 function normalizeChannelEntry(value): TTVABChannelEntry {
 	if (typeof value === "number" || typeof value === "string") {
 		return {
@@ -814,6 +818,7 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 	}
 	const baseAds = normalizeCount(stored.ttvAdsBlocked);
 	const createdAt = normalizeTimestamp(safeDetail?.createdAt);
+	if (isDiscardedStatsBoundary(watchStatsSinceAt)) watchStatsSinceAt = 0;
 	const watchSinceAt = Math.max(
 		normalizeStatsBoundary(watchStatsSinceAt),
 		normalizeStatsBoundary(stored[WATCH_STATS_SINCE_STORAGE_KEY]),
@@ -949,6 +954,12 @@ async function persistCounterDelta(detail, sourceTabId = null) {
 
 	const newUnlocks = applyAchievementUnlocks(stats, nextAds);
 	const updates: PlainObject = { ttvStats: stats };
+	for (const key of [
+		WATCH_STATS_SINCE_STORAGE_KEY,
+		STATS_RESET_AT_STORAGE_KEY,
+	]) {
+		if (isDiscardedStatsBoundary(stored[key])) updates[key] = 0;
+	}
 	if (adsDelta > 0) updates.ttvAdsBlocked = nextAds;
 	if (flushId) {
 		updates[UNCONFIRMED_FLUSH_STORAGE_KEY] = recordUnconfirmedFlush(

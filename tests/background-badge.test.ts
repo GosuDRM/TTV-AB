@@ -1975,6 +1975,65 @@ describe("statistics history, eviction, and reset", () => {
 		},
 	);
 
+	it.each(["ttvStatsResetAt", "ttvWatchStatsSinceAt"])(
+		"keeps counting once the time stored by a fast clock as %s is reached",
+		async (key) => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				const now = Date.now();
+				const boundary = now + 8 * 60 * 60 * 1000;
+				const save = (flushId: string, createdAt = Date.now()) =>
+					persist({
+						flushId,
+						createdAt,
+						adsDelta: 1,
+						watchDeltas: { somestreamer: 20 },
+						watchIntervals: { somestreamer: [[createdAt - 20000, createdAt]] },
+					});
+				storageData = { [key]: boundary };
+				g.watchStatsSinceAt = boundary;
+				await save("flush:test:after-correction");
+				expect(storageData.ttvAdsBlocked).toBe(1);
+				expect(storageData[key]).toBe(0);
+				expect(g.watchStatsSinceAt).toBe(0);
+				vi.setSystemTime(boundary - 30000);
+				await save("flush:test:near-boundary");
+				vi.setSystemTime(boundary + 60000);
+				await save("flush:test:delayed", boundary - 1000);
+				expect(storageData.ttvAdsBlocked).toBe(3);
+				expect(
+					(storageData.ttvStats as { channels: Record<string, unknown> })
+						.channels.somestreamer,
+				).toMatchObject({ watchSeconds: 60 });
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it.each(["ttvStatsResetAt", "ttvWatchStatsSinceAt"])(
+		"keeps a correct %s when saving",
+		async (key) => {
+			const now = Date.now();
+			for (const boundary of [now - 1000, now + 30000]) {
+				storageData = { [key]: boundary };
+				await persist({
+					flushId: `flush:test:kept-${boundary}`,
+					createdAt: now + 40000,
+					adsDelta: 1,
+				});
+				expect(storageData.ttvAdsBlocked).toBe(1);
+				expect(storageData[key]).toBe(boundary);
+				await persist({
+					flushId: `flush:test:before-${boundary}`,
+					createdAt: boundary - 1,
+					adsDelta: 1,
+				});
+				expect(storageData.ttvAdsBlocked).toBe(1);
+			}
+		},
+	);
+
 	it("counts a confirmed save only once when it is sent again", async () => {
 		const save = {
 			flushId: "flush:test:confirmed-again",
