@@ -4294,6 +4294,7 @@ function _alignLivePlaylist(
 	}
 	const rawFirstSequence = _parsePlaylistFirstMediaSequence(text);
 	let restartsNativeNumbering = false;
+	let ownFirstIndex = 0;
 	if (
 		nativeTimeline?.kind === "native" &&
 		Object.hasOwn(info.Urls || {}, nativeKey) &&
@@ -4339,6 +4340,14 @@ function _alignLivePlaylist(
 			minimumTime = Math.max(minimumTime, previousEndTime);
 			changedSource = true;
 			restartsNativeNumbering = true;
+		} else if (
+			lastAnchor &&
+			nativeTimeline.nativeAnchors.every(
+				({ sequence, uri }) =>
+					uri === lines[entries[sequence - rawFirstSequence]?.uriIndex],
+			)
+		) {
+			ownFirstIndex = nativeTimeline.lastRawFirstSequence - rawFirstSequence;
 		}
 	}
 	if (provenJoin) minimumTime = entries[provenJoin.nextIndex].time;
@@ -4444,6 +4453,8 @@ function _alignLivePlaylist(
 			listsPrefetch,
 	);
 	if (joinsAtServedEnd || repeatsServedEnd) retainedIndex = entries.length - 1;
+	if (retainedIndex >= 0)
+		retainedIndex = Math.max(retainedIndex, ownFirstIndex);
 	if (diagnostic) diagnostic.joinsAtServedEnd = joinsAtServedEnd;
 	if (retainedIndex < 0) {
 		if (restartCatchUp) restartCatchUp.restartJoin = restartJoin;
@@ -6726,6 +6737,7 @@ function _applyEmptyHoldPlaylistContinuity(
 					sequence: segmentSequence,
 					discontinuity,
 					live: liveNumbers.get(index) ?? null,
+					uri: line,
 				});
 			segmentTime += segmentDuration;
 			segmentSequence = null;
@@ -6858,10 +6870,7 @@ function _applyEmptyHoldPlaylistContinuity(
 		nativeAnchors.some((anchor) =>
 			previous.nativeAnchors?.some(
 				(expected) =>
-					anchor.sequence === expected.sequence &&
-					anchor.time === expected.time &&
-					anchor.duration === expected.duration &&
-					anchor.discontinuity === expected.discontinuity,
+					anchor.sequence === expected.sequence && anchor.uri === expected.uri,
 			),
 		);
 	if (

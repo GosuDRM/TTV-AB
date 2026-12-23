@@ -4990,17 +4990,21 @@ describe("empty hold playlist continuity", () => {
 	);
 
 	it.each([
-		"stale",
-		"time",
-		"duration",
-		"discontinuity",
-		"undated",
-		"later time",
-		"later duration",
-		"later discontinuity",
+		["nothing new", 4, true],
+		["another time", 5, true],
+		["another duration", 5, true],
+		["another discontinuity", 5, true],
+		["another later time", 5, true],
+		["another later duration", 5, true],
+		["another later discontinuity", 5, true],
+		["no time", 5, false],
+		["no time before", 5, false],
+		["another time and first file", 5, false],
+		["another time and later file", 5, false],
+		["another time and an older end", 3, false],
 	])(
-		"rejects a wider native window without fresh matching broadcast proof: %s",
-		async (mode) => {
+		"follows a wider native window only by the segments it already served: %s",
+		async (mode, count, accepted) => {
 			const { context, info, hold, serve } = setup();
 			const start = Date.parse("2026-10-08T15:26:45Z");
 			const dated = (sequence: number, count: number) =>
@@ -5011,36 +5015,61 @@ describe("empty hold playlist continuity", () => {
 			await hold();
 			context._resetStreamAdState(info, true);
 			await serve(dated(200, 2));
-			await serve(dated(210, 2));
-			let incoming = dated(208, mode === "stale" ? 4 : 5);
-			if (mode === "time") incoming = incoming.replace("15:27:01", "15:27:00");
-			if (mode === "duration") incoming = incoming.replaceAll("2.000", "2.100");
-			if (mode === "discontinuity")
+			const narrow = segments(
+				await serve(
+					mode === "no time before"
+						? playlist(210, 2, "native")
+						: dated(210, 2),
+				),
+			);
+			let incoming = dated(208, count);
+			if (mode.startsWith("another time"))
+				incoming = incoming.replace("15:27:01", "15:27:00");
+			if (mode === "another duration")
+				incoming = incoming.replaceAll("2.000", "2.100");
+			if (mode === "another discontinuity")
 				incoming = incoming.replace(
 					"DISCONTINUITY-SEQUENCE:0",
 					"DISCONTINUITY-SEQUENCE:1",
 				);
-			if (mode === "undated")
+			if (mode === "no time")
 				incoming = incoming.replace(/#EXT-X-PROGRAM-DATE-TIME:.*\n/, "");
 			const laterSegment =
 				"#EXTINF:2.000,live\nhttps://edge.example/native-211.ts";
-			if (mode === "later time")
+			if (mode === "another later time")
 				incoming = incoming.replace(
 					laterSegment,
 					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + 23000).toISOString()}\n${laterSegment}`,
 				);
-			if (mode === "later duration")
+			if (mode === "another later duration")
 				incoming = incoming.replace(
 					laterSegment,
 					laterSegment.replace("2.000", "2.100"),
 				);
-			if (mode === "later discontinuity")
+			if (mode === "another later discontinuity")
 				incoming = incoming.replace(
 					laterSegment,
 					`#EXT-X-DISCONTINUITY\n#EXT-X-PROGRAM-DATE-TIME:${new Date(start + 22000).toISOString()}\n${laterSegment}`,
 				);
+			if (mode.endsWith("first file"))
+				incoming = incoming.replace("native-210", "moved-210");
+			if (mode.endsWith("later file"))
+				incoming = incoming.replace("native-211", "moved-211");
 			const before = JSON.stringify([...info._EmptyHoldTimelineByUrl]);
 			const timeline = info._LivePlaylistTimeline;
+			if (accepted) {
+				const wide = segments(await serve(incoming));
+				expect(wide.map(({ sequence, url }) => [sequence, url])).toEqual(
+					Array.from({ length: count - 2 }, (_, index) => [
+						narrow[0].sequence + index,
+						`https://edge.example/native-${210 + index}.ts`,
+					]),
+				);
+				expect(
+					info._EmptyHoldTimelineByUrl.get(nativeUrl).lastRawFirstSequence,
+				).toBe(210);
+				return;
+			}
 			await expect(serve(incoming)).rejects.toMatchObject({
 				name: "AbortError",
 			});
