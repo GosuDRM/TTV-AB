@@ -613,6 +613,62 @@ function _absolutizePlaylistUrl(
 	}
 }
 
+function _parseSegmentStamp(bytes: Uint8Array) {
+	const head = String.fromCharCode(...bytes);
+	const number = Number(head.match(/TRCK[\s\S]{7}(\d{1,15})/)?.[1]);
+	const starts = new Map<number, number>();
+	const isTransport = bytes[0] === 0x47 && bytes[188] === 0x47;
+	const readUint32 = (at: number) =>
+		bytes[at] * 2 ** 24 +
+		((bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]);
+	if (isTransport) {
+		for (
+			let packet = 0;
+			packet + 188 <= bytes.length && bytes[packet] === 0x47;
+			packet += 188
+		) {
+			const pes =
+				packet +
+				4 +
+				((bytes[packet + 3] & 0x20) !== 0 ? bytes[packet + 4] + 1 : 0);
+			if (
+				pes + 14 > packet + 188 ||
+				readUint32(pes) >>> 4 !== 0x1e ||
+				(bytes[pes + 7] & 0x80) === 0
+			)
+				continue;
+			starts.set(
+				0,
+				((bytes[pes + 9] >> 1) & 7) * 2 ** 30 +
+					((bytes[pes + 10] << 22) |
+						((bytes[pes + 11] >> 1) << 15) |
+						(bytes[pes + 12] << 7) |
+						(bytes[pes + 13] >> 1)),
+			);
+			break;
+		}
+	} else {
+		for (
+			let box = head.indexOf("tfdt");
+			box >= 0;
+			box = head.indexOf("tfdt", box + 4)
+		) {
+			const track = head.lastIndexOf("tfhd", box);
+			const isLong = bytes[box + 4] === 1;
+			if (track < 0 || box + (isLong ? 16 : 12) > bytes.length) break;
+			starts.set(
+				readUint32(track + 8),
+				isLong
+					? readUint32(box + 8) * 2 ** 32 + readUint32(box + 12)
+					: readUint32(box + 8),
+			);
+		}
+	}
+	return Number.isSafeInteger(number) && starts.size
+		? { number, starts, ticksPerMs: isTransport ? 90 : 1000 }
+		: null;
+}
+
 function _resolveRedirectedPlaylist(text, requestedUrl, responseUrl) {
 	return responseUrl && responseUrl !== requestedUrl
 		? _absolutizeMediaPlaylistUrls(text, responseUrl)

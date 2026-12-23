@@ -214,6 +214,7 @@ type TTVABLivePlaylistTimeline = {
 	lastEndTime: number;
 	lastEndSequence?: number | null;
 	lastEndLive?: number | null;
+	lastEndUrl?: string | null;
 	codecFamily?: string | null;
 	elapsedOffset?: number;
 	elapsedEnd?: number;
@@ -223,6 +224,27 @@ type TTVABLivePlaylistTimeline = {
 		url: string;
 		sequence?: number | null;
 	}[];
+};
+
+type TTVABRestartJoin = {
+	timeline: TTVABLivePlaylistTimeline;
+	servedUrl: string;
+	servedDurationMs: number;
+	nextUrl: string;
+	nextIndex: number;
+	clockShift: number;
+};
+
+type TTVABNativeCatchUp = {
+	reloadConfirmation: TTVABNativeReloadConfirmation | null;
+	restartJoin: TTVABRestartJoin | null;
+	provenJoin: TTVABRestartJoin | null;
+	overlapSequence: number | null;
+	probeDeadlineAt: number;
+	deadlineAt: number;
+	cycleStartedAt: number;
+	backupAt: number;
+	timeline: TTVABLivePlaylistTimeline | null;
 };
 
 type TTVABRecordingVariant = {
@@ -299,6 +321,7 @@ type TTVABPlaylistAlignmentDiagnostic = {
 	minimumSequence?: number | null;
 	joinsAtServedEnd?: boolean;
 	restartsNativeNumbering?: boolean;
+	continuesNative?: boolean;
 	firstTime?: number;
 	lastTime?: number;
 	lastEndTime?: number;
