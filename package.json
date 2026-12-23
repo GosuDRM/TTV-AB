@@ -27,6 +27,6 @@
 		"test:shuffle": "vitest run --sequence.shuffle --sequence.seed=8601",
 		"test:watch": "vitest",
 		"typecheck": "tsc -p tsconfig.modules.json --noEmit && tsc -p tsconfig.runtime.json --noEmit && tsc -p tsconfig.build.json --noEmit",
-		"build": "tsc -p tsconfig.build.json && node build/build.js"
+		"build": "node -e \"const fs=require('node:fs'); const name='ttv-ab-'+require('./package.json').version; for (const file of [name+'-chrome-store.zip',name+'.xpi',name+'-source.zip','dist/src/scripts/content.js']) fs.rmSync(file,{force:true});\" && tsc -p tsconfig.build.json && node build/build.js"
 	}
 }

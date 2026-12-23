@@ -62,11 +62,9 @@ const SOURCE_ARCHIVE_ENTRIES = [
 	".editorconfig",
 ];
 const UNBUNDLED_MODULES = ["worker-entry.js", "playback-worker.js"];
-const PAGE_SCRIPT_PATHS = [
-	"src/scripts/bridge.js",
-	"src/scripts/background.js",
-	"src/popup/popup.js",
-];
+const PAGE_SCRIPT_PATHS = PACKAGED_RUNTIME_FILES.filter(
+	(file) => file.endsWith(".js") && file !== "src/scripts/content.js",
+);
 const ALLOWED_MANIFEST_KEYS = [
 	"action",
 	"background",
@@ -300,10 +298,12 @@ function prepareDistStaticFiles() {
 }
 
 function loadPopupTranslations(): Record<string, TranslationLocale> {
+	const translationsPath = "src/popup/translations.js";
 	const translationsSource = fs.readFileSync(
-		path.join(DIST_DIR, "src", "popup", "translations.js"),
+		path.join(DIST_DIR, translationsPath),
 		"utf8",
 	);
+	assertPackagedCodeOnly(translationsPath, translationsSource);
 	return Function(`${translationsSource}; return TRANSLATIONS;`)();
 }
 
@@ -365,6 +365,15 @@ function findScriptLoaders(source) {
 			/\bnew\s+Function\b|\b(?:importScripts|import|eval|Function)\s*\(|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\bcreateElement\s*\(\s*["'`]script\b|\bnew\s+(?:\w+\.)?(?:Shared)?Worker\s*\(\s*["'`]/g,
 		),
 	].map((match) => match[0]);
+}
+
+function assertPackagedCodeOnly(name, source) {
+	const scriptLoaders = findScriptLoaders(source);
+	if (scriptLoaders.length > 0) {
+		throw new Error(
+			`${name} must only run packaged code: ${scriptLoaders.join(" | ")}`,
+		);
+	}
 }
 
 function findUnpackagedScripts(htmlSource) {
@@ -1251,14 +1260,8 @@ function validateSharedDefinitions() {
 	for (const [name, source] of [
 		["src/scripts/content.js", contentSource],
 		...pageSideSources,
-	]) {
-		const scriptLoaders = findScriptLoaders(source);
-		if (scriptLoaders.length > 0) {
-			throw new Error(
-				`${name} must only run packaged code: ${scriptLoaders.join(" | ")}`,
-			);
-		}
-	}
+	])
+		assertPackagedCodeOnly(name, source);
 	for (const forbidden of [
 		/\b(?:chrome|browser)\s*\??\.\s*(?:runtime|storage|tabs|action|i18n|scripting|permissions)\b/,
 		/\b(?:chrome|moz)-extension:\/\//,

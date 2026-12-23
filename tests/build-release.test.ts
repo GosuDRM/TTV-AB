@@ -507,17 +507,71 @@ describe("packaged code only", () => {
 			) => string[]
 		)(source);
 
-	it.each([
-		"scripts/content.js",
-		"scripts/bridge.js",
-		"scripts/background.js",
-		"popup/popup.js",
-	])("ships no script loader in %s", (path) => {
-		const source = readFileSync(
-			resolve(__dirname, `../dist/src/${path}`),
-			"utf8",
+	const root = resolve(__dirname, "..");
+	const packagedScripts = ["src/scripts", "src/popup"].flatMap((folder) =>
+		readdirSync(join(root, "dist", folder))
+			.filter((file) => file.endsWith(".js"))
+			.map((file) => `${folder}/${file}`),
+	);
+
+	it("knows every packaged script", () => {
+		expect(packagedScripts.sort()).toEqual([
+			"src/popup/popup.js",
+			"src/popup/translations.js",
+			"src/scripts/background.js",
+			"src/scripts/bridge.js",
+			"src/scripts/content.js",
+		]);
+	});
+
+	const validateWith = (path: string, code: string) => {
+		const changed = [join(root, "dist", path), join(root, path)];
+		loadBuildContext(root, {
+			readFile: (file, encoding) =>
+				readFileSync(file, encoding) +
+				(changed.includes(resolve(file))
+					? `\nfunction unused() { ${code} }\n`
+					: ""),
+		}).validateSharedDefinitions();
+	};
+
+	it.each(packagedScripts)(
+		"ships no script loader in %s and fails the build when one is added",
+		(path) => {
+			expect(
+				findScriptLoaders(readFileSync(join(root, "dist", path), "utf8")),
+			).toEqual([]);
+			expect(() => validateWith(path, 'setTimeout("", 0);')).toThrow(
+				`${path} must only run packaged code: setTimeout("`,
+			);
+		},
+	);
+
+	it.each(packagedScripts.filter((path) => !path.endsWith("content.js")))(
+		"applies the page script checks to %s",
+		(path) => {
+			expect(() =>
+				validateWith(path, 'window.open("https://example.com", "_blank");'),
+			).toThrow(`${path} has a window.open call without noopener,noreferrer`);
+		},
+	);
+
+	it("checks the popup translations before running them", () => {
+		const fixture = temporaryRoot("translations");
+		const write = writer(fixture);
+		const translations = "src/popup/translations.js";
+		write("package.json", "{}");
+		const context = loadBuildContext(fixture);
+		const source =
+			"globalThis.ran = true; const TRANSLATIONS = { en: { next: 'Next' } };";
+		write(`dist/${translations}`, `${source} eval("1");`);
+		expect(() => context.loadPopupTranslations()).toThrow(
+			`${translations} must only run packaged code: eval(`,
 		);
-		expect(findScriptLoaders(source)).toEqual([]);
+		expect(context.ran).toBeUndefined();
+		write(`dist/${translations}`, source);
+		expect(context.loadPopupTranslations().en.next).toBe("Next");
+		expect(context.ran).toBe(true);
 	});
 
 	it.each([
@@ -661,14 +715,17 @@ describe("helpers shared by the popup and background", () => {
 	});
 });
 
-it("rejects core module type errors through the standalone typecheck command", () => {
-	const root = temporaryRoot("typecheck");
+function typeErrorFixture(name: string, script: string) {
+	const root = temporaryRoot(name);
 	const packageJson = JSON.parse(
 		readFileSync(resolve(__dirname, "../package.json"), "utf8"),
 	);
 	writeFileSync(
 		join(root, "package.json"),
-		JSON.stringify({ scripts: { typecheck: packageJson.scripts.typecheck } }),
+		JSON.stringify({
+			version,
+			scripts: { [script]: packageJson.scripts[script] },
+		}),
 	);
 	for (const config of [
 		"tsconfig.json",
@@ -687,6 +744,42 @@ it("rejects core module type errors through the standalone typecheck command", (
 		}
 		writeFileSync(join(root, config), JSON.stringify(value));
 	}
+	const run = () =>
+		spawnSync("npm", ["run", script], {
+			cwd: root,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${resolve(__dirname, "../node_modules/.bin")}${delimiter}${process.env.PATH || ""}`,
+			},
+		});
+	return { root, run };
+}
+
+it("removes the previous package when the build script itself does not compile", () => {
+	const { root, run } = typeErrorFixture("build-script", "build");
+	const write = writer(root);
+	const outputs = [
+		...loadBuildContext(root).getPackageOutputs(version),
+		join(root, "dist/src/scripts/content.js"),
+	];
+	const kept = [
+		join(root, "ttv-ab-19.0.3.xpi"),
+		join(root, "dist/src/popup/popup.js"),
+	];
+	write("dist/src/scripts/content.js");
+	write("dist/src/popup/popup.js");
+	for (const file of [...outputs, ...kept]) writeFileSync(file, "previous");
+	write("build.ts", 'const buildValue: number = "type error";');
+	const result = run();
+	expect(result.status).not.toBe(0);
+	expect(result.stdout).toContain("build.ts(1,7): error TS2322");
+	expect(outputs.filter((file) => existsSync(file))).toEqual([]);
+	expect(kept.filter((file) => existsSync(file))).toEqual(kept);
+});
+
+it("rejects core module type errors through the standalone typecheck command", () => {
+	const { root, run } = typeErrorFixture("typecheck", "typecheck");
 	mkdirSync(join(root, "src/modules"), { recursive: true });
 	mkdirSync(join(root, "src/scripts"), { recursive: true });
 	writeFileSync(
@@ -698,14 +791,7 @@ it("rejects core module type errors through the standalone typecheck command", (
 		"const runtimeValue = 1;",
 	);
 	writeFileSync(join(root, "build.ts"), "const buildValue = 1;");
-	const result = spawnSync("npm", ["run", "typecheck"], {
-		cwd: root,
-		encoding: "utf8",
-		env: {
-			...process.env,
-			PATH: `${resolve(__dirname, "../node_modules/.bin")}${delimiter}${process.env.PATH || ""}`,
-		},
-	});
+	const result = run();
 	expect(result.status).not.toBe(0);
 	expect(result.stdout).toContain("src/modules/invalid.ts(1,7): error TS2322");
 });
