@@ -63,6 +63,7 @@ function setup({
 		setTimeout,
 		clearTimeout,
 		performance,
+		TransformStream,
 		Date: class extends Date {
 			static now() {
 				return now;
@@ -770,7 +771,10 @@ describe("recording that continues the interrupted stream", () => {
 				{ highWaterMark: 0 },
 			);
 			return Object.defineProperty(
-				new Response(body, { status: from ? 206 : 200 }),
+				new Response(body, {
+					status: from ? 206 : 200,
+					headers: { "Content-Length": String(content.length) },
+				}),
 				"url",
 				{ value: url },
 			);
@@ -838,9 +842,10 @@ describe("recording that continues the interrupted stream", () => {
 					const response = await f.context.fetch(url);
 					expect(response.status).toBe(200);
 					expect(response.url).toBe(url);
-					const text = Buffer.from(await response.arrayBuffer()).toString(
-						"latin1",
-					);
+					const file = Buffer.from(await response.arrayBuffer());
+					const size = response.headers.get("Content-Length");
+					expect(size === null || Number(size) === file.length).toBe(true);
+					const text = file.toString("latin1");
 					expect(text.slice(mapped ? 4 : 0, mapped ? 8 : 1)).toBe(
 						mapped ? "emsg" : "G",
 					);
@@ -1202,24 +1207,32 @@ describe("recording that continues the interrupted stream", () => {
 		expect(f.record().rangeRequests).toBe(false);
 	});
 
-	it.each(["answers with the whole file", "refuses the request"])(
-		"plays the whole first file when the server %s",
+	it.each(["answers with the whole file", "refuses it", "fails"])(
+		"still starts at the right place when the server %s after a partial request",
 		async (answer) => {
 			const f = await interrupted();
 			await f.listed(101);
 			const output = await f.listed(102);
 			const readFile = f.recording.readFile;
 			f.recording.readFile = (url, range, signal) => {
-				if (range && answer === "refuses the request")
+				if (range && answer === "refuses it")
 					throw new TypeError("Failed to fetch");
+				if (range && answer === "fails")
+					return new Response("busy", { status: 503 });
 				return readFile(url, null, signal);
 			};
-			expect(await f.play(output)).toEqual(range(500, 510));
-			expect(
-				f.messages().filter((message) => message.includes("from the middle")),
-			).toHaveLength(1);
+			expect(await f.play(output)).toEqual(range(502, 510));
 		},
 	);
+
+	it("passes on an error for the first file", async () => {
+		const f = await interrupted();
+		await f.listed(101);
+		await f.listed(102);
+		f.recording.readFile = () => new Response("gone", { status: 404 });
+		const response = await f.context.fetch(`${recordingBase}100.ts`);
+		expect(response.status).toBe(404);
+	});
 
 	it("cancels the first file with the player's request", async () => {
 		const f = await interrupted();
