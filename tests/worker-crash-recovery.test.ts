@@ -48,6 +48,8 @@ describe("refresh recovery for a player created before interception", () => {
 			armed: false,
 			restarted: false,
 			refreshDismissed: false,
+			mediaKey: null,
+			pageGeneration: 0,
 		});
 
 	beforeEach(() => {
@@ -145,10 +147,10 @@ describe("refresh recovery for a player created before interception", () => {
 		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
 	}
 
-	function openChannel(channel: string) {
+	function openChannel(channel: string, generation = 3) {
 		history.replaceState(null, "", `/${channel}`);
 		state().PageMediaKey = `live:${channel}`;
-		state().PagePlaybackContextGeneration = 3;
+		state().PagePlaybackContextGeneration = generation;
 	}
 
 	it("still refreshes while the unblocked stream keeps playing normally", () => {
@@ -298,6 +300,30 @@ describe("refresh recovery for a player created before interception", () => {
 		vi.advanceTimersByTime(5000);
 		expect(refresh).toHaveBeenCalledOnce();
 	});
+
+	it.each([
+		["the next channel", "otherchannel", 3],
+		["the next channel before the page state follows", "otherchannel", 2],
+		["the first channel again", "testchannel", 4],
+	] as const)(
+		"only shows the refresh button on %s after leaving the restarted stream",
+		(_place, channel, generation) => {
+			restartWithoutSuccess();
+			vi.advanceTimersByTime(2000);
+			openChannel("otherchannel");
+			worker = { postMessage: vi.fn() };
+			vi.advanceTimersByTime(1000);
+			expect(notice()).toBeNull();
+			openChannel(channel, generation);
+			show();
+			expect(notice()?.textContent).toContain("Refresh this tab to start");
+			vi.advanceTimersByTime(60000);
+			check();
+			expect(refresh).not.toHaveBeenCalled();
+			notice()?.querySelector("button")?.click();
+			expect(refresh).toHaveBeenCalledOnce();
+		},
+	);
 
 	it("only prompts for a later player once the restart brought ad blocking back", () => {
 		startLate();
