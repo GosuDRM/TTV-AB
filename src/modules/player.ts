@@ -7987,21 +7987,35 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 		video.paused &&
 		(_hasUserPauseIntent(safeChannel, safeMediaKey) ||
 			_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey));
+	const contiguousEnd = _getContiguousBufferedEnd(video, currentTime);
+	const bufferedSeconds = contiguousEnd - currentTime;
+	const isPausedAndDrained =
+		video.paused && bufferedSeconds <= _IN_AD_HOLE_EDGE_SECONDS;
 	if (!playbackHasStarted || pausedByViewer || advanced) {
 		_resetInAdFreezeState(safeMediaKey);
 		_InAdFreezeState.source = source;
 		_InAdFreezeState.videoRef = new WeakRef(video);
 		_InAdFreezeState.lastCurrentTime = currentTime;
+		_InAdFreezeState.pausedAfterDraining =
+			advanced && !pausedByViewer && isPausedAndDrained;
 		return;
 	}
 	const now = Date.now();
+	_InAdFreezeState.pausedAfterDraining =
+		video.paused &&
+		(isPausedAndDrained || _InAdFreezeState.pausedAfterDraining);
+	if (
+		Number(video.readyState) >= 3 &&
+		bufferedSeconds >= _IN_AD_DRAINED_PAUSE_RESUME_SECONDS
+	)
+		_InAdFreezeState.refilledAt ||= now;
+	else _InAdFreezeState.refilledAt = 0;
 	if (_InAdFreezeState.firstFrozenAt === 0) {
 		_InAdFreezeState.firstFrozenAt = now;
 		_InAdFreezeState.lastCurrentTime = currentTime;
 		return;
 	}
 	const frozenMs = now - _InAdFreezeState.firstFrozenAt;
-	const contiguousEnd = _getContiguousBufferedEnd(video, currentTime);
 	const actionDue =
 		!video.paused &&
 		frozenMs >= _IN_AD_FREEZE_DETECT_MS &&
@@ -8009,38 +8023,26 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 	const atBufferedHole =
 		frozenMs >= _IN_AD_HOLE_SKIP_MS &&
 		Number(video.readyState) < 3 &&
-		contiguousEnd - currentTime <= _IN_AD_HOLE_EDGE_SECONDS;
-	const bufferedSeconds = contiguousEnd - currentTime;
-	if (!video.paused) {
-		_InAdFreezeState.pausedAfterDraining = false;
-	} else if (bufferedSeconds <= _IN_AD_HOLE_EDGE_SECONDS) {
-		_InAdFreezeState.pausedAfterDraining = true;
-		_InAdFreezeState.refilledAt = 0;
-	} else if (
+		bufferedSeconds <= _IN_AD_HOLE_EDGE_SECONDS;
+	if (
 		_InAdFreezeState.pausedAfterDraining &&
-		Number(video.readyState) >= 3 &&
-		bufferedSeconds >= _IN_AD_DRAINED_PAUSE_RESUME_SECONDS
+		_InAdFreezeState.refilledAt > 0 &&
+		now - _InAdFreezeState.refilledAt >= _IN_AD_HOLE_SKIP_MS &&
+		_resumeInterruptedVideo(video, safeMediaKey)
 	) {
-		_InAdFreezeState.refilledAt ||= now;
-		if (
-			now - _InAdFreezeState.refilledAt >= _IN_AD_HOLE_SKIP_MS &&
-			_resumeInterruptedVideo(video, safeMediaKey)
-		) {
-			_InAdFreezeState.pausedAfterDraining = false;
-			_log(
-				`Player still paused at ${currentTime.toFixed(2)}s after running out of video, with ${bufferedSeconds.toFixed(1)}s buffered again; resuming it`,
-				"info",
-			);
-			return;
-		}
+		_InAdFreezeState.pausedAfterDraining = false;
+		_log(
+			`Player still paused at ${currentTime.toFixed(2)}s after running out of video, with ${bufferedSeconds.toFixed(1)}s buffered again; resuming it`,
+			"info",
+		);
+		return;
 	}
 	if (!actionDue && !atBufferedHole) {
 		return;
 	}
 	const frozenSeconds = Math.round(frozenMs / 100) / 10;
 	const bufferDrained =
-		contiguousEnd - currentTime <
-		_getLowLatencyDangerZone(_getPlayerCore(player));
+		bufferedSeconds < _getLowLatencyDangerZone(_getPlayerCore(player));
 	const bufferedRanges = _describeBufferedRanges(video);
 	const gapJumped = actionDue
 		? bufferDrained
