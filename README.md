@@ -81,9 +81,16 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 ### v50.0.1 - 2026-12-23
 
 - **Freeze During Midrolls** - When the 360p stream picked at the start of a mid-stream break got ads too, the blank screen could take 8 to 11 seconds to appear while the video stood still. It now takes over sooner, and the search for an ad-free stream continues behind it.
+- **Freeze When Midrolls End** - When Twitch's stream first looked ad-free again after a blank screen, the player could stop for several seconds while the extension was still searching for another stream. The blank screen now keeps going until the return is confirmed.
 - **Paused During Breaks** - Twitch's player pauses when it runs out of video, and it could stay paused for several seconds after new video had arrived. The extension now resumes it. If you paused the stream yourself, it stays paused.
 - **False Second Break** - Shortly after a break, an ad that had already finished could be mistaken for a new one and interrupt the stream again.
+- **Blank Screen Before Streams** - If you are signed in and Twitch answered slowly, ads before a live stream could leave you on a blank screen even though an ad-free 360p stream was available. That stream now gets its own time to load.
+- **Streams Already Open** - The automatic refresh now only applies to the stream whose player was restarted. Before, it could also refresh the next channel you opened.
+- **Statistics Accuracy** - If you reset statistics or switched Turbo Mode while the computer clock was ahead, up to a minute of statistics could be lost later, when the real time caught up. The wrong time is now cleared the next time statistics are saved.
+- **Turbo Mode** - Achievement pop-ups still waiting when you turn on Turbo Mode no longer appear after you turn it off.
 - **Generate Log** - Lines about skipped sources showed "[redacted]" where they should name Twitch.
+- **Return After Ads** - The extension now checks the stream's numbering more strictly before it accepts that an ad has finished.
+- **Release Safety Checks** - A failed build no longer leaves an earlier package of the same version behind, and the popup's translations are checked like all other packaged code.
 
 ### v50.0.0 - 2026-12-23
 
