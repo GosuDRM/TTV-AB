@@ -449,6 +449,7 @@ const commandPayloads = {
 		cycleStartedAt: 1000,
 		reloadAt: 2000,
 		preserveNativeSession: true,
+		unplayedMs: 12500.5,
 		reason: "post-ad-native-restore",
 	},
 	ReleasePostAdNativeSession: {
@@ -530,6 +531,7 @@ describe("worker command boundary", () => {
 		{ key: "UpdateCodecHandoffContext", value: { handoffId: {} } },
 		{ key: "ResetPlaybackRecoveryState", value: { clearAdContext: "false" } },
 		{ key: "PreparePostAdNativeReload", value: { preserveNativeSession: 1 } },
+		{ key: "PreparePostAdNativeReload", value: { unplayedMs: "12500" } },
 		{
 			key: "ReleasePostAdNativeSession",
 			value: { mediaKey: "live:buildtest" },
@@ -696,7 +698,7 @@ _streamContract._BackupSelection = { identity: "site-session", sequence: 1, refr
 _streamContract.BackupEncodingsM3U8Cache.site = { m3u8: "#EXTM3U", baseUrl: "https://example.invalid/master.m3u8", viewerHeadersOmitted: false, cycleStartedAt: 1000 };
 _streamContract._BackupProbation = { type: "site", at: 1100, cleanChecks: 1, cache: _streamContract.BackupEncodingsM3U8Cache.site, playlistUrl: "https://example.invalid/backup.m3u8", codec: "avc1", resolution: "1920x1080", mediaKey: "live:buildtest", pageMediaKey: "live:buildtest", pageGeneration: 1, cycleStartedAt: 1000, backupSearchEpoch: 1 };
 _streamContract._NativePlaybackMaster = { master: "#EXTM3U", masterUrl: "https://example.invalid/master.m3u8", resolutionList: [_streamVariant], mediaKey: "live:buildtest", pageGeneration: 1, observedAt: 1000 };
-_streamContract._PendingPostAdNativeMaster = { master: "#EXTM3U", masterUrl: "https://example.invalid/master.m3u8", playlistUrl: "https://example.invalid/native.m3u8", codec: "avc1", resolution: "1920x1080", mediaKey: "live:buildtest", cycleStartedAt: 1000, expiresAt: 31000, pageGeneration: 1, masterServedAt: 0, reloadAt: 0, reloadCount: 0, consumed: false };
+_streamContract._PendingPostAdNativeMaster = { master: "#EXTM3U", masterUrl: "https://example.invalid/master.m3u8", playlistUrl: "https://example.invalid/native.m3u8", codec: "avc1", resolution: "1920x1080", mediaKey: "live:buildtest", cycleStartedAt: 1000, createdAt: 1000, expiresAt: 31000, pageGeneration: 1, masterServedAt: 0, reloadAt: 0, reloadCount: 0, consumed: false };
 _streamContract._PendingNativeReloadConfirmation = { mediaKey: "live:buildtest", pageMediaKey: "live:buildtest", pageGeneration: 1, cycleStartedAt: 1000, reloadAt: 2000, loaderEpoch: 1 };
 _streamContract._PendingNativeReloadConfirmation.confirmed = true;
 _streamContract._BackupSearchPromise = Promise.resolve({ type: "site", m3u8: "#EXTM3U" });

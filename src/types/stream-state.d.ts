@@ -120,6 +120,7 @@ type TTVABPendingNativeMaster = {
 	resolution: string | null;
 	mediaKey: string;
 	cycleStartedAt: number;
+	createdAt: number;
 	expiresAt: number;
 	pageGeneration: number;
 	masterServedAt: number;
@@ -130,6 +131,7 @@ type TTVABPendingNativeMaster = {
 	loaderEpoch?: number;
 	phase?: string;
 	verifiedPlaylistUrls?: string[];
+	unplayedMs?: number;
 };
 
 type TTVABNativeReloadConfirmation = {
@@ -229,9 +231,10 @@ type TTVABLivePlaylistTimeline = {
 type TTVABRestartJoin = {
 	timeline: TTVABLivePlaylistTimeline;
 	servedUrl: string;
-	servedDurationMs: number;
-	nextUrl: string;
+	firstUrl: string;
 	nextIndex: number;
+	step: number;
+	startOffsetMs: number;
 	clockShift: number;
 };
 
@@ -321,7 +324,7 @@ type TTVABPlaylistAlignmentDiagnostic = {
 	minimumSequence?: number | null;
 	joinsAtServedEnd?: boolean;
 	restartsNativeNumbering?: boolean;
-	continuesNative?: boolean;
+	continuedSequence?: number | null;
 	firstTime?: number;
 	lastTime?: number;
 	lastEndTime?: number;

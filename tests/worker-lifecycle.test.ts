@@ -25,6 +25,7 @@ import {
 	videoId,
 } from "./helpers/recording-lookup";
 import { loadModule, snapshotGlobals, T } from "./helpers/runtime";
+import { transportSegment } from "./helpers/segment-files";
 
 const g = globalThis as Record<string, unknown>;
 
@@ -17571,6 +17572,184 @@ describe("worker mixed-codec master selection", () => {
 					expect(
 						fetch.mock.calls.filter(([url]) => String(url) === masterUrl),
 					).toHaveLength(2);
+			} finally {
+				harness.restore();
+			}
+		},
+	);
+
+	it.each([
+		{ unplayedMs: 12000, startsAtOnce: true },
+		{ unplayedMs: 4000, startsAtOnce: false },
+	])(
+		"starts a rebuilt player in the injected worker with $unplayedMs ms unplayed (at once: $startsAtOnce)",
+		async ({ unplayedMs, startsAtOnce }) => {
+			vi.useFakeTimers();
+			const startedAt = Date.parse("2026-12-23T00:00:00Z");
+			vi.setSystemTime(startedAt + 2000000);
+			T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+			(g.__TTVAB_STATE__ as Record<string, unknown>).DisableAutoplayBackup =
+				false;
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			const mediaKey = "live:testchannel";
+			const masterUrl =
+				"https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?sig=owned";
+			const high = "https://edge.example/720p.m3u8?token=owned";
+			const low = "https://edge.example/360p.m3u8?token=owned";
+			const backup = "https://edge.example/backup.m3u8?token=backup";
+			const codec = "avc1.4d401f,mp4a.40.2";
+			const newestLive = () => Math.floor((Date.now() - startedAt) / 2000) - 1;
+			const list = (name: string, shift = 0, offset = 0) => {
+				const first = newestLive() - 4;
+				const segment = (index: number) =>
+					`https://edge.example/${name}-${first + index}.ts`;
+				return [
+					"#EXTM3U",
+					"#EXT-X-TARGETDURATION:2",
+					`#EXT-X-MEDIA-SEQUENCE:${first + offset}`,
+					`#EXT-X-TWITCH-LIVE-SEQUENCE:${first}`,
+					...[0, 1, 2, 3, 4].flatMap((index) => [
+						`#EXT-X-PROGRAM-DATE-TIME:${new Date(startedAt + (first + index) * 2000 + shift).toISOString()}`,
+						"#EXTINF:2.000,live",
+						segment(index),
+					]),
+					`#EXT-X-TWITCH-PREFETCH:${segment(5)}`,
+					`#EXT-X-TWITCH-PREFETCH:${segment(6)}`,
+				].join("\n");
+			};
+			const variant = (url: string, height: number) =>
+				`#EXT-X-STREAM-INF:RESOLUTION=${height === 720 ? 1280 : 640}x${height},FRAME-RATE=30,CODECS="${codec}"\n${url}`;
+			const files: (string | null)[][] = [];
+			const fetch = vi.fn(
+				async (input: RequestInfo | URL, options?: RequestInit) => {
+					const url = String(input);
+					if (url.startsWith("https://usher.ttvnw.net/"))
+						return new Response(
+							`#EXTM3U\n${variant(high, 720)}\n${variant(low, 360)}`,
+						);
+					if (url === high) return new Response(list("720p", 1216, 5));
+					if (url === low) return new Response(list("360p"));
+					if (url === backup) return new Response(list("backup", 0, 900));
+					const file = url.match(/\/([^/]+)-(\d+)\.ts$/);
+					if (!file) throw new Error(`Unexpected fetch: ${url}`);
+					files.push([
+						`${file[1]}-${file[2]}`,
+						new Headers(options?.headers).get("Range"),
+					]);
+					return new Response(
+						transportSegment(Number(file[2]), Number(file[2]) * 180000),
+						{ status: 206 },
+					);
+				},
+			);
+			const segments = (text: string) =>
+				[...text.matchAll(/^https:\/\/edge\.example\/(\S+)\.ts$/gm)].map(
+					([, name]) => name,
+				);
+			const lastNumber = (text: string) =>
+				Number(text.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/)[1]) +
+				segments(text).length -
+				1;
+			try {
+				const runtime = startHarnessWorkerRuntime(harness.worker, fetch);
+				runtime.scope.Date = Date;
+				runtime.deliverBootstrap();
+				const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+				const state = runtime.scope.__TTVAB_STATE__ as CycleState;
+				await workerFetch(masterUrl);
+				await workerFetch(high);
+				const info = state.StreamInfos[mediaKey];
+				Object.assign(info, {
+					IsHoldingBackupAfterAd: true,
+					IsUsingBackupStream: true,
+					HevcReloadPendingAfterHold: true,
+					VisibleAdStartedAt: Date.now() + 1000,
+					SilentBackupHoldStartedAt: Date.now() + 1000,
+					ExpectedAdPodLength: 1,
+					MaxObservedAdPodPosition: 1,
+					ActiveBackupPlayerType: "autoplay",
+					ActiveBackupResolution: "640x360",
+					LastCleanBackupM3U8: list("backup", 0, 900),
+					LastCleanBackupPlayerType: "autoplay",
+					LastCleanBackupResolution: "640x360",
+					LastCleanBackupCodecFamily: "avc",
+					LastCleanBackupCodec: codec,
+					LastCleanBackupAt: Date.now(),
+				});
+				Object.assign(state, {
+					CurrentAdMediaKey: mediaKey,
+					CurrentAdChannel: "testchannel",
+				});
+				(info.BackupEncodingsM3U8Cache as Record<string, unknown>).autoplay = {
+					m3u8: `#EXTM3U\n${variant(backup, 360)}`,
+					baseUrl: masterUrl.replace("owned", "backup"),
+				};
+				let returned = "";
+				for (
+					let index = 0;
+					index < 24 && info.IsHoldingBackupAfterAd;
+					index++
+				) {
+					vi.setSystemTime(Date.now() + 2000);
+					returned = await (await workerFetch(high)).text();
+				}
+				const served = segments(returned).at(-1);
+				const servedLive = newestLive();
+				expect(served).toBe(`720p-${servedLive}`);
+				const restored = (
+					runtime.scope.postMessage as ReturnType<typeof vi.fn>
+				).mock.calls
+					.map(([message]) => message.message)
+					.find((message) => message?.key === "NativePlaybackRestored");
+				expect(restored).toMatchObject({ requiresReload: true });
+				const value = {
+					mediaKey,
+					channelName: "testchannel",
+					cycleStartedAt: restored.cycleStartedAt,
+					reloadAt: Date.now(),
+					reason: "post-ad-native-restore",
+					preserveNativeSession: true,
+				};
+				for (const message of [
+					{
+						key: "PreparePostAdNativeReload",
+						value: { ...value, unplayedMs },
+					},
+					{ key: "TriggeredPlayerReload", value },
+				])
+					runtime.deliver(
+						T<(message: Record<string, unknown>) => unknown>(
+							"_createWorkerBridgeMessage",
+						)(message),
+					);
+				const settle = async (request: Promise<Response>) => {
+					let settled = false;
+					const answer = request
+						.then((response) => response.text())
+						.catch(() => null)
+						.finally(() => {
+							settled = true;
+						});
+					while (!settled) await vi.advanceTimersByTimeAsync(20);
+					return answer;
+				};
+				expect(await settle(workerFetch(masterUrl))).toContain(low);
+				expect(newestLive()).toBe(servedLive);
+				const started =
+					(await settle(workerFetch(low))) ?? (await settle(workerFetch(low)));
+				if (startsAtOnce) {
+					expect(newestLive()).toBe(servedLive);
+					expect(segments(started)).toEqual([`360p-${servedLive}`]);
+					expect(lastNumber(started)).toBe(lastNumber(returned));
+					expect(files).toEqual([
+						[`720p-${servedLive}`, "bytes=0-4095"],
+						[`360p-${servedLive}`, "bytes=0-4095"],
+					]);
+				} else {
+					expect(segments(started)[0]).toBe(`360p-${servedLive + 1}`);
+				}
 			} finally {
 				harness.restore();
 			}

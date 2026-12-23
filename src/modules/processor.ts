@@ -68,6 +68,7 @@ function _createPostAdNativeSession(
 			target?.resolution || info.Urls?.[playlistUrl]?.Resolution || null,
 		mediaKey: info.MediaKey,
 		cycleStartedAt,
+		createdAt,
 		expiresAt: createdAt + 30000,
 		pageGeneration: Math.max(
 			0,
@@ -117,6 +118,10 @@ function _updatePostAdNativeMasterReload(
 	}
 	const firstReload = !session.reloadAt;
 	session.reloadAt = reloadAt;
+	if (preparing)
+		session.unplayedMs =
+			(Number(reload.unplayedMs) || 0) -
+			Math.max(0, reloadAt - session.createdAt);
 	if (!preparing && !countedReload) {
 		session.reloadCount = (Number(session.reloadCount) || 0) + 1;
 		session.countedReloadAt = reloadAt;
@@ -3739,6 +3744,8 @@ function _getNewestNativeNumbering(info: Partial<TTVABStreamInfo>, identity) {
 		)[0];
 }
 
+const _RESTART_UNPLAYED_MARGIN_MS = 500;
+
 function _findRestartJoin(
 	previous: TTVABLivePlaylistTimeline,
 	entries: {
@@ -3751,32 +3758,41 @@ function _findRestartJoin(
 	liveNumbers: Map<number, number>,
 	lines: string[],
 	url,
+	unplayedMs: number,
 ): TTVABRestartJoin | null {
-	const nextIndex = entries.findIndex(
-		(entry) => liveNumbers.get(entry.uriIndex) === previous.lastEndLive + 1,
+	const servedIndex = entries.findIndex(
+		(entry) => liveNumbers.get(entry.uriIndex) === previous.lastEndLive,
 	);
-	const served = entries[nextIndex - 1];
+	const served = entries[servedIndex];
 	if (
 		!served ||
 		!previous.lastEndUrl ||
 		!Number.isSafeInteger(previous.lastEndLive) ||
 		!Number.isSafeInteger(previous.lastEndSequence) ||
-		liveNumbers.get(served.uriIndex) !== previous.lastEndLive ||
 		lines.some((line) => line.startsWith("#EXT-X-GAP"))
 	)
 		return null;
-	const next = entries[nextIndex];
-	const clockShift = previous.lastEndTime - next.time;
-	return next.discontinuity === served.discontinuity &&
-		Math.abs(next.time - served.end) <= 50 &&
-		clockShift > 0 &&
-		clockShift < next.duration
+	const next = entries[servedIndex + 1];
+	const step = Number(Boolean(next));
+	const first = next || served;
+	const tail = lines.slice(first.uriIndex + 1);
+	const follows = next
+		? liveNumbers.get(next.uriIndex) === previous.lastEndLive + 1 &&
+			next.discontinuity === served.discontinuity &&
+			Math.abs(next.time - served.end) <= 50
+		: tail.some((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:")) &&
+			!tail.some((line) => line.includes("DISCONTINUITY"));
+	const clockShift = previous.lastEndTime - (next ? next.time : served.end);
+	return follows &&
+		Math.abs(clockShift) < first.duration &&
+		unplayedMs >= (2 - step) * served.duration + _RESTART_UNPLAYED_MARGIN_MS
 		? {
 				timeline: previous,
 				servedUrl: previous.lastEndUrl,
-				servedDurationMs: served.duration,
-				nextUrl: _getExactPlaylistUrlKey(lines[next.uriIndex], url),
-				nextIndex,
+				firstUrl: _getExactPlaylistUrlKey(lines[first.uriIndex], url),
+				nextIndex: servedIndex + step,
+				step,
+				startOffsetMs: step * served.duration,
 				clockShift,
 			}
 		: null;
@@ -4143,12 +4159,19 @@ function _alignLivePlaylist(
 		previous.codecFamily === "avc" &&
 		codecFamily === "avc" &&
 		_getNewestNativeNumbering(info, nativeIdentity)?.nativeAnchor
-			? _findRestartJoin(previous, entries, liveNumbers, lines, url)
+			? _findRestartJoin(
+					previous,
+					entries,
+					liveNumbers,
+					lines,
+					url,
+					info._PendingPostAdNativeMaster?.unplayedMs,
+				)
 			: null;
 	const provenJoin =
 		restartJoin &&
 		restartCatchUp.provenJoin?.timeline === previous &&
-		restartCatchUp.provenJoin.nextUrl === restartJoin.nextUrl
+		restartCatchUp.provenJoin.firstUrl === restartJoin.firstUrl
 			? restartJoin
 			: null;
 	const numberedJoin = liveJoin || provenJoin;
@@ -4268,10 +4291,6 @@ function _alignLivePlaylist(
 			}
 		}
 	}
-	if (provenJoin) {
-		minimumTime = previousEndTime;
-		changedSource = true;
-	}
 	const rawFirstSequence = _parsePlaylistFirstMediaSequence(text);
 	let restartsNativeNumbering = false;
 	if (
@@ -4321,6 +4340,7 @@ function _alignLivePlaylist(
 			restartsNativeNumbering = true;
 		}
 	}
+	if (provenJoin) minimumTime = entries[provenJoin.nextIndex].time;
 	let pendingTime = entries.at(-1).end;
 	let offeredEndTime = pendingTime;
 	let pendingHasExplicitTime = false;
@@ -4344,11 +4364,12 @@ function _alignLivePlaylist(
 		}
 	}
 	const minimumSequence =
-		changedSource &&
-		!previous?.afterHold &&
-		minimumTime > 0 &&
-		minimumTime === previousEndTime &&
-		Number.isSafeInteger(previous.lastEndSequence)
+		provenJoin ||
+		(changedSource &&
+			!previous?.afterHold &&
+			minimumTime > 0 &&
+			minimumTime === previousEndTime &&
+			Number.isSafeInteger(previous.lastEndSequence))
 			? previous.lastEndSequence
 			: null;
 	if (diagnostic) {
@@ -4356,7 +4377,9 @@ function _alignLivePlaylist(
 		diagnostic.minimumTime = minimumTime;
 		diagnostic.minimumSequence = minimumSequence;
 		diagnostic.restartsNativeNumbering = restartsNativeNumbering;
-		diagnostic.continuesNative = Boolean(provenJoin);
+		diagnostic.continuedSequence = provenJoin
+			? previous.lastEndSequence + provenJoin.step
+			: null;
 	}
 	if (text.includes("#EXT-X-SKIP:")) {
 		if (minimumTime)
@@ -4367,8 +4390,8 @@ function _alignLivePlaylist(
 		return text;
 	}
 	let retainedIndex =
-		numberedJoin && minimumTime > 0 && minimumTime === previousEndTime
-			? numberedJoin.nextIndex
+		liveJoin && minimumTime > 0 && minimumTime === previousEndTime
+			? liveJoin.nextIndex
 			: entries.findIndex(
 					(entry) =>
 						entry.end > minimumTime &&
@@ -6145,7 +6168,7 @@ function _applyPlaylistContinuity(
 			diagnostic.minimumSequence,
 			diagnostic.joinsAtServedEnd === true,
 			diagnostic.restartsNativeNumbering === true,
-			diagnostic.continuesNative === true,
+			diagnostic.continuedSequence,
 		);
 		if (mapped == null && diagnostic.joinsAtServedEnd)
 			throw new DOMException(_LIVE_HANDOFF_BEHIND_MESSAGE, "AbortError");
@@ -6636,7 +6659,7 @@ function _applyEmptyHoldPlaylistContinuity(
 	servedEndSequence: number | null = null,
 	retainsServedEndSegment = false,
 	restartsNativeNumbering = false,
-	continuesNative = false,
+	continuedSequence: number | null = null,
 ) {
 	if (
 		!info ||
@@ -6867,10 +6890,11 @@ function _applyEmptyHoldPlaylistContinuity(
 		sharedTimeline = null;
 		changedSource = true;
 	}
-	const continued = continuesNative
-		? _getNewestNativeNumbering(info, identity)
-		: null;
-	const continuedOffset = servedEndSequence + 1 - firstSequence;
+	const continued =
+		continuedSequence === null
+			? null
+			: _getNewestNativeNumbering(info, identity);
+	const continuedOffset = continuedSequence - firstSequence;
 	const sharedSource =
 		kind === "backup" || isHold
 			? sharedTimeline
@@ -7213,8 +7237,8 @@ async function _confirmRestartJoin(
 	mediaKey: string | null,
 ) {
 	const startedAt = Date.now();
-	const [served, next] = await Promise.all(
-		[join.servedUrl, join.nextUrl].map((url) =>
+	const [served, first] = await Promise.all(
+		[join.servedUrl, join.firstUrl].map((url) =>
 			_readSegmentStamp(realFetch, url, requestSignal, timeoutMs),
 		),
 	);
@@ -7222,15 +7246,14 @@ async function _confirmRestartJoin(
 	const [track, start] =
 		[...(served?.starts || [])].sort((left, right) => right[1] - left[1])[0] ||
 		[];
-	const ticks = next?.starts.get(track) - start;
+	const ticks = first?.starts.get(track) - start;
 	const boundaryMs =
-		(ticks < 0 && served?.ticksPerMs === 90 ? ticks + 2 ** 33 : ticks) /
-			served?.ticksPerMs -
-		join.servedDurationMs;
+		(ticks - Math.round(ticks / 2 ** 33) * 2 ** 33) / served?.ticksPerMs -
+		join.startOffsetMs;
 	const confirmed =
-		next?.number === served?.number + 1 && Math.abs(boundaryMs) <= 50;
+		first?.number === served?.number + join.step && Math.abs(boundaryMs) <= 50;
 	_log(
-		`[Continuity] restart check for ${mediaKey || "unknown media"}: ${confirmed ? "the next segment continues the served video" : "waiting for a later segment"} (${served && next ? `files ${served.number} and ${next.number}, ${Number.isFinite(boundaryMs) ? `${Math.round(boundaryMs)}ms apart` : "no shared timing"}` : "files could not be read"}) after ${Date.now() - startedAt}ms`,
+		`[Continuity] restart check for ${mediaKey || "unknown media"}: ${confirmed ? (join.step ? "the next segment continues the served video" : "the newest segment is the last one served; continuing after it") : "waiting for a later segment"} (${served && first ? `files ${served.number} and ${first.number}, ${Number.isFinite(boundaryMs) ? `${Math.round(boundaryMs)}ms apart` : "no shared timing"}` : "files could not be read"}) after ${Date.now() - startedAt}ms`,
 		"info",
 	);
 	return confirmed;
@@ -9013,7 +9036,7 @@ async function _processM3U8(
 		confirmed: Promise<boolean>;
 	} | null = null;
 	const isSameJoin = (left, right) =>
-		left?.servedUrl === right?.servedUrl && left?.nextUrl === right?.nextUrl;
+		left?.servedUrl === right?.servedUrl && left?.firstUrl === right?.firstUrl;
 	const refreshAttemptContext = (info) => {
 		attemptContext = requestStartContext
 			? {

@@ -5975,6 +5975,18 @@ function _tryRunPendingPostAdRecoveryOperation(
 	return false;
 }
 
+function _getUnplayedMs(video) {
+	try {
+		const { buffered, currentTime } = video;
+		return Math.max(
+			0,
+			(buffered.end(buffered.length - 1) - currentTime) * 1000 || 0,
+		);
+	} catch {
+		return 0;
+	}
+}
+
 function _getPlayerWorkerDelivery(mediaKey) {
 	let player = null;
 	try {
@@ -7561,6 +7573,7 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 					reloadAt: now,
 					reason,
 					preserveNativeSession: true,
+					unplayedMs: _getUnplayedMs(reloadVideo),
 				},
 			});
 		}

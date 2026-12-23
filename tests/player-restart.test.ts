@@ -43,6 +43,9 @@ function list(
 	].join("\n");
 }
 
+const withoutLowLatency = (text: string) =>
+	text.replace(/\n#EXT-X-TWITCH-PREFETCH:.*/g, "");
+
 const segments = (text: string) =>
 	[...text.matchAll(/^https:\/\/edge\.example\/(\S+)\.ts$/gm)].map(
 		(match) => match[1],
@@ -71,6 +74,9 @@ function setup({
 	lowCodec = codec,
 	restarted = true,
 	mapped = false,
+	unplayedMs = 15000 as number | null,
+	rebuildDelayMs = 0,
+	shift = shiftMs,
 } = {}) {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 	vi.setSystemTime(streamStart + 2486 * segmentMs);
@@ -144,8 +150,29 @@ function setup({
 	const served = context._applyPlaylistContinuity(
 		info,
 		hdUrl,
-		list("720p", 2483, { shift: shiftMs, offset: 5, mapped }),
+		list("720p", 2483, { shift, offset: 5, mapped }),
 	);
+	info._PendingPostAdNativeMaster = context._createPostAdNativeSession(
+		info,
+		hdUrl,
+		null,
+		cycleStartedAt,
+		Date.now() - rebuildDelayMs,
+		false,
+	);
+	const reload = {
+		mediaKey: info.MediaKey,
+		cycleStartedAt,
+		reloadAt: Date.now(),
+		reason: "post-ad-native-restore",
+		preserveNativeSession: true,
+	};
+	context._updatePostAdNativeMasterReload(
+		info,
+		unplayedMs === null ? reload : { ...reload, unplayedMs },
+		true,
+	);
+	context._updatePostAdNativeMasterReload(info, reload);
 	if (restarted) {
 		context._invalidateNativeRecoveryAfterPlayerReload(info, true);
 		Object.assign(state, {
@@ -291,14 +318,127 @@ describe("first playlist after a player restart", () => {
 		},
 	);
 
+	it.each([false, true])(
+		"continues after the last served segment when nothing newer is complete (mapped %s)",
+		async (mapped) => {
+			const f = setup({ mapped });
+			const { value, after } = await f.settle(
+				f.ask(list("360p", 2483, { mapped })),
+			);
+			expect(segments(value)).toEqual(["360p-2483"]);
+			for (const live of [2484, 2485])
+				expect(value).toContain(
+					`#EXT-X-TWITCH-PREFETCH:${segmentUrl("360p", live)}`,
+				);
+			expect(value).toContain("#EXT-X-TWITCH-LIVE-SEQUENCE:2483");
+			expect(after).toBeLessThan(500);
+			expect(f.listRequests()).toEqual([]);
+			expect(f.fileRequests()).toEqual([
+				{ url: segmentUrl("720p", 2483), range: "bytes=0-4095", at: 0 },
+				{ url: segmentUrl("360p", 2483), range: "bytes=0-4095", at: 0 },
+			]);
+			expect(f.checks()).toEqual([
+				expect.stringMatching(
+					/the newest segment is the last one served; continuing after it \(files 2483 and 2483, 0ms apart\)/,
+				),
+			]);
+			expect(
+				f.report.mock.calls.filter(
+					([, event]) => event.key === "PostAdNativeReloadReady",
+				),
+			).toHaveLength(1);
+			const handoff = JSON.parse(
+				f.log.mock.calls
+					.map(([message]) => String(message))
+					.filter((message) => message.startsWith("[Continuity] handoff "))
+					.at(-1)
+					.slice("[Continuity] handoff ".length),
+			);
+			expect(handoff).toMatchObject({
+				clockShiftMs: shiftMs,
+				gapMs: 0,
+				overlapMs: 0,
+				liveSequence: 2483,
+				cutoffLiveSequence: 2483,
+			});
+			expect(handoff.servedSequence).toBe(handoff.cutoffSequence);
+		},
+	);
+
+	it("answers every quality at once after continuing from the last served segment", async () => {
+		const f = setup();
+		await f.settle(f.ask(list("360p", 2483)));
+		const startedAt = Date.now();
+		const again = await f.settle(f.ask(list("360p", 2483)));
+		const high = await f.settle(
+			f.ask(list("720p", 2483, { shift: shiftMs, offset: 5 }), { url: hdUrl }),
+		);
+		expect(segments(again.value)).toEqual(["360p-2483"]);
+		expect(segments(high.value).at(-1)).toBe("720p-2483");
+		expect(Date.now() - startedAt).toBeLessThan(100);
+		expect(f.listRequests()).toEqual([]);
+		expect(f.fileRequests()).toHaveLength(2);
+	});
+
 	it.each([
-		["the same list again", 2484, 0, false],
-		["one more segment", 2485, 0, false],
-		["one more segment and other discontinuity counts", 2485, 3, false],
-		["a quality already played before the restart", 2485, 0, true],
+		["behind", { shift: shiftMs }, "360p", 0],
+		["ahead of", { shift: 0 }, "360p", shiftMs],
+		["the same as, with other discontinuity counts,", {}, "360p", shiftMs],
+	])(
+		"continues after the last served segment when its dates run %s the served ones",
+		async (_case, options, quality, shift) => {
+			const f = setup(options);
+			const { value, after } = await f.settle(
+				f.ask(
+					list(quality, 2483, { shift }).replace(
+						"#EXT-X-MEDIA-SEQUENCE",
+						"#EXT-X-DISCONTINUITY-SEQUENCE:3\n#EXT-X-MEDIA-SEQUENCE",
+					),
+				),
+			);
+			expect(segments(value)).toEqual(["360p-2483"]);
+			expect(after).toBeLessThan(500);
+			expect(positions(value).get(2483)).toEqual(positions(f.served).get(2483));
+		},
+	);
+
+	it.each([
+		["the next segment", 2484, 4667],
+		["the last served segment", 2483, 8834],
+	])(
+		"starts from %s only if the old player had not reached it",
+		async (_case, live, needed) => {
+			for (const [unplayedMs, joins, rebuildDelayMs] of [
+				[needed, true, 0],
+				[needed - 1, false, 0],
+				[needed + 1500, true, 1500],
+				[needed + 1499, false, 1500],
+				[0, false, 0],
+				[null, false, 0],
+			] as const) {
+				const f = setup({ unplayedMs, rebuildDelayMs });
+				f.lists.push(list("360p", 2486));
+				const { value } = await f.settle(f.ask(list("360p", live)));
+				expect(segments(value)[0]).toBe(joins ? `360p-${live}` : "360p-2485");
+				expect(f.fileRequests()).toHaveLength(joins ? 2 : 0);
+				expect(f.listRequests()).toHaveLength(joins ? 0 : 1);
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it.each([
+		["the same list again", 2484, 2484, 0, false],
+		["one more segment", 2484, 2485, 0, false],
+		["one more segment and other discontinuity counts", 2484, 2485, 3, false],
+		["a quality already played before the restart", 2484, 2485, 0, true],
+		["the last served segment twice", 2483, 2483, 0, false],
+		["the last served segment, then a new one", 2483, 2484, 0, false],
+		["the last served segment and other counts", 2483, 2484, 3, false],
+		["the last served segment in a played quality", 2483, 2484, 0, true],
 	])(
 		"gives a segment the same place in every quality after the restart (%s)",
-		async (_case, lastLow, breaks, played) => {
+		async (_case, firstLow, lastLow, breaks, played) => {
 			const f = setup();
 			if (played)
 				for (const [url, text] of [
@@ -317,7 +457,7 @@ describe("first playlist after a player restart", () => {
 				});
 			const end = positions(f.served).get(2483);
 			const outputs = [
-				await f.settle(f.ask(low(2484))),
+				await f.settle(f.ask(low(firstLow))),
 				await f.settle(f.ask(low(lastLow))),
 				await f.settle(high(lastLow + 1)),
 				await f.settle(high(lastLow + 2)),
@@ -325,7 +465,7 @@ describe("first playlist after a player restart", () => {
 				await f.settle(high(lastLow + 3)),
 			].map(({ value }) => value);
 			for (const [index, last] of [
-				2484,
+				firstLow,
 				lastLow,
 				lastLow + 1,
 				lastLow + 2,
@@ -344,7 +484,7 @@ describe("first playlist after a player restart", () => {
 						discontinuity: end.discontinuity,
 					});
 			}
-			expect(segments(outputs[1])[0]).toBe("360p-2484");
+			expect(segments(outputs[1])[0]).toBe(`360p-${firstLow}`);
 			expect(f.fileRequests()).toHaveLength(2);
 			expect(f.listRequests()).toEqual([]);
 		},
@@ -352,8 +492,9 @@ describe("first playlist after a player restart", () => {
 
 	it("checks a next segment that is only listed later", async () => {
 		const f = setup();
-		f.lists.push(list("360p", 2483), list("360p", 2484));
-		const { value, after } = await f.settle(f.ask(list("360p", 2483)));
+		const served = withoutLowLatency(list("360p", 2483));
+		f.lists.push(served, list("360p", 2484));
+		const { value, after } = await f.settle(f.ask(served));
 		expect(segments(value)).toEqual(["360p-2484"]);
 		expect(f.listRequests()).toHaveLength(2);
 		expect(f.fileRequests()).toHaveLength(2);
@@ -362,29 +503,68 @@ describe("first playlist after a player restart", () => {
 
 	it("still checks a next segment listed by the last refetch the request has time for", async () => {
 		const f = setup();
+		const served = withoutLowLatency(list("360p", 2483));
 		f.lists.push(
-			...Array.from({ length: 4 }, () => list("360p", 2483)),
+			...Array.from({ length: 4 }, () => served),
 			list("360p", 2484),
 		);
-		const { value } = await f.settle(f.ask(list("360p", 2483)));
+		const { value } = await f.settle(f.ask(served));
 		expect(segments(value)).toEqual(["360p-2484"]);
 		expect(f.listRequests()).toHaveLength(5);
 	});
 
-	it("uses the file of a low-latency segment that extended the served end", async () => {
+	it("checks the next segment after the served one could not be checked", async () => {
 		const f = setup();
-		f.context._observeServedPrefetchTimeline(
-			f.info,
-			hdUrl,
-			list("720p", 2484, { shift: shiftMs, offset: 5 }),
-		);
-		const { value } = await f.settle(f.ask(list("360p", 2485)));
-		expect(segments(value)).toEqual(["360p-2485"]);
+		f.files["360p-2483"] = () => new Response("", { status: 404 });
+		f.lists.push(list("360p", 2483), list("360p", 2484));
+		const { value } = await f.settle(f.ask(list("360p", 2483)));
+		expect(segments(value)).toEqual(["360p-2484"]);
 		expect(f.fileRequests().map(({ url }) => url)).toEqual([
-			segmentUrl("720p", 2484),
-			segmentUrl("360p", 2485),
+			segmentUrl("720p", 2483),
+			segmentUrl("360p", 2483),
+			segmentUrl("720p", 2483),
+			segmentUrl("360p", 2484),
 		]);
 	});
+
+	it.each([2484, 2485])(
+		"uses the file of a low-latency segment that extended the served end (%d)",
+		async (live) => {
+			const f = setup();
+			f.context._observeServedPrefetchTimeline(
+				f.info,
+				hdUrl,
+				list("720p", 2484, { shift: shiftMs, offset: 5 }),
+			);
+			const { value } = await f.settle(f.ask(list("360p", live)));
+			expect(segments(value)).toEqual([`360p-${live}`]);
+			expect(f.fileRequests().map(({ url }) => url)).toEqual([
+				segmentUrl("720p", 2484),
+				segmentUrl("360p", live),
+			]);
+		},
+	);
+
+	it.each([
+		["holds the next segment", { time: 2484 }],
+		["holds earlier video under a reused number", { time: 2470 }],
+		["starts 300 ms early", { time: 2483 - 300 / segmentMs }],
+		["starts 300 ms late", { time: 2483 + 300 / segmentMs }],
+		["has the next number", { number: 2484 }],
+		["has an earlier number", { number: 2482 }],
+	])(
+		"does not continue after the last served segment when its file %s",
+		async (_reason, { time = 2483, number = 2483 }: Record<string, number>) => {
+			const f = setup();
+			f.files["360p-2483"] = () =>
+				new Response(f.file(2483, time, number), { status: 206 });
+			f.lists.push(list("360p", 2485));
+			const { value } = await f.settle(f.ask(list("360p", 2483)));
+			expect(segments(value)).toEqual(["360p-2485"]);
+			expect(f.listRequests()).toHaveLength(1);
+			expect(f.checks()[0]).toContain("waiting for a later segment");
+		},
+	);
 
 	it.each([
 		["repeats the served segment", { time: 2483 }],
@@ -507,6 +687,21 @@ describe("first playlist after a player restart", () => {
 		expect(segments(value)).toEqual(["360p-2484"]);
 	});
 
+	it.each([10, -10])(
+		"accepts files that start %d ticks apart around the wrap",
+		async (ticks) => {
+			const f = setup();
+			const start = ticks > 0 ? 2 ** 33 - 5 : 5;
+			f.files["720p-2483"] = () => new Response(transportSegment(2483, start));
+			f.files["360p-2483"] = () =>
+				new Response(
+					transportSegment(2483, (start + ticks + 2 ** 33) % 2 ** 33),
+				);
+			const { value } = await f.settle(f.ask(list("360p", 2483)));
+			expect(segments(value)).toEqual(["360p-2483"]);
+		},
+	);
+
 	it.each([
 		["the player was not restarted", { restarted: false }, null],
 		["the stream is HEVC", { codec: hevc }, null],
@@ -546,6 +741,25 @@ describe("first playlist after a player restart", () => {
 					new Date(streamStart + 2484 * segmentMs + 200).toISOString(),
 				),
 		],
+		[
+			"only the served segment is listed",
+			{},
+			() => withoutLowLatency(list("360p", 2483)),
+		],
+		[
+			"a break follows the served segment",
+			{},
+			() =>
+				list("360p", 2483).replace(
+					"\n#EXT-X-TWITCH-PREFETCH:",
+					"\n#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-PREFETCH:",
+				),
+		],
+		[
+			"the served segment is dated more than a segment earlier",
+			{},
+			() => list("360p", 2483, { shift: shiftMs - segmentMs - 1 }),
+		],
 	])(
 		"asks for no files when %s",
 		async (_reason, options: Parameters<typeof setup>[0], text:
@@ -559,6 +773,7 @@ describe("first playlist after a player restart", () => {
 			expect(f.fileRequests()).toEqual([]);
 			expect(f.checks()).toEqual([]);
 			expect(f.listRequests().map(({ at }) => at)).toEqual([1000]);
+			expect(segments(value)).toContain("360p-2486");
 			expect(segments(value)).not.toContain("360p-2484");
 		},
 	);
@@ -597,6 +812,23 @@ describe("first playlist after a player restart", () => {
 		});
 		expect(f.info._LivePlaylistTimeline).toBe(timeline);
 		expect(f.listRequests()).toEqual([]);
+	});
+
+	it("drops an old check when the next list has unclear dates", async () => {
+		const f = setup();
+		f.files["360p-2484"] = () => new Promise<Response>(() => {});
+		f.lists.push(
+			list("360p", 2485).replace(
+				new Date(streamStart + 2485 * segmentMs).toISOString(),
+				new Date(streamStart + 2480 * segmentMs).toISOString(),
+			),
+		);
+		const startedAt = Date.now();
+		await expect(f.settle(f.ask(list("360p", 2484)))).rejects.toMatchObject({
+			name: "AbortError",
+		});
+		expect(Date.now() - startedAt).toBeLessThan(1200);
+		expect(f.listRequests()).toHaveLength(1);
 	});
 
 	it("does not reuse the proof once other video was served", async () => {
@@ -655,7 +887,10 @@ describe("first playlist after a player restart", () => {
 	it("keeps its refetch when newer video is served before the join", async () => {
 		const f = setup();
 		const short = (last: number) =>
-			list("360p", last).replace("TARGETDURATION:6", "TARGETDURATION:2");
+			withoutLowLatency(list("360p", last)).replace(
+				"TARGETDURATION:6",
+				"TARGETDURATION:2",
+			);
 		serveDuringNextAttempt(f, () => {
 			f.context._applyPlaylistContinuity(
 				f.info,
@@ -728,6 +963,7 @@ describe("first playlist after a player restart", () => {
 				new Map(numbers),
 				entries.map(({ uriIndex }) => segmentUrl("360p", 2482 + uriIndex)),
 				lowUrl,
+				15000,
 			);
 		const listed: [number, number][] = [
 			[1, 2483],
@@ -735,6 +971,8 @@ describe("first playlist after a player restart", () => {
 		];
 		expect(find(listed)).toMatchObject({ nextIndex: 2, clockShift: shiftMs });
 		expect(find(listed.slice(1))).toBeNull();
+		expect(find(listed.slice(0, 1))).toBeNull();
+		expect(find([listed[0], [2, 2486]])).toBeNull();
 		for (const field of ["lastEndUrl", "lastEndLive", "lastEndSequence"])
 			expect(find(listed, { [field]: null })).toBeNull();
 	});
