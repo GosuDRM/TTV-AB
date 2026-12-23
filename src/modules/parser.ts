@@ -1659,7 +1659,10 @@ function _releaseFinishedAdBlock(
 		} else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
 			mediaSequence = Number(line.slice(22));
 		} else if (line.startsWith("#EXT-X-TWITCH-LIVE-SEQUENCE:")) {
-			if (!segments.length) firstLiveSequence = Number(line.slice(28));
+			const liveSequence = Number(line.slice(28));
+			if (!segments.length) firstLiveSequence = liveSequence;
+			else if (liveSequence !== firstLiveSequence + segments.length)
+				firstLiveSequence = Number.NaN;
 		} else if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
 			discontinuitySequence = Number(line.slice(30));
 			if (!Number.isSafeInteger(discontinuitySequence)) return null;
