@@ -1,0 +1,801 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createContext, runInContext } from "node:vm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fragmentedSegment, transportSegment } from "./helpers/segment-files";
+
+const source = ["constants", "state", "parser", "api", "processor", "hooks"]
+	.map((name) =>
+		readFileSync(resolve(__dirname, `../dist/src/modules/${name}.js`), "utf8"),
+	)
+	.join("\n");
+const avc = "avc1.64002a,mp4a.40.2";
+const hevc = "hvc1.1.6.L153.B0,mp4a.40.2";
+const masterUrl = "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+const hdUrl = "https://edge.example/720p.m3u8?token=owned";
+const lowUrl = "https://edge.example/360p.m3u8?token=owned";
+const segmentMs = 4167;
+const shiftMs = 2718;
+const streamStart = Date.parse("2026-12-23T00:00:00Z");
+const segmentUrl = (quality: string, live: number) =>
+	`https://edge.example/${quality}-${live}.ts`;
+
+function list(
+	quality: string,
+	lastLive: number,
+	{ shift = 0, count = 3, offset = 0, live = true, mapped = false } = {},
+) {
+	const first = lastLive - count + 1;
+	return [
+		"#EXTM3U",
+		"#EXT-X-VERSION:6",
+		"#EXT-X-TARGETDURATION:6",
+		`#EXT-X-MEDIA-SEQUENCE:${first + offset}`,
+		...(live ? [`#EXT-X-TWITCH-LIVE-SEQUENCE:${first}`] : []),
+		...(mapped ? [`#EXT-X-MAP:URI="https://edge.example/${quality}.mp4"`] : []),
+		...Array.from({ length: count }, (_, index) => [
+			`#EXT-X-PROGRAM-DATE-TIME:${new Date(streamStart + (first + index) * segmentMs + shift).toISOString()}`,
+			`#EXTINF:${segmentMs / 1000},live`,
+			segmentUrl(quality, first + index),
+		]).flat(),
+		`#EXT-X-TWITCH-PREFETCH:${segmentUrl(quality, lastLive + 1)}`,
+		`#EXT-X-TWITCH-PREFETCH:${segmentUrl(quality, lastLive + 2)}`,
+	].join("\n");
+}
+
+const segments = (text: string) =>
+	[...text.matchAll(/^https:\/\/edge\.example\/(\S+)\.ts$/gm)].map(
+		(match) => match[1],
+	);
+
+function positions(text: string) {
+	const header = (name: string) =>
+		Number(text.match(new RegExp(`#EXT-X-${name}:(\\d+)`))?.[1] || 0);
+	let sequence = header("MEDIA-SEQUENCE");
+	let discontinuity = header("DISCONTINUITY-SEQUENCE");
+	const found = new Map<number, { sequence: number; discontinuity: number }>();
+	for (const line of text.split("\n")) {
+		if (line === "#EXT-X-DISCONTINUITY") discontinuity++;
+		const live = line.match(/edge\.example\/\d+p-(\d+)\.ts$/)?.[1];
+		if (live) found.set(Number(live), { sequence: sequence++, discontinuity });
+	}
+	return found;
+}
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+function setup({
+	codec = avc,
+	lowCodec = codec,
+	restarted = true,
+	mapped = false,
+} = {}) {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+	vi.setSystemTime(streamStart + 2486 * segmentMs);
+	const context = createContext({
+		URL,
+		Response,
+		Request,
+		Headers,
+		EventTarget,
+		Event,
+		AbortController,
+		DOMException,
+		Uint8Array,
+		setTimeout,
+		clearTimeout,
+		performance,
+		Date,
+		postMessage: vi.fn(),
+	});
+	context.self = context;
+	runInContext(source, context);
+	runInContext(
+		`
+		_declareState(globalThis);
+		_log = () => {};
+		globalThis.state = __TTVAB_STATE__;
+		state.PageMediaKey = "live:testchannel";
+		globalThis.info = _createStreamInfo({ MediaType: "live", ChannelName: "testchannel" });
+		state.StreamInfos[info.MediaKey] = info;
+	`,
+		context,
+	);
+	const { info, state } = context;
+	const log = vi.fn();
+	const report = vi.fn();
+	context._log = log;
+	context._postWorkerBridgeMessage = report;
+	const resolutions = [
+		{ Resolution: "1280x720", FrameRate: 60, Codecs: codec, Url: hdUrl },
+		{ Resolution: "640x360", FrameRate: 30, Codecs: lowCodec, Url: lowUrl },
+	];
+	Object.assign(info, {
+		EncodingsM3U8: `#EXTM3U\n${resolutions.map((entry) => `#EXT-X-STREAM-INF:RESOLUTION=${entry.Resolution},CODECS="${entry.Codecs}"\n${entry.Url}`).join("\n")}`,
+		UsherBaseUrl: masterUrl,
+		ResolutionList: resolutions,
+	});
+	for (const entry of resolutions) {
+		info.Urls[entry.Url] = entry;
+		state.StreamInfosByUrl[entry.Url] = info;
+	}
+	const cycleStartedAt = Date.now() - 70000;
+	Object.assign(state, {
+		LastAdEndedAt: Date.now(),
+		LastAdEndedMediaKey: info.MediaKey,
+		LastAdEndedChannel: "testchannel",
+		LastAdEndedCycleStartedAt: cycleStartedAt,
+	});
+	context._applyPlaylistContinuity(
+		info,
+		hdUrl,
+		list("backup", 2480, { offset: 900, mapped }),
+		{
+			playerType: "site",
+			resolution: "1280x720",
+			codec,
+			codecFamily: context._getVideoCodecFamily(codec),
+			playlistUrl: "https://edge.example/backup.m3u8?token=backup",
+			sessionUrl: "https://usher.ttvnw.net/backup.m3u8?token=backup",
+		},
+	);
+	const served = context._applyPlaylistContinuity(
+		info,
+		hdUrl,
+		list("720p", 2483, { shift: shiftMs, offset: 5, mapped }),
+	);
+	if (restarted) {
+		context._invalidateNativeRecoveryAfterPlayerReload(info, true);
+		Object.assign(state, {
+			HasTriggeredPlayerReload: true,
+			PendingTriggeredPlayerReloadChannel: "testchannel",
+			PendingTriggeredPlayerReloadMediaKey: info.MediaKey,
+			PendingTriggeredPlayerReloadAt: Date.now(),
+			PendingTriggeredPlayerReloadCycleStartedAt: cycleStartedAt,
+		});
+	}
+	const files: Record<string, () => Response | Promise<Response>> = {};
+	const file = (live: number, time = live, number = live) =>
+		mapped
+			? fragmentedSegment(number, [
+					[1, time * 200016],
+					[2, time * segmentMs * 1000],
+				])
+			: transportSegment(number, (time * segmentMs * 90) % 2 ** 33);
+	const requests: { url: string; range: string | null; at: number }[] = [];
+	const lists: string[] = [];
+	const startedAt = Date.now();
+	const fetch = vi.fn(
+		(input: string | URL, options: RequestInit = {}): Promise<Response> => {
+			const url = String(input);
+			requests.push({
+				url,
+				range: new Headers(options.headers).get("Range"),
+				at: Date.now() - startedAt,
+			});
+			const result = new Promise<Response>((resolve, reject) => {
+				options.signal?.addEventListener("abort", () =>
+					reject(new DOMException("Aborted", "AbortError")),
+				);
+				setTimeout(() => {
+					if (url === lowUrl) {
+						resolve(new Response(lists.length > 1 ? lists.shift() : lists[0]));
+						return;
+					}
+					const [, quality, live] = url.match(/\/(\d+p)-(\d+)\.ts$/) || [];
+					const answer =
+						files[`${quality}-${live}`] ||
+						(() =>
+							new Response(file(Number(live)).subarray(0, 4096), {
+								status: 206,
+							}));
+					Promise.resolve().then(answer).then(resolve, reject);
+				}, 100);
+			});
+			return result;
+		},
+	);
+	const ask = (
+		text: string,
+		{
+			url = lowUrl,
+			signal = null as AbortSignal | null,
+			requestContext = null as Record<string, unknown> | null,
+		} = {},
+	) => context._processM3U8(url, text, fetch, signal, requestContext);
+	const settle = async <T>(promise: Promise<T>) => {
+		let settled = false;
+		promise.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+		for (let step = 0; !settled && step < 400; step++)
+			await vi.advanceTimersByTimeAsync(20);
+		return { value: await promise, after: Date.now() - startedAt };
+	};
+	const checks = () =>
+		log.mock.calls
+			.map(([message]) => String(message))
+			.filter((message) => message.includes("restart check"));
+	const fileRequests = () => requests.filter(({ url }) => url !== lowUrl);
+	const listRequests = () => requests.filter(({ url }) => url === lowUrl);
+	return {
+		context,
+		info,
+		state,
+		served,
+		files,
+		file,
+		lists,
+		fetch,
+		ask,
+		settle,
+		log,
+		report,
+		checks,
+		fileRequests,
+		listRequests,
+		cycleStartedAt,
+	};
+}
+
+describe("first playlist after a player restart", () => {
+	it.each([false, true])(
+		"continues with the very next segment once its file proves it follows (mapped %s)",
+		async (mapped) => {
+			const f = setup({ mapped });
+			const { value, after } = await f.settle(
+				f.ask(list("360p", 2484, { mapped })),
+			);
+			expect(segments(f.served).at(-1)).toBe("720p-2483");
+			expect(segments(value)).toEqual(["360p-2484"]);
+			expect(value).toContain(
+				`#EXT-X-TWITCH-PREFETCH:${segmentUrl("360p", 2485)}`,
+			);
+			expect(value).toContain("#EXT-X-TWITCH-LIVE-SEQUENCE:2484");
+			expect(after).toBeLessThan(500);
+			expect(f.listRequests()).toEqual([]);
+			expect(f.fileRequests()).toEqual([
+				{ url: segmentUrl("720p", 2483), range: "bytes=0-4095", at: 0 },
+				{ url: segmentUrl("360p", 2484), range: "bytes=0-4095", at: 0 },
+			]);
+			expect(f.checks()).toEqual([
+				expect.stringMatching(
+					/the next segment continues the served video \(files 2483 and 2484, 0ms apart\)/,
+				),
+			]);
+			expect(
+				f.report.mock.calls.filter(
+					([, event]) => event.key === "PostAdNativeReloadReady",
+				),
+			).toHaveLength(1);
+			const handoff = f.log.mock.calls
+				.map(([message]) => String(message))
+				.filter((message) => message.startsWith("[Continuity] handoff "))
+				.at(-1);
+			expect(
+				JSON.parse(handoff.slice("[Continuity] handoff ".length)),
+			).toMatchObject({
+				clockShiftMs: shiftMs,
+				gapMs: 0,
+				overlapMs: 0,
+				liveSequence: 2484,
+				cutoffLiveSequence: 2483,
+			});
+		},
+	);
+
+	it.each([
+		["the same list again", 2484, 0, false],
+		["one more segment", 2485, 0, false],
+		["one more segment and other discontinuity counts", 2485, 3, false],
+		["a quality already played before the restart", 2485, 0, true],
+	])(
+		"gives a segment the same place in every quality after the restart (%s)",
+		async (_case, lastLow, breaks, played) => {
+			const f = setup();
+			if (played)
+				for (const [url, text] of [
+					[lowUrl, list("360p", 2481, { shift: shiftMs, offset: 900 })],
+					[hdUrl, list("720p", 2483, { shift: shiftMs, offset: 5 })],
+				])
+					f.context._applyPlaylistContinuity(f.info, url, text);
+			const low = (last: number) =>
+				list("360p", last).replace(
+					"#EXT-X-MEDIA-SEQUENCE",
+					`#EXT-X-DISCONTINUITY-SEQUENCE:${breaks}\n#EXT-X-MEDIA-SEQUENCE`,
+				);
+			const high = (last: number) =>
+				f.ask(list("720p", last, { shift: shiftMs, offset: 5 }), {
+					url: hdUrl,
+				});
+			const end = positions(f.served).get(2483);
+			const outputs = [
+				await f.settle(f.ask(low(2484))),
+				await f.settle(f.ask(low(lastLow))),
+				await f.settle(high(lastLow + 1)),
+				await f.settle(high(lastLow + 2)),
+				await f.settle(f.ask(low(lastLow + 3))),
+				await f.settle(high(lastLow + 3)),
+			].map(({ value }) => value);
+			for (const [index, last] of [
+				2484,
+				lastLow,
+				lastLow + 1,
+				lastLow + 2,
+				lastLow + 3,
+				lastLow + 3,
+			].entries()) {
+				const places = positions(outputs[index]);
+				expect([...places.keys()].slice(-3)).toEqual([
+					last,
+					last + 1,
+					last + 2,
+				]);
+				for (const [live, place] of places)
+					expect(place).toEqual({
+						sequence: end.sequence + live - 2483,
+						discontinuity: end.discontinuity,
+					});
+			}
+			expect(segments(outputs[1])[0]).toBe("360p-2484");
+			expect(f.fileRequests()).toHaveLength(2);
+			expect(f.listRequests()).toEqual([]);
+		},
+	);
+
+	it("checks a next segment that is only listed later", async () => {
+		const f = setup();
+		f.lists.push(list("360p", 2483), list("360p", 2484));
+		const { value, after } = await f.settle(f.ask(list("360p", 2483)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(f.listRequests()).toHaveLength(2);
+		expect(f.fileRequests()).toHaveLength(2);
+		expect(after).toBeLessThan(2600);
+	});
+
+	it("still checks a next segment listed by the last refetch the request has time for", async () => {
+		const f = setup();
+		f.lists.push(
+			...Array.from({ length: 4 }, () => list("360p", 2483)),
+			list("360p", 2484),
+		);
+		const { value } = await f.settle(f.ask(list("360p", 2483)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(f.listRequests()).toHaveLength(5);
+	});
+
+	it("uses the file of a low-latency segment that extended the served end", async () => {
+		const f = setup();
+		f.context._observeServedPrefetchTimeline(
+			f.info,
+			hdUrl,
+			list("720p", 2484, { shift: shiftMs, offset: 5 }),
+		);
+		const { value } = await f.settle(f.ask(list("360p", 2485)));
+		expect(segments(value)).toEqual(["360p-2485"]);
+		expect(f.fileRequests().map(({ url }) => url)).toEqual([
+			segmentUrl("720p", 2484),
+			segmentUrl("360p", 2485),
+		]);
+	});
+
+	it.each([
+		["repeats the served segment", { time: 2483 }],
+		["repeats earlier video under a reused number", { time: 2470 }],
+		["skips a segment", { time: 2485 }],
+		["starts 300 ms early", { time: 2484 - 300 / segmentMs }],
+		["has another number", { number: 2485 }],
+		["has the served number", { number: 2483 }],
+	])(
+		"waits for a later segment as before when the next file %s",
+		async (_reason, { time = 2484, number = 2484 }: Record<string, number>) => {
+			const f = setup();
+			f.files["360p-2484"] = () =>
+				new Response(f.file(2484, time, number), { status: 206 });
+			f.lists.push(list("360p", 2484), list("360p", 2485));
+			const { value } = await f.settle(f.ask(list("360p", 2484)));
+			expect(segments(value)).toEqual(["360p-2485"]);
+			expect(f.listRequests().map(({ at }) => at)).toEqual([1000, 2100]);
+			expect(f.fileRequests()).toHaveLength(2);
+			expect(f.checks()).toEqual([
+				expect.stringContaining("waiting for a later segment"),
+			]);
+		},
+	);
+
+	it.each([
+		["is missing", () => new Response("", { status: 404 })],
+		[
+			"cannot be downloaded",
+			() => {
+				throw new TypeError("Failed to fetch");
+			},
+		],
+		["never arrives", () => new Promise<Response>(() => {})],
+		["is not a video file", () => new Response("<html></html>")],
+		["is empty", () => new Response(new Uint8Array(), { status: 206 })],
+		[
+			"carries no number",
+			() =>
+				new Response(
+					Buffer.from(
+						transportSegment(2484, 2484 * segmentMs * 90)
+							.toString("latin1")
+							.replace("TRCK", "XXXX"),
+						"latin1",
+					),
+				),
+		],
+		["carries no start time", () => new Response(transportSegment(2484, null))],
+		[
+			"is in another container",
+			() =>
+				new Response(fragmentedSegment(2484, [[2, 2484 * segmentMs * 1000]])),
+		],
+	])(
+		"refetches on time when the next file %s",
+		async (_reason, answer: () => Response | Promise<Response>) => {
+			const f = setup();
+			f.files["360p-2484"] = answer;
+			f.lists.push(list("360p", 2485));
+			const { value } = await f.settle(f.ask(list("360p", 2484)));
+			expect(segments(value)).toEqual(["360p-2485"]);
+			expect(f.listRequests().map(({ at }) => at)).toEqual([1000]);
+		},
+	);
+
+	it("uses a slow answer at the next refetch without asking again", async () => {
+		const f = setup();
+		f.files["360p-2484"] = () =>
+			new Promise((resolve) =>
+				setTimeout(
+					() => resolve(new Response(f.file(2484), { status: 206 })),
+					700,
+				),
+			);
+		f.lists.push(list("360p", 2484));
+		const { value, after } = await f.settle(f.ask(list("360p", 2484)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(f.listRequests().map(({ at }) => at)).toEqual([1000]);
+		expect(f.fileRequests()).toHaveLength(2);
+		expect(after).toBeLessThan(1300);
+	});
+
+	it("reads only the start of a file whose server sends all of it", async () => {
+		const f = setup();
+		const pulled: number[] = [];
+		const cancelled = vi.fn();
+		const whole = f.file(2484);
+		f.files["360p-2484"] = () =>
+			new Response(
+				new ReadableStream(
+					{
+						pull(controller) {
+							const part = pulled.length * 1024;
+							pulled.push(part);
+							controller.enqueue(
+								part < whole.length
+									? whole.subarray(part, part + 1024)
+									: new Uint8Array(1024),
+							);
+						},
+						cancel: cancelled,
+					},
+					{ highWaterMark: 0 },
+				),
+			);
+		const { value } = await f.settle(f.ask(list("360p", 2484)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(pulled).toHaveLength(4);
+	});
+
+	it("follows a file clock that wraps around", async () => {
+		const f = setup();
+		const wrap = 2 ** 33;
+		f.files["720p-2483"] = () =>
+			new Response(transportSegment(2483, wrap - 90000));
+		f.files["360p-2484"] = () =>
+			new Response(transportSegment(2484, segmentMs * 90 - 90000));
+		const { value } = await f.settle(f.ask(list("360p", 2484)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+	});
+
+	it.each([
+		["the player was not restarted", { restarted: false }, null],
+		["the stream is HEVC", { codec: hevc }, null],
+		["only the new quality is HEVC", { lowCodec: hevc }, null],
+		["only the served quality is HEVC", { codec: hevc, lowCodec: avc }, null],
+		["Twitch lists no numbers", {}, () => list("360p", 2484, { live: false })],
+		[
+			"the served segment is not listed",
+			{},
+			() => list("360p", 2484, { count: 1 }),
+		],
+		[
+			"the clocks are more than a segment apart",
+			{},
+			() => list("360p", 2484, { shift: shiftMs - segmentMs - 1100 }),
+		],
+		[
+			"a break sits between both segments",
+			{},
+			() =>
+				list("360p", 2484).replace(
+					`${segmentUrl("360p", 2483)}\n`,
+					`${segmentUrl("360p", 2483)}\n#EXT-X-DISCONTINUITY\n`,
+				),
+		],
+		[
+			"a segment is missing",
+			{},
+			() => list("360p", 2484).replace("#EXTINF:", "#EXT-X-GAP\n#EXTINF:"),
+		],
+		[
+			"time passes between both segments",
+			{},
+			() =>
+				list("360p", 2484).replace(
+					new Date(streamStart + 2484 * segmentMs).toISOString(),
+					new Date(streamStart + 2484 * segmentMs + 200).toISOString(),
+				),
+		],
+	])(
+		"asks for no files when %s",
+		async (_reason, options: Parameters<typeof setup>[0], text:
+			| (() => string)
+			| null) => {
+			const f = setup(options);
+			f.lists.push(list("360p", 2486));
+			const { value } = await f.settle(
+				f.ask(text ? text() : list("360p", 2484)),
+			);
+			expect(f.fileRequests()).toEqual([]);
+			expect(f.checks()).toEqual([]);
+			expect(f.listRequests().map(({ at }) => at)).toEqual([1000]);
+			expect(segments(value)).not.toContain("360p-2484");
+		},
+	);
+
+	it("asks for no files after a silent hold", async () => {
+		const f = setup();
+		f.context._applyPlaylistContinuity(
+			f.info,
+			hdUrl,
+			f.context._createEmptyAdHoldPlaylist(list("720p", 2483), f.info),
+		);
+		f.lists.push(list("360p", 2486));
+		await f.settle(f.ask(list("360p", 2484)));
+		expect(f.fileRequests()).toEqual([]);
+	});
+
+	it.each([
+		"aborted",
+		"another restart",
+		"another page visit",
+		"a new ad break",
+	])("drops the request when %s comes during the check", async (change) => {
+		const f = setup();
+		const controller = new AbortController();
+		const timeline = f.info._LivePlaylistTimeline;
+		setTimeout(() => {
+			if (change === "aborted") controller.abort();
+			if (change === "another restart") f.info.NativeRecoveryLoaderEpoch++;
+			if (change === "another page visit")
+				f.state.PagePlaybackContextGeneration = 7;
+			if (change === "a new ad break") f.info.IsShowingAd = true;
+		}, 50);
+		const result = f.ask(list("360p", 2484), { signal: controller.signal });
+		await expect(f.settle(result)).rejects.toMatchObject({
+			name: "AbortError",
+		});
+		expect(f.info._LivePlaylistTimeline).toBe(timeline);
+		expect(f.listRequests()).toEqual([]);
+	});
+
+	it("does not reuse the proof once other video was served", async () => {
+		const f = setup();
+		setTimeout(() => {
+			f.context._applyPlaylistContinuity(
+				f.info,
+				hdUrl,
+				list("720p", 2484, { shift: shiftMs, offset: 5 }),
+			);
+		}, 50);
+		f.lists.push(list("360p", 2485));
+		const { value } = await f.settle(f.ask(list("360p", 2484)));
+		expect(segments(value)).toEqual(["360p-2485"]);
+		expect(value).not.toContain("360p-2484.ts");
+		expect(f.fileRequests().map(({ url }) => url)).toEqual([
+			segmentUrl("720p", 2483),
+			segmentUrl("360p", 2484),
+			segmentUrl("720p", 2484),
+			segmentUrl("360p", 2485),
+		]);
+	});
+
+	const serveDuringNextAttempt = (
+		f: ReturnType<typeof setup>,
+		serve: () => void,
+	) => {
+		const attempt = f.context._processM3U8Attempt;
+		let attempts = 0;
+		f.context._processM3U8Attempt = (...values: unknown[]) => {
+			if (++attempts === 2) serve();
+			return attempt(...values);
+		};
+	};
+
+	it("proves the join again when another file becomes the served end", async () => {
+		const f = setup();
+		serveDuringNextAttempt(f, () => {
+			f.context._applyPlaylistContinuity(
+				f.info,
+				hdUrl,
+				list("1080p", 2483, { shift: shiftMs, offset: 5 }),
+			);
+		});
+		const { value } = await f.settle(f.ask(list("360p", 2484)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(f.fileRequests().map(({ url }) => url)).toEqual([
+			segmentUrl("720p", 2483),
+			segmentUrl("360p", 2484),
+			segmentUrl("1080p", 2483),
+			segmentUrl("360p", 2484),
+		]);
+		expect(f.listRequests()).toEqual([]);
+	});
+
+	it("keeps its refetch when newer video is served before the join", async () => {
+		const f = setup();
+		const short = (last: number) =>
+			list("360p", last).replace("TARGETDURATION:6", "TARGETDURATION:2");
+		serveDuringNextAttempt(f, () => {
+			f.context._applyPlaylistContinuity(
+				f.info,
+				hdUrl,
+				list("720p", 2484, { shift: shiftMs, offset: 5 }),
+			);
+		});
+		f.lists.push(short(2485));
+		const { value } = await f.settle(f.ask(short(2484)));
+		expect(segments(value)).toEqual(["360p-2485"]);
+		expect(f.listRequests()).toHaveLength(1);
+	});
+
+	it("uses the proof at the next refetch when the same video was served again", async () => {
+		const f = setup();
+		setTimeout(() => {
+			f.context._applyPlaylistContinuity(
+				f.info,
+				hdUrl,
+				list("720p", 2483, { shift: shiftMs, offset: 5 }),
+			);
+		}, 50);
+		f.lists.push(list("360p", 2484));
+		const { value } = await f.settle(f.ask(list("360p", 2484)));
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(f.listRequests()).toHaveLength(1);
+		expect(f.fileRequests()).toHaveLength(2);
+	});
+
+	it("continues when a backup search is reset during the check", async () => {
+		const f = setup();
+		setTimeout(() => {
+			f.info.BackupSearchEpoch++;
+		}, 50);
+		const { value } = await f.settle(
+			f.ask(list("360p", 2484), {
+				requestContext: {
+					mediaKey: f.info.MediaKey,
+					loaderEpoch: f.info.NativeRecoveryLoaderEpoch,
+					backupSearchEpoch: f.info.BackupSearchEpoch,
+					cycleStartedAt: 0,
+					requestStartedAt: Date.now(),
+				},
+			}),
+		);
+		expect(segments(value)).toEqual(["360p-2484"]);
+		expect(f.listRequests()).toEqual([]);
+	});
+
+	it("offers no join while anything about the served segment is unknown", () => {
+		const { context, info } = setup();
+		const entries = [2482, 2483, 2484].map((live, uriIndex) => ({
+			uriIndex,
+			time: live * segmentMs,
+			end: (live + 1) * segmentMs,
+			duration: segmentMs,
+			discontinuity: 0,
+		}));
+		const previous = {
+			...info._LivePlaylistTimeline,
+			lastEndTime: 2484 * segmentMs + shiftMs,
+		};
+		const find = (
+			numbers: [number, number][],
+			changes: Record<string, unknown> = {},
+		) =>
+			context._findRestartJoin(
+				{ ...previous, ...changes },
+				entries,
+				new Map(numbers),
+				entries.map(({ uriIndex }) => segmentUrl("360p", 2482 + uriIndex)),
+				lowUrl,
+			);
+		const listed: [number, number][] = [
+			[1, 2483],
+			[2, 2484],
+		];
+		expect(find(listed)).toMatchObject({ nextIndex: 2, clockShift: shiftMs });
+		expect(find(listed.slice(1))).toBeNull();
+		for (const field of ["lastEndUrl", "lastEndLive", "lastEndSequence"])
+			expect(find(listed, { [field]: null })).toBeNull();
+	});
+
+	it("leaves playback alone while blocking is off", async () => {
+		const f = setup();
+		f.state.IsAdStrippingEnabled = false;
+		const text = list("360p", 2484);
+		expect((await f.settle(f.ask(text))).value).toBe(text);
+		expect(f.fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("segment file stamps", () => {
+	const parse = (bytes: Uint8Array) => {
+		const { context } = setup();
+		const stamp = context._parseSegmentStamp(new Uint8Array(bytes));
+		return stamp && { ...stamp, starts: [...stamp.starts] };
+	};
+
+	it.each([0, 1, 90000, 2 ** 30, 2 ** 32 + 12345, 2 ** 33 - 1])(
+		"reads the number and video start %d of a transport stream",
+		(time) => {
+			for (const adaptation of [0, 8, 100])
+				expect(parse(transportSegment(75214, time, adaptation))).toEqual({
+					number: 75214,
+					starts: [[0, time]],
+					ticksPerMs: 90,
+				});
+		},
+	);
+
+	it("reads the number and every track start of a fragmented file", () => {
+		const tracks: [number, number][] = [
+			[1, 1848866272],
+			[2, 38518044000],
+		];
+		expect(parse(fragmentedSegment(19228, tracks).subarray(0, 4096))).toEqual({
+			number: 19228,
+			starts: tracks,
+			ticksPerMs: 1000,
+		});
+	});
+
+	it("returns nothing for truncated or foreign bytes", () => {
+		const transport = transportSegment(7, 90000);
+		const fragmented = fragmentedSegment(7, [[2, 38518044000]]);
+		const time = fragmented.indexOf("tfdt");
+		for (const bytes of [
+			transport.subarray(0, 0),
+			transport.subarray(0, 300),
+			transport.subarray(0, 188 * 4 + 10),
+			fragmented.subarray(0, time + 9),
+			Buffer.from(
+				transport.toString("latin1").replace("TRCK", "XXXX"),
+				"latin1",
+			),
+			transportSegment(7, null),
+			Buffer.from("<html>TRCK</html>"),
+			Buffer.alloc(4096),
+		])
+			expect(parse(bytes)).toBeNull();
+	});
+});

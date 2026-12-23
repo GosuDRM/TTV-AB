@@ -2237,6 +2237,7 @@ describe("empty hold playlist continuity", () => {
 			report("native-102", native.startedAt, 900, { responseStatus: 0 });
 			await serve(dated(101, "a") + prefetch("a", 104), "site");
 			const first = request("a-103");
+			report("a-103", first.startedAt, 50, { responseStatus: 206 });
 			report("a-103", first.startedAt, 400);
 			const cancelled = new AbortController();
 			const second = request("a-104", cancelled.signal);
