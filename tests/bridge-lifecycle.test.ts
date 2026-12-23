@@ -2635,6 +2635,29 @@ describe("statistics transport hardening", () => {
 		expect(runtimeMessages).toEqual([]);
 	});
 
+	it("keeps pending counts when the time stored by a fast clock is dropped", () => {
+		const now = Date.now();
+		const boundary = now + 8 * 60 * 60 * 1000;
+		handlePageMessage({
+			type: "ttvab-ad-blocked",
+			occurredAt: now,
+			detail: { count: 5, delta: 1, channel: "somestreamer" },
+		});
+		storageChangeListener?.(
+			{ ttvStatsResetAt: { oldValue: boundary, newValue: 0 } },
+			"local",
+		);
+		expect(g.pendingAdsDelta).toBe(1);
+		storageChangeListener?.({ ttvStatsResetAt: { newValue: now } }, "local");
+		expect(g.pendingAdsDelta).toBe(0);
+		handlePageMessage({
+			type: "ttvab-ad-blocked",
+			occurredAt: now - 1,
+			detail: { count: 5, delta: 1, channel: "somestreamer" },
+		});
+		expect(g.pendingAdsDelta).toBe(0);
+	});
+
 	it("queues only the explicit ad delta and ignores count-only messages", () => {
 		handlePageMessage({
 			type: "ttvab-ad-blocked",

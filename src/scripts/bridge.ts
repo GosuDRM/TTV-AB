@@ -1334,7 +1334,7 @@ function handleStorageChanges(changes, namespace) {
 	}
 	raiseCounterEventsSince(changes.ttvStatsResetAt?.newValue);
 	raiseCounterEventsSince(changes.ttvWatchStatsSinceAt?.newValue);
-	if (changes.ttvStatsResetAt) {
+	if (normalizeCount(changes.ttvStatsResetAt?.newValue) > 0) {
 		resetPendingCounters();
 	}
 	if (changes.ttvAdsBlocked) {
