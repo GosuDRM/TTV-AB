@@ -1,6 +1,6 @@
 # TTV AB
 
-![Version](https://img.shields.io/badge/version-51.0.0-purple)
+![Version](https://img.shields.io/badge/version-52.0.0-purple)
 ![License](https://img.shields.io/badge/license-MIT--based%20with%20attribution-green)
 ![Tests](https://github.com/GosuDRM/TTV-AB/actions/workflows/ci.yml/badge.svg)
 ![Manifest](https://img.shields.io/badge/manifest-v3-blue)
