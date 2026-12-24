@@ -1,10 +1,8 @@
 // TTV AB - Logger
 
-// biome-ignore lint/style/useConst: tests and local debugging reassign this flag to print debug lines
 let _debugLogging = false;
 
 const _LOG_CONTROL_CHARACTERS =
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: Strip control characters before credential matching.
 	/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const _LOG_KEY_SEPARATORS = /[-_\s]/g;
 const _LOG_SENSITIVE_KEY =

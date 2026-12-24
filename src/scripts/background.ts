@@ -702,7 +702,6 @@ function normalizeChannelDeltaMap(value, maxTotal): TTVABChannelDeltaMap {
 				],
 		)
 		.filter(([channelName, count]) => Boolean(channelName) && count > 0)
-		/** biome-ignore lint/style/noNonNullAssertion: filtered above */
 		.map(([channelName, count]) => [channelName!, count] as [string, number])
 		.sort((a, b) => {
 			const countDiff = normalizeCount(b[1]) - normalizeCount(a[1]);

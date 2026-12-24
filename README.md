@@ -143,10 +143,12 @@ Edit the TypeScript source, never `dist/`:
 Tests read `dist/`, so build before running the checks:
 
 ```sh
-npm run build && npm test && npm run test:shuffle && npm run lint && npm run typecheck
+npm run build && npm test && npm run test:shuffle && npm run typecheck
 ```
 
 To try a build, [load `dist/` unpacked](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) in Chrome, or [load `dist/manifest.json` as a temporary add-on](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) in Firefox. After each rebuild, reload the extension and refresh the Twitch tab.
+
+There is no automatic formatter or linter, so match the style of the code around your change and leave other lines as they are.
 
 Keep pull requests focused, add a regression test for each bug fix, check playback changes on Twitch, and list what you tested and what you could not.
 
