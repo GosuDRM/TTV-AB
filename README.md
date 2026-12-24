@@ -5,7 +5,7 @@
 ![Tests](https://github.com/GosuDRM/TTV-AB/actions/workflows/ci.yml/badge.svg)
 ![Manifest](https://img.shields.io/badge/manifest-v3-blue)
 ![Firefox](https://img.shields.io/amo/v/ttv-ab-twitch-ad-blocker?label=firefox&color=orange)
-![Chrome](https://img.shields.io/badge/chrome-51.0.0-yellow)
+![Chrome](https://img.shields.io/badge/chrome-52.0.0-yellow)
 [![GitHub](https://img.shields.io/badge/GitHub-TTV--AB-black?logo=github)](https://github.com/GosuDRM/TTV-AB)
 
 A lightweight browser extension that blocks Twitch ads on live streams and VODs while keeping playback stable.
@@ -78,6 +78,19 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v52.0.0 - 2026-12-24
+
+- **Freeze During Ad Breaks** - When the ad-free stream playing during a break got ads too, the video often stood still for 2 to 4 seconds before the blank screen appeared, and longer when another break followed right away. The blank screen now appears sooner, also for ads before a stream, while the search for an ad-free stream continues.
+- **Long Freeze During Breaks** - If the ad-free stream playing during a break stopped loading, the video could stand still for 10 seconds or more. The extension now keeps trying that stream, and shows the blank screen after a few seconds if it does not come back.
+- **Blank Screen Too Early** - A slow connection during a break could bring up the blank screen although the ad-free stream was still playing. The extension now stays on that stream.
+- **Player Error During Breaks** - If Twitch's servers failed for a few seconds during a break, the video could stop with error #2000 although the ad-free stream was still playing. The extension now keeps that stream going for up to a minute while they recover.
+- **Freeze After Changing Quality** - In rare cases, changing the quality shortly after a break froze the video for about 10 seconds. The new quality now continues where the old one stopped.
+- **Leftover Blank Screen** - When ad-free video was ready again, about 3 seconds of the blank screen still played first. The extension now plays that rest faster, so the stream is back after about 1 second.
+- **Long Blank Screens** - When every stream had ads during a break, one that became free of them could be passed over for 8 seconds or more while the extension searched for others. It now checks that stream again first, so the blank screen ends sooner.
+- **Blank Screen After Ads** - In rare cases the blank screen stayed for about 2 minutes after the ads were over, because the extension kept waiting for an ad-free stream while Twitch's own was already back. It now returns to Twitch's stream after its usual checks.
+- **Restart During Breaks** - If Twitch's player had paused itself during a break, the extension could restart it just as it began to play again. It now gives the player a few seconds first.
+- **Freeze After Recordings** - After a break filled in by the channel's recording, the stream could freeze and reload again shortly after it returned. One cause of this is now fixed.
+
 ### v51.0.0 - 2026-12-24
 
 - **Freeze During Midrolls** - When the 360p stream picked at the start of a mid-stream break got ads too, the blank screen could take 8 to 11 seconds to appear while the video stood still. It now takes over sooner, and the search for an ad-free stream continues behind it.
@@ -113,18 +126,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Ad Breaks Blocked** - The main counter in the popup is now named after what it has always counted, which is ad breaks. Your total is unchanged, and channel details still list individual ads.
 - **Turbo Mode** - The extension no longer looks up who streamed a VOD while Turbo Mode has statistics paused.
 - **Release Safety Checks** - A build now stops if the package would contain an unexpected file or load code from another site, and a release stops if the Firefox and Chrome versions do not match.
-
-### v49.0.0 - 2026-12-22
-
-- **Pause Ads** - The ad Twitch can show when you pause a live stream is now blocked, whichever way the page requests it. Channels you allow still show it, and a blocked pause ad is not added to Ads Blocked.
-- **Player Support** - Ad blocking now also covers a player that loads the stream from the page itself instead of from a background worker. Twitch's small player beside an ad keeps its own stream and does not affect the main one. If that player's worker crashes, its replacement continues blocking ads without another request for the quality list.
-- **Quality Lists** - Quality lists passed to the player now carry only the stream data it needs.
-- **Ad Break Timer** - The timer now shows an estimate of the ad time left alongside the elapsed time when Twitch provides enough information.
-- **Generate Log** - Break summaries now include the break length Twitch declares, and blocked pause ads are listed. For client-side ad slots, the log labels Twitch's estimates and reports the slot duration as soon as Twitch provides it. The readable details now come first, each break shows when it started, and format checks only mention a problem if your browser expects one.
-- **Return to Live** - When every live stream carries ads and the channel's recording takes over, the extension now checks the live stream between player requests, up to the last check before it switches back. A check that fails is tried again. This can get you back to live sooner.
-- **Returning to HD** - If a mid-stream ad follows straight after a preroll and you are signed in, HD can return sooner. Before, 360p could stay for about 25 seconds while the player waited to check its HD source again.
-- **Recording Playback** - On the player that loads streams from the page, the extension checks for the next part of the recording earlier to reduce brief stalls.
-- **Generate Log** - Pausing the stream no longer logs a false restart warning.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
