@@ -3506,8 +3506,7 @@ function _getWorkerObservedPageContext(
 		!pageMediaKey ||
 		pageMediaKey !== workerContext.MediaKey ||
 		pageMediaKey !== _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) ||
-		pageMediaKey !==
-			_getPlaybackContextFromUrl(window.location.href).MediaKey ||
+		pageMediaKey !== _getPagePlaybackContext().MediaKey ||
 		!Number.isFinite(pageContextGeneration) ||
 		pageContextGeneration !==
 			Math.max(0, Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) ||
@@ -3541,6 +3540,30 @@ function _rememberWorkerPageContext(worker, context) {
 	worker.__TTVABPageVodID = normalizedContext.VodID || null;
 	worker.__TTVABPageMediaKey = normalizedContext.MediaKey || null;
 	return normalizedContext;
+}
+
+function _sendPageContextToWorker(worker) {
+	const pageContext = _rememberWorkerPageContext(worker, {
+		MediaType: __TTVAB_STATE__.PageMediaType,
+		ChannelName: __TTVAB_STATE__.PageChannel,
+		VodID: __TTVAB_STATE__.PageVodID,
+		MediaKey: __TTVAB_STATE__.PageMediaKey,
+	});
+	_postWorkerBridgeMessage(worker, {
+		key: "UpdatePageContext",
+		value: {
+			mediaType: pageContext.MediaType,
+			channelName: pageContext.ChannelName,
+			vodID: pageContext.VodID,
+			mediaKey: pageContext.MediaKey,
+			playbackContextGeneration: Math.max(
+				0,
+				Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+			),
+			allowPreviewEmergencyAutoplayBackup:
+				__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true,
+		},
+	});
 }
 
 function _getWorkerPlaybackContext(worker, fallbackContext = null) {
@@ -3686,8 +3709,7 @@ function _getWorkerPlaybackObservationAt(
 		if (
 			pageContext.pageMediaKey !==
 				_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
-			pageContext.pageMediaKey !==
-				_getPlaybackContextFromUrl(window.location.href).MediaKey ||
+			pageContext.pageMediaKey !== _getPagePlaybackContext().MediaKey ||
 			pageContext.pageContextGeneration !==
 				Math.max(
 					0,
@@ -4326,10 +4348,7 @@ function _getCrashedWorkerRevival(worker, now = Date.now()) {
 				Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0,
 			) ||
 		mediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
-		_isPlaybackContextMismatch(
-			context,
-			_getPlaybackContextFromUrl(window.location.href),
-		) ||
+		_isPlaybackContextMismatch(context, _getPagePlaybackContext()) ||
 		Math.max(
 			0,
 			Number(
@@ -4544,12 +4563,7 @@ function _clearWorkerTerminationRecovery(mediaKey) {
 function _getWorkerRecoveryMedia(worker, context) {
 	const pip = _getActivePictureInPictureWorkerContext(worker, context.MediaKey);
 	if (pip?.element instanceof HTMLMediaElement) return pip.element;
-	if (
-		_isPlaybackContextMismatch(
-			context,
-			_getPlaybackContextFromUrl(window.location.href),
-		)
-	)
+	if (_isPlaybackContextMismatch(context, _getPagePlaybackContext()))
 		return null;
 	if (typeof _getPlaybackMediaElementForContext === "function")
 		return _getPlaybackMediaElementForContext(
@@ -4564,7 +4578,10 @@ function _getWorkerRecoveryMedia(worker, context) {
 function _isWorkerVodComplete(worker, context) {
 	return (
 		context.MediaType === "vod" &&
-		_getWorkerRecoveryMedia(worker, context)?.ended === true
+		_hasPlaybackEnded(
+			_getWorkerRecoveryMedia(worker, context),
+			context.MediaKey,
+		)
 	);
 }
 
@@ -4589,7 +4606,7 @@ function _scheduleTerminatedPlaybackWorkerRecovery(
 	const terminatedWorkerObservedBootstrap =
 		_getWorkerPlaybackObservationAt(worker, recoveryContext, true) > 0;
 	if (!recoveryContext.MediaKey) return false;
-	const currentContext = _getPlaybackContextFromUrl(window.location.href);
+	const currentContext = _getPagePlaybackContext();
 	const contextIsCurrent = !_isPlaybackContextMismatch(
 		recoveryContext,
 		currentContext,
@@ -4701,7 +4718,7 @@ function _scheduleTerminatedPlaybackWorkerRecovery(
 		worker.__TTVABTerminatedAt = terminatedAt;
 		const monitorUnobservedTermination = () => {
 			const checkedAt = Date.now();
-			const latestContext = _getPlaybackContextFromUrl(window.location.href);
+			const latestContext = _getPagePlaybackContext();
 			const contextStillCurrent = !_isPlaybackContextMismatch(
 				recoveryContext,
 				latestContext,
@@ -4768,7 +4785,7 @@ function _scheduleTerminatedPlaybackWorkerRecovery(
 				media instanceof HTMLMediaElement ? Number(media.currentTime) || 0 : -1;
 			if (
 				media instanceof HTMLMediaElement &&
-				media.ended &&
+				_hasPlaybackEnded(media, recoveryContext.MediaKey) &&
 				recoveryContext.MediaType === "vod"
 			) {
 				return;
@@ -4859,7 +4876,7 @@ function _scheduleTerminatedPlaybackWorkerRecovery(
 		_installPageSideM3U8Override();
 	}
 	scheduleMonitor(() => {
-		const latestContext = _getPlaybackContextFromUrl(window.location.href);
+		const latestContext = _getPagePlaybackContext();
 		const contextStillCurrent = !_isPlaybackContextMismatch(
 			recoveryContext,
 			latestContext,
@@ -4927,7 +4944,7 @@ function _recoverCrashedWorker(
 		worker,
 		pagePlaybackContext,
 	);
-	const currentContext = _getPlaybackContextFromUrl(window.location.href);
+	const currentContext = _getPagePlaybackContext();
 	const recoveryContextIsCurrent = !_isPlaybackContextMismatch(
 		recoveryContext,
 		currentContext,
@@ -5176,7 +5193,7 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 		}
 	};
 	const confirmReplacement = () => {
-		const currentContext = _getPlaybackContextFromUrl(window.location.href);
+		const currentContext = _getPagePlaybackContext();
 		const contextIsCurrent = !_isPlaybackContextMismatch(
 			recoveryContext,
 			currentContext,
@@ -5250,7 +5267,7 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			recoveryState.phase = "cancelled";
 			return;
 		}
-		const currentContext = _getPlaybackContextFromUrl(window.location.href);
+		const currentContext = _getPagePlaybackContext();
 		const contextIsCurrent = !_isPlaybackContextMismatch(
 			recoveryContext,
 			currentContext,
@@ -5595,6 +5612,8 @@ function _startWorkerWatchdog() {
 		lastCheckedAt = now;
 		if (typeof _checkUnhookedPlayer === "function")
 			runStep(_checkUnhookedPlayer);
+		if (typeof _checkMiniPlayerContext === "function")
+			runStep(_checkMiniPlayerContext);
 		if (typeof _checkPostAdRecoveryNotice === "function")
 			runStep(_checkPostAdRecoveryNotice);
 		if (typeof _checkpointPageDiagnostics === "function")
@@ -5652,7 +5671,7 @@ function _startWorkerWatchdog() {
 		let playbackStopped = false;
 		const workerContextIsCurrent = !_isPlaybackContextMismatch(
 			workerContext,
-			_getPlaybackContextFromUrl(window.location.href),
+			_getPagePlaybackContext(),
 		);
 		const workerContextIsActivePip = Boolean(
 			typeof _isActivePictureInPicturePlaybackContext === "function" &&
@@ -5788,7 +5807,7 @@ function _attemptPageSideFallbackTerminalRearm(
 		Number(recoveryState?.retiredThroughGeneration) || 0,
 		Number(recoveryState?.failedGeneration) || 0,
 	);
-	const currentContext = _getPlaybackContextFromUrl(window.location.href);
+	const currentContext = _getPagePlaybackContext();
 	const reloadAt = _getPlayerReloadAtForMediaKey(normalizedMediaKey);
 	const ownerHandoffId =
 		typeof priorAdOwner?.handoffId === "string" && priorAdOwner.handoffId
@@ -7093,8 +7112,7 @@ function _hookWorker() {
 					_postWorkerBridgeMessage(this, { key: "Ping", value: null });
 				} catch {}
 
-				const getCurrentPageContext = () =>
-					_getPlaybackContextFromUrl(window.location.href);
+				const getCurrentPageContext = () => _getPagePlaybackContext();
 				const normalizeMessagePlaybackContext = (
 					message: TTVABWorkerEventContext,
 				) =>
@@ -8935,21 +8953,7 @@ function _hookWorker() {
 						key: "UpdatePlayerIsPlaying",
 						value: __TTVAB_STATE__.PlayerIsPlaying,
 					});
-					_postWorkerBridgeMessage(this, {
-						key: "UpdatePageContext",
-						value: {
-							mediaType: __TTVAB_STATE__.PageMediaType,
-							channelName: __TTVAB_STATE__.PageChannel,
-							vodID: __TTVAB_STATE__.PageVodID,
-							mediaKey: __TTVAB_STATE__.PageMediaKey,
-							playbackContextGeneration: Math.max(
-								0,
-								Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
-							),
-							allowPreviewEmergencyAutoplayBackup:
-								__TTVAB_STATE__.AllowPreviewEmergencyAutoplayBackup === true,
-						},
-					});
+					_sendPageContextToWorker(this);
 					_postWorkerBridgeMessage(this, {
 						key: "UpdateCurrentAdContext",
 						value: {
@@ -9266,10 +9270,7 @@ function _getVodAdRequest(urlStr, mediaKeyOrResolver) {
 
 function _getPageVodAdMediaKey() {
 	const pageMediaKey = _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey);
-	if (
-		_getPlaybackContextFromUrl(window.location.href).MediaKey !== pageMediaKey
-	)
-		return null;
+	if (_getPagePlaybackContext().MediaKey !== pageMediaKey) return null;
 	if (typeof _getPlayerAndState === "function") {
 		try {
 			const { player, state } = _getPlayerAndState();

@@ -1209,7 +1209,7 @@ function _clearWorkerRecoveryNotice(mediaKey = null, reason = null) {
 }
 
 function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
-	const currentContext = _getPlaybackContextFromUrl(window.location.href);
+	const currentContext = _getPagePlaybackContext();
 	const isUnhooked = reason === "unhooked";
 	const isPostAd = reason === "post-ad";
 	const recoveryState = isUnhooked
@@ -1233,7 +1233,7 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 	const pageGeneration =
 		Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
 	const canRefresh = () => {
-		const context = _getPlaybackContextFromUrl(window.location.href);
+		const context = _getPagePlaybackContext();
 		const currentRecovery = isUnhooked
 			? _UnhookedPlayerState
 			: isPostAd

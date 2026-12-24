@@ -322,6 +322,62 @@ async function _servePagePlaylist({
 		});
 }
 
+const _HiddenPlayers = new Set<unknown>();
+const _HeldVisibleCommands = new Map<
+	unknown,
+	{ data: unknown; info: TTVABStreamInfo; cycleStartedAt: number }
+>();
+
+function _keepRecordingBufferOnReturn(e: MessageEvent<unknown>) {
+	const streamInfos = Object.values(
+		__TTVAB_STATE__.StreamInfos,
+	) as TTVABStreamInfo[];
+	for (const [id, held] of _HeldVisibleCommands) {
+		if (
+			streamInfos.includes(held.info) &&
+			held.info.VisibleAdStartedAt === held.cycleStartedAt
+		)
+			continue;
+		_HeldVisibleCommands.delete(id);
+		self.dispatchEvent(new MessageEvent("message", { data: held.data }));
+	}
+	const command = e.data as {
+		id?: unknown;
+		funcName?: unknown;
+		args?: unknown[];
+	} | null;
+	const id = command?.id;
+	if (command?.funcName === "delete") {
+		_HiddenPlayers.delete(id);
+		_HeldVisibleCommands.delete(id);
+		return;
+	}
+	if (command?.funcName !== "setVisible") return;
+	if (command.args?.[0] !== true) {
+		_HiddenPlayers.add(id);
+		_HeldVisibleCommands.delete(id);
+		return;
+	}
+	if (!_HiddenPlayers.has(id)) return;
+	const info =
+		"MediaSource" in self && streamInfos.find(_isServingRecordingBackup);
+	if (!info) {
+		_HiddenPlayers.delete(id);
+		return;
+	}
+	if (!_HeldVisibleCommands.has(id))
+		_log(
+			"[Recovery] Back in view while the channel's recording plays; the player keeps its buffer",
+			"info",
+		);
+	_HeldVisibleCommands.set(id, {
+		data: command,
+		info,
+		cycleStartedAt: info.VisibleAdStartedAt,
+	});
+	e.stopImmediatePropagation?.();
+}
+
 function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 	_declareState(self);
 	Object.assign(__TTVAB_STATE__, seed.state);
@@ -329,7 +385,10 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 	const loggedRejectedCommandKeys = new Set<string>();
 	const handleCommand = (e: MessageEvent<unknown>) => {
 		const message = _getWorkerBridgeMessage(e.data);
-		if (!message) return;
+		if (!message) {
+			_keepRecordingBufferOnReturn(e);
+			return;
+		}
 
 		e.stopImmediatePropagation?.();
 		if (!_isWorkerCommand(message)) {
