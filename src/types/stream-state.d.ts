@@ -59,7 +59,7 @@ type TTVABBackupSelection = {
 	identity: string;
 	sequence: number;
 	refreshedSequence: number;
-	adsAt?: number;
+	lostAt?: number;
 };
 
 type TTVABBackupSearchResult = {
@@ -93,6 +93,7 @@ type TTVABNoBackupRecoveryCandidate = {
 	lastProbeAt: number;
 	cleanStartedAt: number;
 	cleanMediaSequence: number | null;
+	confirmingCleanAt?: number;
 	releasedWindow?: TTVABReleasedLiveWindow | null;
 };
 
@@ -112,6 +113,8 @@ type TTVABNativePlaylistEdge = {
 	currentFrom: number;
 	currentAt: number;
 	movedAt: number;
+	recountedFrom: number;
+	refusedJoinUrl: string | null;
 };
 
 type TTVABNativeQualityWatch = {
@@ -261,12 +264,14 @@ type TTVABRestartJoin = {
 	step: number;
 	startOffsetMs: number;
 	clockShift: number;
+	changesQuality?: boolean;
 };
 
 type TTVABNativeCatchUp = {
 	reloadConfirmation: TTVABNativeReloadConfirmation | null;
 	restartJoin: TTVABRestartJoin | null;
 	provenJoin: TTVABRestartJoin | null;
+	hasCheckedQuality: boolean;
 	overlapSequence: number | null;
 	probeDeadlineAt: number;
 	deadlineAt: number;

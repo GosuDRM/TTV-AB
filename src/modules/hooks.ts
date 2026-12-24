@@ -818,6 +818,8 @@ function _isPlaylistRequest(url) {
 	);
 }
 
+const _NATIVE_PLAYLIST_REPEAT_MS = 60000;
+
 function _hookWorkerFetch() {
 	_log("Installing worker fetch hook", "info");
 	const nativeFetch = fetch;
@@ -1352,6 +1354,43 @@ function _hookWorkerFetch() {
 			assertRequestCurrent();
 			return null;
 		}
+	};
+	const latestNativePlaylists = new WeakMap<
+		TTVABStreamInfo,
+		{ key: string; text: string; at: number; pageGeneration: number }
+	>();
+	const repeatNativePlaylist = (
+		info: TTVABStreamInfo | null,
+		key: string,
+		response: Response,
+	) => {
+		const latest = info && latestNativePlaylists.get(info);
+		if (
+			response.status < 500 ||
+			latest?.key !== key ||
+			Date.now() - latest.at >= _NATIVE_PLAYLIST_REPEAT_MS ||
+			latest.pageGeneration !==
+				(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) ||
+			__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
+			info.MediaType !== "live" ||
+			!(info.IsShowingAd || info.IsHoldingBackupAfterAd) ||
+			!["backup", "hold"].includes(info._LastServedPlaylistKind) ||
+			!_isPageMediaOwnerCurrent(info.MediaKey, latest.pageGeneration)
+		)
+			return response;
+		_log(
+			`[Trace] Twitch's playlist server answered HTTP ${response.status} during the break; going on with its list from ${((Date.now() - latest.at) / 1000).toFixed(1)}s ago`,
+			"warning",
+		);
+		return Object.defineProperties(
+			new Response(latest.text, {
+				headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+			}),
+			{
+				url: { value: response.url },
+				redirected: { value: response.redirected },
+			},
+		);
 	};
 	const pictureByPicturePlaylists = new Map<
 		string,
@@ -2876,7 +2915,7 @@ function _hookWorkerFetch() {
 				}
 				if (!initialSmallPlayer)
 					requestStartInfo?._RecordingBackup?.checkController?.abort();
-				const response = await realFetch.apply(
+				const upstreamResponse = await realFetch.apply(
 					this,
 					getFetchArgs(
 						resource,
@@ -2885,6 +2924,14 @@ function _hookWorkerFetch() {
 						_getEmptyHoldUpstreamUrl(requestStartInfo, url),
 					),
 				);
+				const response =
+					initialSmallPlayer || pictureByPicturePlaylists.has(playlistKey)
+						? upstreamResponse
+						: repeatNativePlaylist(
+								requestStartInfo,
+								playlistKey,
+								upstreamResponse,
+							);
 				if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) {
 					if (response.status === 200 && requestStartInfo) {
 						reportPlaybackWorkerObserved(
@@ -2959,6 +3006,14 @@ function _hookWorkerFetch() {
 							throw _createRequestAbortError(mediaRequestSignal);
 						}
 					}
+					if (responseInfo && response === upstreamResponse)
+						latestNativePlaylists.set(responseInfo, {
+							key: playlistKey,
+							text,
+							at: Date.now(),
+							pageGeneration:
+								Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+						});
 					const responseMediaKey = _normalizeMediaKey(responseInfo?.MediaKey);
 					const responseHasExactActiveAdContext = Boolean(
 						responseInfo &&
@@ -3005,7 +3060,9 @@ function _hookWorkerFetch() {
 							text,
 							realFetch,
 							mediaRequestSignal,
-							requestStartContext,
+							response === upstreamResponse
+								? requestStartContext
+								: { ...requestStartContext, isRepeatedPlaylist: true },
 						);
 						if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) {
 							return returnNativeMediaResponse();
@@ -7299,6 +7356,15 @@ function _hookWorker() {
 								this.__TTVABPlaybackPageContext = observedPageContext;
 							}
 							_promoteTrackedWorker(this);
+							if (
+								data.serving?.served &&
+								typeof _noteServedHoldTail === "function"
+							)
+								_noteServedHoldTail(
+									data.serving.served,
+									this,
+									observedContext.MediaKey,
+								);
 							if (typeof _recordPlaybackServedDiagnostic === "function")
 								_recordPlaybackServedDiagnostic({
 									...data.serving,

@@ -1194,6 +1194,234 @@ describe("first playlist after a player restart", () => {
 	});
 });
 
+describe("a quality Twitch recounted while another one was watched", () => {
+	const ahead = 5;
+	const recounted = (
+		newestRaw: number,
+		{
+			offered = 2490,
+			movedMs = ahead * segmentMs - 1175,
+			count = 14,
+			quality = "360p",
+		} = {},
+	) => {
+		const first = newestRaw - count + 1;
+		return [
+			"#EXTM3U",
+			"#EXT-X-VERSION:6",
+			"#EXT-X-TARGETDURATION:6",
+			`#EXT-X-MEDIA-SEQUENCE:${first}`,
+			`#EXT-X-TWITCH-LIVE-SEQUENCE:${first > offered ? first : first - ahead}`,
+			...Array.from({ length: count }, (_, index) => {
+				const raw = first + index;
+				const live = raw > offered ? raw : raw - ahead;
+				return [
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date(streamStart + (raw - ahead) * segmentMs + shiftMs + movedMs).toISOString()}`,
+					`#EXTINF:${segmentMs / 1000},live`,
+					segmentUrl(quality, live),
+				];
+			}).flat(),
+			`#EXT-X-TWITCH-PREFETCH:${segmentUrl(quality, newestRaw + 1)}`,
+			`#EXT-X-TWITCH-PREFETCH:${segmentUrl(quality, newestRaw + 2)}`,
+		].join("\n");
+	};
+	const watch = async (options = {}) => {
+		const f = setup({ restarted: false, ...options });
+		const watched = (live: number) =>
+			list("720p", live, { shift: shiftMs, offset: ahead, count: 14 });
+		await f.settle(
+			f.ask(list("360p", 2483, { shift: shiftMs, offset: ahead, count: 8 })),
+		);
+		let served = "";
+		for (let live = 2484; live <= 2498; live++) {
+			await vi.advanceTimersByTimeAsync(segmentMs);
+			served = (await f.settle(f.ask(watched(live), { url: hdUrl }))).value;
+		}
+		f.log.mockClear();
+		return { ...f, watched, place: positions(served).get(2498) };
+	};
+
+	it.each([
+		["the segment after the last one served", 2499, "2499", 1],
+		["the last served segment", 2498, "2498", 0],
+	])("continues with %s", async (_case, newest, first, step) => {
+		const f = await watch();
+		const { value } = await f.settle(f.ask(recounted(newest)));
+		expect(segments(value)).toEqual([`360p-${first}`]);
+		expect(positions(value).get(Number(first))).toEqual({
+			sequence: (f.place?.sequence || 0) + step,
+			discontinuity: f.place?.discontinuity,
+		});
+		expect(f.checks()).toHaveLength(1);
+		expect(f.fileRequests().map(({ url }) => url)).toEqual([
+			segmentUrl("720p", 2498),
+			segmentUrl("360p", newest),
+		]);
+	});
+
+	it("keeps every later list and the way back in the same places", async () => {
+		const f = await watch();
+		const offset = (f.place?.sequence || 0) - 2498;
+		for (let newest = 2499; newest < 2520; newest++) {
+			const { value } = await f.settle(f.ask(recounted(newest)));
+			const places = positions(value);
+			expect(segments(value).at(-1)).toBe(`360p-${newest}`);
+			for (const [live, { sequence }] of places)
+				expect(sequence - live).toBe(offset);
+			await vi.advanceTimersByTimeAsync(segmentMs);
+		}
+		expect(f.checks()).toHaveLength(1);
+		const back = await f.settle(f.ask(f.watched(2520), { url: hdUrl }));
+		expect(segments(back.value).at(-1)).toBe("720p-2520");
+		expect(positions(back.value).get(2520)?.sequence).toBe(2520 + offset);
+	});
+
+	it("waits for a list that reaches the last served segment", async () => {
+		const f = await watch();
+		f.lists.push(recounted(2497), recounted(2498));
+		const { value } = await f.settle(f.ask(recounted(2497)));
+		expect(segments(value)).toEqual(["360p-2498"]);
+		expect(f.checks()).toHaveLength(1);
+	});
+
+	it.each([
+		[
+			"another number",
+			(f: Awaited<ReturnType<typeof watch>>) => f.file(2499, 2499, 2494),
+		],
+		[
+			"another time",
+			(f: Awaited<ReturnType<typeof watch>>) => f.file(2499, 2499.1),
+		],
+		["nothing readable", () => Buffer.from("missing")],
+	])("keeps the old places when the file shows %s", async (_case, answer) => {
+		const f = await watch();
+		f.files["360p-2499"] = () =>
+			new Response(answer(f).subarray(0, 4096), { status: 206 });
+		const { value } = await f.settle(f.ask(recounted(2499)));
+		expect(segments(value)).not.toEqual(["360p-2499"]);
+		expect(f.checks()).toHaveLength(1);
+		const files = f.fileRequests().length;
+		await f.settle(f.ask(recounted(2499)));
+		expect(f.fileRequests()).toHaveLength(files);
+	});
+
+	it.each([
+		["HEVC", { codec: hevc }],
+		["a quality with another codec", { lowCodec: hevc }],
+	])("reads no files for %s", async (_case, options) => {
+		const f = await watch(options);
+		await f.settle(f.ask(recounted(2499))).catch(() => {});
+		expect(f.fileRequests()).toEqual([]);
+	});
+
+	it.each([
+		[
+			"during a new break",
+			(f: Awaited<ReturnType<typeof watch>>) => {
+				f.info.IsShowingAd = true;
+			},
+		],
+		[
+			"while a replacement holds",
+			(f: Awaited<ReturnType<typeof watch>>) => {
+				f.info.IsHoldingBackupAfterAd = true;
+			},
+		],
+		[
+			"after a hold",
+			(f: Awaited<ReturnType<typeof watch>>) => {
+				f.info._LivePlaylistTimeline.afterHold = true;
+			},
+		],
+	])("leaves the numbering to the other rules %s", async (_case, change) => {
+		const f = await watch();
+		change(f);
+		const nativeCatchUp = {
+			restartJoin: null,
+			provenJoin: null,
+			hasCheckedQuality: false,
+		};
+		f.context._noteNativePlaylistEdge(f.info, lowUrl, recounted(2499));
+		try {
+			f.context._applyPlaylistContinuity(
+				f.info,
+				lowUrl,
+				recounted(2499),
+				null,
+				{ nativeCatchUp },
+			);
+		} catch {}
+		expect(nativeCatchUp.restartJoin).toBeNull();
+	});
+
+	it("answers a request that began before another one ended the break", async () => {
+		const f = await watch();
+		const attempt = f.context._processM3U8Attempt;
+		f.context._processM3U8Attempt = (...args: unknown[]) => {
+			for (const value of args)
+				if (value && typeof value === "object" && "hasCheckedQuality" in value)
+					Object.assign(value, { cycleStartedAt: f.cycleStartedAt });
+			return attempt(...args);
+		};
+		const { value } = await f.settle(f.ask(recounted(2499)));
+		expect(segments(value)).toEqual(["360p-2499"]);
+	});
+
+	it("stops with the request while the files are read", async () => {
+		const f = await watch();
+		const player = new AbortController();
+		f.files["360p-2499"] = () => {
+			player.abort();
+			return new Response("");
+		};
+		await expect(
+			f.settle(f.ask(recounted(2499), { signal: player.signal })),
+		).rejects.toMatchObject({ name: "AbortError" });
+	});
+
+	it("reads the files once while the list stays behind the served video", async () => {
+		const f = await watch();
+		f.files["360p-2498"] = () => new Response("missing", { status: 206 });
+		f.lists.push(recounted(2498));
+		for (let index = 0; index < 3; index++)
+			await expect(f.settle(f.ask(recounted(2498)))).rejects.toThrow(
+				"behind the served broadcast time",
+			);
+		expect(f.fileRequests()).toHaveLength(2);
+		const { value } = await f.settle(f.ask(recounted(2499)));
+		expect(segments(value)).toEqual(["360p-2499"]);
+		expect(f.fileRequests()).toHaveLength(4);
+	});
+
+	it("reads no files when Twitch recounts the watched quality itself", async () => {
+		const f = await watch();
+		for (let newest = 2503; newest < 2522; newest++) {
+			const { value } = await f.settle(
+				f.ask(recounted(newest, { offered: 2505, quality: "720p" }), {
+					url: hdUrl,
+				}),
+			);
+			expect(segments(value).at(-1)).toBe(
+				`720p-${newest > 2505 ? newest : newest - ahead}`,
+			);
+			await vi.advanceTimersByTimeAsync(segmentMs);
+		}
+		expect(f.fileRequests()).toEqual([]);
+	});
+
+	it("reads no files while a quality still matches the watched one", async () => {
+		const f = await watch();
+		const { value } = await f.settle(
+			f.ask(list("360p", 2499, { shift: shiftMs, offset: ahead, count: 14 })),
+		);
+		expect(positions(value).get(2499)?.sequence).toBe(
+			(f.place?.sequence || 0) + 1,
+		);
+		expect(f.fileRequests()).toEqual([]);
+	});
+});
+
 describe("segment file stamps", () => {
 	const parse = (bytes: Uint8Array) => {
 		const { context } = setup();

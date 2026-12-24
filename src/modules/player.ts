@@ -267,6 +267,7 @@ const _InAdFreezeState = {
 	actionCount: 0,
 	pausedAfterDraining: false,
 	refilledAt: 0,
+	playingSince: 0,
 };
 const _AdRebufferState = {
 	mediaKey: null as string | null,
@@ -330,6 +331,7 @@ function _resetInAdFreezeState(mediaKey = null) {
 	_InAdFreezeState.actionCount = 0;
 	_InAdFreezeState.pausedAfterDraining = false;
 	_InAdFreezeState.refilledAt = 0;
+	_InAdFreezeState.playingSince = 0;
 }
 function _resetHiddenCleanLiveStallState(mediaKey = null) {
 	_HiddenCleanLiveStallState.mediaKey = _normalizeMediaKey(mediaKey);
@@ -8041,6 +8043,8 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 	)
 		_InAdFreezeState.refilledAt ||= now;
 	else _InAdFreezeState.refilledAt = 0;
+	if (video.paused) _InAdFreezeState.playingSince = 0;
+	else _InAdFreezeState.playingSince ||= now;
 	if (_InAdFreezeState.firstFrozenAt === 0) {
 		_InAdFreezeState.firstFrozenAt = now;
 		_InAdFreezeState.lastCurrentTime = currentTime;
@@ -8049,7 +8053,7 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 	const frozenMs = now - _InAdFreezeState.firstFrozenAt;
 	const actionDue =
 		!video.paused &&
-		frozenMs >= _IN_AD_FREEZE_DETECT_MS &&
+		now - _InAdFreezeState.playingSince >= _IN_AD_FREEZE_DETECT_MS &&
 		now - _InAdFreezeState.lastActionAt >= _IN_AD_FREEZE_ACTION_REPEAT_MS;
 	const atBufferedHole =
 		frozenMs >= _IN_AD_HOLE_SKIP_MS &&
@@ -8129,6 +8133,149 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 		...(safeChannel ? { channel: safeChannel } : {}),
 		...(safeMediaKey ? { mediaKey: safeMediaKey } : {}),
 	});
+}
+
+const _HOLD_TAIL_RATE = 4;
+const _HOLD_TAIL_READY_SECONDS = 3;
+const _HOLD_TAIL_MIN_SECONDS = 0.75;
+const _HOLD_TAIL_END_SECONDS = 0.25;
+const _HOLD_TAIL_SETTLED_SECONDS = 8;
+const _HOLD_TAIL_GAP_SECONDS = 0.3;
+const _HOLD_TAIL_DEADLINE_MS = 6000;
+
+const _HoldTailState = {
+	mediaKey: null as string | null,
+	videoRef: null as WeakRef<HTMLVideoElement> | null,
+	source: "",
+	startsAt: 0,
+	stop: null as (() => void) | null,
+};
+
+function _clearHoldTail() {
+	_HoldTailState.stop?.();
+	_HoldTailState.mediaKey = null;
+	_HoldTailState.videoRef = null;
+	_HoldTailState.source = "";
+	_HoldTailState.startsAt = 0;
+}
+
+function _noteServedHoldTail(served, worker, mediaKey) {
+	const safeMediaKey = _normalizeMediaKey(mediaKey);
+	if (
+		!safeMediaKey ||
+		safeMediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
+		(served === "hold") === (_HoldTailState.mediaKey === safeMediaKey)
+	)
+		return;
+	const { player } = _getPlayerAndState();
+	if (!player || _getPlayerCore(player)?.worker !== worker) return;
+	const video = player.getHTMLVideoElement?.() || null;
+	const hold = { ..._HoldTailState };
+	_clearHoldTail();
+	if (!(video instanceof HTMLVideoElement)) return;
+	const currentTime = Number(video.currentTime) || 0;
+	const source = String(video.currentSrc || video.src || "");
+	const bufferedEnd = _getContiguousBufferedEnd(video, currentTime);
+	if (served === "hold") {
+		_HoldTailState.mediaKey = safeMediaKey;
+		_HoldTailState.videoRef = new WeakRef(video);
+		_HoldTailState.source = source;
+		_HoldTailState.startsAt = Math.max(currentTime, bufferedEnd);
+		return;
+	}
+	if (
+		hold.videoRef?.deref() === video &&
+		hold.source === source &&
+		currentTime - hold.startsAt >= _HOLD_TAIL_SETTLED_SECONDS
+	)
+		_skipHoldTail(video, safeMediaKey, source, bufferedEnd);
+}
+
+function _getVideoAfterHold(video, endsAt) {
+	const end = _getContiguousBufferedEnd(video, video.currentTime);
+	if (end < endsAt - 0.1) return 0;
+	try {
+		for (let bi = 0; bi < video.buffered.length; bi++) {
+			const gap = video.buffered.start(bi) - end;
+			if (gap > 0 && gap <= _HOLD_TAIL_GAP_SECONDS)
+				return video.buffered.end(bi) - endsAt;
+		}
+	} catch {}
+	return end - endsAt;
+}
+
+function _skipHoldTail(video, mediaKey, source, endsAt) {
+	const deadline = Date.now() + _HOLD_TAIL_DEADLINE_MS;
+	let startedAt = 0;
+	let previousRate = 0;
+	let timer = null;
+	const hideOwnRateChange = (event) => {
+		if (event.target !== video) return;
+		event.stopImmediatePropagation();
+		if (previousRate <= 0)
+			document.removeEventListener("ratechange", hideOwnRateChange, true);
+	};
+	const stop = () => {
+		clearTimeout(timer);
+		document.removeEventListener("visibilitychange", stop);
+		if (_HoldTailState.stop === stop) _HoldTailState.stop = null;
+		if (previousRate <= 0) return;
+		const restoredRate = previousRate;
+		previousRate = 0;
+		if (video.playbackRate === _HOLD_TAIL_RATE) {
+			video.playbackRate = restoredRate;
+			setTimeout(
+				() =>
+					document.removeEventListener("ratechange", hideOwnRateChange, true),
+				1000,
+			);
+		} else document.removeEventListener("ratechange", hideOwnRateChange, true);
+		_log(
+			`Real video was ready, so the last ${(video.currentTime - startedAt).toFixed(1)}s of blank video played faster`,
+			"info",
+		);
+	};
+	const step = () => {
+		const remaining = endsAt - video.currentTime;
+		if (
+			remaining <= _HOLD_TAIL_END_SECONDS ||
+			(!previousRate && remaining < _HOLD_TAIL_MIN_SECONDS) ||
+			(previousRate > 0 && video.playbackRate !== _HOLD_TAIL_RATE) ||
+			Date.now() >= deadline ||
+			!video.isConnected ||
+			video.paused ||
+			video.ended ||
+			video.seeking ||
+			String(video.currentSrc || video.src || "") !== source ||
+			mediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
+			_isNativeDocumentHidden()
+		) {
+			stop();
+			return;
+		}
+		if (
+			!previousRate &&
+			video.playbackRate > 0 &&
+			_getVideoAfterHold(video, endsAt) >= _HOLD_TAIL_READY_SECONDS
+		) {
+			startedAt = video.currentTime;
+			previousRate = video.playbackRate;
+			document.addEventListener("ratechange", hideOwnRateChange, true);
+			video.playbackRate = _HOLD_TAIL_RATE;
+		}
+		timer = setTimeout(
+			step,
+			previousRate
+				? Math.min(
+						50,
+						((remaining - _HOLD_TAIL_END_SECONDS) * 1000) / _HOLD_TAIL_RATE,
+					)
+				: 50,
+		);
+	};
+	_HoldTailState.stop = stop;
+	document.addEventListener("visibilitychange", stop);
+	step();
 }
 
 function _resetAdRebufferState(mediaKey = null, cycleStartedAt = 0) {

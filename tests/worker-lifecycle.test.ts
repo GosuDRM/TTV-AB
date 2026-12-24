@@ -14640,17 +14640,33 @@ describe("injected worker ad playlist validation", () => {
 			}
 		});
 
-		it.each<[string, () => Response]>([
-			["an HTTP 503", () => new Response("", { status: 503 })],
+		it.each<[string, string, () => Response, string, number]>([
 			[
+				"serves the backup after",
+				"an HTTP 503",
+				() => new Response("", { status: 503 }),
+				"backup",
+				250,
+			],
+			[
+				"returns",
+				"an HTTP 404",
+				() => new Response("", { status: 404 }),
+				"failed",
+				0,
+			],
+			[
+				"returns",
 				"a network error",
 				() => {
 					throw new TypeError("network error");
 				},
+				"failed",
+				0,
 			],
 		])(
-			"returns %s from Twitch's playlist mid-break without waiting",
-			async (_fault, fault) => {
+			"%s %s from Twitch's playlist mid-break without waiting",
+			async (_outcome, _fault, fault, expected, limitMs) => {
 				let armed = false;
 				const f = setup((url, _options, f) =>
 					armed && isNative(url, f) ? fault() : undefined,
@@ -14658,7 +14674,7 @@ describe("injected worker ad playlist validation", () => {
 				try {
 					await serveBackupMidBreak(f);
 					armed = true;
-					expect((await timePoll(f, 0)).served).toBe("failed");
+					expect((await timePoll(f, limitMs)).served).toBe(expected);
 				} finally {
 					f.harness.restore();
 					vi.clearAllTimers();

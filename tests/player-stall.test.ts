@@ -2231,6 +2231,40 @@ describe("_checkInAdPlayheadFreeze", () => {
 		expect(state.actionCount).toBeLessThanOrEqual(2);
 	});
 
+	it.each([
+		["a long pause by Twitch's player", true],
+		["playing all along", false],
+	] as const)(
+		"counts a freeze only from when the player tries to play, after %s",
+		(_name, paused) => {
+			const { video } = makeRangesVideo([[0, 40]], 20);
+			let isPaused = paused;
+			Object.defineProperty(video, "paused", {
+				get: () => isPaused,
+				configurable: true,
+			});
+			const player = { getHTMLVideoElement: () => video };
+			const nowSpy = vi.spyOn(Date, "now");
+			for (let tick = 0; tick <= 20; tick++) {
+				nowSpy.mockReturnValue(100000 + tick * 600);
+				check()(player);
+			}
+			expect(playerTaskCalls).toHaveLength(paused ? 0 : 2);
+			if (!paused) return;
+			isPaused = false;
+			for (let tick = 21; tick <= 28; tick++) {
+				nowSpy.mockReturnValue(100000 + tick * 600);
+				check()(player);
+			}
+			expect(playerTaskCalls).toEqual([]);
+			for (let tick = 29; tick <= 31; tick++) {
+				nowSpy.mockReturnValue(100000 + tick * 600);
+				check()(player);
+			}
+			expect(playerTaskCalls).toEqual([[true, false]]);
+		},
+	);
+
 	it("acts despite a slow currentTime trickle from a wedged decoder (issue #39 photo-finish reset)", () => {
 		const { video } = makeRangesVideo([[1400, 1463.966]], 1463.93);
 		let ct = 1463.93;
@@ -2247,6 +2281,232 @@ describe("_checkInAdPlayheadFreeze", () => {
 			ct += 0.02;
 		}
 		expect(playerTaskCalls).toEqual([[true, false]]);
+	});
+});
+
+describe("blank video left over once real video is ready", () => {
+	const mediaKey = "live:testchannel";
+	const worker = {};
+	let savedLookup: unknown;
+	let savedHidden: unknown;
+	let video: HTMLVideoElement;
+	let end: number;
+	let gap: [number, number] | null;
+	let rate: number;
+	let rates: number[];
+	let paused: boolean;
+	let source: string;
+	let hidden: boolean;
+	let now: number;
+	let seen: number;
+	let logs: string[];
+	const onRateChange = () => seen++;
+
+	const note = (served: string, from: object = worker, key = mediaKey) =>
+		T<(served: string, worker: object, mediaKey: string) => void>(
+			"_noteServedHoldTail",
+		)(served, from, key);
+	const play = async (milliseconds: number) => {
+		for (let passed = 0; passed < milliseconds; passed += 10) {
+			if (!paused) now += rate / 100;
+			await vi.advanceTimersByTimeAsync(10);
+		}
+	};
+	const setRate = (value: number) => {
+		if (value === rate) return;
+		rate = value;
+		rates.push(value);
+		video.dispatchEvent(new Event("ratechange"));
+	};
+	const playHold = async (seconds = 20) => {
+		note("hold");
+		end = 10 + seconds + 4;
+		now = 10 + seconds;
+		await vi.advanceTimersByTimeAsync(1000);
+	};
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		savedLookup = g._getPlayerAndState;
+		savedHidden = g._isNativeDocumentHidden;
+		video = document.createElement("video");
+		document.body.appendChild(video);
+		end = 10;
+		gap = null;
+		now = 9;
+		rate = 1;
+		rates = [];
+		paused = false;
+		source = "blob:first";
+		hidden = false;
+		seen = 0;
+		logs = [];
+		for (const [name, get, set] of [
+			["currentTime", () => now],
+			["paused", () => paused],
+			["ended", () => false],
+			["seeking", () => false],
+			["currentSrc", () => source],
+			["playbackRate", () => rate, setRate],
+			[
+				"buffered",
+				() =>
+					({
+						length: gap ? 2 : 1,
+						start: (index: number) => (index ? gap?.[1] : 0),
+						end: (index: number) => (index || !gap ? end : gap[0]),
+					}) as TimeRanges,
+			],
+		] as Array<[string, () => unknown, ((value: number) => void)?]>)
+			Object.defineProperty(video, name, { configurable: true, get, set });
+		video.addEventListener("ratechange", onRateChange);
+		g._isNativeDocumentHidden = () => hidden;
+		g._log = (message: string) => logs.push(message);
+		g._getPlayerAndState = () => ({
+			player: { getHTMLVideoElement: () => video, core: { worker } },
+			state: {},
+		});
+		(g.__TTVAB_STATE__ as Record<string, unknown>).PageMediaKey = mediaKey;
+	});
+
+	afterEach(() => {
+		T<() => void>("_clearHoldTail")();
+		video.remove();
+		g._getPlayerAndState = savedLookup;
+		g._isNativeDocumentHidden = savedHidden;
+		vi.useRealTimers();
+	});
+
+	it("plays it faster and returns to the normal speed before the real video", async () => {
+		await playHold();
+		const blankEnd = end;
+		note("backup");
+		await play(500);
+		expect(rates).toEqual([]);
+		end = blankEnd + 2.9;
+		await play(500);
+		expect(rates).toEqual([]);
+		end = blankEnd + 3;
+		await play(100);
+		expect(rates).toEqual([4]);
+		while (rate === 4) await play(10);
+		expect(rates).toEqual([4, 1]);
+		expect(now).toBeLessThan(blankEnd);
+		expect(now).toBeGreaterThan(blankEnd - 0.5);
+		await play(3000);
+		expect(rates).toEqual([4, 1]);
+		expect(logs).toEqual([
+			expect.stringMatching(
+				/^Real video was ready, so the last 2\.\ds of blank video played faster$/,
+			),
+		]);
+	});
+
+	it.each([
+		[0, 0.07, true],
+		[0, 0.3, true],
+		[2, 0.07, true],
+		[0, 0.4, false],
+		[-1, 0.07, false],
+	])(
+		"with a gap %d s after the blank video, %d s long, plays it faster=%s",
+		async (after, length, faster) => {
+			await playHold();
+			const blankEnd = end;
+			note("backup");
+			gap = [blankEnd + after, blankEnd + after + length];
+			end = blankEnd + 2.9;
+			await play(200);
+			expect(rates).toEqual([]);
+			end = blankEnd + 5;
+			await play(100);
+			expect(rates).toEqual(faster ? [4] : []);
+			if (!faster) return;
+			while (rate === 4) await play(10);
+			expect(rates).toEqual([4, 1]);
+			expect(now).toBeLessThan(blankEnd);
+		},
+	);
+
+	it("keeps its own speed changes from Twitch's player and passes on all others", async () => {
+		await playHold();
+		note("native");
+		end += 5;
+		await play(200);
+		expect(rates).toEqual([4]);
+		expect(seen).toBe(0);
+		while (rate === 4) await play(10);
+		expect(seen).toBe(0);
+		await play(1200);
+		setRate(1.5);
+		expect(seen).toBe(1);
+	});
+
+	it.each([
+		"pause",
+		"hidden tab",
+		"new source",
+		"new channel",
+		"another hold",
+		"removed player",
+	])("returns to the normal speed at once on a %s", async (change) => {
+		await playHold();
+		note("backup");
+		end += 5;
+		await play(100);
+		expect(rates).toEqual([4]);
+		if (change === "pause") paused = true;
+		if (change === "hidden tab") {
+			hidden = true;
+			document.dispatchEvent(new Event("visibilitychange"));
+		}
+		if (change === "new source") source = "blob:second";
+		if (change === "new channel")
+			(g.__TTVAB_STATE__ as Record<string, unknown>).PageMediaKey =
+				"live:otherchannel";
+		if (change === "another hold") note("hold");
+		if (change === "removed player") video.remove();
+		await play(60);
+		expect(rates).toEqual([4, 1]);
+		await play(3000);
+		expect(rates).toEqual([4, 1]);
+	});
+
+	it("leaves a speed set by someone else alone", async () => {
+		await playHold();
+		note("backup");
+		end += 5;
+		await play(100);
+		setRate(1.25);
+		await play(3000);
+		expect(rates).toEqual([4, 1.25]);
+	});
+
+	it.each([
+		"too little of the hold played",
+		"another worker",
+		"another channel",
+		"a new source since the hold",
+		"nothing buffered in time",
+		"almost nothing left",
+	])("plays on normally with %s", async (reason) => {
+		await playHold(reason === "too little of the hold played" ? 7 : 20);
+		if (reason === "a new source since the hold") source = "blob:second";
+		if (reason === "almost nothing left") now = end - 0.7;
+		note(
+			"backup",
+			reason === "another worker" ? {} : worker,
+			reason === "another channel" ? "live:otherchannel" : mediaKey,
+		);
+		if (reason === "nothing buffered in time") {
+			paused = false;
+			now -= 10;
+			await play(6100);
+		}
+		end += 5;
+		await play(3000);
+		expect(rates).toEqual([]);
+		expect(logs).toEqual([]);
 	});
 });
 

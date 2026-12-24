@@ -1470,13 +1470,15 @@ describe("checks between player requests while a recording is playing", () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		expect(f.info.NativeRecoveryCleanCount).toBe(2);
 		expect(f.info.IsHoldingBackupAfterAd).toBe(true);
-		await f.check(fetch);
+		const again = f.check(fetch);
+		for (let i = 0; i < 4; i++) await f.advance(2000);
+		await again;
 		expect(fetch).toHaveBeenCalledTimes(2);
-		await f.advance(2000);
+		expect(f.info.NativeRecoveryCleanCount).toBe(2);
 		expect(await f.probe(fetch)).toBe(true);
 	});
 
-	it("looks at the other qualities with each of these checks", async () => {
+	it("keeps looking at the other qualities until the player's request returns", async () => {
 		const f = await holding();
 		const otherUrls = [720, 480].map((height) =>
 			nativeUrl.replace("https://", `https://q${height}.`),
@@ -1492,9 +1494,12 @@ describe("checks between player requests while a recording is playing", () => {
 		const done = f.check(fetch);
 		for (let i = 0; i < 4; i++) await f.advance(2000);
 		await done;
-		for (const url of [nativeUrl, ...otherUrls])
+		for (const [url, count] of [
+			[nativeUrl, 2],
+			...otherUrls.map((url) => [url, 4] as const),
+		] as const)
 			expect(fetch.mock.calls.filter(([asked]) => asked === url)).toHaveLength(
-				2,
+				count,
 			);
 		expect(
 			otherUrls.map((url) => f.context._isNativeQualityConfirmed(f.info, url)),
