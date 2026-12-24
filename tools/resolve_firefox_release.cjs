@@ -2,7 +2,6 @@ const { execFileSync } = require("node:child_process");
 
 const BROWSER_SPECIFIC_FILES = new Set([
 	".github/workflows/release.yml",
-	"biome.json",
 	"build.ts",
 	"manifest.json",
 	"src/popup/popup.js",

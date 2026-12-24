@@ -1,5 +1,4 @@
 // TTV AB - Translations
-// biome-ignore lint/correctness/noUnusedVariables: referenced by popup.js via shared non-module script scope
 const TRANSLATIONS = {
     // eslint-disable-line no-unused-vars
     en: {

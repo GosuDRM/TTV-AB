@@ -56,7 +56,6 @@ const SOURCE_ARCHIVE_ENTRIES = [
 	"tsconfig.modules.json",
 	"tsconfig.runtime.json",
 	"build.ts",
-	"biome.json",
 	"vitest.config.mts",
 	".gitignore",
 	".editorconfig",
