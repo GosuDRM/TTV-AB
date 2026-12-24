@@ -962,6 +962,7 @@ function _hookWorkerFetch() {
 					(Number(left.attrs["FRAME-RATE"]) || 0),
 		);
 		const qualityResults = new Map();
+		let confirmedBeforeReturn = 0;
 		const qualityCandidates = candidates.slice(0, 12);
 		const waitForMaster = async () => {
 			const readyAt = await masterReady;
@@ -998,6 +999,12 @@ function _hookWorkerFetch() {
 					)
 				) {
 					recordResult("external-media");
+					continue;
+				}
+				if (_isNativeQualityConfirmed(info, candidateUrl)) {
+					confirmedBeforeReturn++;
+					recordResult("clean");
+					selectedVariants.set(index, candidateUrl);
 					continue;
 				}
 				let result = "clean";
@@ -1037,21 +1044,15 @@ function _hookWorkerFetch() {
 							result = "deadline";
 							break;
 						}
-						const text =
-							_releaseFinishedNativeAds(info, probedText)?.text ?? probedText;
-						const sequence = _parsePlaylistFirstMediaSequence(text);
-						if (
-							_hasPlaylistAdMarkers(text) ||
-							_hasExplicitAdMetadata(text) ||
-							_playlistHasKnownAdSegments(text)
-						)
-							result = "ad-marked";
-						else if (!_playlistHasMediaSegments(text, true) || sequence == null)
-							result = "unplayable";
-						else if (previousSequence != null && sequence < previousSequence)
-							result = "rewound";
+						const check = _checkNativeQuality(
+							info,
+							candidateUrl,
+							probedText,
+							previousSequence,
+						);
+						result = check.result;
 						if (result !== "clean") break;
-						previousSequence = sequence;
+						previousSequence = check.sequence;
 					}
 				} catch {
 					if (masterReady && !(await waitForMaster())) return;
@@ -1082,7 +1083,7 @@ function _hookWorkerFetch() {
 				String(info.SustainedNativeResolution?.Resolution || "").split("x")[1],
 			) || 0;
 		_log(
-			`[Recovery] Native quality checks: configured ${configuredQuality}, target ${targetHeight}p, sustained ${sustainedHeight}p; ${qualityOutcomes.join(", ") || "no additional variants"}; checked ${qualityResults.size}/${candidates.length}`,
+			`[Recovery] Native quality checks: configured ${configuredQuality}, target ${targetHeight}p, sustained ${sustainedHeight}p; ${qualityOutcomes.join(", ") || "no additional variants"}; checked ${qualityResults.size}/${candidates.length}${confirmedBeforeReturn ? `, ${confirmedBeforeReturn} of them before the return` : ""}`,
 			"info",
 		);
 		assertCurrent();
