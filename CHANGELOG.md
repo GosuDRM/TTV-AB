@@ -2,6 +2,21 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [52.0.0] - 2026-12-24
+
+Fixed
+
+- **Freeze During Ad Breaks** - When the ad-free stream playing during a break got ads too, the video often stood still for 2 to 4 seconds before the blank screen appeared, and longer when another break followed right away. The blank screen now appears sooner, also for ads before a stream, while the search for an ad-free stream continues.
+- **Long Freeze During Breaks** - If the ad-free stream playing during a break stopped loading, the video could stand still for 10 seconds or more. The extension now keeps trying that stream, and shows the blank screen after a few seconds if it does not come back.
+- **Blank Screen Too Early** - A slow connection during a break could bring up the blank screen although the ad-free stream was still playing. The extension now stays on that stream.
+- **Player Error During Breaks** - If Twitch's servers failed for a few seconds during a break, the video could stop with error #2000 although the ad-free stream was still playing. The extension now keeps that stream going for up to a minute while they recover.
+- **Freeze After Changing Quality** - In rare cases, changing the quality shortly after a break froze the video for about 10 seconds. The new quality now continues where the old one stopped.
+- **Leftover Blank Screen** - When ad-free video was ready again, about 3 seconds of the blank screen still played first. The extension now plays that rest faster, so the stream is back after about 1 second.
+- **Long Blank Screens** - When every stream had ads during a break, one that became free of them could be passed over for 8 seconds or more while the extension searched for others. It now checks that stream again first, so the blank screen ends sooner.
+- **Blank Screen After Ads** - In rare cases the blank screen stayed for about 2 minutes after the ads were over, because the extension kept waiting for an ad-free stream while Twitch's own was already back. It now returns to Twitch's stream after its usual checks.
+- **Restart During Breaks** - If Twitch's player had paused itself during a break, the extension could restart it just as it began to play again. It now gives the player a few seconds first.
+- **Freeze After Recordings** - After a break filled in by the channel's recording, the stream could freeze and reload again shortly after it returned. One cause of this is now fixed.
+
 ## [51.0.0] - 2026-12-24
 
 Fixed
