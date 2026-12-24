@@ -102,6 +102,29 @@ type TTVABNativeMaster = {
 	resolutionList: TTVABStreamVariant[];
 };
 
+type TTVABPlaylistSegment = { sequence: number; uri: string; time: number };
+
+type TTVABNativePlaylistEdge = {
+	masterUrl: string;
+	sequence: number;
+	offeredSequence: number;
+	recent: TTVABPlaylistSegment[];
+	currentFrom: number;
+	currentAt: number;
+	movedAt: number;
+};
+
+type TTVABNativeQualityWatch = {
+	cycleStartedAt: number;
+	startedAt: number;
+	rounds: number;
+	busy: boolean;
+	looks: Map<
+		string,
+		{ cleanCount: number; sequence: number | null; at: number }
+	>;
+};
+
 interface TTVABRetainedNativeMaster extends TTVABNativeMaster {
 	mediaKey: string;
 	pageGeneration: number;
@@ -554,6 +577,8 @@ interface TTVABStreamInfo extends TTVABPlaybackContext {
 		string,
 		{ end: number; at: number; advanced: boolean; elapsedOffset?: number }
 	>;
+	_NativePlaylistEdges: Map<string, TTVABNativePlaylistEdge>;
+	_NativeQualityWatch: TTVABNativeQualityWatch | null;
 	_PlaylistContinuityDiagnostics: TTVABPlaylistContinuityDiagnostics | null;
 	_LastServedPlaylistKind: TTVABPlaylistKind | null;
 	_FatalMediaRecoveryRequestId: string | null;

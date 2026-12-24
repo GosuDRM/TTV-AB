@@ -1476,6 +1476,31 @@ describe("checks between player requests while a recording is playing", () => {
 		expect(await f.probe(fetch)).toBe(true);
 	});
 
+	it("looks at the other qualities with each of these checks", async () => {
+		const f = await holding();
+		const otherUrls = [720, 480].map((height) =>
+			nativeUrl.replace("https://", `https://q${height}.`),
+		);
+		f.info.ResolutionList.push(
+			...otherUrls.map((Url) => ({ ...f.info.Urls[nativeUrl], Url })),
+		);
+		let time = 1_040_000;
+		const fetch = vi.fn(async (url: string) => {
+			if (url === nativeUrl) time += 2000;
+			return reply(nativePlaylist(time, 6));
+		});
+		const done = f.check(fetch);
+		for (let i = 0; i < 4; i++) await f.advance(2000);
+		await done;
+		for (const url of [nativeUrl, ...otherUrls])
+			expect(fetch.mock.calls.filter(([asked]) => asked === url)).toHaveLength(
+				2,
+			);
+		expect(
+			otherUrls.map((url) => f.context._isNativeQualityConfirmed(f.info, url)),
+		).toEqual([true, true]);
+	});
+
 	it.each(["new ad", "repeated segments", "cancel", "loader", "new cycle"])(
 		"does not bring the return closer after a %s",
 		async (kind) => {

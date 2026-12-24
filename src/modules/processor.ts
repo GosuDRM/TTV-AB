@@ -269,6 +269,8 @@ function _resetStreamAdState(
 		info._EmptyHoldTimelineByUrl?.clear?.();
 		info._LivePlaylistTimeline = null;
 		info._LiveEdgeObservations?.clear?.();
+		info._NativePlaylistEdges?.clear?.();
+		info._NativeQualityWatch = null;
 		info._PlaylistContinuityDiagnostics = null;
 		info._LastServedPlaylistKind = null;
 		info._AdBreakMeasurement = null;
@@ -1862,7 +1864,8 @@ async function _refreshNativeRecoveryMaster(
 					const probedMedia = await mediaProbe.value.text();
 					if (!isCurrent()) return;
 					const media =
-						_releaseFinishedNativeAds(info, probedMedia)?.text ?? probedMedia;
+						_releaseFinishedNativeAds(info, target.Url, probedMedia)?.text ??
+						probedMedia;
 					const sequence = _parsePlaylistFirstMediaSequence(media);
 					if (
 						_hasPlaylistAdMarkers(media) ||
@@ -2414,15 +2417,130 @@ function _getCompletedAdPodOccurrences(info: TTVABStreamInfo | null) {
 
 function _releaseFinishedNativeAds(
 	info: TTVABStreamInfo | null,
+	url,
 	text,
 	refusal: { reason?: string } | null = null,
 ) {
+	_noteNativePlaylistEdge(info, url, text);
 	return _releaseFinishedAdBlock(
 		text,
 		_getCompletedAdPodOccurrences(info),
 		info?._LivePlaylistTimeline?.lastEndLive ?? null,
 		refusal,
 	);
+}
+
+function _checkNativeQuality(
+	info: TTVABStreamInfo,
+	url,
+	rawText,
+	previousSequence: number | null = null,
+) {
+	const text = _releaseFinishedNativeAds(info, url, rawText)?.text ?? rawText;
+	const sequence = _parsePlaylistFirstMediaSequence(text);
+	const result =
+		_hasPlaylistAdMarkers(text) ||
+		_hasExplicitAdMetadata(text) ||
+		_playlistHasKnownAdSegments(text)
+			? "ad-marked"
+			: !_playlistHasMediaSegments(text, true) || sequence == null
+				? "unplayable"
+				: previousSequence != null && sequence < previousSequence
+					? "rewound"
+					: "clean";
+	return { result, sequence };
+}
+
+const _NATIVE_QUALITY_ROUND_INTERVAL_MS = 1500;
+const _NATIVE_QUALITY_ROUND_LIMIT = 30;
+const _NATIVE_QUALITY_FRESH_MS = 5000;
+const _NATIVE_QUALITY_LOOK_GAP_MS = 12000;
+
+function _isNativeQualityConfirmed(info: TTVABStreamInfo, url) {
+	const look = info._NativeQualityWatch?.looks.get(url);
+	return Boolean(
+		look?.cleanCount >= 2 && Date.now() - look.at <= _NATIVE_QUALITY_FRESH_MS,
+	);
+}
+
+async function _checkNativeQualitiesBeforeReturn(
+	info: TTVABStreamInfo,
+	realFetch,
+	probedUrl: string,
+) {
+	const cycleStartedAt = info.VisibleAdStartedAt;
+	if (info._NativeQualityWatch?.cycleStartedAt !== cycleStartedAt)
+		info._NativeQualityWatch = {
+			cycleStartedAt,
+			startedAt: 0,
+			rounds: 0,
+			busy: false,
+			looks: new Map(),
+		};
+	const watch = info._NativeQualityWatch;
+	if (
+		watch.busy ||
+		watch.rounds >= _NATIVE_QUALITY_ROUND_LIMIT ||
+		Date.now() - watch.startedAt < _NATIVE_QUALITY_ROUND_INTERVAL_MS
+	)
+		return;
+	watch.busy = true;
+	watch.rounds++;
+	watch.startedAt = Date.now();
+	const mediaKey = _normalizeMediaKey(info.MediaKey);
+	const pageGeneration =
+		Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
+	const isCurrent = () => {
+		const session = info._PendingPostAdNativeMaster;
+		return (
+			__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+			__TTVAB_STATE__.StreamInfos[mediaKey] === info &&
+			_isPageMediaOwnerCurrent(mediaKey, pageGeneration) &&
+			(info.IsHoldingBackupAfterAd
+				? info.VisibleAdStartedAt === cycleStartedAt
+				: session && !session.masterServedAt)
+		);
+	};
+	try {
+		const qualities = _getNativeRecoveryMaster(info)
+			.resolutionList.filter(
+				({ Url, Codecs }) =>
+					Url !== probedUrl && _getVideoCodecIdentity(Codecs),
+			)
+			.slice(0, 12)
+			.values();
+		const checkNext = async () => {
+			for (const { Url: url } of qualities) {
+				const response = await _fetchWithTimeout(
+					realFetch,
+					url,
+					{},
+					1000,
+				).catch(() => null);
+				const text = response?.status === 200 ? await response.text() : "";
+				if (!isCurrent()) return;
+				const known = watch.looks.get(url);
+				const previous =
+					Date.now() - known?.at <= _NATIVE_QUALITY_LOOK_GAP_MS ? known : null;
+				const { result, sequence } = _checkNativeQuality(
+					info,
+					url,
+					text,
+					previous?.sequence,
+				);
+				watch.looks.set(url, {
+					cleanCount: result === "clean" ? (previous?.cleanCount || 0) + 1 : 0,
+					sequence,
+					at: Date.now(),
+				});
+			}
+		};
+		await Promise.all([checkNext(), checkNext(), checkNext()]);
+	} catch {
+		return;
+	} finally {
+		watch.busy = false;
+	}
 }
 
 function _isCurrentAdPodComplete(info: TTVABStreamInfo) {
@@ -2775,6 +2893,37 @@ async function _isAdEndStable(
 			};
 		}
 	}
+	const exactNativeUrl = _getMediaPlaylistSessionKey(candidateUrl);
+	const exactNativeVariant = info.Urls?.[exactNativeUrl];
+	const exactNativeTarget =
+		declaredPodComplete &&
+		!info.IsUsingModifiedM3U8 &&
+		!info.HevcReloadPendingAfterHold &&
+		exactNativeVariant?.Resolution &&
+		exactNativeVariant.Codecs
+			? {
+					master: info.EncodingsM3U8,
+					masterUrl: info.UsherBaseUrl,
+					codec: exactNativeVariant.Codecs,
+					resolution: exactNativeVariant.Resolution,
+					playlistUrl: exactNativeUrl,
+					requestUrl: exactNativeUrl,
+					handoffId: null,
+				}
+			: null;
+	const nativeTarget = ownedNativeRecoveryTarget || exactNativeTarget;
+	if (
+		info.IsHoldingBackupAfterAd &&
+		nativeTarget &&
+		!declaredPodIncomplete &&
+		_isServingBackup(info) &&
+		_getNativeReloadReason(info, exactNativeUrl, nativeTarget)
+	)
+		void _checkNativeQualitiesBeforeReturn(
+			info,
+			realFetch,
+			nativeTarget.playlistUrl,
+		);
 	const canUseExactNativeCandidate = Boolean(
 		((declaredPodComplete && !info.IsUsingModifiedM3U8) ||
 			(ownedNativeRecoveryTarget && !declaredPodIncomplete)) &&
@@ -2828,29 +2977,16 @@ async function _isAdEndStable(
 			visibleSequence,
 		);
 		if (exactNativeCandidateState === "ready" && !ownedNativeRecoveryTarget) {
+			if (
+				info.IsHoldingBackupAfterAd &&
+				_isAwaitingCurrentNativeVideo(info, info.UsherBaseUrl)
+			) {
+				_noteNativeReturnWait(info, _CURRENT_NATIVE_VIDEO_WAIT_REASON);
+				return "wait";
+			}
 			if (requestAdContext && typeof requestAdContext === "object") {
 				requestAdContext.exactNativeRecoveryReady = true;
-				const exactCandidateUrl = _getMediaPlaylistSessionKey(candidateUrl);
-				const exactCandidate = exactCandidateUrl
-					? info.Urls?.[exactCandidateUrl]
-					: null;
-				if (
-					declaredPodComplete &&
-					!info.IsUsingModifiedM3U8 &&
-					!info.HevcReloadPendingAfterHold &&
-					exactCandidate?.Resolution &&
-					exactCandidate.Codecs
-				) {
-					requestAdContext.verifiedNativeRecoveryTarget = {
-						master: info.EncodingsM3U8,
-						masterUrl: info.UsherBaseUrl,
-						codec: exactCandidate.Codecs,
-						resolution: exactCandidate.Resolution,
-						playlistUrl: exactCandidateUrl,
-						requestUrl: exactCandidateUrl,
-						handoffId: null,
-					};
-				}
+				requestAdContext.verifiedNativeRecoveryTarget = exactNativeTarget;
 			}
 			return info.IsHoldingBackupAfterAd ? "ended" : "ended-with-backup-hold";
 		}
@@ -3677,11 +3813,15 @@ function _parsePlaylistElapsedStartMs(lines: string[]) {
 	return Math.round(Number(seconds) * 1000);
 }
 
-function _readLiveSegmentNumbers(lines: string[]) {
+function _readLiveSegmentNumbers(
+	lines: string[],
+	start = 0,
+	firstNumber = Number.NaN,
+) {
 	const numbers = new Map<number, number>();
-	let next = Number.NaN;
+	let next = firstNumber;
 	let title = null;
-	for (let index = 0; index < lines.length; index++) {
+	for (let index = start; index < lines.length; index++) {
 		const line = lines[index];
 		if (line.startsWith("#EXT-X-TWITCH-LIVE-SEQUENCE:")) {
 			const value = line.slice(28);
@@ -3697,6 +3837,104 @@ function _readLiveSegmentNumbers(lines: string[]) {
 		}
 	}
 	return numbers;
+}
+
+const _PLAYLIST_CLOCK_TOLERANCE_MS = 50;
+
+const _REMEMBERED_NATIVE_SEGMENTS = 3;
+
+function _readPlaylistSegments(text: string) {
+	const segments: TTVABPlaylistSegment[] = [];
+	let sequence = _parsePlaylistFirstMediaSequence(text);
+	let time = Number.NaN;
+	let isSegment = false;
+	if (sequence == null) return segments;
+	for (const line of text.split(/\r?\n/)) {
+		if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:"))
+			time = Date.parse(line.slice(25));
+		else if (line.startsWith("#EXTINF:")) isSegment = true;
+		else if (isSegment && line && !line.startsWith("#")) {
+			segments.push({ sequence: sequence++, uri: line, time });
+			time = Number.NaN;
+			isSegment = false;
+		}
+	}
+	return segments;
+}
+
+function _noteNativePlaylistEdge(info: TTVABStreamInfo | null, url, text) {
+	const masterUrl =
+		info?.MediaType === "live" &&
+		_getNativePlaylistVariant(info, url)?.masterUrl;
+	const segments = masterUrl ? _readPlaylistSegments(text) : [];
+	if (!segments.length) return;
+	const firstSequence = segments[0].sequence;
+	const { sequence } = segments.at(-1);
+	const offeredSequence =
+		sequence + (text.match(/^#EXT-X-TWITCH-PREFETCH:/gm)?.length || 0);
+	if (!(info._NativePlaylistEdges instanceof Map))
+		info._NativePlaylistEdges = new Map();
+	const edges = info._NativePlaylistEdges;
+	const key = _getMediaPlaylistSessionKey(url);
+	const previous = edges.get(key);
+	let { currentFrom = 0, movedAt = 0 } = previous || {};
+	const known = (previous?.recent || []).filter(
+		(segment) =>
+			segments[segment.sequence - firstSequence]?.uri === segment.uri,
+	);
+	const datesMoved = known.some(
+		(segment) =>
+			Math.abs(segments[segment.sequence - firstSequence].time - segment.time) >
+			_PLAYLIST_CLOCK_TOLERANCE_MS,
+	);
+	if (datesMoved) {
+		currentFrom = Math.max(previous.offeredSequence, offeredSequence) + 1;
+		movedAt = Date.now();
+	}
+	if (
+		datesMoved ||
+		(!known.length &&
+			_readLiveSegmentNumbers(text.split(/\r?\n/)).values().next().value !==
+				firstSequence)
+	)
+		for (const edge of edges.values())
+			if (edge.masterUrl === masterUrl && edge.currentFrom > currentFrom)
+				({ currentFrom, movedAt } = edge);
+	if (firstSequence >= currentFrom) currentFrom = 0;
+	edges.delete(key);
+	edges.set(key, {
+		masterUrl,
+		sequence,
+		offeredSequence,
+		recent: segments.slice(-_REMEMBERED_NATIVE_SEGMENTS),
+		currentFrom,
+		currentAt: segments[currentFrom - firstSequence]?.time ?? Number.NaN,
+		movedAt,
+	});
+	while (edges.size > 16) edges.delete(edges.keys().next().value);
+}
+
+const _CURRENT_NATIVE_VIDEO_WAIT_MS = 30000;
+const _CURRENT_NATIVE_VIDEO_WAIT_REASON =
+	"waiting for current video in Twitch's own playlist";
+
+function _isAwaitingCurrentNativeVideo(info: TTVABStreamInfo, masterUrl) {
+	const served = info._LivePlaylistTimeline;
+	return Boolean(
+		served?.backup &&
+			[...(info._NativePlaylistEdges?.values?.() || [])].some(
+				(edge) =>
+					edge.masterUrl === masterUrl &&
+					edge.currentFrom > 0 &&
+					Date.now() - edge.movedAt < _CURRENT_NATIVE_VIDEO_WAIT_MS &&
+					(edge.sequence < edge.currentFrom ||
+						(!served.afterHold &&
+							!(Number.isSafeInteger(served.lastEndLive)
+								? served.lastEndLive >= edge.currentFrom - 1
+								: edge.currentAt <=
+									served.lastEndTime + _PLAYLIST_CLOCK_TOLERANCE_MS))),
+			),
+	);
 }
 
 const _LIVE_NUMBER_CLOCK_LIMIT_MS = 30000;
@@ -4132,7 +4370,21 @@ function _alignLivePlaylist(
 		.slice(blockStart)
 		.filter((line) => line.startsWith("#EXT-X-TWITCH-PREFETCH:"));
 	const listsPrefetch = prefetch.length > 0;
-	const liveNumbers = _readLiveSegmentNumbers(lines);
+	const nativeKey = !backupMetadata && _getMediaPlaylistSessionKey(url);
+	const rawFirstSequence = _parsePlaylistFirstMediaSequence(text);
+	const currentFrom = nativeKey
+		? info._NativePlaylistEdges?.get?.(nativeKey)?.currentFrom
+		: 0;
+	const outdatedCount =
+		rawFirstSequence < currentFrom ? currentFrom - rawFirstSequence : 0;
+	const currentEntry = entries[outdatedCount];
+	const liveNumbers = outdatedCount
+		? _readLiveSegmentNumbers(
+				lines,
+				currentEntry?.start ?? lines.length,
+				currentFrom,
+			)
+		: _readLiveSegmentNumbers(lines);
 	const newestLive = liveNumbers.get(newest.uriIndex) ?? null;
 	const newestUrl = _getExactPlaylistUrlKey(
 		lines[newest.uriIndex],
@@ -4151,7 +4403,6 @@ function _alignLivePlaylist(
 		codecFamily === "avc"
 			? _getLiveNumberJoin(previous, entries, liveNumbers)
 			: null;
-	const nativeKey = !backupMetadata && _getMediaPlaylistSessionKey(url);
 	const nativeTimeline = nativeKey
 		? info._EmptyHoldTimelineByUrl?.get?.(nativeKey)
 		: null;
@@ -4260,6 +4511,12 @@ function _alignLivePlaylist(
 	const previousEndTime = previous ? previous.lastEndTime - clockShift : 0;
 	if (clockShift && minimumTime > 0 && minimumTime === previous.lastEndTime)
 		minimumTime = previousEndTime;
+	if (outdatedCount && previous?.backup && !liveJoin) {
+		if (!currentEntry)
+			throw new DOMException(_LIVE_HANDOFF_BEHIND_MESSAGE, "AbortError");
+		if (currentEntry.time > minimumTime + handoffToleranceMs)
+			minimumTime = currentEntry.time;
+	}
 	if (diagnostic) {
 		diagnostic.clockShiftMs = clockShift;
 		diagnostic.liveSequence = newestLive;
@@ -4297,7 +4554,6 @@ function _alignLivePlaylist(
 			}
 		}
 	}
-	const rawFirstSequence = _parsePlaylistFirstMediaSequence(text);
 	let restartsNativeNumbering = false;
 	let ownFirstIndex = 0;
 	if (
@@ -5914,41 +6170,24 @@ function _notePictureByPictureEvidence(
 	if (evidence.firstAdFreeAt <= 0) evidence.firstAdFreeAt = Date.now();
 }
 
-function _getNativePlaylistReturnBlocker(
-	info: TTVABStreamInfo,
-	url,
-	text,
-	requestContext,
-) {
-	const target = requestContext?.verifiedNativeRecoveryTarget;
-	const nativeUrl = _getMediaPlaylistSessionKey(url);
-	const native = info?.Urls?.[nativeUrl];
-	const codec = _getVideoCodecIdentity(native?.Codecs);
-	const metadata = info?.BackupPlaylistMetadata?.get?.(
-		info.LastCleanBackupM3U8,
+function _isServingBackup(info: TTVABStreamInfo) {
+	return Boolean(
+		info._LastServedPlaylistKind === "backup" &&
+			info._LivePlaylistTimeline?.backup &&
+			!info._LivePlaylistTimeline.afterHold,
 	);
-	const backupAt = Number(info?.LastCleanBackupAt) || 0;
-	const backupAge = Date.now() - backupAt;
-	const catchUp = requestContext?.nativeCatchUp;
-	const verifiedBeforeWait =
-		catchUp?.timeline === info?._LivePlaylistTimeline &&
-		catchUp?.backupAt === backupAt &&
-		catchUp.cycleStartedAt === info.VisibleAdStartedAt &&
-		Date.now() <= catchUp.deadlineAt;
+}
+
+function _getNativeReloadReason(info: TTVABStreamInfo, nativeUrl, target) {
+	const native = info.Urls?.[nativeUrl];
+	const codec = _getVideoCodecIdentity(native?.Codecs);
+	const metadata = info.BackupPlaylistMetadata?.get?.(info.LastCleanBackupM3U8);
 	const hasEnhancedDecoder = Boolean(
-		info?.EnhancedDecoderCodecFamily || info?.EnhancedDecoderCodec,
+		info.EnhancedDecoderCodecFamily || info.EnhancedDecoderCodec,
 	);
 	const enhancedDecoderCodec = _getVideoCodecIdentity(
-		info?.EnhancedDecoderCodec,
+		info.EnhancedDecoderCodec,
 	);
-	if (requestContext?.exactNativeRecoveryOwned !== true)
-		return "native proof not owned";
-	if (
-		catchUp?.probeDeadlineAt &&
-		(!verifiedBeforeWait || Date.now() >= catchUp.probeDeadlineAt)
-	)
-		return "native retry expired or backup changed";
-	if (info?.MediaType !== "live") return "not live";
 	if (
 		info.IsUsingModifiedM3U8 ||
 		info._CodecHandoffPendingId ||
@@ -5960,12 +6199,7 @@ function _getNativePlaylistReturnBlocker(
 					_getVideoCodecFamily(codec)))
 	)
 		return "codec handoff or enhanced decoder";
-	if (
-		info._LastServedPlaylistKind !== "backup" ||
-		!info._LivePlaylistTimeline?.backup ||
-		info._LivePlaylistTimeline.afterHold
-	)
-		return "backup not being served";
+	if (!_isServingBackup(info)) return "backup not being served";
 	if (
 		!target ||
 		target.playlistUrl !== nativeUrl ||
@@ -5979,12 +6213,42 @@ function _getNativePlaylistReturnBlocker(
 		return "low-quality bridge served";
 	if (metadata.playerType === _RECORDING_BACKUP_TYPE)
 		return "recording served behind live";
-	if (
-		metadata.ambiguous === true ||
+	return metadata.ambiguous === true ||
 		metadata.resolution !== native.Resolution ||
 		_getVideoCodecIdentity(metadata.codec) !== codec
+		? "backup quality or codec differs"
+		: null;
+}
+
+function _getNativePlaylistReturnBlocker(
+	info: TTVABStreamInfo,
+	url,
+	text,
+	requestContext,
+) {
+	const backupAt = Number(info?.LastCleanBackupAt) || 0;
+	const backupAge = Date.now() - backupAt;
+	const catchUp = requestContext?.nativeCatchUp;
+	const verifiedBeforeWait =
+		catchUp?.timeline === info?._LivePlaylistTimeline &&
+		catchUp?.backupAt === backupAt &&
+		catchUp.cycleStartedAt === info.VisibleAdStartedAt &&
+		Date.now() <= catchUp.deadlineAt;
+	if (requestContext?.exactNativeRecoveryOwned !== true)
+		return "native proof not owned";
+	if (
+		catchUp?.probeDeadlineAt &&
+		(!verifiedBeforeWait || Date.now() >= catchUp.probeDeadlineAt)
 	)
-		return "backup quality or codec differs";
+		return "native retry expired or backup changed";
+	if (info?.MediaType !== "live") return "not live";
+	const reloadReason = _getNativeReloadReason(
+		info,
+		_getMediaPlaylistSessionKey(url),
+		requestContext.verifiedNativeRecoveryTarget,
+	);
+	if (reloadReason) return reloadReason;
+	const metadata = info.BackupPlaylistMetadata.get(info.LastCleanBackupM3U8);
 	if (
 		!(Number(info.VisibleAdStartedAt) > 0) ||
 		backupAt < Number(info.VisibleAdStartedAt) ||
@@ -7649,7 +7913,8 @@ async function _canReloadNativePlayerAfterAd(
 			return cancelProbe();
 		}
 		const nativeM3u8 = ownedNativeRecoveryTarget
-			? (_releaseFinishedNativeAds(info, probedM3u8)?.text ?? probedM3u8)
+			? (_releaseFinishedNativeAds(info, probeStreamUrl, probedM3u8)?.text ??
+				probedM3u8)
 			: probedM3u8;
 		if (!_playlistHasMediaSegments(nativeM3u8, probeIsLive)) {
 			_resetNativeRecoveryReadyState(info, true);
@@ -7741,6 +8006,12 @@ async function _canReloadNativePlayerAfterAd(
 				`[Trace] Native recovery ready (${nativePlayerType}) ${readyCount}/${requiredCleanProbes}`,
 				"info",
 			);
+			return false;
+		}
+		if (
+			_isAwaitingCurrentNativeVideo(info, ownedNativeRecoveryTarget?.masterUrl)
+		) {
+			_noteNativeReturnWait(info, _CURRENT_NATIVE_VIDEO_WAIT_REASON);
 			return false;
 		}
 
@@ -7945,6 +8216,8 @@ function _createStreamInfo(
 		_EmptyHoldTimelineByUrl: new Map(),
 		_LivePlaylistTimeline: null,
 		_LiveEdgeObservations: new Map(),
+		_NativePlaylistEdges: new Map(),
+		_NativeQualityWatch: null,
 		_PlaylistContinuityDiagnostics: null,
 		_LastServedPlaylistKind: null,
 		_FatalMediaRecoveryRequestId: null,
@@ -9515,7 +9788,7 @@ function _releaseFinishedNativeAdBlock(
 	)
 		return text;
 	const refusal: { reason?: string } = {};
-	const released = _releaseFinishedNativeAds(info, text, refusal);
+	const released = _releaseFinishedNativeAds(info, url, text, refusal);
 	if (!released) {
 		_logRefusedFinishedAd(info, text, refusal.reason);
 		return text;
@@ -13318,6 +13591,11 @@ async function _scheduleRecordingChecks(
 				break;
 			if (canCheckHold()) {
 				record.holdCheckCount++;
+				void _checkNativeQualitiesBeforeReturn(
+					info,
+					realFetch,
+					holdTarget.playlistUrl,
+				);
 				await _canReloadNativePlayerAfterAd(
 					info,
 					realFetch,
@@ -13352,7 +13630,7 @@ async function _scheduleRecordingChecks(
 				previous !== info.NativeRecoveryCandidateLastMediaSequence
 			)
 				break;
-			const text = _releaseFinishedNativeAds(info, raw)?.text ?? raw;
+			const text = _releaseFinishedNativeAds(info, url, raw)?.text ?? raw;
 			if (
 				!_playlistHasMediaSegments(text, true) ||
 				_hasPlaylistAdMarkers(text) ||

@@ -244,6 +244,8 @@ function makeInfo(overrides: Record<string, unknown> = {}) {
 		_EmptyHoldTimelineByUrl: new Map(),
 		_LivePlaylistTimeline: null,
 		_LiveEdgeObservations: new Map(),
+		_NativePlaylistEdges: new Map(),
+		_NativeQualityWatch: null,
 		_PlaylistContinuityDiagnostics: null,
 		_LastServedPlaylistKind: null,
 		_FatalMediaRecoveryRequestId: null,
@@ -1022,6 +1024,10 @@ describe("_resetStreamAdState", () => {
 			_LiveEdgeObservations: new Map([
 				["backup", { end: 2000, at: 1000, advanced: true }],
 			]),
+			_NativePlaylistEdges: new Map([
+				["https://edge.example/native.m3u8", { currentFrom: 12 }],
+			]),
+			_NativeQualityWatch: { cycleStartedAt: 100, looks: new Map() },
 			_LastNoBackupProbeAt: 100,
 			_NoBackupRecoveryCandidates: new Map([["site", { cleanStartedAt: 100 }]]),
 			_RecordingBackup: { mediaKey: "live:test", state: "ready" },
@@ -1110,6 +1116,8 @@ describe("_resetStreamAdState", () => {
 		expect(info._EmptyHoldTimelineByUrl.size).toBe(0);
 		expect(info._LivePlaylistTimeline).toBeNull();
 		expect((info._LiveEdgeObservations as Map<string, unknown>).size).toBe(0);
+		expect(info._NativePlaylistEdges.size).toBe(0);
+		expect(info._NativeQualityWatch).toBeNull();
 		expect(info._PlaylistContinuityDiagnostics).toBeNull();
 		expect(info._LastServedPlaylistKind).toBeNull();
 		expect(info._AdBreakMeasurement).toBeNull();
@@ -1178,6 +1186,8 @@ describe("_resetStreamAdState", () => {
 		expect(info.LastCleanBackupCodec).toBe(null);
 		expect(info.LastCleanBackupResolution).toBe(null);
 		expect(info._BackupSearchPromises).toBeInstanceOf(Map);
+		expect(info._NativePlaylistEdges).toEqual(new Map());
+		expect(info._NativeQualityWatch).toBeNull();
 		expect(info._CodecHandoffSequence).toBe(0);
 		expect(info._CodecHandoffPendingId).toBe(null);
 		expect(info._CodecHandoffAcknowledgedId).toBe(null);
