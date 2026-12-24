@@ -137,6 +137,28 @@ function _normalizeMediaKey(value) {
 	return null;
 }
 
+const _StoppedVideos = new WeakMap<
+	object,
+	{ mediaKey: string; position: number }
+>();
+
+function _hasPlaybackEnded(media, mediaKey = null) {
+	if (!media) return false;
+	if (media.ended === true) return true;
+	const videoKey = _normalizeMediaKey(mediaKey);
+	if (!videoKey?.startsWith("vod:")) return false;
+	const position = Number(media.currentTime);
+	const stopped = _StoppedVideos.get(media);
+	if (
+		stopped?.mediaKey === videoKey &&
+		position >= stopped.position &&
+		position - stopped.position < 2
+	)
+		return true;
+	const duration = Number(media.duration);
+	return Number.isFinite(duration) && duration > 0 && duration - position <= 0.5;
+}
+
 function _normalizePlaybackContext(
 	context: TTVABPlaybackContextInput,
 ): TTVABPlaybackContext {
@@ -322,6 +344,27 @@ function _getPlaybackContextFromUrl(rawUrl) {
 	}
 
 	return _normalizePlaybackContext(null);
+}
+
+const _MiniPlayerState = { mediaKey: null as string | null };
+
+function _getPagePlaybackContext() {
+	const routeContext = _getPlaybackContextFromUrl(
+		globalThis?.location?.href || "",
+	);
+	if (
+		routeContext.MediaKey ||
+		!_MiniPlayerState.mediaKey ||
+		_MiniPlayerState.mediaKey !==
+			_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey)
+	)
+		return routeContext;
+	return _normalizePlaybackContext({
+		MediaType: __TTVAB_STATE__.PageMediaType,
+		ChannelName: __TTVAB_STATE__.PageChannel,
+		VodID: __TTVAB_STATE__.PageVodID,
+		MediaKey: _MiniPlayerState.mediaKey,
+	});
 }
 
 function _getPlaybackContextFromUsherUrl(rawUrl) {

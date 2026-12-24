@@ -12969,12 +12969,28 @@ describe("injected worker ad playlist validation", () => {
 							played.push(Number(number));
 					}
 				};
+				const released: unknown[] = [];
+				Object.assign(
+					runtime.scope,
+					{
+						MessageEvent,
+						dispatchEvent: (event: MessageEvent) => released.push(event.data),
+					},
+					pagePolls ? {} : { MediaSource: class {} },
+				);
+				const reachesPlayer = (id: number, funcName: string, ...args: unknown[]) => {
+					const stopImmediatePropagation = vi.fn();
+					runtime.deliver({ id, funcName, args }, { stopImmediatePropagation });
+					return stopImmediatePropagation.mock.calls.length === 0;
+				};
 				await read(masterUrl);
 				await vi.advanceTimersByTimeAsync(450);
 				let output = await read();
 				expect(output).toContain("live-499.ts");
 				await play(output);
 				await vi.advanceTimersByTimeAsync(450);
+				expect(reachesPlayer(1, "setVisible", false)).toBe(true);
+				expect(reachesPlayer(1, "setVisible", true)).toBe(true);
 				ads = true;
 				let firstRecording = 0;
 				while (elapsed() < (pagePolls ? 40000 : 180000)) {
@@ -12989,6 +13005,15 @@ describe("injected worker ad playlist validation", () => {
 				}
 				expect(lookups).toBe(1);
 				expect(maxInFlight).toBe(1);
+				for (const id of [1, 2]) {
+					expect(reachesPlayer(id, "setVisible", true)).toBe(true);
+					expect(reachesPlayer(id, "setVisible", false)).toBe(true);
+					expect(reachesPlayer(id, "play")).toBe(true);
+					expect(reachesPlayer(id, "setVisible", true)).toBe(pagePolls);
+					expect(reachesPlayer(id, "setVisible", true)).toBe(pagePolls);
+				}
+				expect(reachesPlayer(2, "delete")).toBe(true);
+				expect(released).toEqual([]);
 				if (!pagePolls) expect(output).toContain(`${recordingBase}116.ts`);
 				if (downloads)
 					expect(played).toEqual(
@@ -13011,6 +13036,10 @@ describe("injected worker ad playlist validation", () => {
 					} else await vi.advanceTimersByTimeAsync(900);
 				}
 				expect(output).toContain("https://edge.example/live-");
+				expect(reachesPlayer(1, "play")).toBe(true);
+				expect(released).toEqual(
+					pagePolls ? [] : [{ id: 1, funcName: "setVisible", args: [true] }],
+				);
 				if (pagePolls) {
 					expect(checks).toHaveLength(6);
 					expect(

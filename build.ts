@@ -1408,10 +1408,11 @@ function validateSharedDefinitions() {
 		);
 	}
 	if (
-		!hooksSource.includes("_getPlaybackContextFromUrl(window.location.href)")
+		!hooksSource.includes("_getPagePlaybackContext()") ||
+		hooksSource.includes("_getPlaybackContextFromUrl(window.location.href)")
 	) {
 		throw new Error(
-			"Hooks must resolve route context through _getPlaybackContextFromUrl",
+			"Hooks must resolve the page's stream through _getPagePlaybackContext",
 		);
 	}
 

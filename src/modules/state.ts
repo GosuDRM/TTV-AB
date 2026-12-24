@@ -1355,6 +1355,11 @@ function _trimMediaKeyRecords(records, maxEntries, keptMediaKeys) {
 function _syncPagePlaybackContext(options = {}) {
 	const pageUrl = globalThis?.location?.href || "";
 	const playbackContext = _getPlaybackContextFromUrl(pageUrl);
+	if (
+		typeof _keepMiniPlayerContext === "function" &&
+		_keepMiniPlayerContext(playbackContext)
+	)
+		return _getPagePlaybackContext();
 	let pageRouteKey = playbackContext.MediaKey;
 	if (!pageRouteKey) {
 		try {

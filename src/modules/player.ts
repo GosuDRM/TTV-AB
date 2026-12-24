@@ -903,8 +903,7 @@ function _canRefreshUnhookedPlayer(mediaKey) {
 		return Boolean(
 			mediaKey &&
 				_UnhookedPlayerState.mediaKey === mediaKey &&
-				_getPlaybackContextFromUrl(window.location.href).MediaKey ===
-					mediaKey &&
+				_getPagePlaybackContext().MediaKey === mediaKey &&
 				_UnhookedPlayerState.pageGeneration ===
 					(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) &&
 				!_isPageAdsAllowed() &&
@@ -949,7 +948,7 @@ function _restartPlayerStartedBeforeHooks() {
 			return false;
 		}
 		if (!_LateStartPlayerRestartState.armed) return false;
-		const mediaKey = _getPlaybackContextFromUrl(window.location.href).MediaKey;
+		const mediaKey = _getPagePlaybackContext().MediaKey;
 		const video = player?.getHTMLVideoElement?.();
 		if (
 			!mediaKey ||
@@ -994,7 +993,7 @@ function _restartPlayerStartedBeforeHooks() {
 function _checkUnhookedPlayer() {
 	try {
 		if (_restartPlayerStartedBeforeHooks()) return;
-		const mediaKey = _getPlaybackContextFromUrl(window.location.href).MediaKey;
+		const mediaKey = _getPagePlaybackContext().MediaKey;
 		const pageGeneration =
 			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
 		const worker =
@@ -1553,10 +1552,45 @@ function _resolvePlayerMediaKey(channel = null, mediaKey = null) {
 	);
 }
 
+function _keepMiniPlayerContext(routeContext) {
+	const pageMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey);
+	let isPlayingInMiniPlayer = false;
+	if (!routeContext.MediaKey && pageMediaKey) {
+		try {
+			const { player, state } = _getPlayerAndState();
+			const content = state?.props?.content;
+			isPlayingInMiniPlayer =
+				player?.getHTMLVideoElement?.()?.isConnected === true &&
+				_normalizePlaybackContext({
+					MediaType: content?.type,
+					ChannelName: content?.channelLogin,
+					VodID: content?.vodID,
+				}).MediaKey === pageMediaKey;
+		} catch {}
+	}
+	const nextMediaKey = isPlayingInMiniPlayer ? pageMediaKey : null;
+	if (nextMediaKey !== _MiniPlayerState.mediaKey) {
+		_MiniPlayerState.mediaKey = nextMediaKey;
+		if (nextMediaKey)
+			_log(
+				`[Trace] ${nextMediaKey} keeps playing in Twitch's small player; ad blocking stays with it`,
+				"info",
+			);
+		_setIndependentVideoAdGuardEnabled(_isIndependentVideoAdGuardEnabled());
+	}
+	return isPlayingInMiniPlayer;
+}
+
+function _checkMiniPlayerContext() {
+	if (!_MiniPlayerState.mediaKey) return;
+	const mediaKey = _MiniPlayerState.mediaKey;
+	_syncPagePlaybackContext({ broadcast: true });
+	if (_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !== mediaKey)
+		_clearAdTimerOverlay();
+}
+
 function _getCurrentPlaybackRecoveryContext() {
-	const routeContext = _normalizePlaybackContext(
-		_getPlaybackContextFromUrl(globalThis?.location?.href || ""),
-	);
+	const routeContext = _normalizePlaybackContext(_getPagePlaybackContext());
 
 	return {
 		channel: _normalizePlayerChannel(routeContext.ChannelName) || null,
@@ -1652,6 +1686,12 @@ function _refreshActivePictureInPictureContext() {
 	);
 	if (context.MediaKey === activeContext.MediaKey && !workerChanged)
 		return false;
+	const mediaChanged = context.MediaKey !== activeContext.MediaKey;
+	const releasesPreviousMedia =
+		mediaChanged &&
+		activeContext.MediaKey !==
+			_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey);
+	if (releasesPreviousMedia) _releasePlaybackContext(activeContext);
 	_setActivePictureInPicturePlaybackContext(element, {
 		...context,
 		workerRef:
@@ -1662,17 +1702,17 @@ function _refreshActivePictureInPictureContext() {
 			Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0,
 		),
 	});
-	if (context.MediaKey !== activeContext.MediaKey) {
+	if (mediaChanged) {
 		if (_PlaybackIntentState.secondaryPlayerHandoffKind === "pip") {
 			_PlaybackIntentState.secondaryPlayerHandoffChannel = context.ChannelName;
 			_PlaybackIntentState.secondaryPlayerHandoffMediaKey = context.MediaKey;
 		}
 		if (
-			activeContext.MediaKey !==
-			_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey)
-		) {
-			_releasePlaybackContext(activeContext);
-		}
+			worker &&
+			!workerChanged &&
+			context.MediaKey === _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey)
+		)
+			_sendPageContextToWorker(worker);
 		_log(
 			`[Trace] Picture-in-picture switched from ${activeContext.MediaKey} to ${context.MediaKey}`,
 			"info",
@@ -1716,7 +1756,11 @@ function _setActivePictureInPicturePlaybackContext(
 	_PlaybackIntentState.pictureInPicturePageContextGeneration =
 		capturedContext.pageContextGeneration || 0;
 	const handlePause = () => {
-		if (_wasRecentProgrammaticPlaybackAction("pause") || element.ended) return;
+		if (
+			_wasRecentProgrammaticPlaybackAction("pause") ||
+			_hasPlaybackEnded(element, normalizedContext.MediaKey)
+		)
+			return;
 		if (_PlaybackIntentState.pictureInPictureElement !== element) return;
 		const mediaKey = normalizedContext.MediaKey;
 		if (!mediaKey) return;
@@ -2741,6 +2785,7 @@ function _playPlaybackTarget(
 			});
 		}
 		_markProgrammaticPlay();
+		if (_playInHiddenTab(media)) return true;
 		const playResult = target?.play?.();
 		if (typeof playResult?.catch === "function") {
 			playResult.catch((error) => _logRefusedPlay(target, error));
@@ -2749,6 +2794,22 @@ function _playPlaybackTarget(
 	} catch {
 		return false;
 	}
+}
+
+function _playInHiddenTab(media) {
+	if (!_isNativeVisibilityHidden()) return false;
+	const { player } = _getPlayerAndState();
+	const core = _getPlayerCore(player);
+	if (
+		!media ||
+		player?.getHTMLVideoElement?.() !== media ||
+		typeof player.play !== "function" ||
+		typeof core?.postMessage !== "function"
+	)
+		return false;
+	player.play();
+	if (core.isLoaded !== false) core.postMessage("play");
+	return true;
 }
 
 const _RefusedPlayLogs = new WeakMap<object, Set<string>>();
@@ -2936,7 +2997,7 @@ function _syncPrimaryMediaPlaybackIntent() {
 		if (!isCurrent()) return;
 		_setPlayerIsPlaying(false);
 		if (_wasRecentProgrammaticPlaybackAction("pause")) return;
-		if (media.ended) return;
+		if (_hasPlaybackEnded(media, __TTVAB_STATE__.PageMediaKey)) return;
 		if (!media.isConnected) return;
 
 		const currentPrimaryMedia = _getPrimaryMediaElement();
@@ -2972,11 +3033,19 @@ function _syncPrimaryMediaPlaybackIntent() {
 				last?.mediaKey === mediaKey &&
 				last.pageGeneration === pageGeneration &&
 				now >= last.at &&
-				now - last.at < 1500 &&
-				Math.abs(media.currentTime - last.position) < 0.2
+				now - last.at < 1500
 			) {
-				if (!last.retrySpent) _scheduleInterruptedPlayRetry(media, last);
-				return;
+				if (Math.abs(media.currentTime - last.position) < 0.2) {
+					if (!last.retrySpent) _scheduleInterruptedPlayRetry(media, last);
+					return;
+				}
+				if (
+					mediaKey.startsWith("vod:") &&
+					media.currentTime > last.position
+				) {
+					_StoppedVideos.set(media, { mediaKey, position: last.position });
+					return;
+				}
 			}
 			_resumePrimaryPlaybackIfPaused(__TTVAB_STATE__.PageChannel, mediaKey);
 			return;
@@ -3393,7 +3462,10 @@ const _IndependentVideoAdSuppressionState = {
 };
 
 function _isIndependentVideoAdGuardEnabled() {
-	return __TTVAB_STATE__?.IsAdStrippingEnabled === true && !_isPageAdsAllowed();
+	return (
+		__TTVAB_STATE__?.IsAdStrippingEnabled === true &&
+		(!_isPageAdsAllowed() || Boolean(_MiniPlayerState.mediaKey))
+	);
 }
 
 function _ensureIndependentVideoAdStyle() {
@@ -4313,7 +4385,7 @@ function _resumeInterruptedVideo(video, mediaKey, workerGeneration = 0) {
 		_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !== mediaKey ||
 		!video?.isConnected ||
 		!video.paused ||
-		video.ended ||
+		_hasPlaybackEnded(video, mediaKey) ||
 		video.error ||
 		!video.played?.length ||
 		navigator.onLine === false ||
@@ -4393,7 +4465,7 @@ function _resumeActivePlayerIfPaused(
 		)
 			return false;
 		if (
-			pipContext.element.ended ||
+			_hasPlaybackEnded(pipContext.element, pipContext.MediaKey) ||
 			!pipContext.element.paused ||
 			(requirePlayed && pipContext.element.played?.length === 0)
 		)
@@ -4412,7 +4484,7 @@ function _resumeActivePlayerIfPaused(
 
 	const playerCore = _getPlayerCore(player);
 	const video = player.getHTMLVideoElement?.() || null;
-	if (video?.ended) return false;
+	if (_hasPlaybackEnded(video, safeMediaKey)) return false;
 	if (
 		requirePlayed &&
 		(!(video instanceof HTMLMediaElement) ||
@@ -4450,7 +4522,7 @@ function _resumePrimaryPlaybackIfPaused(channel = null, mediaKey = null) {
 		!(media instanceof HTMLMediaElement) ||
 		!media.isConnected ||
 		media.played.length === 0 ||
-		media.ended ||
+		_hasPlaybackEnded(media, safeMediaKey) ||
 		!media.paused ||
 		_isActivePictureInPicturePlaybackContext({
 			ChannelName: safeChannel,
@@ -5102,7 +5174,7 @@ function _resumePlayerAfterAdIfNeeded(channel = null, mediaKey = null) {
 
 	const playerCore = _getPlayerCore(player);
 	const video = player.getHTMLVideoElement?.() || null;
-	if (video?.ended) {
+	if (_hasPlaybackEnded(video, safeMediaKey)) {
 		_log("Player ended after ad; deferring recovery to buffer monitor", "info");
 		return false;
 	}
@@ -7287,7 +7359,11 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 
 	if (isPausePlay) {
 		if (isPipTask && pipContext) {
-			if (pipContext.element.paused || pipContext.element.ended) return false;
+			if (
+				pipContext.element.paused ||
+				_hasPlaybackEnded(pipContext.element, pipContext.MediaKey)
+			)
+				return false;
 			_pausePlaybackTarget(pipContext.element);
 			_scheduleResumeRetries(taskChannel, taskMediaKey, [50, 180, 500], {
 				cycleStartedAt: requestedCycleStartedAt,
@@ -8712,7 +8788,7 @@ function _checkHiddenCleanLiveStall(player, channel = null, mediaKey = null) {
 			!video.isConnected ||
 			(workerMediaKey && workerMediaKey !== safeMediaKey) ||
 			_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) !== safeMediaKey ||
-			_getPlaybackContextFromUrl(window.location.href).MediaKey !== safeMediaKey
+			_getPagePlaybackContext().MediaKey !== safeMediaKey
 		)
 			return false;
 		return _trySeekPastFrozenBufferGap(
@@ -9338,7 +9414,7 @@ function _checkCleanPlaybackFailure(player, playerState) {
 	const now = Date.now();
 	const eligible = Boolean(
 		mediaKey &&
-			_getPlaybackContextFromUrl(window.location.href).MediaKey === mediaKey &&
+			_getPagePlaybackContext().MediaKey === mediaKey &&
 			__TTVAB_STATE__.PageMediaType === "live" &&
 			playerState?.props?.content?.type === "live" &&
 			_buildMediaKey("live", playerState.props.content.channelLogin, null) ===
