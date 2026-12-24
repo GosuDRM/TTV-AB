@@ -78,6 +78,16 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v53.0.0 - 2026-12-25
+
+- **Small Player During Breaks** - If you opened another page during an ad break, such as the list of channels, Twitch's small player could stop with error #2000 and stay that way. Ad blocking now continues in the small player, so the stream keeps playing.
+- **Changing Channels With Picture-in-Picture** - If you opened another channel while using picture-in-picture and then went back, the first channel could stay black or stop with error #2000. It now plays again.
+- **Streams in Background Tabs** - When the extension restarted the player after a break while its tab was in the background, the stream stayed silent until you returned to the tab. It now keeps playing there, and in a picture-in-picture window too.
+- **Freeze After Returning to a Tab** - In Chrome, if you came back to a tab while the recording of the stream was filling in for an ad break, the video could freeze for 6 to 19 seconds a little later. It now plays on.
+- **Videos Starting Over** - When a past broadcast or another video ended while its window was not in focus, it could start again from the beginning. It now stops at the end, and Twitch can offer the next video as usual.
+- **Recordings of Live Streams** - If you watched the recording of a stream that was still live in a window that was not in focus, it could stutter non-stop after passing the length it had when you opened it. It now stays paused there, as it does without the extension.
+- **Development Tools** - Biome is no longer used for formatting and linting, because its automatic fixes sometimes changed working code.
+
 ### v52.0.0 - 2026-12-24
 
 - **Freeze During Ad Breaks** - When the ad-free stream playing during a break got ads too, the video often stood still for 2 to 4 seconds before the blank screen appeared, and longer when another break followed right away. The blank screen now appears sooner, also for ads before a stream, while the search for an ad-free stream continues.
@@ -110,22 +120,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Return After Ads** - The extension now checks the stream's numbering more strictly before it accepts that an ad has finished.
 - **Privacy Policy** - The policy now says that around the end of a break the extension also requests the playlists of the stream's other qualities to check that they are free of ads.
 - **Release Safety Checks** - A failed build no longer leaves an earlier package of the same version behind, and the popup's translations are checked like all other packaged code.
-
-### v50.0.0 - 2026-12-23
-
-- **Freeze During Midrolls** - When every stream available during a mid-stream break had ads, including the 360p one, the video could freeze for several seconds as the blank screen took over. The player now gets each part of the blank screen right away while the search for an ad-free stream continues.
-- **Return After Ads** - In two cases the player kept treating a finished ad as still playing, which delayed the return to the normal stream. It now sees the end of the ads sooner.
-- **Privacy Policy** - The policy now says that GitHub receives your extension version, browser, and operating system when a prefilled bug report opens. The report is still published only when you submit it.
-- **Channel History** - Channels you only opened briefly no longer push out channels where ads were blocked, so your history lasts and the channel achievements stay within reach. Statistics now keep 300 channels instead of 100.
-- **Achievement Pop-ups** - Achievements unlocked together now show one after another, for 3 seconds each, instead of only the last one. They also appear in fullscreen and wait until you are looking at the tab.
-- **Statistics Accuracy** - Statistics keep counting after a wrong computer clock is corrected, ads saved late keep their real date, picture-in-picture watch time is no longer cut short in a background tab, and the daily average starts from your first recorded day.
-- **Statistics in the Popup** - A failed read no longer replaces your statistics with zeros; the popup tries again instead. Closing a channel's details returns keyboard focus to that channel.
-- **Faster Start With Prerolls** - If you are signed in and ads would play before a live stream, the video should now start a few seconds sooner.
-- **HD During Midrolls** - If you are signed in and the first HD sources have ads during a mid-stream break, the player now has more ways to find an ad-free HD stream instead of staying on 360p.
-- **Streams Already Open** - If a live stream was already playing when the extension was installed or started, its tab now refreshes once after a 5-second countdown when restarting the player is not enough to start ad blocking. You can dismiss it, and it waits while you are typing, paused, in fullscreen, or using picture-in-picture. VODs still only show the refresh button, so you keep your place.
-- **Ad Breaks Blocked** - The main counter in the popup is now named after what it has always counted, which is ad breaks. Your total is unchanged, and channel details still list individual ads.
-- **Turbo Mode** - The extension no longer looks up who streamed a VOD while Turbo Mode has statistics paused.
-- **Release Safety Checks** - A build now stops if the package would contain an unexpected file or load code from another site, and a release stops if the Firefox and Chrome versions do not match.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
