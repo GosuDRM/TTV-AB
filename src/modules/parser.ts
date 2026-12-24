@@ -1667,14 +1667,18 @@ function _releaseFinishedAdBlock(
 	text,
 	completedAdOccurrences: Map<string, string> | null = null,
 	servedLiveSequence: number | null = null,
+	refusal: { reason?: string } | null = null,
 ) {
-	if (
-		typeof text !== "string" ||
-		!text.includes('CLASS="twitch-stitched-ad"') ||
-		!text.includes('X-TV-TWITCH-STREAM-SOURCE="live"') ||
-		_FINISHED_AD_BLOCK_UNSUPPORTED_RE.test(text)
-	)
+	if (typeof text !== "string" || !text.includes('CLASS="twitch-stitched-ad"'))
 		return null;
+	const refuse = (reason: string) => {
+		if (refusal) refusal.reason = reason;
+		return null;
+	};
+	if (!text.includes('X-TV-TWITCH-STREAM-SOURCE="live"'))
+		return refuse("the list does not say where the stream continues");
+	const unsupportedTag = text.match(_FINISHED_AD_BLOCK_UNSUPPORTED_RE)?.[0];
+	if (unsupportedTag) return refuse(`the list uses ${unsupportedTag.slice(1)}`);
 	const lines = text.split("\n");
 	let adEndsAt = 0;
 	let liveStartsAt = 0;
@@ -1693,7 +1697,8 @@ function _releaseFinishedAdBlock(
 	let hasMap = false;
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index].trim();
-		if (line.startsWith("#") && _AD_SPLICE_OUT_RE.test(line)) return null;
+		if (line.startsWith("#") && _AD_SPLICE_OUT_RE.test(line))
+			return refuse("the list has another ad cue");
 		if (line.startsWith("#EXT-X-DATERANGE:")) {
 			const attrs = _parseAttrs(line.slice(17));
 			const startsAt = Date.parse(attrs["START-DATE"] || "");
@@ -1712,7 +1717,7 @@ function _releaseFinishedAdBlock(
 					position < 0 ||
 					position > length
 				)
-					return null;
+					return refuse("an ad has no usable time or position");
 				const endsAt = startsAt + duration * 1000;
 				adEndsAt = Math.max(adEndsAt, endsAt);
 				finishedTags.add(index);
@@ -1728,7 +1733,7 @@ function _releaseFinishedAdBlock(
 						prior.length !== length ||
 						prior.position !== position)
 				)
-					return null;
+					return refuse("one ad is listed twice with different values");
 				ads.set(attrs.ID, {
 					startsAt,
 					endsAt,
@@ -1741,12 +1746,12 @@ function _releaseFinishedAdBlock(
 				attrs.CLASS === "twitch-stitched-ad" ||
 				attrs.ID?.startsWith("stitched-ad-")
 			) {
-				return null;
+				return refuse("an ad has no usable ID");
 			} else if (attrs.CLASS === "twitch-ad-quartile") {
 				adMarkers.push(startsAt);
 				finishedTags.add(index);
 			} else if (attrs.CLASS === "twitch-stream-source") {
-				if (!Number.isFinite(startsAt)) return null;
+				if (!Number.isFinite(startsAt)) return refuse("a source has no date");
 				if (attrs["X-TV-TWITCH-STREAM-SOURCE"] === "live")
 					liveStartsAt = Math.max(liveStartsAt, startsAt);
 				else {
@@ -1763,7 +1768,8 @@ function _releaseFinishedAdBlock(
 				firstLiveSequence = Number.NaN;
 		} else if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
 			discontinuitySequence = Number(line.slice(30));
-			if (!Number.isSafeInteger(discontinuitySequence)) return null;
+			if (!Number.isSafeInteger(discontinuitySequence))
+				return refuse("the list numbers are unusable");
 		} else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
 			programDateTime = Date.parse(line.slice(25));
 		} else if (line === "#EXT-X-DISCONTINUITY") {
@@ -1772,16 +1778,17 @@ function _releaseFinishedAdBlock(
 			map = true;
 			hasMap = true;
 		} else if (line.startsWith("#EXTINF:")) {
-			if (durationIndex >= 0) return null;
+			if (durationIndex >= 0) return refuse("a segment is incomplete");
 			durationIndex = index;
 		} else if (line && !line.startsWith("#")) {
-			if (durationIndex < 0) return null;
+			if (durationIndex < 0) return refuse("a segment is incomplete");
 			const durationLine = lines[durationIndex].trim();
 			const comma = durationLine.indexOf(",");
 			const duration = Number(
 				durationLine.slice(8, comma < 0 ? undefined : comma),
 			);
-			if (!Number.isFinite(duration) || !(duration > 0)) return null;
+			if (!Number.isFinite(duration) || !(duration > 0))
+				return refuse("a segment has no usable length");
 			segments.push({
 				uri: line,
 				tagStart,
@@ -1818,21 +1825,27 @@ function _releaseFinishedAdBlock(
 		listsCompletedPod,
 	);
 	const windowStartsAt = isPastAds ? segments[0].programDateTime : liveStartsAt;
+	if (durationIndex >= 0) return refuse("a segment is incomplete");
+	if (!Number.isSafeInteger(mediaSequence) || mediaSequence < 0)
+		return refuse("the list numbers are unusable");
+	if (adEndsAt <= 0) return refuse("an ad has no usable time or position");
 	if (
-		durationIndex >= 0 ||
-		!Number.isSafeInteger(mediaSequence) ||
-		mediaSequence < 0 ||
-		adEndsAt <= 0 ||
-		(!isPastAds &&
-			liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt) ||
+		!isPastAds &&
+		liveStartsAt + _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS < adEndsAt
+	)
+		return refuse(
+			`the stream is dated ${((adEndsAt - liveStartsAt) / 1000).toFixed(1)}s before the ad's end`,
+		);
+	if (
 		adMarkers.some(
 			(time) =>
 				(!isPastAds && time >= liveStartsAt) ||
 				!listedAds.some((ad) => time >= ad.startsAt && time < ad.endsAt),
-		) ||
-		!(_isLatestListedAdPodComplete(listedAds) || listsCompletedPod)
+		)
 	)
-		return null;
+		return refuse("another ad marker lies outside the listed ads");
+	if (!(_isLatestListedAdPodComplete(listedAds) || listsCompletedPod))
+		return refuse("the last ad of the break is not listed");
 	let keepFrom = segments.length;
 	while (keepFrom > 0 && segments[keepFrom - 1].live) keepFrom--;
 	while (
@@ -1845,12 +1858,14 @@ function _releaseFinishedAdBlock(
 		keepFrom++;
 	const kept = segments.slice(keepFrom);
 	const dropped = segments.slice(0, keepFrom);
-	if (
-		kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS ||
-		(keepFrom > 0 && !dropped.some((segment) => !segment.live)) ||
-		(hasMap && !kept[0].map)
-	)
-		return null;
+	if (kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS)
+		return refuse(
+			`only ${kept.length} of ${_FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS} needed stream segments follow the ad`,
+		);
+	if (keepFrom > 0 && !dropped.some((segment) => !segment.live))
+		return refuse("a stream segment is dated inside the ad");
+	if (hasMap && !kept[0].map)
+		return refuse("the stream has no header of its own after the ad");
 	const liveWindow: TTVABReleasedLiveWindow = {
 		firstSequence: mediaSequence + keepFrom,
 		liveStartsAt,
@@ -1861,16 +1876,20 @@ function _releaseFinishedAdBlock(
 	for (const segment of kept) {
 		const start = segment.programDateTime;
 		const end = start + segment.duration * 1000;
+		if (!Number.isFinite(end)) return refuse("a stream segment has no date");
 		if (
-			!Number.isFinite(end) ||
 			start < previousEnd - _FINISHED_AD_BLOCK_CLOCK_TOLERANCE_MS ||
-			end <= previousEnd ||
-			seen.has(segment.uri) ||
-			(segment !== kept[0] &&
-				(segment.discontinuity ||
-					(segment.map && (keepFrom === 0 || segment !== kept[1]))))
+			end <= previousEnd
 		)
-			return null;
+			return refuse("the stream's dates go back");
+		if (seen.has(segment.uri))
+			return refuse("a stream segment is listed twice");
+		if (
+			segment !== kept[0] &&
+			(segment.discontinuity ||
+				(segment.map && (keepFrom === 0 || segment !== kept[1])))
+		)
+			return refuse("the stream is interrupted after the ad");
 		seen.add(segment.uri);
 		liveWindow.segments.push({ uri: segment.uri, start, end });
 		previousEnd = end;
@@ -1924,7 +1943,7 @@ function _releaseFinishedAdBlock(
 	}
 	const released = output.join("\n");
 	if (_hasExplicitAdMetadata(released) || _playlistHasKnownAdSegments(released))
-		return null;
+		return refuse("the stream after the ad still has ad markers");
 	return {
 		text: released,
 		liveWindow,

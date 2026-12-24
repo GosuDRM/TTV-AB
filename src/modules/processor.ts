@@ -2412,11 +2412,16 @@ function _getCompletedAdPodOccurrences(info: TTVABStreamInfo | null) {
 		: null;
 }
 
-function _releaseFinishedNativeAds(info: TTVABStreamInfo | null, text) {
+function _releaseFinishedNativeAds(
+	info: TTVABStreamInfo | null,
+	text,
+	refusal: { reason?: string } | null = null,
+) {
 	return _releaseFinishedAdBlock(
 		text,
 		_getCompletedAdPodOccurrences(info),
 		info?._LivePlaylistTimeline?.lastEndLive ?? null,
+		refusal,
 	);
 }
 
@@ -9454,6 +9459,49 @@ function _logFirstBreakRequestFailure(
 	);
 }
 
+function _logRefusedFinishedAd(
+	info: TTVABStreamInfo,
+	text: string,
+	reason: string | undefined,
+) {
+	if (!reason || info.IsShowingAd || info.IsHoldingBackupAfterAd) return;
+	const lines = text.replace(/\r/g, "").split("\n");
+	const ads = lines
+		.filter((line) => line.startsWith("#EXT-X-DATERANGE:"))
+		.map((line) => _parseAttrs(line.slice(17)))
+		.filter(_isStitchedAdDateRange);
+	const adEndsAt = Math.max(
+		...ads.map((ad) => {
+			const { startDateMilliseconds, durationMilliseconds } =
+				_readAdDuration(ad);
+			return startDateMilliseconds > 0 && durationMilliseconds > 0
+				? startDateMilliseconds + durationMilliseconds
+				: Number.NaN;
+		}),
+	);
+	const now = Date.now();
+	const servedLive = info._LivePlaylistTimeline?.lastEndLive;
+	const servedUntil = info._LivePlaylistTimeline?.lastEndTime || now;
+	if (
+		Number.isFinite(adEndsAt)
+			? adEndsAt > servedUntil
+			: !_isRecentPostAdReentry(info, now)
+	)
+		return;
+	const completed = _getCompletedAdPodOccurrences(info);
+	const known = ads.filter(
+		(ad) =>
+			completed?.has(ad.ID) && completed.get(ad.ID) === _adPodOccurrence(ad),
+	).length;
+	const newestLive = [..._readLiveSegmentNumbers(lines).values()].at(-1);
+	_logOncePerAdBreak(
+		info,
+		"finished-ad-refused",
+		`[Trace] Twitch's playlist still lists a finished ad and it counts as a new one: ${reason} (${Number.isFinite(adEndsAt) ? `ended ${((now - adEndsAt) / 1000).toFixed(1)}s ago` : "end unknown"}; ${known} of ${ads.length} listed ads seen in the last break; ${_describeAdMarkedPlaylist(text, true)}; newest stream segment ${newestLive ?? "unnumbered"}, served up to ${servedLive ?? "unnumbered"})`,
+		"warning",
+	);
+}
+
 function _releaseFinishedNativeAdBlock(
 	info: TTVABStreamInfo | null,
 	url,
@@ -9466,8 +9514,12 @@ function _releaseFinishedNativeAdBlock(
 		!Object.hasOwn(info.Urls, _getMediaPlaylistSessionKey(url) || "")
 	)
 		return text;
-	const released = _releaseFinishedNativeAds(info, text);
-	if (!released) return text;
+	const refusal: { reason?: string } = {};
+	const released = _releaseFinishedNativeAds(info, text, refusal);
+	if (!released) {
+		_logRefusedFinishedAd(info, text, refusal.reason);
+		return text;
+	}
 	if (released.releasedSegments === 0) {
 		if (_FinishedAdMarkerLogs.get(info) !== released.liveWindow.liveStartsAt) {
 			_FinishedAdMarkerLogs.set(info, released.liveWindow.liveStartsAt);
