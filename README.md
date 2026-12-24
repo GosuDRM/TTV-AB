@@ -88,12 +88,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Slow Start After Breaks** - After some breaks, the reloaded player took 5 to 10 seconds to show the stream again. It now starts right away when several checks agree that no video would repeat. Otherwise it waits as before.
 - **Second Reload After Breaks** - A short gap in the stream just after a break could make the player freeze and reload again. It now skips the gap instead.
 - **Second Freeze After Breaks** - After some breaks, the stream froze again or repeated part of itself shortly after it returned. In most of those cases, the replacement now keeps playing until the stream can go on smoothly.
+- **Quality Changes After Breaks** - When the player changed quality after a break, the stream could stand still for about 20 seconds. It now continues at the same place.
 - **Blank Screen Before Streams** - If you are signed in and Twitch answered slowly, ads before a live stream could leave you on a blank screen even though an ad-free 360p stream was available. That stream now gets its own time to load.
 - **Streams Already Open** - The automatic refresh now only applies to the stream whose player was restarted. Before, it could also refresh the next channel you opened.
 - **Statistics Accuracy** - If you reset statistics or switched Turbo Mode while the computer clock was ahead, up to a minute of statistics could be lost later, when the real time caught up. The wrong time is now cleared the next time statistics are saved.
 - **Turbo Mode** - Achievement pop-ups still waiting when you turn on Turbo Mode no longer appear after you turn it off.
 - **Generate Log** - Lines about skipped sources showed "[redacted]" where they should name Twitch. The log now also says why when a finished ad was taken for a new one.
 - **Return After Ads** - The extension now checks the stream's numbering more strictly before it accepts that an ad has finished.
+- **Privacy Policy** - The policy now says that around the end of a break the extension also requests the playlists of the stream's other qualities to check that they are free of ads.
 - **Release Safety Checks** - A failed build no longer leaves an earlier package of the same version behind, and the popup's translations are checked like all other packaged code.
 
 ### v50.0.0 - 2026-12-23
