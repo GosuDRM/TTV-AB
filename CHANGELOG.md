@@ -2,6 +2,21 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [53.0.0] - 2026-12-25
+
+Fixed
+
+- **Small Player During Breaks** - If you opened another page during an ad break, such as the list of channels, Twitch's small player could stop with error #2000 and stay that way. Ad blocking now continues in the small player, so the stream keeps playing.
+- **Changing Channels With Picture-in-Picture** - If you opened another channel while using picture-in-picture and then went back, the first channel could stay black or stop with error #2000. It now plays again.
+- **Streams in Background Tabs** - When the extension restarted the player after a break while its tab was in the background, the stream stayed silent until you returned to the tab. It now keeps playing there, and in a picture-in-picture window too.
+- **Freeze After Returning to a Tab** - In Chrome, if you came back to a tab while the recording of the stream was filling in for an ad break, the video could freeze for 6 to 19 seconds a little later. It now plays on.
+- **Videos Starting Over** - When a past broadcast or another video ended while its window was not in focus, it could start again from the beginning. It now stops at the end, and Twitch can offer the next video as usual.
+- **Recordings of Live Streams** - If you watched the recording of a stream that was still live in a window that was not in focus, it could stutter non-stop after passing the length it had when you opened it. It now stays paused there, as it does without the extension.
+
+Changed
+
+- **Development Tools** - Biome is no longer used for formatting and linting, because its automatic fixes sometimes changed working code.
+
 ## [52.0.0] - 2026-12-24
 
 Fixed
