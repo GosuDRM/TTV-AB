@@ -5935,6 +5935,123 @@ describe("worker and page-side hook bounds", () => {
 		expect(keys).toContain("live:channel5");
 	});
 
+	describe("when Twitch's playlist server fails during a break", () => {
+		const first = "https://video-weaver.example.ttvnw.net/first.m3u8";
+		const second = "https://video-weaver.example.ttvnw.net/second.m3u8";
+		const listed = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:2,ad\nad-7.ts";
+		const serveDuringBreak = async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			const { context, info } = setup();
+			const { state } = context;
+			const answers: Response[] = [];
+			const answer = (status: number, body = "Internal Server Error") =>
+				answers.push(new Response(body, { status }));
+			context.fetch = vi.fn(async () => answers.shift());
+			context._processM3U8 = vi.fn(async (_url, text) => text);
+			context._hookWorkerFetch();
+			for (const url of [first, second]) {
+				info.Urls[url] = { Resolution: "1280x720", Codecs: "avc1.4D401F" };
+				state.StreamInfosByUrl[url] = info;
+			}
+			Object.assign(info, {
+				IsShowingAd: true,
+				IsHoldingBackupAfterAd: false,
+				_LastServedPlaylistKind: "backup",
+			});
+			answer(200, listed);
+			await context.fetch(first);
+			return { context, info, state, answer };
+		};
+		type Fixture = Awaited<ReturnType<typeof serveDuringBreak>>;
+
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it.each([
+			[500, "a replacement plays", {}],
+			[503, "the blank screen plays", { _LastServedPlaylistKind: "hold" }],
+			[
+				500,
+				"a replacement plays after the ads",
+				{ IsShowingAd: false, IsHoldingBackupAfterAd: true },
+			],
+		])(
+			"goes on with its last list after HTTP %i while %s",
+			async (status, _case, change) => {
+				const { context, info, answer } = await serveDuringBreak();
+				Object.assign(info, change);
+				for (const waitMs of [20000, 39999]) {
+					vi.setSystemTime(Date.now() + waitMs);
+					answer(status);
+					const response = await context.fetch(first);
+					expect(response.status).toBe(200);
+					expect(await response.text()).toBe(listed);
+				}
+				expect(context._processM3U8).toHaveBeenCalledTimes(3);
+			},
+		);
+
+		it.each<[string, number, string, (fixture: Fixture) => void]>([
+			["the quality is gone", 404, first, () => {}],
+			["access is refused", 403, first, () => {}],
+			["another quality fails", 500, second, () => {}],
+			[
+				"the last list is a minute old",
+				500,
+				first,
+				() => vi.setSystemTime(Date.now() + 60000),
+			],
+			[
+				"no break is on",
+				500,
+				first,
+				({ info }) => {
+					info.IsShowingAd = false;
+				},
+			],
+			[
+				"Twitch's own stream still plays",
+				500,
+				first,
+				({ info }) => {
+					info._LastServedPlaylistKind = "native";
+				},
+			],
+			[
+				"blocking is off",
+				500,
+				first,
+				({ state }) => {
+					state.IsAdStrippingEnabled = false;
+				},
+			],
+			[
+				"another channel is open",
+				500,
+				first,
+				({ state }) => {
+					state.PageMediaKey = "live:other";
+				},
+			],
+			[
+				"the page was opened again",
+				500,
+				first,
+				({ state }) => {
+					state.PagePlaybackContextGeneration++;
+				},
+			],
+		])("passes the error on when %s", async (_case, status, url, change) => {
+			const fixture = await serveDuringBreak();
+			change(fixture);
+			fixture.answer(status);
+			const response = await fixture.context.fetch(url);
+			expect(response.status).toBe(status);
+			expect(fixture.context._processM3U8).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("reports an ignored VOD ad request as not counted", () => {
 		const { context } = setup();
 		context.state.IsAdStrippingEnabled = false;

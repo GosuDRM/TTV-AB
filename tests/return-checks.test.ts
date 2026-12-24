@@ -834,6 +834,42 @@ describe("quality checks before a player rebuild", () => {
 	});
 });
 
+describe("Twitch's playlist server failing right after the ads", () => {
+	it.each([true, false])(
+		"plays the replacement on and returns only after its usual checks (failing %s)",
+		async (failing) => {
+			const f = setup();
+			f.context.fetch = f.fetch;
+			f.context._hookWorkerFetch();
+			const startedAt = Date.now();
+			const failsUntil = failing ? startedAt + 14000 : 0;
+			const failures: number[] = [];
+			f.answers.set(1080, (text) => {
+				if (Date.now() - startedAt < 2000 || Date.now() >= failsUntil)
+					return new Response(text);
+				failures.push(Date.now());
+				return new Response("Internal Server Error", { status: 500 });
+			});
+			let newest = 0;
+			for (let index = 0; index < 40 && !f.returned(); index++) {
+				const cleanLists = f.info.CleanPlaylistCount;
+				const failedBefore = failures.length;
+				const text = await f.play(1080);
+				if (failures.length > failedBefore)
+					expect(f.info.CleanPlaylistCount).toBe(cleanLists);
+				const numbers = liveNumbers(text);
+				expect(numbers.at(-1)).toBeGreaterThanOrEqual(newest);
+				newest = numbers.at(-1) || newest;
+				if (Date.now() < failsUntil + 6000)
+					expect(segments(text)[0].source).toBe("b360");
+				await vi.advanceTimersByTimeAsync(2000);
+			}
+			expect(f.returned()).toBeTruthy();
+			expect(failures.length > 0).toBe(failing);
+		},
+	);
+});
+
 describe("native video that lags behind for a while after a break", () => {
 	it.each([
 		{ height: 720, look: 1 },

@@ -1281,10 +1281,130 @@ describe("rechecking ad-marked sessions while the hold plays", () => {
 		fixture.controls.hang = "";
 		fixture.info.FailedBackupPlayerTypes.set("embed", Date.now() - 1);
 		expect(await fixture.poll()).toContain("__ttvab_empty_hold_segment.ts");
+		await vi.advanceTimersByTimeAsync(3000);
 		expect(fixture.aborted).toContain("media");
 		expect(fixture.tokens.slice(tokens)).toEqual(["embed"]);
 		expect(fixture.info._BackupSearchPromises.size).toBe(0);
 		expect(fixture.concurrency()).toBe(1);
+	});
+
+	const firstCleanLook = async () => {
+		const fixture = holdSetup();
+		await fixture.loseServedBackup();
+		fixture.controls.clean = true;
+		fixture.controls.cleanType = "popout";
+		const candidate = () =>
+			fixture.info._NoBackupRecoveryCandidates.get("popout");
+		for (let step = 0; step < 12 && !candidate().cleanStartedAt; step++) {
+			await vi.advanceTimersByTimeAsync(500);
+			expect(await fixture.poll()).toContain("__ttvab_empty_hold_segment.ts");
+		}
+		expect(candidate().cleanStartedAt).toBeGreaterThan(0);
+		await vi.advanceTimersByTimeAsync(400);
+		expect(fixture.info._BackupSearchPromises.size).toBe(0);
+		return { ...fixture, candidate, tokens: fixture.tokens };
+	};
+	const makeEverySourceDue = (info: {
+		FailedBackupPlayerTypes: Map<string, number>;
+	}) => {
+		for (const type of info.FailedBackupPlayerTypes.keys())
+			info.FailedBackupPlayerTypes.set(type, Date.now() - 1);
+	};
+
+	it("confirms a session that turned ad-free before a due search starts", async () => {
+		const fixture = await firstCleanLook();
+		makeEverySourceDue(fixture.info);
+		const tokens = fixture.tokens.length;
+		const cleanAt = fixture.candidate().cleanStartedAt;
+		let output = "";
+		for (let step = 0; step < 8 && !output.includes("/content-"); step++) {
+			await vi.advanceTimersByTimeAsync(500);
+			output = await fixture.poll();
+		}
+		expect(output).toContain("/content-");
+		expect(fixture.info.ActiveBackupPlayerType).toBe("popout");
+		expect(fixture.tokens.length).toBe(tokens);
+		expect(Date.now() - cleanAt).toBeGreaterThanOrEqual(900);
+		expect(Date.now() - cleanAt).toBeLessThan(4000);
+		expect(fixture.concurrency()).toBe(1);
+	});
+
+	it.each([
+		["gets ads again", 4000],
+		["stops advancing", 7500],
+	])(
+		"goes on with the due search when that session %s",
+		async (change, limitMs) => {
+			const fixture = await firstCleanLook();
+			if (change === "gets ads again") fixture.controls.clean = false;
+			else
+				fixture.controls.payload = media(
+					false,
+					fixture.candidate().cleanMediaSequence,
+				);
+			await vi.advanceTimersByTimeAsync(1200);
+			makeEverySourceDue(fixture.info);
+			const tokens = fixture.tokens.length;
+			const start = Date.now();
+			while (fixture.tokens.length === tokens && Date.now() - start < 20000) {
+				expect(await fixture.poll()).toContain("__ttvab_empty_hold_segment.ts");
+				await vi.advanceTimersByTimeAsync(500);
+			}
+			expect(fixture.tokens.length).toBeGreaterThan(tokens);
+			expect(Date.now() - start).toBeLessThan(limitMs);
+			expect(fixture.concurrency()).toBe(1);
+		},
+	);
+
+	it.each([
+		["an old session was not looked at since the last search", {}, false],
+		["that search ended 4 s ago", { searchEndedMs: 4000 }, true],
+		["that session is younger than 15 s", { ageMs: 14000 }, true],
+		["that session is too old to check", { ageMs: 121000 }, true],
+		["it was looked at already", { looked: true }, true],
+		["the break just resumed", { reentry: true }, true],
+		["another codec plays", { enhanced: true }, true],
+		["a backup plays", { served: "backup" }, true],
+	] as Array<
+		[
+			string,
+			{
+				searchEndedMs?: number;
+				ageMs?: number;
+				looked?: boolean;
+				reentry?: boolean;
+				enhanced?: boolean;
+				served?: string;
+			},
+			boolean,
+		]
+	>)("starts the next search over when %s", async (_name, change, expected) => {
+		const { context, info, loseServedBackup } = holdSetup();
+		await loseServedBackup();
+		const now = info.VisibleAdStartedAt + 200000;
+		vi.setSystemTime(now);
+		info.AdRollContext = {
+			rollType: "midroll",
+			cycleStartedAt: info.VisibleAdStartedAt,
+			mediaKey: "live:testchannel",
+			pageGeneration: Number(context.state.PagePlaybackContextGeneration) || 0,
+		};
+		for (const type of info.FailedBackupPlayerTypes.keys())
+			info.FailedBackupPlayerTypes.set(type, now + 30000);
+		runInContext("_ForcedBackupCooldownResets", context).set(info, {
+			cycleStartedAt: info.VisibleAdStartedAt,
+			at: now - 10000,
+		});
+		info._LastBackupSearchCompletedAt = now - (change.searchEndedMs ?? 2000);
+		info._LastNoBackupProbeAt = change.looked ? now - 1000 : now - 11000;
+		for (const candidate of info._NoBackupRecoveryCandidates.values())
+			candidate.createdAt = now - (change.ageMs ?? 16000);
+		if (change.reentry) info.LastAdEndReloadAt = now - 1;
+		if (change.enhanced) info.EnhancedDecoderCodecFamily = "hevc";
+		if (change.served) info._LastServedPlaylistKind = change.served;
+		expect(context._forceClearBackupCooldownsIfStale(info, now, false)).toBe(
+			expected,
+		);
 	});
 
 	it("rechecks only while the hold is served and no regular search has work", async () => {

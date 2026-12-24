@@ -1860,7 +1860,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		expect(served).toContain("/autoplay/360/");
 		f.control.autoplayClean = false;
 		await vi.advanceTimersByTimeAsync(2000);
-		while (Date.now() - adStartedAt < 19000) {
+		while (Date.now() - adStartedAt < 20000) {
 			served = (await poll(ad)).output;
 			await vi.advanceTimersByTimeAsync(2000);
 		}
@@ -1968,6 +1968,331 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			expect(f.info.LastCleanBackupM3U8).toBe(backup);
 		},
 	);
+
+	async function setupServedReplacement(
+		roll: string,
+		disabled: boolean,
+		type: "embed" | "autoplay" = "embed",
+		csai = false,
+	) {
+		const f = setupFullMidroll(disabled, 500);
+		f.control.csai = csai;
+		const url = nativeUrl(1080);
+		const servedPath = type === "embed" ? "/embed/1080/" : "/autoplay/360/";
+		f.control.roll = roll;
+		f.control.autoplayClean = type === "autoplay";
+		f.control.normalClean = type === "embed";
+		f.control.normalPlayerType = "embed";
+		const adStartedAt = Date.now();
+		const ad = f
+			.native()
+			.replace(
+				'ID="stitched-ad-test"',
+				`ID="stitched-ad-test",START-DATE="${new Date(adStartedAt).toISOString()}",DURATION=16.000,X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0"`,
+			);
+		const finishedAd = makeHeldAdPlaylist({
+			sequence: 700,
+			adStartedAt,
+			ads: [{ position: 0, length: 1, segments: 8, id: "stitched-ad-test" }],
+			liveSegments: 2,
+		});
+		const control = { native: ad, outage: "" };
+		const fetch = f.fetch.getMockImplementation();
+		f.fetch.mockImplementation(async (address, options) => {
+			if (address === url) return new Response(control.native);
+			if (!control.outage || !new URL(address).pathname.startsWith(`/${type}/`))
+				return fetch(address, options);
+			if (control.outage === "HTTP 503")
+				return new Response("error", { status: 503 });
+			if (control.outage === "connection lost") throw new TypeError("network");
+			return new Promise((_resolve, reject) =>
+				options.signal.addEventListener("abort", () =>
+					reject(new DOMException("aborted", "AbortError")),
+				),
+			);
+		});
+		const poll = async () => {
+			const start = Date.now();
+			const output = await settlePoll<string>(
+				f.context._processM3U8(url, control.native, f.fetch),
+			);
+			expect(output).not.toMatch(/stitched-ad|\/ad-0-/);
+			expect(f.info._BackupSearchPromises.size).toBeLessThanOrEqual(1);
+			return { output, waited: Date.now() - start };
+		};
+		if (roll === "midroll")
+			await f.context._processM3U8(url, media("native", 1080, 699), f.fetch);
+		let output = "";
+		for (let n = 0; n < 30 && !output.includes(servedPath); n++) {
+			output = (await poll()).output;
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+		expect(output).toContain(servedPath);
+		return { ...f, ad, finishedAd, playlist: control, poll, servedPath };
+	}
+
+	async function expectHoldAfterServedAds(
+		f: Awaited<ReturnType<typeof setupServedReplacement>>,
+		delayMs: number,
+	) {
+		f.control.normalClean = false;
+		await vi.advanceTimersByTimeAsync(2000);
+		const { output, waited } = await f.poll();
+		expect(output).toContain(hold);
+		expect(waited).toBeGreaterThanOrEqual(delayMs);
+		expect(waited).toBeLessThanOrEqual(delayMs + 700);
+		expect(f.info._BackupSearchPromises.size).toBe(1);
+		let previous = newestSequence(output);
+		for (let n = 0; n < 6; n++) {
+			await vi.advanceTimersByTimeAsync(1500);
+			const next = await f.poll();
+			expect(next.output).toContain(hold);
+			expect(next.waited).toBeLessThanOrEqual(100);
+			expect(newestSequence(next.output)).toBeGreaterThan(previous);
+			previous = newestSequence(next.output);
+		}
+		expect(f.maxInFlight()).toBe(1);
+	}
+
+	async function expectReplacementAfterHold(
+		f: Awaited<ReturnType<typeof setupServedReplacement>>,
+	) {
+		f.control.normalClean = true;
+		f.control.normalPlayerType = "popout";
+		let output = "";
+		for (let n = 0; n < 30 && !output.includes("/popout/1080/"); n++) {
+			await vi.advanceTimersByTimeAsync(1000);
+			output = (await f.poll()).output;
+		}
+		expect(output).toContain("/popout/1080/");
+	}
+
+	it.each([
+		["preroll", false, 2500],
+		["midroll", false, 2500],
+		["", false, 2500],
+		["preroll", true, 4000],
+		["midroll", true, 4000],
+	] as const)(
+		'plays the hold soon after the served replacement gets ads, roll type "%s", fallback disabled=%s',
+		async (roll, disabled, delayMs) => {
+			const f = await setupServedReplacement(roll, disabled);
+			await expectHoldAfterServedAds(f, delayMs);
+			await expectReplacementAfterHold(f);
+		},
+	);
+
+	it.each(["preroll", "midroll", ""])(
+		'plays the hold soon when 360p gets ads while an HD search runs, roll type "%s"',
+		async (roll) => {
+			const f = await setupServedReplacement(roll, false, "autoplay");
+			await vi.advanceTimersByTimeAsync(1000);
+			expect((await f.poll()).output).toContain(f.servedPath);
+			f.control.autoplayClean = false;
+			await vi.advanceTimersByTimeAsync(2000);
+			f.fetch.mockClear();
+			const { output, waited } = await f.poll();
+			expect(output).toContain(hold);
+			expect(waited).toBeLessThanOrEqual(3800);
+			expect(
+				f.fetch.mock.calls.filter(([address]) =>
+					new URL(address).pathname.startsWith("/autoplay/"),
+				),
+			).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1500);
+			const next = await f.poll();
+			expect(next.output).toContain(hold);
+			expect(next.waited).toBeLessThanOrEqual(700);
+		},
+	);
+
+	it.each([
+		["preroll", true],
+		["midroll", true],
+		["preroll", false],
+		["midroll", false],
+	])(
+		"keeps the %s's 360p for a second playlist request while its refresh is slow, only ad markers from the start=%s",
+		async (roll, csai) => {
+			const f = await setupServedReplacement(roll, false, "autoplay", csai);
+			f.playlist.native = f.ad.replace("2.000,stitched-ad", "2.000,live");
+			f.control.delayMs = 2400;
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(f.info._BackupSearchPromises.size).toBe(0);
+			const player = new AbortController();
+			const cancelled = f.context
+				._processM3U8(
+					nativeUrl(1080),
+					f.playlist.native,
+					f.fetch,
+					player.signal,
+				)
+				.catch(() => null);
+			await vi.advanceTimersByTimeAsync(1800);
+			player.abort();
+			const { output, waited } = await f.poll();
+			expect(output).toContain(f.servedPath);
+			expect(waited).toBeLessThanOrEqual(1500);
+			await cancelled;
+		},
+	);
+
+	const outages = ["HTTP 503", "connection lost", "no answer"];
+
+	it.each(
+		outages.flatMap((outage) => [
+			["midroll", false, "autoplay", outage, 5000],
+			["preroll", false, "autoplay", outage, 5000],
+			["midroll", false, "embed", outage, 5000],
+			["preroll", false, "embed", outage, 5000],
+			["midroll", true, "embed", outage, 6500],
+		]),
+	)(
+		"plays the hold soon when the %s's replacement stops answering, fallback disabled=%s, %s, %s",
+		async (roll, disabled, type, outage, limitMs) => {
+			const f = await setupServedReplacement(roll, disabled, type);
+			f.control.autoplayClean = false;
+			f.control.normalClean = false;
+			f.playlist.outage = outage;
+			await vi.advanceTimersByTimeAsync(2000);
+			const { output, waited } = await f.poll();
+			expect(output).toContain(hold);
+			expect(waited).toBeGreaterThanOrEqual(3000);
+			expect(waited).toBeLessThanOrEqual(limitMs);
+			await vi.advanceTimersByTimeAsync(1500);
+			expect((await f.poll()).output).toContain(hold);
+		},
+	);
+
+	it.each(
+		outages.flatMap((outage) => [
+			["midroll", outage],
+			["preroll", outage],
+		]),
+	)(
+		"keeps the %s's 360p playing without a hold after a short outage, %s",
+		async (roll, outage) => {
+			const f = await setupServedReplacement(roll, false, "autoplay");
+			f.playlist.outage = outage;
+			await vi.advanceTimersByTimeAsync(2000);
+			setTimeout(() => {
+				f.playlist.outage = "";
+			}, 1500);
+			const { output, waited } = await f.poll();
+			expect(output).toContain(f.servedPath);
+			expect(waited).toBeLessThanOrEqual(4500);
+			for (let n = 0; n < 5; n++) {
+				await vi.advanceTimersByTimeAsync(1500);
+				const next = await f.poll();
+				expect(next.output).toContain(f.servedPath);
+				expect(next.waited).toBeLessThanOrEqual(1000);
+			}
+		},
+	);
+
+	it("plays the hold soon when the served replacement gets ads just as Twitch's playlist turns clean", async () => {
+		const f = await setupServedReplacement("midroll", false);
+		f.playlist.native = f.finishedAd;
+		await expectHoldAfterServedAds(f, 2500);
+		expect(f.info.IsShowingAd).toBe(true);
+	});
+
+	it.each([
+		["without", 0],
+		["with", 3],
+	])(
+		"returns to Twitch's clean stream from the hold when every replacement keeps its ads, %s ads coming back during the checks",
+		async (_name, adPolls) => {
+			const f = await setupServedReplacement("midroll", false);
+			await expectHoldAfterServedAds(f, 2500);
+			const sent: Array<{ key: string }> = [];
+			f.context._postWorkerBridgeMessage = (
+				_target: unknown,
+				event: { key: string },
+			) => sent.push(event);
+			const events = () =>
+				sent.filter(({ key }) =>
+					["AdEnded", "NativePlaybackRestored", "ReloadPlayer"].includes(key),
+				);
+			let sequence = 720;
+			const next = async (native = media("native", 1080, sequence++)) => {
+				f.playlist.native = native;
+				await vi.advanceTimersByTimeAsync(2000);
+				return f.poll();
+			};
+			for (let n = 0; n < 15 && !f.info.IsHoldingBackupAfterAd; n++)
+				expect((await next()).output).toContain(hold);
+			expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+			expect(f.info._LastServedPlaylistKind).toBe("hold");
+			expect(events()).toMatchObject([{ key: "AdEnded", holdingBackup: true }]);
+			for (let n = 0; n < adPolls; n++) {
+				const { output, waited } = await next(f.ad);
+				expect(output).toContain(hold);
+				expect(waited).toBeLessThanOrEqual(100);
+			}
+			const cleanAt = Date.now();
+			let output = hold;
+			for (let n = 0; n < 20 && output.includes(hold); n++)
+				output = (await next()).output;
+			expect(output).toContain("/native/1080/");
+			expect(Date.now() - cleanAt).toBeLessThan(adPolls ? 40000 : 15000);
+			expect(events().slice(1)).toMatchObject([
+				{ key: "NativePlaybackRestored", requiresReload: true },
+			]);
+			expect(f.info.IsHoldingBackupAfterAd).toBe(false);
+			expect(f.maxInFlight()).toBeLessThanOrEqual(2);
+		},
+	);
+
+	it("plays the hold soon when a second break starts while the first one's replacement still plays", async () => {
+		const f = await setupServedReplacement("midroll", false);
+		for (let n = 0; n < 20 && !f.info.IsHoldingBackupAfterAd; n++) {
+			f.playlist.native = media("native", 1080, 720 + n);
+			await f.poll();
+			await vi.advanceTimersByTimeAsync(2000);
+		}
+		expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+		f.playlist.native = f.ad;
+		await expectHoldAfterServedAds(f, 2500);
+		const type = f.info.LastCleanBackupPlayerType;
+		const retryAt = f.info.FailedBackupPlayerTypes.get(type);
+		f.state.BackupSearchForceRefreshAt = Date.now();
+		expect((await f.poll()).output).toContain(hold);
+		expect(f.info.FailedBackupPlayerTypes.get(type)).toBe(retryAt);
+		expect(f.state.BackupSearchForceRefreshAt).toBe(0);
+		await expectReplacementAfterHold(f);
+	});
+
+	it("brings back an earlier session that turns ad-free during the hold after a break", async () => {
+		const f = await setupServedReplacement("midroll", false);
+		for (let n = 0; n < 20 && !f.info.IsHoldingBackupAfterAd; n++) {
+			f.playlist.native = media("native", 1080, 720 + n);
+			await f.poll();
+			await vi.advanceTimersByTimeAsync(2000);
+		}
+		f.playlist.native = f.ad;
+		await expectHoldAfterServedAds(f, 2500);
+		let tokens = f.tokens.length;
+		for (let n = 0; n < 60 && f.tokens.length === tokens; n++) {
+			await f.poll();
+			await vi.advanceTimersByTimeAsync(500);
+		}
+		expect(f.tokens.length).toBeGreaterThan(tokens);
+		for (let n = 0; n < 60 && f.info._BackupSearchPromises.size; n++)
+			await vi.advanceTimersByTimeAsync(250);
+		expect(f.info._BackupSearchPromises.size).toBe(0);
+		expect(f.info.IsHoldingBackupAfterAd).toBe(true);
+		tokens = f.tokens.length;
+		f.control.normalClean = true;
+		f.control.normalPlayerType = "embed";
+		let output = "";
+		for (let n = 0; n < 12 && !output.includes("/embed/1080/"); n++) {
+			await vi.advanceTimersByTimeAsync(1000);
+			output = (await f.poll()).output;
+		}
+		expect(output).toContain("/embed/1080/");
+		expect(f.tokens.length).toBe(tokens);
+	});
 
 	it.each([
 		[true, 140],
@@ -7482,16 +7807,16 @@ describe("codec ordering and backup quality ownership", () => {
 				"segment-402.ts",
 			);
 			let notified = false;
-			context._waitForBackupAds(info).then(() => {
+			context._waitForBackupLoss(info).then(() => {
 				notified = true;
 			});
 			release.resolve();
 			expect(await older).toBeNull();
-			expect(info._BackupSelection.adsAt).toBeUndefined();
+			expect(info._BackupSelection.lostAt).toBeUndefined();
 			expect(info.LastCleanBackupM3U8).toContain("segment-402.ts");
 			expect(notified).toBe(false);
 			expect(await refresh(media(type, height, 403, true))).toBeNull();
-			expect(info._BackupSelection.adsAt).toBeGreaterThan(0);
+			expect(info._BackupSelection.lostAt).toBeGreaterThan(0);
 			expect(notified).toBe(true);
 		},
 	);
