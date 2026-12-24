@@ -15592,6 +15592,13 @@ describe("_processM3U8 finished ad block release", () => {
 			),
 		).toHaveLength(1);
 
+		const refusals = () =>
+			(g._log as ReturnType<typeof vi.fn>).mock.calls.filter(([message]) =>
+				String(message).includes(
+					"lists a finished ad and it counts as a new one",
+				),
+			);
+		expect(refusals()).toEqual([]);
 		for (const pod of [
 			null,
 			completedPod({ superseded: true }),
@@ -15601,11 +15608,87 @@ describe("_processM3U8 finished ad block release", () => {
 			}),
 		]) {
 			(g._postWorkerBridgeMessage as ReturnType<typeof vi.fn>).mockClear();
+			(g._log as ReturnType<typeof vi.fn>).mockClear();
 			const unowned = endedBreak(pod);
 			await processM3U8()(NATIVE_URL, lingering(3), noFetch);
+			await processM3U8()(NATIVE_URL, lingering(4), noFetch);
 			expect(unowned.IsShowingAd).toBe(true);
 			expect(sentKeys()).toContain("AdDetected");
+			expect(refusals()).toEqual([
+				[
+					expect.stringMatching(
+						/: the last ad of the break is not listed \(ended \d+\.\ds ago; 0 of 2 listed ads seen in the last break; live 3, other 0, prefetch 1, known ad 0, classes [a-z/-]+; newest stream segment 602, served up to unnumbered\)$/,
+					),
+					"warning",
+				],
+			]);
 		}
+	});
+
+	it("says once why a finished ad started a break and nothing about an ad that still runs", async () => {
+		setupHeldBreak();
+		const state = getState();
+		const returned = (adStartedAt: number) => {
+			const info = makeInfo({
+				_LastServedPlaylistKind: "native",
+				_LivePlaylistTimeline: {
+					lastEndTime: adStartedAt + 12000,
+					lastEndLive: 611,
+				},
+			});
+			declareAvcPlaybackUrl(info, NATIVE_URL);
+			state.StreamInfosByUrl = { [NATIVE_URL]: info };
+			state.PageMediaKey = info.MediaKey;
+			return info;
+		};
+		const refusals = () =>
+			(g._log as ReturnType<typeof vi.fn>).mock.calls
+				.map(([message]) => String(message))
+				.filter((message) => message.includes("counts as a new one"));
+		const release = T<(info: unknown, url: string, text: string) => string>(
+			"_releaseFinishedNativeAdBlock",
+		);
+		const adStartedAt = Date.now() - 10000;
+		const stale = makeHeldAdPlaylist({ adStartedAt, liveSegments: 1 });
+		const running = makeHeldAdPlaylist({
+			adStartedAt,
+			ads: [{ position: 0, length: 1, segments: 7 }],
+			liveMarkerAt: null,
+			liveSegments: 0,
+		});
+
+		const info = returned(adStartedAt);
+		expect(release(info, NATIVE_URL, running)).toBe(running);
+		expect(release(info, NATIVE_URL, makeHeldAdPlaylist())).not.toContain(
+			"stitched",
+		);
+		expect(refusals()).toEqual([]);
+		for (const flag of ["IsShowingAd", "IsHoldingBackupAfterAd"]) {
+			info[flag] = true;
+			release(info, NATIVE_URL, stale);
+			info[flag] = false;
+		}
+		expect(refusals()).toEqual([]);
+		expect(release(info, NATIVE_URL, stale)).toBe(stale);
+		expect(release(info, NATIVE_URL, stale)).toBe(stale);
+		expect(refusals()).toEqual([
+			expect.stringMatching(
+				/: only 1 of 2 needed stream segments follow the ad \(ended 4\.\ds ago; 0 of 1 listed ads .*; newest stream segment 600, served up to 611\)$/,
+			),
+		]);
+		T<(info: unknown) => void>("_resetStreamAdState")(info);
+		release(info, NATIVE_URL, stale);
+		expect(refusals()).toHaveLength(2);
+
+		const undated = stale.replace(/,DURATION=\d+\.\d+/, "");
+		const later = returned(adStartedAt);
+		release(later, NATIVE_URL, undated);
+		expect(refusals()).toHaveLength(2);
+		later.LastAdEndReloadAt = Date.now() - 3000;
+		release(later, NATIVE_URL, undated);
+		expect(refusals().at(-1)).toContain(
+			": an ad has no usable time or position (end unknown;",
+		);
 	});
 
 	it.each([

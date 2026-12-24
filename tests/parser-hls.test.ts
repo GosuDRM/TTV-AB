@@ -1903,6 +1903,130 @@ describe("_releaseFinishedAdBlock", () => {
 		});
 	});
 
+	it("names what kept a finished ad from being skipped", () => {
+		const reasonFor = (text: string) => {
+			const refusal: { reason?: string } = {};
+			const released = T<
+				(
+					text: string,
+					occurrences: null,
+					served: null,
+					refusal: { reason?: string },
+				) => Released
+			>("_releaseFinishedAdBlock")(text, null, null, refusal);
+			expect(released === null).toBe(text !== held);
+			return refusal.reason;
+		};
+		const held = makeHeldAdPlaylist({ adStartedAt: 1000000 });
+		const change = (from: string, to: string) => {
+			expect(held).toContain(from);
+			return held.replace(from, to);
+		};
+		const iso = (time: number) => new Date(time).toISOString();
+		const source = (date: string) =>
+			`#EXT-X-DATERANGE:ID="source-next",CLASS="twitch-stream-source",${date}X-TV-TWITCH-STREAM-SOURCE="DCM|9"\n#EXT-X-TWITCH-PREFETCH:`;
+		expect(reasonFor(held)).toBeUndefined();
+		expect(reasonFor(cleanTwitchPlaylist)).toBeUndefined();
+		for (const [text, reason] of [
+			[
+				makeHeldAdPlaylist({ liveMarkerAt: null }),
+				"the list does not say where the stream continues",
+			],
+			[
+				change("#EXT-X-VERSION:6", '#EXT-X-KEY:METHOD=AES-128,URI="key"'),
+				"the list uses EXT-X-KEY",
+			],
+			[
+				change("#EXT-X-VERSION:6", "#EXT-X-CUE-OUT:30"),
+				"the list has another ad cue",
+			],
+			[
+				change('POD-POSITION="0"', 'POD-POSITION=""'),
+				"an ad has no usable time or position",
+			],
+			[
+				makeHeldAdPlaylist({
+					ads: [
+						{ id: "same", position: 0, length: 2, segments: 2 },
+						{ id: "same", position: 1, length: 2, segments: 2 },
+					],
+				}),
+				"one ad is listed twice with different values",
+			],
+			[change('ID="stitched-ad-0"', 'ID=""'), "an ad has no usable ID"],
+			[change("#EXT-X-TWITCH-PREFETCH:", source("")), "a source has no date"],
+			[
+				change("#EXTINF:2.000,DCM|0", "#EXTINF:0,DCM|0"),
+				"a segment has no usable length",
+			],
+			[
+				change(
+					"#EXTINF:2.000,DCM|0",
+					"#EXTINF:2.000,DCM|0\n#EXTINF:2.000,live",
+				),
+				"a segment is incomplete",
+			],
+			[
+				change("#EXT-X-MEDIA-SEQUENCE:500", "#EXT-X-MEDIA-SEQUENCE:x"),
+				"the list numbers are unusable",
+			],
+			[
+				makeHeldAdPlaylist({ adStartedAt: 1000000, liveMarkerAt: 1002000 }),
+				"the stream is dated 4.0s before the ad's end",
+			],
+			[
+				change(
+					"#EXT-X-TWITCH-PREFETCH:",
+					source(`START-DATE="${iso(1009000)}",`),
+				),
+				"another ad marker lies outside the listed ads",
+			],
+			[
+				makeHeldAdPlaylist({ ads: [{ position: 0, length: 2, segments: 3 }] }),
+				"the last ad of the break is not listed",
+			],
+			[
+				makeHeldAdPlaylist({ liveSegments: 1 }),
+				"only 1 of 2 needed stream segments follow the ad",
+			],
+			[
+				makeHeldAdPlaylist({
+					adStartedAt: 1000000,
+					adSegmentsRolledOut: true,
+				}).replace(
+					`#EXT-X-PROGRAM-DATE-TIME:${iso(1006000)}`,
+					`#EXT-X-PROGRAM-DATE-TIME:${iso(1004000)}`,
+				),
+				"a stream segment is dated inside the ad",
+			],
+			[
+				makeHeldAdPlaylist({ mapped: true }).replace(
+					`#EXT-X-MAP:URI="${HELD_SEGMENT_HOST}/live-init.mp4"\n`,
+					"",
+				),
+				"the stream has no header of its own after the ad",
+			],
+			[
+				change(`#EXT-X-PROGRAM-DATE-TIME:${iso(1008000)}\n`, ""),
+				"a stream segment has no date",
+			],
+			[change(iso(1010000), iso(1008000)), "the stream's dates go back"],
+			[change("/live-2.ts", "/live-1.ts"), "a stream segment is listed twice"],
+			[
+				change(
+					`${HELD_SEGMENT_HOST}/live-2.ts`,
+					`#EXT-X-DISCONTINUITY\n${HELD_SEGMENT_HOST}/live-2.ts`,
+				),
+				"the stream is interrupted after the ad",
+			],
+			[
+				change("/live-1.ts", "/adsquared/live-1.ts"),
+				"the stream after the ad still has ad markers",
+			],
+		])
+			expect(reasonFor(text)).toBe(reason);
+	});
+
 	it("leaves clean playlists and running ads alone", () => {
 		expect(release()(cleanTwitchPlaylist)).toBeNull();
 		expect(release()(null)).toBeNull();
