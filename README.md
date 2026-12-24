@@ -84,14 +84,15 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Freeze When Midrolls End** - When Twitch's stream first looked ad-free again after a blank screen, the player could stop for several seconds while the extension was still searching for another stream. The blank screen now keeps going until the return is confirmed.
 - **Paused During Breaks** - Twitch's player pauses when it runs out of video, and it could stay paused for several seconds after new video had arrived. The extension now resumes it. If you paused the stream yourself, it stays paused.
 - **Recordings During Breaks** - When a channel's recording filled in during an ad break, a few seconds of the stream could play twice or be left out. The recording now continues where the stream stopped. If that place cannot be found, it starts as before.
-- **False Second Break** - Shortly after a break, an ad that had already finished could be mistaken for a new one and interrupt the stream again.
+- **False Second Break** - Shortly after a break, an ad that had already finished could be mistaken for a new one and interrupt the stream again. One cause of this is now fixed.
 - **Slow Start After Breaks** - After some breaks, the reloaded player took 5 to 10 seconds to show the stream again. It now starts right away when several checks agree that no video would repeat. Otherwise it waits as before.
 - **Second Reload After Breaks** - A short gap in the stream just after a break could make the player freeze and reload again. It now skips the gap instead.
+- **Second Freeze After Breaks** - After some breaks, the stream froze again or repeated part of itself shortly after it returned. In most of those cases, the replacement now keeps playing until the stream can go on smoothly.
 - **Blank Screen Before Streams** - If you are signed in and Twitch answered slowly, ads before a live stream could leave you on a blank screen even though an ad-free 360p stream was available. That stream now gets its own time to load.
 - **Streams Already Open** - The automatic refresh now only applies to the stream whose player was restarted. Before, it could also refresh the next channel you opened.
 - **Statistics Accuracy** - If you reset statistics or switched Turbo Mode while the computer clock was ahead, up to a minute of statistics could be lost later, when the real time caught up. The wrong time is now cleared the next time statistics are saved.
 - **Turbo Mode** - Achievement pop-ups still waiting when you turn on Turbo Mode no longer appear after you turn it off.
-- **Generate Log** - Lines about skipped sources showed "[redacted]" where they should name Twitch.
+- **Generate Log** - Lines about skipped sources showed "[redacted]" where they should name Twitch. The log now also says why when a finished ad was taken for a new one.
 - **Return After Ads** - The extension now checks the stream's numbering more strictly before it accepts that an ad has finished.
 - **Release Safety Checks** - A failed build no longer leaves an earlier package of the same version behind, and the popup's translations are checked like all other packaged code.
 
