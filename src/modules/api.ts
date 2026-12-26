@@ -1,6 +1,29 @@
 // TTV AB - API
 
 const _GQL_URL = "https://gql.twitch.tv/gql";
+const _GQL_REQUEST_TIMEOUT_MS = 15000;
+const _GQL_DIRECT_DELAY_MS = 3000;
+const _TOKEN_REQUEST_LIFE_MS = 20000;
+const _TOKEN_EXPIRY_MARGIN_MS = 60000;
+const _TOKEN_MAX_REUSE_MS = 1200000;
+const _TOKEN_UNUSED_LIFE_MS = 30000;
+const _TOKEN_REQUEST_LIMIT = 24;
+
+interface TTVABTokenRequest {
+	answer: Promise<Response>;
+	controller: AbortController;
+	mediaKey: string | null;
+	pageGeneration: number;
+	startedAt: number;
+	settledAt: number;
+	reusableUntil: number;
+	body: string | null;
+	tokenValue: string | null;
+	waiting: number;
+	read: boolean;
+}
+
+const _TokenRequests = new Map<string, TTVABTokenRequest>();
 
 function _collectPlaybackAccessTokenSources(payload) {
 	const queue = Array.isArray(payload) ? [...payload] : [payload];
@@ -294,22 +317,73 @@ function _createRandomHex(byteCount: number) {
 	).join("");
 }
 
-async function _getToken(
+async function _fetchGql(
+	options: TTVABWorkerFetchOptions,
+	realFetch,
+	deadlineAt = 0,
+	requestSignal: AbortSignal | null = null,
+	onRelayError: ((error) => void) | null = null,
+): Promise<Response> {
+	if (requestSignal?.aborted) throw _createRequestAbortError(requestSignal);
+	const controller = new AbortController();
+	const cancel = () => controller.abort();
+	requestSignal?.addEventListener?.("abort", cancel, { once: true });
+	const remainingMs = () =>
+		deadlineAt > 0
+			? Math.min(_GQL_REQUEST_TIMEOUT_MS, deadlineAt - Date.now())
+			: _GQL_REQUEST_TIMEOUT_MS;
+	let delayId = null;
+	try {
+		const relay: Promise<Response | null> = Promise.resolve()
+			.then(() =>
+				_fetchViaWorkerBridge(
+					_GQL_URL,
+					options,
+					Math.max(1, remainingMs()),
+					controller.signal,
+				),
+			)
+			.then(
+				(response: Response | null) => response || null,
+				(error) => {
+					if (!controller.signal.aborted) onRelayError?.(error);
+					return null;
+				},
+			);
+		const early = await Promise.race([
+			relay,
+			new Promise<null>((resolve) => {
+				delayId = setTimeout(() => resolve(null), _GQL_DIRECT_DELAY_MS);
+			}),
+		]);
+		if (early) return early;
+		if (requestSignal?.aborted) throw _createRequestAbortError(requestSignal);
+		if (remainingMs() <= 0) throw new Error("token fetch deadline exceeded");
+		const direct = _fetchWithTimeout(
+			realFetch || fetch,
+			_GQL_URL,
+			{ ...options, signal: controller.signal },
+			remainingMs(),
+		).catch(async (error) => (await relay) || Promise.reject(error));
+		return await Promise.race([
+			direct,
+			relay.then((response) => response || direct),
+		]);
+	} finally {
+		clearTimeout(delayId);
+		requestSignal?.removeEventListener?.("abort", cancel);
+		cancel();
+	}
+}
+
+function _createTokenRequestOptions(
 	playbackContext,
 	playerType,
-	realFetch,
 	omitViewerHeaders = false,
-	requestDeadlineAt = 0,
-	requestSignal = null,
 	platform = null,
 	signedOut = false,
 	omitPageSession = false,
 ) {
-	if (requestSignal?.aborted) {
-		throw _createRequestAbortError(requestSignal);
-	}
-	const fetchFunc = realFetch || fetch;
-	const reqPlayerType = playerType;
 	const normalizedContext =
 		typeof playbackContext === "string"
 			? _normalizePlaybackContext({
@@ -319,148 +393,302 @@ async function _getToken(
 			: _normalizePlaybackContext(playbackContext);
 	const isVodRequest =
 		normalizedContext.MediaType === "vod" && Boolean(normalizedContext.VodID);
-	const logTarget = isVodRequest
-		? `vod ${normalizedContext.VodID}`
-		: normalizedContext.ChannelName || "unknown";
-
-	const body = {
-		operationName: "PlaybackAccessToken",
-		extensions: {
-			persistedQuery: {
-				version: 1,
-				sha256Hash:
-					__TTVAB_STATE__.PlaybackAccessTokenHash ||
-					"ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9",
-			},
-		},
-		variables: {
-			isLive: !isVodRequest,
-			login: isVodRequest ? "" : normalizedContext.ChannelName || "",
-			isVod: isVodRequest,
-			vodID: isVodRequest ? normalizedContext.VodID || "" : "",
-			playerType: reqPlayerType,
-			platform: platform || (reqPlayerType === "autoplay" ? "android" : "web"),
+	const headers: Record<string, string> = {
+		"Client-ID": _C.CLIENT_ID,
+		...(signedOut
+			? {}
+			: { "X-Device-Id": __TTVAB_STATE__.GQLDeviceID || "oauth" }),
+		"Client-Version": __TTVAB_STATE__.ClientVersion || "k8s-v1",
+		...(signedOut || omitPageSession
+			? {}
+			: { "Client-Session-Id": __TTVAB_STATE__.ClientSession || "" }),
+		"Accept-Language":
+			navigator?.languages?.join(",") || navigator?.language || "en-US",
+	};
+	const sendViewerHeaders = !omitViewerHeaders && !signedOut;
+	if (sendViewerHeaders && __TTVAB_STATE__.ClientIntegrityHeader)
+		headers["Client-Integrity"] = __TTVAB_STATE__.ClientIntegrityHeader;
+	if (sendViewerHeaders && __TTVAB_STATE__.AuthorizationHeader)
+		headers.Authorization = __TTVAB_STATE__.AuthorizationHeader;
+	return {
+		logTarget: isVodRequest
+			? `vod ${normalizedContext.VodID}`
+			: normalizedContext.ChannelName || "unknown",
+		options: {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				operationName: "PlaybackAccessToken",
+				extensions: {
+					persistedQuery: {
+						version: 1,
+						sha256Hash:
+							__TTVAB_STATE__.PlaybackAccessTokenHash ||
+							"ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9",
+					},
+				},
+				variables: {
+					isLive: !isVodRequest,
+					login: isVodRequest ? "" : normalizedContext.ChannelName || "",
+					isVod: isVodRequest,
+					vodID: isVodRequest ? normalizedContext.VodID || "" : "",
+					playerType,
+					platform: platform || (playerType === "autoplay" ? "android" : "web"),
+				},
+			}),
 		},
 	};
+}
 
+async function _fetchToken(
+	options: TTVABWorkerFetchOptions,
+	label: string,
+	detail: string,
+	realFetch,
+	deadlineAt: number,
+	requestSignal: AbortSignal,
+) {
 	const maxRetries = 2;
+	const remainingMs = () => Math.max(0, deadlineAt - Date.now());
 	let lastError = null;
-	const deadlineAt = Math.max(0, Number(requestDeadlineAt) || 0);
-	const remainingDeadlineMs = () =>
-		deadlineAt > 0
-			? Math.max(0, deadlineAt - Date.now())
-			: Number.POSITIVE_INFINITY;
-
 	let attemptsMade = 0;
 	for (let attempt = 0; attempt <= maxRetries; attempt++) {
-		if (requestSignal?.aborted) {
-			throw _createRequestAbortError(requestSignal);
-		}
-		if (remainingDeadlineMs() <= 0) break;
+		if (requestSignal.aborted) throw _createRequestAbortError(requestSignal);
+		if (remainingMs() <= 0) break;
 		if (attempt > 0) {
 			await _waitForRequestDelay(
-				Math.min(attempt * 500, remainingDeadlineMs()),
+				Math.min(attempt * 500, remainingMs()),
 				requestSignal,
 			);
-			if (remainingDeadlineMs() <= 0) break;
+			if (remainingMs() <= 0) break;
 		}
-
+		attemptsMade++;
+		if (detail || attempt > 0)
+			_log(
+				`[Trace] Requesting token for ${label}${detail}${attempt > 0 ? ` retry ${attempt}` : ""}`,
+				"info",
+			);
 		try {
-			attemptsMade++;
-			if (omitViewerHeaders || attempt > 0)
-				_log(
-					`[Trace] Requesting token for ${playerType} (${logTarget})${omitViewerHeaders ? " without viewer headers" : signedOut ? " as a signed-out viewer" : ""}${attempt > 0 ? ` retry ${attempt}` : ""}`,
-					"info",
-				);
-			const acceptLanguage =
-				navigator?.languages?.join(",") || navigator?.language || "en-US";
-
-			const headers: Record<string, string> = {
-				"Client-ID": _C.CLIENT_ID,
-				...(signedOut
-					? {}
-					: { "X-Device-Id": __TTVAB_STATE__.GQLDeviceID || "oauth" }),
-				"Client-Version": __TTVAB_STATE__.ClientVersion || "k8s-v1",
-				...(signedOut || omitPageSession
-					? {}
-					: { "Client-Session-Id": __TTVAB_STATE__.ClientSession || "" }),
-				"Accept-Language": acceptLanguage,
-			};
-			const sendViewerHeaders = !omitViewerHeaders && !signedOut;
-
-			if (sendViewerHeaders && __TTVAB_STATE__.ClientIntegrityHeader) {
-				headers["Client-Integrity"] = __TTVAB_STATE__.ClientIntegrityHeader;
-			}
-
-			if (sendViewerHeaders && __TTVAB_STATE__.AuthorizationHeader) {
-				headers.Authorization = __TTVAB_STATE__.AuthorizationHeader;
-			}
-
-			const requestOptions = {
-				method: "POST",
-				headers,
-				body: JSON.stringify(body),
-			};
-			let res = null;
-
-			if (typeof _fetchViaWorkerBridge === "function") {
-				try {
-					res = await _fetchViaWorkerBridge(
-						_GQL_URL,
-						requestOptions,
-						Math.max(1, Math.min(5000, remainingDeadlineMs())),
-						requestSignal,
-					);
-				} catch (bridgeError) {
-					if (requestSignal?.aborted) {
-						throw _createRequestAbortError(requestSignal);
-					}
-					_log(`Token relay error: ${bridgeError.message}`, "warning");
-				}
-			}
-
-			if (!res) {
-				if (remainingDeadlineMs() <= 0) {
-					throw new Error("token fetch deadline exceeded");
-				}
-				res = await _fetchWithTimeout(
-					fetchFunc,
-					_GQL_URL,
-					{ ...requestOptions, signal: requestSignal },
-					Math.max(1, Math.min(3000, remainingDeadlineMs())),
-				);
-			}
-
-			if (res.status !== 200)
-				_log(`[Trace] Token response: ${res.status}`, "warning");
-			return res;
-		} catch (e) {
-			if (requestSignal?.aborted) {
-				throw _createRequestAbortError(requestSignal);
-			}
-			lastError = e;
+			const response = await _fetchGql(
+				options,
+				realFetch,
+				deadlineAt,
+				requestSignal,
+				(error) => _log(`Token relay error: ${error?.message}`, "warning"),
+			);
+			if (response.status !== 200)
+				_log(`[Trace] Token response: ${response.status}`, "warning");
+			return response;
+		} catch (error) {
+			if (requestSignal.aborted) throw _createRequestAbortError(requestSignal);
+			lastError = error;
 			if (
-				attempt < maxRetries &&
-				remainingDeadlineMs() > 0 &&
-				(e.name === "AbortError" ||
-					e.name === "TimeoutError" ||
-					e.message?.includes("timeout"))
-			) {
-				_log(
-					`Token fetch retry ${attempt + 1}/${maxRetries}: ${e.message}`,
-					"warning",
-				);
-				continue;
-			}
-			break;
+				attempt === maxRetries ||
+				remainingMs() <= 0 ||
+				!(
+					error?.name === "AbortError" ||
+					error?.name === "TimeoutError" ||
+					error instanceof TypeError ||
+					error?.message?.includes("timeout")
+				)
+			)
+				break;
+			_log(
+				`Token fetch retry ${attempt + 1}/${maxRetries}: ${error.message}`,
+				"warning",
+			);
 		}
 	}
-
 	_log(
-		`Token fetch failed after ${attemptsMade} attempt${attemptsMade === 1 ? "" : "s"}${remainingDeadlineMs() <= 0 ? " (deadline reached)" : ""}: ${lastError?.message ?? "no response"}`,
+		`Token fetch failed after ${attemptsMade} attempt${attemptsMade === 1 ? "" : "s"}${remainingMs() <= 0 ? " (deadline reached)" : ""}: ${lastError?.message ?? "no response"}`,
 		"error",
 	);
 	return Response.error();
+}
+
+function _getTokenExpiresAt(tokenValue: string | null) {
+	try {
+		return Math.max(0, Number(JSON.parse(tokenValue)?.expires) * 1000 || 0);
+	} catch {
+		return 0;
+	}
+}
+
+function _ownsTokenRequest(request: TTVABTokenRequest) {
+	return (
+		request.mediaKey ===
+			(_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) || null) &&
+		request.pageGeneration ===
+			(Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0)
+	);
+}
+
+function _isTokenRequestUsable(request: TTVABTokenRequest | undefined) {
+	return Boolean(
+		request &&
+			_ownsTokenRequest(request) &&
+			!request.controller.signal.aborted &&
+			(request.settledAt === 0 ||
+				Date.now() < request.reusableUntil ||
+				(!request.read &&
+					Date.now() - request.settledAt < _TOKEN_UNUSED_LIFE_MS)),
+	);
+}
+
+function _pruneTokenRequests() {
+	for (const [key, request] of _TokenRequests) {
+		if (_isTokenRequestUsable(request)) continue;
+		_TokenRequests.delete(key);
+		if (request.settledAt === 0 && request.waiting === 0)
+			request.controller.abort();
+	}
+	while (_TokenRequests.size >= _TOKEN_REQUEST_LIMIT)
+		_TokenRequests.delete(_TokenRequests.keys().next().value);
+}
+
+function _shareToken(
+	playbackContext,
+	playerType,
+	realFetch,
+	omitViewerHeaders = false,
+	platform = null,
+	signedOut = false,
+	omitPageSession = false,
+): TTVABTokenRequest {
+	const { options, logTarget } = _createTokenRequestOptions(
+		playbackContext,
+		playerType,
+		omitViewerHeaders,
+		platform,
+		signedOut,
+		omitPageSession,
+	);
+	const key = `${JSON.stringify(options.headers)}|${options.body}`;
+	const known = _TokenRequests.get(key);
+	if (_isTokenRequestUsable(known)) return known;
+	_pruneTokenRequests();
+	const controller = new AbortController();
+	const startedAt = Date.now();
+	const request: TTVABTokenRequest = {
+		answer: null,
+		controller,
+		mediaKey: _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) || null,
+		pageGeneration: Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0,
+		startedAt,
+		settledAt: 0,
+		reusableUntil: 0,
+		body: null,
+		tokenValue: null,
+		waiting: 0,
+		read: false,
+	};
+	const forget = () => {
+		if (_TokenRequests.get(key) === request) _TokenRequests.delete(key);
+	};
+	request.answer = _fetchToken(
+		options,
+		`${playerType} (${logTarget})`,
+		omitViewerHeaders ? " without viewer headers" : "",
+		realFetch,
+		startedAt + _TOKEN_REQUEST_LIFE_MS,
+		controller.signal,
+	).then(
+		async (response) => {
+			if (response.status !== 200) {
+				forget();
+				return response;
+			}
+			const body = await response.text();
+			request.settledAt = Date.now();
+			let token = null;
+			try {
+				token = _extractPlaybackAccessToken(JSON.parse(body));
+			} catch {}
+			if (token?.signature && token?.value) {
+				request.body = body;
+				request.tokenValue = token.value;
+				const expiresAt = _getTokenExpiresAt(token.value);
+				if (expiresAt > 0)
+					request.reusableUntil = Math.min(
+						expiresAt - _TOKEN_EXPIRY_MARGIN_MS,
+						request.settledAt + _TOKEN_MAX_REUSE_MS,
+					);
+			} else {
+				forget();
+			}
+			return new Response(body, { status: 200 });
+		},
+		(error) => {
+			forget();
+			throw error;
+		},
+	);
+	request.answer.catch(() => {});
+	_TokenRequests.set(key, request);
+	return request;
+}
+
+function _forgetToken(tokenValue: string) {
+	for (const [key, request] of _TokenRequests)
+		if (request.tokenValue === tokenValue) _TokenRequests.delete(key);
+}
+
+async function _getToken(
+	playbackContext,
+	playerType,
+	realFetch,
+	omitViewerHeaders = false,
+	requestDeadlineAt = 0,
+	requestSignal: AbortSignal | null = null,
+	platform = null,
+	signedOut = false,
+	omitPageSession = false,
+): Promise<Response> {
+	if (requestSignal?.aborted) throw _createRequestAbortError(requestSignal);
+	const request = _shareToken(
+		playbackContext,
+		playerType,
+		realFetch,
+		omitViewerHeaders,
+		platform,
+		signedOut,
+		omitPageSession,
+	);
+	const deadlineAt = Math.max(0, Number(requestDeadlineAt) || 0);
+	let deadlineId = null;
+	let onAbort = null;
+	request.waiting++;
+	try {
+		const answer = await Promise.race([
+			request.answer,
+			new Promise<never>((_resolve, reject) => {
+				onAbort = () => reject(_createRequestAbortError(requestSignal));
+				requestSignal?.addEventListener?.("abort", onAbort, { once: true });
+			}),
+			new Promise<null>((resolve) => {
+				if (deadlineAt > 0)
+					deadlineId = setTimeout(
+						() => resolve(null),
+						Math.max(0, deadlineAt - Date.now()),
+					);
+			}),
+		]);
+		if (!answer) return Response.error();
+		request.read = true;
+		return request.body === null
+			? answer
+			: new Response(request.body, { status: 200 });
+	} finally {
+		clearTimeout(deadlineId);
+		requestSignal?.removeEventListener?.("abort", onAbort);
+		request.waiting--;
+		if (
+			requestSignal?.aborted &&
+			request.settledAt === 0 &&
+			request.waiting === 0
+		)
+			request.controller.abort();
+	}
 }
 
 async function _getLiveRecordingVideoId(
@@ -471,8 +699,6 @@ async function _getLiveRecordingVideoId(
 ): Promise<string | null> {
 	const login = _normalizeChannelName(channelName);
 	if (!login) return "";
-	const remainingMs = () =>
-		Math.max(1, Math.min(5000, (Number(requestDeadlineAt) || 0) - Date.now()));
 	const requestOptions = {
 		method: "POST",
 		headers: {
@@ -485,22 +711,12 @@ async function _getLiveRecordingVideoId(
 			variables: { login },
 		}),
 	};
-	let res = null;
 	try {
-		res = await _fetchViaWorkerBridge(
-			_GQL_URL,
+		const res = await _fetchGql(
 			requestOptions,
-			remainingMs(),
+			realFetch,
+			requestDeadlineAt,
 			signal,
-		);
-	} catch {}
-	try {
-		if (signal?.aborted) return null;
-		res ||= await _fetchWithTimeout(
-			realFetch || fetch,
-			_GQL_URL,
-			{ ...requestOptions, signal },
-			remainingMs(),
 		);
 		if (res.status !== 200) return null;
 		const json = await res.json();
@@ -1240,7 +1456,7 @@ async function _notifyAdComplete(
 						headers,
 						body: JSON.stringify(batch),
 					},
-					5000,
+					_GQL_REQUEST_TIMEOUT_MS,
 					signal,
 					{
 						mediaKey: info.MediaKey,

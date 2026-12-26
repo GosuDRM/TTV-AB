@@ -798,7 +798,8 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 				break;
 			case "UpdateBackupSearchForceRefresh":
 				__TTVAB_STATE__.BackupSearchForceRefreshAt =
-					__TTVAB_STATE__.IsAdStrippingEnabled === true
+					__TTVAB_STATE__.IsAdStrippingEnabled === true &&
+					!(Number(data.value) > 0 && _absorbBackupStall())
 						? Number(data.value) || 0
 						: 0;
 				break;

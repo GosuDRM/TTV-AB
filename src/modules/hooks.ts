@@ -7359,7 +7359,7 @@ function _hookWorker() {
 						this.__TTVABFetchControllers.get(requestId)?.abort?.();
 						this.__TTVABFetchControllers.set(requestId, controller);
 					}
-					const timeoutId = setTimeout(() => controller.abort(), 10000);
+					const timeoutId = setTimeout(() => controller.abort(), 20000);
 					let responseData = null;
 					try {
 						const response = await rawFetch(fetchRequest?.url, {

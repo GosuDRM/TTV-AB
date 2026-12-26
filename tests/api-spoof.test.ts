@@ -2467,18 +2467,19 @@ describe("_getToken (exhausted-failure sentinel)", () => {
 		g._fetchViaWorkerBridge = async () => {
 			throw new Error("fetch relay timeout");
 		};
-		await getToken(
-			"somechannel",
-			"site",
-			async () => {
-				await new Promise((resolve) => setTimeout(resolve, 20));
+		vi.useFakeTimers({ now: 100_000 });
+		try {
+			const pending = getToken("somechannel", "site", async () => {
+				await new Promise((resolve) => setTimeout(resolve, 20001));
 				const err = new Error("The operation was aborted.");
 				err.name = "AbortError";
 				throw err;
-			},
-			false,
-			Date.now() + 5,
-		);
+			});
+			await vi.advanceTimersByTimeAsync(20001);
+			await pending;
+		} finally {
+			vi.useRealTimers();
+		}
 		const failed = log.mock.calls.find(([message]) =>
 			String(message).startsWith("Token fetch failed"),
 		);
@@ -2571,52 +2572,270 @@ describe("_getToken (exhausted-failure sentinel)", () => {
 		expect(directFetch).not.toHaveBeenCalled();
 	});
 
-	it("stops a token relay at the caller's overall search deadline", async () => {
-		vi.useFakeTimers({ now: 100_000 });
-		const getToken =
-			T<
-				(
-					ctx: unknown,
-					playerType: string,
-					realFetch: unknown,
-					omitViewerHeaders?: boolean,
-					requestDeadlineAt?: number,
-				) => Promise<Response>
-			>("_getToken");
-		const relayTimeouts: number[] = [];
-		g._fetchViaWorkerBridge = (
-			_url: string,
-			_options: unknown,
-			timeoutMs: number,
-		) => {
-			relayTimeouts.push(timeoutMs);
-			return new Promise((_resolve, reject) => {
-				setTimeout(() => {
-					const error = new Error("fetch relay timeout");
-					error.name = "TimeoutError";
-					reject(error);
-				}, timeoutMs);
+	describe("shared token requests", () => {
+		type GetToken = (
+			ctx: unknown,
+			playerType: string,
+			realFetch: unknown,
+			omitViewerHeaders?: boolean,
+			requestDeadlineAt?: number,
+			requestSignal?: AbortSignal | null,
+			platform?: string | null,
+			signedOut?: boolean,
+		) => Promise<Response>;
+		const getToken = (...args: Parameters<GetToken>) =>
+			T<GetToken>("_getToken")(...args);
+		const state = () => g.__TTVAB_STATE__ as Record<string, unknown>;
+		const tokenBody = (value: string, expiresInMs = 1_200_000) =>
+			JSON.stringify({
+				data: {
+					streamPlaybackAccessToken: {
+						signature: `${value}-sig`,
+						value: JSON.stringify({
+							id: value,
+							expires: Math.floor((Date.now() + expiresInMs) / 1000),
+						}),
+					},
+				},
 			});
-		};
-		const directFetch = vi.fn(async () => new Response(null, { status: 200 }));
-
-		try {
-			const pending = getToken(
-				"somechannel",
-				"site",
-				directFetch,
-				false,
-				101_000,
+		const answerAfter = (delayMs: number, expiresInMs?: number) => {
+			let count = 0;
+			const signals: AbortSignal[] = [];
+			const relay = vi.fn(
+				(
+					_url: string,
+					_options: unknown,
+					_timeoutMs: number,
+					signal: AbortSignal,
+				) => {
+					const value = `token-${++count}`;
+					signals.push(signal);
+					return new Promise<Response>((resolve, reject) => {
+						setTimeout(
+							() => resolve(new Response(tokenBody(value, expiresInMs))),
+							delayMs,
+						);
+						signal.addEventListener("abort", () =>
+							reject(new DOMException("retired", "AbortError")),
+						);
+					});
+				},
 			);
-			await vi.advanceTimersByTimeAsync(1000);
-			const response = await pending;
+			g._fetchViaWorkerBridge = relay;
+			return { relay, signals };
+		};
+		const idOf = async (response: Response) =>
+			JSON.parse(
+				(await response.json()).data.streamPlaybackAccessToken.value,
+			).id;
+		const never = () => new Promise<Response>(() => {});
+		let page = 0;
+		let previous: Record<string, unknown>;
 
-			expect(relayTimeouts).toEqual([1000]);
-			expect(directFetch).not.toHaveBeenCalled();
-			expect(response.status).toBe(0);
-		} finally {
+		beforeEach(() => {
+			vi.useFakeTimers({ now: 1_000_000 });
+			previous = {
+				PageMediaKey: state().PageMediaKey,
+				PagePlaybackContextGeneration: state().PagePlaybackContextGeneration,
+				AuthorizationHeader: state().AuthorizationHeader,
+			};
+			Object.assign(state(), {
+				PageMediaKey: "live:somechannel",
+				PagePlaybackContextGeneration: 1000 + ++page,
+			});
+		});
+
+		afterEach(() => {
+			vi.clearAllTimers();
 			vi.useRealTimers();
-		}
+			Object.assign(state(), previous);
+		});
+
+		it("ends a caller's wait at its deadline and gives the late answer to the next caller", async () => {
+			const channel = `late_${page}`;
+			const { relay } = answerAfter(9000);
+			const first = getToken(channel, "site", never, false, 1_008_000);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect((await first).status).toBe(0);
+			const second = getToken(channel, "site", never, false, 1_016_000);
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(await idOf(await second)).toBe("token-1");
+			expect(relay).toHaveBeenCalledOnce();
+		});
+
+		it("keeps an answer nobody waited for, even without a readable expiry", async () => {
+			const channel = `unread_${page}`;
+			g._fetchViaWorkerBridge = vi.fn(
+				() =>
+					new Promise<Response>((resolve) =>
+						setTimeout(
+							() =>
+								resolve(
+									Response.json({
+										data: {
+											streamPlaybackAccessToken: {
+												signature: "sig",
+												value: "opaque",
+											},
+										},
+									}),
+								),
+							9000,
+						),
+					),
+			);
+			const first = getToken(channel, "site", never, false, 1_008_000);
+			await vi.advanceTimersByTimeAsync(20000);
+			expect((await first).status).toBe(0);
+			expect((await getToken(channel, "site", never)).status).toBe(200);
+			expect(g._fetchViaWorkerBridge).toHaveBeenCalledOnce();
+			const third = getToken(channel, "site", never);
+			await vi.advanceTimersByTimeAsync(9000);
+			await third;
+			expect(g._fetchViaWorkerBridge).toHaveBeenCalledTimes(2);
+		});
+
+		it("reuses a token until a minute before it expires", async () => {
+			const channel = `reuse_${page}`;
+			const { relay } = answerAfter(10, 300_000);
+			const read = async () => {
+				const pending = getToken(channel, "site", never);
+				await vi.advanceTimersByTimeAsync(10);
+				return idOf(await pending);
+			};
+			expect(await read()).toBe("token-1");
+			await vi.advanceTimersByTimeAsync(230_000);
+			expect(await read()).toBe("token-1");
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(await read()).toBe("token-2");
+			expect(relay).toHaveBeenCalledTimes(2);
+		});
+
+		it.each<[string, () => void, string | null, boolean]>([
+			[
+				"another sign-in",
+				() => {
+					state().AuthorizationHeader = "OAuth other";
+				},
+				null,
+				false,
+			],
+			[
+				"another page",
+				() => {
+					state().PagePlaybackContextGeneration = 9000;
+				},
+				null,
+				false,
+			],
+			["another platform", () => {}, "ios", false],
+			["a signed-out request", () => {}, null, true],
+		])("does not reuse a token for %s", async (_label, change, platform, signedOut) => {
+			const channel = `separate_${page}`;
+			const { relay } = answerAfter(0);
+			const first = getToken(channel, "site", never);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await idOf(await first)).toBe("token-1");
+			change();
+			const second = getToken(
+				channel,
+				"site",
+				never,
+				false,
+				0,
+				null,
+				platform,
+				signedOut,
+			);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await idOf(await second)).toBe("token-2");
+			expect(relay).toHaveBeenCalledTimes(2);
+		});
+
+		it("asks again after a refused or unreadable answer", async () => {
+			const channel = `failed_${page}`;
+			const answers = [
+				new Response("", { status: 403 }),
+				Response.json({ errors: [{ message: "denied" }] }),
+				new Response(tokenBody("good")),
+			];
+			const relay = vi.fn(async () => answers[relay.mock.calls.length - 1]);
+			g._fetchViaWorkerBridge = relay;
+			expect((await getToken(channel, "site", never)).status).toBe(403);
+			expect((await getToken(channel, "site", never)).status).toBe(200);
+			expect(await idOf(await getToken(channel, "site", never))).toBe("good");
+		});
+
+		it("cancels a request only when its last caller has gone", async () => {
+			const channel = `cancel_${page}`;
+			const { relay, signals } = answerAfter(5000);
+			const [one, two] = [new AbortController(), new AbortController()];
+			const first = getToken(channel, "site", never, false, 0, one.signal);
+			const second = getToken(channel, "site", never, false, 0, two.signal);
+			first.catch(() => {});
+			second.catch(() => {});
+			await vi.advanceTimersByTimeAsync(100);
+			one.abort();
+			await expect(first).rejects.toMatchObject({ name: "AbortError" });
+			expect(signals[0].aborted).toBe(false);
+			two.abort();
+			await expect(second).rejects.toMatchObject({ name: "AbortError" });
+			expect(signals[0].aborted).toBe(true);
+			expect(relay).toHaveBeenCalledOnce();
+		});
+
+		it("asks directly as well after 3 s without an answer and cancels the slower one", async () => {
+			const channel = `hedge_${page}`;
+			const { signals } = answerAfter(14000);
+			const direct = vi.fn(async () => new Response(tokenBody("direct")));
+			const pending = getToken(channel, "site", direct);
+			await vi.advanceTimersByTimeAsync(2999);
+			expect(direct).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await idOf(await pending)).toBe("direct");
+			expect(signals[0].aborted).toBe(true);
+		});
+
+		it("asks again after a lost connection, but not after other errors", async () => {
+			let relayFailures = 1;
+			const relay = vi.fn(async () => {
+				if (relayFailures-- > 0) throw new TypeError("Failed to fetch");
+				return new Response(tokenBody("after"));
+			});
+			g._fetchViaWorkerBridge = relay;
+			const direct = vi.fn(async () => {
+				throw new TypeError("Failed to fetch");
+			});
+			const pending = getToken({}, "site", direct);
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(await idOf(await pending)).toBe("after");
+			expect(relay).toHaveBeenCalledTimes(2);
+
+			relay.mockClear();
+			relay.mockRejectedValue(new Error("unexpected"));
+			const refused = getToken(
+				{},
+				"embed",
+				vi.fn(async () => {
+					throw new Error("unexpected");
+				}),
+			);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect((await refused).status).toBe(0);
+			expect(relay).toHaveBeenCalledOnce();
+		});
+
+		it("keeps waiting for the page when the direct request fails", async () => {
+			const channel = `relay_${page}`;
+			answerAfter(6000);
+			const direct = vi.fn(async () => {
+				throw new TypeError("network error");
+			});
+			const pending = getToken(channel, "site", direct);
+			await vi.advanceTimersByTimeAsync(6000);
+			expect(await idOf(await pending)).toBe("token-1");
+			expect(direct).toHaveBeenCalledOnce();
+		});
 	});
 });
 

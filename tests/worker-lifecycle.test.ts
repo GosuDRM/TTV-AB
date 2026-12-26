@@ -2127,7 +2127,7 @@ describe("worker fetch relay ownership", () => {
 				key: "FetchRequest",
 				value: { id: "timeout-fetch", url: "https://gql.twitch.tv/gql" },
 			});
-			await vi.advanceTimersByTimeAsync(10000);
+			await vi.advanceTimersByTimeAsync(20000);
 			const decode = T<(message: unknown) => Record<string, unknown> | null>(
 				"_getWorkerBridgeMessage",
 			);
@@ -14319,7 +14319,7 @@ describe("injected worker ad playlist validation", () => {
 				expect(state.PinnedBackupPlayerType).toBeNull();
 			}
 			expect(backupPolls).toBeGreaterThanOrEqual(5);
-			expect(tokens).toEqual(["autoplay"]);
+			expect(tokens.filter((type) => type === "autoplay")).toHaveLength(1);
 			expect(
 				messages().filter(
 					(message) => message.key === "BackupPlayerTypeSelected",
@@ -14731,7 +14731,7 @@ describe("injected worker ad playlist validation", () => {
 			},
 		);
 
-		it("holds a playlist request at most 36.6 s when a stall is reported as the break ends and every replacement request hangs", async () => {
+		it("holds a playlist request at most 22 s when a stall is reported as the break ends and every replacement request hangs", async () => {
 			const adMarked = [
 				"#EXTM3U",
 				"#EXT-X-TARGETDURATION:5",
@@ -14795,7 +14795,7 @@ describe("injected worker ad playlist validation", () => {
 					CurrentAdMediaKey: "live:testchannel",
 					PinnedBackupPlayerMediaKey: "live:testchannel",
 				});
-				await timePoll(f, 36600);
+				await timePoll(f, 22000);
 				expect(f.logs("[Trace] Ad-end wait backup autoplay stalled")).toEqual([
 					"[Trace] Ad-end wait backup autoplay stalled; cooling down and rotating to next type",
 				]);
@@ -14805,7 +14805,7 @@ describe("injected worker ad playlist validation", () => {
 			}
 		});
 
-		it("holds the first preroll playlist request at most 56 s when every replacement token request hangs", async () => {
+		it("holds the first preroll playlist request at most 19.5 s when every replacement token request hangs", async () => {
 			const start = new Date(
 				Date.parse("2026-10-12T03:45:24.423Z"),
 			).toISOString();
@@ -14827,7 +14827,7 @@ describe("injected worker ad playlist validation", () => {
 			});
 			try {
 				await f.workerFetch(f.masterUrl);
-				expect((await timePoll(f, 56000)).served).toBe("hold");
+				expect((await timePoll(f, 19500)).served).toBe("hold");
 			} finally {
 				f.harness.restore();
 				vi.clearAllTimers();
@@ -19897,7 +19897,8 @@ describe("worker mixed-codec master selection", () => {
 		const originalGetToken = g._getToken;
 		const retryError = new TypeError("Failed to fetch after retry");
 		let nativeAttempts = 0;
-		const rawFetch = vi.fn(async () => {
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			if (String(input).includes("gql.twitch.tv")) return new Promise(() => {});
 			nativeAttempts++;
 			if (nativeAttempts % 2 === 1) {
 				throw new TypeError("Failed to fetch");

@@ -3128,12 +3128,14 @@ describe("_findBackupStream fresh-session probation", () => {
 			return { info, realFetch, signals, logs, restore };
 		}
 
-		it("cancels a source that hangs and moves on to the next one", async () => {
+		it("moves on when every token request stays unanswered", async () => {
 			vi.useFakeTimers();
 			vi.setSystemTime(1_000_000);
 			const { info, realFetch, signals, logs, restore } = setupTwoSources(
 				() => new Promise(() => {}),
 			);
+			const previousShare = g._shareToken;
+			g._shareToken = () => ({ answer: new Promise(() => {}) });
 			try {
 				const pending = searchBackupStream()(
 					info,
@@ -3148,13 +3150,53 @@ describe("_findBackupStream fresh-session probation", () => {
 				const result = await pending;
 
 				expect(result).toEqual({ type: "embed", m3u8: sitePlaylist });
-				expect(signals.get("site")?.aborted).toBe(true);
-				expect(signals.get("embed")?.aborted).toBe(false);
 				expect(logs).toContainEqual([
 					"[Trace] site exhausted its 8s budget during site token (14679ms on request, 14679ms total, 6679ms past deadline). Checking the next source",
 					"warning",
 				]);
 			} finally {
+				g._shareToken = previousShare;
+				restore();
+				vi.useRealTimers();
+			}
+		});
+
+		it("checks the next source first when its token arrives before a slow one", async () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1_000_000);
+			const { info, realFetch, signals, logs, restore } = setupTwoSources(
+				() => new Promise(() => {}),
+			);
+			const previousShare = g._shareToken;
+			const asked: string[] = [];
+			g._shareToken = (_info: unknown, playerType: string) => {
+				asked.push(playerType);
+				return {
+					answer: new Promise((resolve) =>
+						setTimeout(() => resolve(new Response("{}")), 200),
+					),
+				};
+			};
+			try {
+				const pending = searchBackupStream()(
+					info,
+					realFetch,
+					0,
+					currentResolution,
+				);
+				await vi.advanceTimersByTimeAsync(999);
+				expect(asked).toEqual([]);
+				await vi.advanceTimersByTimeAsync(200);
+				expect(asked).toEqual(["embed"]);
+				expect(signals.has("embed")).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(await pending).toEqual({ type: "embed", m3u8: sitePlaylist });
+				expect(logs).toContainEqual([
+					"[Trace] Twitch has not answered the site token request for 1.2s; checking embed first",
+					"info",
+				]);
+			} finally {
+				g._shareToken = previousShare;
 				restore();
 				vi.useRealTimers();
 			}
@@ -8456,6 +8498,58 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 			expect(probe.calls.count).toBe(1);
 		} finally {
 			probe.restore();
+		}
+	});
+
+	it("answers within a second while a native check waits for Twitch and keeps that check's result", async () => {
+		vi.useFakeTimers({ now: 5_000_000 });
+		const previousToken = g._getToken;
+		const previousExtract = g._extractPlaybackAccessToken;
+		const getToken = vi.fn(
+			() =>
+				new Promise<Response>((resolve) =>
+					setTimeout(() => resolve(new Response("{}")), 5000),
+				),
+		);
+		g._getToken = getToken;
+		g._extractPlaybackAccessToken = () => ({ signature: "s", value: "v" });
+		let sequence = 100;
+		const realFetch = vi.fn(async (url: string) =>
+			String(url).includes("usher.ttvnw.net")
+				? new Response(
+						'#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="avc1.64002a"\nhttps://edge.example/check.m3u8',
+					)
+				: new Response(makePlaylist(sequence++, 3)),
+		);
+		try {
+			const info = makePendingInfo({
+				VisibleAdStartedAt: Date.now() - 30000,
+				UsherBaseUrl: "https://usher.ttvnw.net/api/channel/hls/test.m3u8",
+				LastCleanBackupM3U8: makePlaylist(100, 3),
+			});
+			(g.__TTVAB_STATE__ as Record<string, unknown>).CurrentAdMediaKey =
+				info.MediaKey;
+			const waits: number[] = [];
+			const results: string[] = [];
+			for (let poll = 0; poll < 8 && !results.includes("ended"); poll++) {
+				const startedAt = Date.now();
+				let waited = -1;
+				const pending = fn()(info, realFetch).then((result) => {
+					waited = Date.now() - startedAt;
+					results.push(result);
+				});
+				await vi.advanceTimersByTimeAsync(2000);
+				await pending;
+				waits.push(waited);
+			}
+			expect(waits.slice(0, 3)).toEqual([1000, 0, 0]);
+			expect(Math.max(...waits)).toBe(1000);
+			expect(results.at(-1)).toBe("ended");
+			expect(getToken).toHaveBeenCalledOnce();
+		} finally {
+			g._getToken = previousToken;
+			g._extractPlaybackAccessToken = previousExtract;
+			vi.useRealTimers();
 		}
 	});
 
