@@ -94,6 +94,9 @@ type TTVABNoBackupRecoveryCandidate = {
 	cleanStartedAt: number;
 	cleanMediaSequence: number | null;
 	confirmingCleanAt?: number;
+	adsEndAt?: number;
+	endingSince?: number;
+	streamSegmentsAfterAd?: number;
 	releasedWindow?: TTVABReleasedLiveWindow | null;
 };
 

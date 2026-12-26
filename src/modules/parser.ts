@@ -1707,7 +1707,7 @@ function _releaseFinishedAdBlock(
 	text,
 	completedAdOccurrences: Map<string, string> | null = null,
 	servedLiveSequence: number | null = null,
-	refusal: { reason?: string } | null = null,
+	refusal: { reason?: string; streamSegments?: number } | null = null,
 ) {
 	if (typeof text !== "string" || !text.includes('CLASS="twitch-stitched-ad"'))
 		return null;
@@ -1898,10 +1898,12 @@ function _releaseFinishedAdBlock(
 		keepFrom++;
 	const kept = segments.slice(keepFrom);
 	const dropped = segments.slice(0, keepFrom);
-	if (kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS)
+	if (kept.length < _FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS) {
+		if (refusal) refusal.streamSegments = kept.length;
 		return refuse(
 			`only ${kept.length} of ${_FINISHED_AD_BLOCK_MIN_LIVE_SEGMENTS} needed stream segments follow the ad`,
 		);
+	}
 	if (keepFrom > 0 && !dropped.some((segment) => !segment.live))
 		return refuse("a stream segment is dated inside the ad");
 	if (hasMap && !kept[0].map)
