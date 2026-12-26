@@ -627,6 +627,7 @@ function _forceClearBackupCooldownsIfStale(
 }
 
 const _HELD_SESSION_CONFIRM_MS = 5000;
+const _HELD_SESSION_SEARCH_DELAY_LIMIT_MS = 20000;
 
 function _isConfirmingHeldSession(info: TTVABStreamInfo, now = Date.now()) {
 	if (
@@ -639,12 +640,19 @@ function _isConfirmingHeldSession(info: TTVABStreamInfo, now = Date.now()) {
 	const cycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
 	const backupSearchEpoch = Math.max(0, Number(info.BackupSearchEpoch) || 0);
 	const maxAgeMs = _heldSessionMaxAgeMs(_getIdentifiedLiveAdRollType(info));
+	const mayWaitForEnding =
+		now - (Number(info._LastBackupSearchCompletedAt) || 0) <
+		_HELD_SESSION_SEARCH_DELAY_LIMIT_MS;
 	return [...info._NoBackupRecoveryCandidates.values()].some((candidate) => {
-		const cleanAt = candidate.confirmingCleanAt || candidate.cleanStartedAt;
+		const waitingSince =
+			candidate.confirmingCleanAt ||
+			candidate.cleanStartedAt ||
+			(mayWaitForEnding && candidate.endingSince) ||
+			0;
 		return (
-			cleanAt > 0 &&
-			now >= cleanAt &&
-			now - cleanAt <= _HELD_SESSION_CONFIRM_MS &&
+			waitingSince > 0 &&
+			now >= waitingSince &&
+			now - waitingSince <= _HELD_SESSION_CONFIRM_MS &&
 			now - candidate.createdAt <= maxAgeMs &&
 			candidate.cycleStartedAt === cycleStartedAt &&
 			candidate.backupSearchEpoch === backupSearchEpoch
@@ -673,6 +681,29 @@ function _hasBackupSearchWork(
 
 function _heldSessionMaxAgeMs(rollType: string | null) {
 	return rollType === "midroll" ? 120000 : 60000;
+}
+
+function _noteHeldSessionAds(
+	info: TTVABStreamInfo,
+	candidate: TTVABNoBackupRecoveryCandidate,
+	playlist: string,
+) {
+	if (_getIdentifiedLiveAdRollType(info) !== "midroll") return;
+	const timing = _getLatestAdTiming(
+		[...playlist.matchAll(/^#EXT-X-DATERANGE:(.*)$/gm)]
+			.map(([, attributes]) => _parseAttrs(attributes))
+			.filter(_isStitchedAdDateRange),
+	);
+	candidate.adsEndAt = timing?.podEndsAt || timing?.estimatedPodEndsAt || 0;
+	const refusal: { reason?: string; streamSegments?: number } = {};
+	_releaseFinishedAdBlock(playlist, null, null, refusal);
+	if (
+		refusal.streamSegments === undefined ||
+		refusal.streamSegments <= (candidate.streamSegmentsAfterAd ?? -1)
+	)
+		return;
+	candidate.streamSegmentsAfterAd = refusal.streamSegments;
+	candidate.endingSince = Date.now();
 }
 
 function _rememberRejectedBackup(
@@ -704,9 +735,12 @@ function _rememberRejectedBackup(
 		)
 			candidates.delete(firstKey);
 		if (
-			!candidates.has(firstKey) &&
 			current(previous) &&
-			previous.playlistUrl !== candidate.playlistUrl
+			previous.playlistUrl !== candidate.playlistUrl &&
+			(!candidates.has(firstKey) ||
+				(rollType === "midroll" &&
+					previous.adsEndAt > 0 &&
+					previous.adsEndAt < candidates.get(firstKey).adsEndAt))
 		)
 			candidates.set(firstKey, previous);
 	}
@@ -727,7 +761,8 @@ function _getEarlyNoBackupRetry(
 	const backupSearchEpoch = Math.max(0, Number(info?.BackupSearchEpoch) || 0);
 	const searchCompletedAt = Number(info?._LastBackupSearchCompletedAt) || 0;
 	const regularRetryAt = searchCompletedAt + 15000;
-	const deadlineAt = _isConfirmingHeldSession(info, now)
+	const isConfirming = _isConfirmingHeldSession(info, now);
+	const deadlineAt = isConfirming
 		? now + 2500
 		: Math.min(now + 2500, regularRetryAt - 250);
 	const mediaKey = _normalizeMediaKey(info?.MediaKey);
@@ -751,13 +786,19 @@ function _getEarlyNoBackupRetry(
 		cycleStartedAt <= 0 ||
 		!_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt) ||
 		info._AdCycleRequestController?.signal?.aborted ||
-		now - (Number(info._LastNoBackupProbeAt) || 0) < 1500 ||
+		now - (Number(info._LastNoBackupProbeAt) || 0) <
+			(isConfirming ? 900 : 1500) ||
+		(isConfirming &&
+			[...info._NoBackupRecoveryCandidates.values()].some(
+				({ cleanStartedAt }) =>
+					cleanStartedAt > 0 && now - cleanStartedAt < 900,
+			)) ||
 		!_isAvcDecoderConfirmed(info) ||
 		_getVideoCodecFamily(codecs) !== "avc" ||
 		info._BackupSearchPromise ||
 		info._BackupSearchPromises?.size > 0 ||
-		searchCompletedAt <= 0 ||
-		searchCompletedAt < cycleStartedAt ||
+		(!isConfirming &&
+			(searchCompletedAt <= 0 || searchCompletedAt < cycleStartedAt)) ||
 		now < searchCompletedAt ||
 		deadlineAt - now < (holdRecheck ? 500 : 1000) ||
 		_isRecentPostAdReentry(info) ||
@@ -809,11 +850,22 @@ function _getEarlyNoBackupRetry(
 			candidate.cleanMediaSequence = null;
 		}
 	}
+	const endingFirst = new Set(
+		rollType === "midroll"
+			? candidates
+					.filter(({ candidate }) => candidate.adsEndAt > 0)
+					.sort((a, b) => a.candidate.adsEndAt - b.candidate.adsEndAt)
+					.slice(0, 2)
+			: [],
+	);
 	candidates.sort(
 		(a, b) =>
 			Number(b.candidate.cleanStartedAt > 0) -
 				Number(a.candidate.cleanStartedAt > 0) ||
-			a.candidate.lastProbeAt - b.candidate.lastProbeAt,
+			Number(endingFirst.has(b)) - Number(endingFirst.has(a)) ||
+			(endingFirst.has(a)
+				? a.candidate.adsEndAt - b.candidate.adsEndAt
+				: a.candidate.lastProbeAt - b.candidate.lastProbeAt),
 	);
 	const confirmationOnly = deadlineAt - now < 1000;
 	const batch = candidates.slice(0, confirmationOnly ? 1 : 4);
@@ -12652,7 +12704,11 @@ async function _processM3U8Core(
 						(hasLostBackup() ||
 							(!info.LastCleanBackupM3U8 && !info.IsUsingBackupStream)));
 		const startPrewarmBackupSearch = () => {
-			if (info._BackupSearchStartedAt || info.IsUsingFallbackStream)
+			if (
+				info._BackupSearchStartedAt ||
+				info.IsUsingFallbackStream ||
+				_isConfirmingHeldSession(info)
+			)
 				return null;
 			const searchStartToken = {};
 			const previousSearchCompletedAt = info._LastBackupSearchCompletedAt;
@@ -13117,7 +13173,11 @@ async function _processM3U8Core(
 			_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) ===
 				_normalizeMediaKey(info.MediaKey)
 		) {
-			if (!info._BackupSearchPromise && !info._BackupSearchPromises?.size) {
+			if (
+				!info._BackupSearchPromise &&
+				!info._BackupSearchPromises?.size &&
+				!_isConfirmingHeldSession(info)
+			) {
 				const searchStartToken = {};
 				const searchStartEpoch = Number(info.BackupSearchEpoch) || 0;
 				const searchCycleStartedAt = Number(info.VisibleAdStartedAt) || 0;
@@ -13523,6 +13583,7 @@ async function _processM3U8Core(
 				);
 			} else if (
 				!backupSearchIsInFlight &&
+				!_isConfirmingHeldSession(info, now) &&
 				(foregroundQualityProbeAt > 0 ||
 					_isBackupQualityProbeDue(info) ||
 					_isBackupProbationDue(info) ||
@@ -17848,6 +17909,8 @@ async function _searchBackupStream(
 											break;
 										}
 									}
+									if (earlyRetry?.holdRecheck && candidateHasAds)
+										_noteHeldSessionAds(info, earlyRetry.candidate, m3u8);
 									if (
 										!earlyRetry &&
 										candidateIsPlayable &&
@@ -17866,7 +17929,7 @@ async function _searchBackupStream(
 										_isAvcDecoderConfirmed(info) &&
 										selectedCodecFamily === "avc"
 									) {
-										_rememberRejectedBackup(info, pt, {
+										const rejected: TTVABNoBackupRecoveryCandidate = {
 											cache: activeCacheEntry,
 											playlistUrl: streamUrl,
 											cycleStartedAt,
@@ -17875,7 +17938,9 @@ async function _searchBackupStream(
 											lastProbeAt: Date.now(),
 											cleanStartedAt: 0,
 											cleanMediaSequence: null,
-										});
+										};
+										_noteHeldSessionAds(info, rejected, m3u8);
+										_rememberRejectedBackup(info, pt, rejected);
 									}
 									const wasServedCandidate =
 										pt !== "autoplay" &&

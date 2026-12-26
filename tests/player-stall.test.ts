@@ -7880,6 +7880,84 @@ describe("_handlePendingPostAdRecovery (no-frame rebuild gating)", () => {
 		expect(reloadCalls()).toHaveLength(1);
 	});
 
+	describe("once the live stream has ended", () => {
+		const ended = (mediaKey = "live:chan") => {
+			g._isLiveStreamEndedForContext = (context: { MediaKey?: string }) =>
+				context?.MediaKey === mediaKey;
+		};
+		let original: unknown;
+		beforeEach(() => {
+			original = g._isLiveStreamEndedForContext;
+		});
+		afterEach(() => {
+			g._isLiveStreamEndedForContext = original;
+		});
+
+		it.each([
+			["paused at its last frame", { paused: true, bufferedEnd: 10.09 }],
+			["frozen at its last frame", { paused: false, bufferedEnd: 10.09 }],
+			["playing what is left", { paused: false, bufferedEnd: 14 }],
+		])("stops the recovery for a player %s", (_, options) => {
+			const playback = makePlayback({
+				currentTime: 10,
+				readyState: 2,
+				videoWidth: 1280,
+				...options,
+			});
+			reloadOutcomes.push(true);
+			arm(playback);
+			expect(sample(500000)).toBe(options.paused);
+			const attempts = reloads.length;
+			ended();
+			for (let at = 501800; at < 530000; at += 1800)
+				expect(sample(at)).toBe(false);
+			expect(reloads).toHaveLength(attempts);
+			expect(transaction().mediaKey).toBeNull();
+		});
+
+		it("resumes a paused player that still has video but never rebuilds it", () => {
+			const playback = makePlayback({
+				currentTime: 10,
+				bufferedEnd: 20,
+				readyState: 4,
+				videoWidth: 1920,
+				paused: true,
+			});
+			reloadOutcomes.push(true);
+			arm(playback);
+			ended();
+			expect(sample(500000)).toBe(true);
+			for (let at = 501800; at < 514000; at += 1800) sample(at);
+			expect(reloadCalls()).toHaveLength(0);
+		});
+
+		it("does not run a rebuild that was waiting for the player", () => {
+			const playback = makePlayback({ currentTime: 10, bufferedEnd: 10 });
+			reloadOutcomes.push(true);
+			arm(playback);
+			T<
+				(isPausePlay: boolean, isReload: boolean, options: unknown) => boolean
+			>("_rememberPendingPostAdRecoveryOperation")(false, true, {
+				reason: "ad-recovery",
+				newMediaPlayerInstance: true,
+				refreshAccessToken: false,
+				channel: "chan",
+				mediaKey: "live:chan",
+				cycleStartedAt: 440000,
+			});
+			const run = T<(channel: string, mediaKey: string) => boolean>(
+				"_tryRunPendingPostAdRecoveryOperation",
+			);
+			nowSpy.mockReturnValue(503000);
+			ended();
+			expect(run("chan", "live:chan")).toBe(false);
+			expect(reloads).toHaveLength(0);
+			ended("live:other");
+			expect(run("chan", "live:chan")).toBe(true);
+			expect(reloads).toHaveLength(1);
+		});
+	});
+
 	it("does not let accepted resume calls starve a guarded rebuild when playback stays paused", () => {
 		const playback = makePlayback({
 			currentTime: 10,

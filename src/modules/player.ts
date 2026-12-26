@@ -6019,6 +6019,7 @@ function _tryRunPendingPostAdRecoveryOperation(
 		_cancelPostAdRecoveryTransaction(true);
 		return false;
 	}
+	if (_hasLiveStreamEnded(safeMediaKey)) return false;
 	if (!_maintainPostAdRecoveryTransactionLifetime()) return false;
 	const pendingOperation = _PostAdRecoveryTransactionState.pendingOperation;
 	if (!pendingOperation) return false;
@@ -6108,6 +6109,13 @@ function _describePlaybackEvidence(mediaKey, sinceAt, now, sinceLabel) {
 	return `video ready ${video.readyState}, network ${video.networkState}, paused ${video.paused}, time ${(Number(video.currentTime) || 0).toFixed(1)}, buffer ${buffer}, frames ${frames}, error ${Number(video.error?.code) || 0}; ${delivery}`;
 }
 
+function _hasLiveStreamEnded(mediaKey) {
+	return (
+		typeof _isLiveStreamEndedForContext === "function" &&
+		_isLiveStreamEndedForContext({ MediaKey: mediaKey })
+	);
+}
+
 function _requestPostAdRecoveryReload(
 	channel,
 	mediaKey,
@@ -6116,6 +6124,7 @@ function _requestPostAdRecoveryReload(
 ) {
 	const now = Date.now();
 	if (
+		_hasLiveStreamEnded(mediaKey) ||
 		_PostAdRecoveryTransactionState.acceptedReloadCount >=
 			_POST_AD_RECOVERY_MAX_ACCEPTED_RELOADS ||
 		_PostAdRecoveryTransactionState.reloadRequestCount >=
@@ -6319,6 +6328,17 @@ function _handlePendingPostAdRecovery(
 	) {
 		_cancelPostAdRecoveryTransaction(true);
 		return false;
+	}
+	if (_hasLiveStreamEnded(safeMediaKey)) {
+		const time = Number(video?.currentTime) || 0;
+		if (
+			!video ||
+			_getContiguousBufferedEnd(video, time) - time < 0.5 ||
+			!_isPlayerPaused(player, playerCore, video)
+		) {
+			_cancelPostAdRecoveryTransaction(true);
+			return false;
+		}
 	}
 	if (!_maintainPostAdRecoveryTransactionLifetime()) return false;
 	if (_tryRunPendingPostAdRecoveryOperation(safeChannel, safeMediaKey)) {
@@ -9700,11 +9720,7 @@ function _monitorPlayerBuffering() {
 				_clearCachedPlayerRef();
 				return idleDelay;
 			}
-			if (
-				isOffline ||
-				(typeof _isLiveStreamEndedForContext === "function" &&
-					_isLiveStreamEndedForContext({ MediaKey: activeAdMediaKey }))
-			) {
+			if (isOffline || _hasLiveStreamEnded(activeAdMediaKey)) {
 				_resetFatalAdMediaRecoveryState();
 				_PinnedBackupStallState.firstObservedAt = 0;
 				_PinnedBackupStallState.lastCurrentTime = 0;
@@ -9877,10 +9893,7 @@ function _monitorPlayerBuffering() {
 					player.getHTMLVideoElement()?.ended
 				) {
 					if (
-						!(
-							typeof _isLiveStreamEndedForContext === "function" &&
-							_isLiveStreamEndedForContext({ MediaKey: currentMediaKey })
-						) &&
+						!_hasLiveStreamEnded(currentMediaKey) &&
 						_PlayerBufferState.lastFixTime <=
 							Date.now() - _getLowLatencyMinRepeatDelay(playerCore)
 					) {
