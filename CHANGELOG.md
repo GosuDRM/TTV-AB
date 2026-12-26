@@ -2,6 +2,13 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [55.0.1] - 2026-12-27
+
+Fixed
+
+- **Long Blank Screens During Breaks** - When no ad-free stream was available during a break, the screen could stay blank for several seconds after one had become available again. The extension now finds it sooner, so these blank screens are usually a little shorter.
+- **Error After a Stream Ends** - If a channel went offline right after an ad break, the extension could mistake the end of the stream for a freeze and load the player again, which then stopped with an error. It now leaves the player alone.
+
 ## [55.0.0] - 2026-12-27
 
 Fixed
