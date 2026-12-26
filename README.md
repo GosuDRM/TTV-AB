@@ -78,6 +78,15 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.0 - 2026-12-27
+
+- **Stalls on Slow Connections** - If your connection could not keep up during an ad break, the ad-free stream stayed at its quality and stopped again and again. With Auto selected, it now continues at a quality your connection can carry for the rest of the break. A quality you chose yourself is kept.
+- **Slow Answers From Twitch** - If Twitch was slow to answer a request for an ad-free stream, the extension waited up to 8 seconds for each source in turn, so the blank screen or a low quality could stay until the break was over. It now asks the next sources in the meantime and uses the first one that is ready.
+- **Freeze at the End of Breaks** - The video could stand still at the end of a break while the extension waited for Twitch to answer its last check. The ad-free stream now keeps playing meanwhile.
+- **Blank Screens on Slow Connections** - When no ad-free stream was found, the search for the channel's recording gave up after 10 seconds without an answer. It now waits up to 30 seconds, so the recording can replace the blank screen more often.
+- **Ad Reports on Slow Connections** - With Ad Spoofing on, a report to Twitch was given up after 5 seconds without an answer. It now has 15 seconds.
+- **Fewer Requests to Twitch** - The extension now uses Twitch's permission to play a replacement stream again while it is still valid, instead of asking for a new one each time.
+
 ### v54.0.0 - 2026-12-26
 
 - **Error #2000 During Ad Breaks** - On some channels the player could freeze and stop with error #2000 when no ad-free stream was found during a break, for example on channels that also offer newer video formats such as HEVC or AV1. The blank screen now appears there too, until an ad-free stream or the channel itself is back. ([#139](https://github.com/GosuDRM/TTV-AB/issues/139))
@@ -95,19 +104,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Videos Starting Over** - When a past broadcast or another video ended while its window was not in focus, it could start again from the beginning. It now stops at the end, and Twitch can offer the next video as usual.
 - **Recordings of Live Streams** - If you watched the recording of a stream that was still live in a window that was not in focus, it could stutter non-stop after passing the length it had when you opened it. It now stays paused there, as it does without the extension.
 - **Development Tools** - Biome is no longer used for formatting and linting, because its automatic fixes sometimes changed working code.
-
-### v52.0.0 - 2026-12-24
-
-- **Freeze During Ad Breaks** - When the ad-free stream playing during a break got ads too, the video often stood still for 2 to 4 seconds before the blank screen appeared, and longer when another break followed right away. The blank screen now appears sooner, also for ads before a stream, while the search for an ad-free stream continues.
-- **Long Freeze During Breaks** - If the ad-free stream playing during a break stopped loading, the video could stand still for 10 seconds or more. The extension now keeps trying that stream, and shows the blank screen after a few seconds if it does not come back.
-- **Blank Screen Too Early** - A slow connection during a break could bring up the blank screen although the ad-free stream was still playing. The extension now stays on that stream.
-- **Player Error During Breaks** - If Twitch's servers failed for a few seconds during a break, the video could stop with error #2000 although the ad-free stream was still playing. The extension now keeps that stream going for up to a minute while they recover.
-- **Freeze After Changing Quality** - In rare cases, changing the quality shortly after a break froze the video for about 10 seconds. The new quality now continues where the old one stopped.
-- **Leftover Blank Screen** - When ad-free video was ready again, about 3 seconds of the blank screen still played first. The extension now plays that rest faster, so the stream is back after about 1 second.
-- **Long Blank Screens** - When every stream had ads during a break, one that became free of them could be passed over for 8 seconds or more while the extension searched for others. It now checks that stream again first, so the blank screen ends sooner.
-- **Blank Screen After Ads** - In rare cases the blank screen stayed for about 2 minutes after the ads were over, because the extension kept waiting for an ad-free stream while Twitch's own was already back. It now returns to Twitch's stream after its usual checks.
-- **Restart During Breaks** - If Twitch's player had paused itself during a break, the extension could restart it just as it began to play again. It now gives the player a few seconds first.
-- **Freeze After Recordings** - After a break filled in by the channel's recording, the stream could freeze and reload again shortly after it returned. One cause of this is now fixed.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

@@ -2,6 +2,20 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [55.0.0] - 2026-12-27
+
+Fixed
+
+- **Stalls on Slow Connections** - If your connection could not keep up during an ad break, the ad-free stream stayed at its quality and stopped again and again. With Auto selected, it now continues at a quality your connection can carry for the rest of the break. A quality you chose yourself is kept.
+- **Slow Answers From Twitch** - If Twitch was slow to answer a request for an ad-free stream, the extension waited up to 8 seconds for each source in turn, so the blank screen or a low quality could stay until the break was over. It now asks the next sources in the meantime and uses the first one that is ready.
+- **Freeze at the End of Breaks** - The video could stand still at the end of a break while the extension waited for Twitch to answer its last check. The ad-free stream now keeps playing meanwhile.
+- **Blank Screens on Slow Connections** - When no ad-free stream was found, the search for the channel's recording gave up after 10 seconds without an answer. It now waits up to 30 seconds, so the recording can replace the blank screen more often.
+- **Ad Reports on Slow Connections** - With Ad Spoofing on, a report to Twitch was given up after 5 seconds without an answer. It now has 15 seconds.
+
+Changed
+
+- **Fewer Requests to Twitch** - The extension now uses Twitch's permission to play a replacement stream again while it is still valid, instead of asking for a new one each time.
+
 ## [54.0.0] - 2026-12-26
 
 Fixed
