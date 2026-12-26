@@ -1727,6 +1727,65 @@ const _SUPPORTERS = [
     "Urakala",
     "tristin",
 ];
+const _PREVIOUS_SUPPORTERS = [
+    "bina7y",
+    "Grateful",
+    "Ash",
+    "Tom",
+    "shinomoroll",
+    "Clockwork Rex",
+    "Stullenwilly",
+    "DrusS",
+    "NathanTheNath",
+    "Courtney",
+    "NeppyS",
+    "LuisAlecto",
+    "Amnesia",
+    "Martin",
+    "Stephen1R2",
+    "Gaby",
+    "porkofjohn",
+    "secrettippingperson",
+    "Jaegermeistermaschine",
+    "Candidly",
+    "LoveYouBro",
+    "hazunats",
+    "botaine",
+    "detoxdanny",
+    "Alf",
+    "Xerxes",
+    "flight",
+    "Laziest Wondering Player",
+    "droolingandtwitching",
+    "macora",
+    "Belgrin",
+    "zDanergy",
+    "eer1e",
+    "Blackknight",
+    "Richard",
+    "Xaccharine",
+    "Scani0n",
+    "Jeremy",
+    "linus",
+    "YegetaOne",
+    "dead_puppet",
+    "PonyGShock",
+    "lilium",
+    "The Cook",
+    "psyiox",
+    "megabotus",
+    "SleepyMedic",
+    "KonScanner",
+    "Urakala",
+    "tristin",
+];
+function _getSupporterMove(name, ranking = _SUPPORTERS, previousRanking = _PREVIOUS_SUPPORTERS) {
+    const previousRank = previousRanking.indexOf(name) + 1;
+    const rank = ranking.indexOf(name) + 1;
+    if (!previousRank || !rank || previousRank === rank)
+        return null;
+    return { isUp: rank < previousRank, previousRank };
+}
 document.addEventListener("DOMContentLoaded", () => {
     const isLogExportPage = _isLogExportPage();
     document.documentElement.classList.toggle("log-export-page", isLogExportPage);
@@ -2168,12 +2227,24 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     }
+    function createSupporterMove(name) {
+        const move = _getSupporterMove(name);
+        if (!move)
+            return [];
+        const arrow = document.createElement("span");
+        arrow.className = `supporters-move ${move.isUp ? "is-up" : "is-down"}`;
+        arrow.textContent = move.isUp ? "\u25B2" : "\u25BC";
+        arrow.title = getAllowedText(move.isUp ? "supportersUp" : "supportersDown").replace("{rank}", String(move.previousRank));
+        arrow.setAttribute("role", "img");
+        arrow.setAttribute("aria-label", arrow.title);
+        return [arrow];
+    }
     function renderSupporters() {
         const [topSupporter, ...otherSupporters] = _SUPPORTERS;
         supportersTop.hidden = !topSupporter;
         if (topSupporter) {
             setAllowedMonogram(supportersTopMonogram, topSupporter);
-            supportersTopName.textContent = topSupporter;
+            supportersTopName.replaceChildren(topSupporter, ...createSupporterMove(topSupporter));
         }
         supportersList.replaceChildren(...otherSupporters.map((name, index) => {
             const item = document.createElement("li");
@@ -2189,7 +2260,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const label = document.createElement("span");
             label.className = "supporters-name";
             label.textContent = name;
-            item.append(rank, monogram, label);
+            item.append(rank, monogram, label, ...createSupporterMove(name));
             return item;
         }));
         let version = "";

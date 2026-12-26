@@ -58,9 +58,15 @@ function loadAllowedChannelHelpers() {
 	);
 	if (start < 0 || end <= start) throw new Error("allowed helpers not found");
 	return new Function(
-		`${javascript.slice(start, end)}\nreturn { _ALLOWED_CHANNEL_RESERVED_ROUTES, _getTwitchPageChannel, _normalizeAllowedChannels, _parseAllowedChannelInput, _SUPPORTERS };`,
+		`${javascript.slice(start, end)}\nreturn { _ALLOWED_CHANNEL_RESERVED_ROUTES, _getTwitchPageChannel, _normalizeAllowedChannels, _parseAllowedChannelInput, _SUPPORTERS, _PREVIOUS_SUPPORTERS, _getSupporterMove };`,
 	)() as {
 		_SUPPORTERS: string[];
+		_PREVIOUS_SUPPORTERS: string[];
+		_getSupporterMove: (
+			name: string,
+			ranking?: string[],
+			previousRanking?: string[],
+		) => { isUp: boolean; previousRank: number } | null;
 		_ALLOWED_CHANNEL_RESERVED_ROUTES: Set<string>;
 		_getTwitchPageChannel: (value: unknown) => PageChannel;
 		_normalizeAllowedChannels: (value: unknown) => string[];
@@ -286,6 +292,48 @@ describe("popup side panels", () => {
 		);
 	});
 
+	it("marks who gained and who lost places since the previous ranking", () => {
+		const { _getSupporterMove, _PREVIOUS_SUPPORTERS } =
+			loadAllowedChannelHelpers();
+		const move = (name: string) =>
+			_getSupporterMove(name, ["b", "a", "c", "new"], ["a", "b", "c", "left"]);
+		expect(move("b")).toEqual({ isUp: true, previousRank: 2 });
+		expect(move("a")).toEqual({ isUp: false, previousRank: 1 });
+		for (const name of ["c", "new", "left"]) expect(move(name)).toBeNull();
+		expect(new Set(_PREVIOUS_SUPPORTERS).size).toBe(
+			_PREVIOUS_SUPPORTERS.length,
+		);
+	});
+
+	it("shows a green arrow up or a red arrow down right after the name", async () => {
+		mountPopup();
+		await settle();
+		element<HTMLButtonElement>("donateBtn").click();
+		const { _getSupporterMove, _SUPPORTERS } = loadAllowedChannelHelpers();
+		const holders = [
+			element("supportersTopName"),
+			...element("supportersList").querySelectorAll<HTMLElement>("li"),
+		];
+		expect(holders).toHaveLength(_SUPPORTERS.length);
+		for (const [index, name] of _SUPPORTERS.entries()) {
+			const move = _getSupporterMove(name);
+			const arrow =
+				holders[index].querySelector<HTMLElement>(".supporters-move");
+			if (!move) {
+				expect(arrow).toBeNull();
+				continue;
+			}
+			expect(holders[index].lastElementChild).toBe(arrow);
+			expect(arrow?.className).toBe(
+				`supporters-move ${move.isUp ? "is-up" : "is-down"}`,
+			);
+			expect(arrow?.textContent).toBe(move.isUp ? "\u25B2" : "\u25BC");
+			expect(arrow?.getAttribute("aria-label")).toBe(
+				`Moved ${move.isUp ? "up" : "down"} from #${move.previousRank}`,
+			);
+		}
+	});
+
 	it("opens supporters beside the popup from the heart with the top supporter crowned", async () => {
 		mountPopup();
 		await settle();
@@ -303,7 +351,9 @@ describe("popup side panels", () => {
 		expect(document.activeElement).toBe(element("supportersClose"));
 
 		const supporters = loadAllowedChannelHelpers()._SUPPORTERS;
-		expect(element("supportersTopName").textContent).toBe(supporters[0]);
+		expect(element("supportersTopName").firstChild?.textContent).toBe(
+			supporters[0],
+		);
 		expect(
 			element("supportersTop").querySelector(".supporters-crown"),
 		).not.toBeNull();
