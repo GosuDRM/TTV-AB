@@ -673,6 +673,8 @@ function setupEmergencyBridge(roll = "preroll") {
 	const requests: string[] = [];
 	let inFlight = 0;
 	let maxInFlight = 0;
+	let playlistsInFlight = 0;
+	let maxPlaylistsInFlight = 0;
 	const fetch = vi.fn(async (input: string, options?: RequestInit) => {
 		const url = new URL(String(input));
 		if (url.pathname.endsWith(".ts")) return new Response("");
@@ -682,6 +684,12 @@ function setupEmergencyBridge(roll = "preroll") {
 		}
 		requests.push(String(input));
 		maxInFlight = Math.max(maxInFlight, ++inFlight);
+		const isPlaylist = url.hostname !== "gql.twitch.tv";
+		if (isPlaylist)
+			maxPlaylistsInFlight = Math.max(
+				maxPlaylistsInFlight,
+				++playlistsInFlight,
+			);
 		const variables =
 			url.hostname === "gql.twitch.tv"
 				? JSON.parse(String(options?.body)).variables
@@ -710,6 +718,7 @@ function setupEmergencyBridge(roll = "preroll") {
 			});
 		} finally {
 			inFlight--;
+			if (isPlaylist) playlistsInFlight--;
 		}
 		if (variables) {
 			const { playerType } = variables;
@@ -815,6 +824,7 @@ function setupEmergencyBridge(roll = "preroll") {
 		native,
 		poll: () => fixture.context._processM3U8(nativeUrl(1080), native(), fetch),
 		maxInFlight: () => maxInFlight,
+		maxPlaylistsInFlight: () => maxPlaylistsInFlight,
 	};
 }
 
@@ -3728,7 +3738,7 @@ describe.each(["preroll", "midroll"])(
 				expect(firstSearchAsks).toBeGreaterThan(0);
 				expect(logs).toContainEqual(
 					expect.stringContaining(
-						`site exhausted its 8s budget during site/${platform} token`,
+						`Twitch has not answered the site/${platform} token request for`,
 					),
 				);
 				f.control.slowTokenDelayMs = 0;
@@ -6590,7 +6600,7 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 			f
 				.siteAsks()
 				.filter((platform, index, all) => platform !== all[index - 1]),
-		).toEqual(["android", "signed-out", "android"]);
+		).toEqual(["android", "signed-out"]);
 	});
 
 	it.each([
@@ -6693,7 +6703,12 @@ describe("first 360p source for a signed-in viewer", () => {
 
 	const slowSignedIn = (
 		f: ReturnType<typeof setupStart>,
-		delays: { token?: number; master?: number; media?: number },
+		delays: {
+			token?: number;
+			master?: number;
+			media?: number;
+			otherTokens?: number;
+		},
 	) => {
 		const original = f.fetch.getMockImplementation();
 		if (!original) throw new Error("Missing network fixture");
@@ -6710,14 +6725,16 @@ describe("first 360p source for a signed-in viewer", () => {
 						? delays.master
 						: url.pathname.startsWith("/picture-by-picture/")
 							? delays.media
-							: undefined) ?? normalDelay;
+							: url.hostname === "gql.twitch.tv"
+								? delays.otherTokens
+								: undefined) ?? normalDelay;
 			return original(input, options);
 		});
 	};
 
 	it.each([
-		["answers late with ads", { token: 2300, master: 2300, media: 2900 }, 7500],
-		["never finishes", { token: 2300, master: 2300, media: 3900 }, 8000],
+		["answers late with ads", { token: 2300, master: 2300, media: 2900, otherTokens: 1500 }, 7500],
+		["never finishes", { token: 2300, master: 2300, media: 3900, otherTokens: 1500 }, 8000],
 		["is ad-marked at once", {}, 900],
 	])(
 		"gives the signed-out 360p session its own time when the signed-in one %s",
@@ -6747,15 +6764,22 @@ describe("first 360p source for a signed-in viewer", () => {
 				"picture-by-picture",
 				"autoplay-signed-out",
 			]);
-			expect(f.tokens).toHaveLength(2);
-			expect(f.maxInFlight()).toBe(1);
+			expect(
+				f.tokens.filter((type) => /^(?:autoplay|picture)/.test(type)),
+			).toHaveLength(2);
+			expect(f.maxPlaylistsInFlight()).toBe(1);
 		},
 	);
 
 	it("rechecks the signed-in 360p session it already opened when the signed-out one has ads", async () => {
 		const f = setupStart("preroll");
 		f.control.autoplayClean = false;
-		slowSignedIn(f, { token: 2300, master: 2300, media: 3450 });
+		slowSignedIn(f, {
+			token: 2300,
+			master: 2300,
+			media: 3450,
+			otherTokens: 1500,
+		});
 		const slow = f.fetch.getMockImplementation();
 		if (!slow) throw new Error("Missing network fixture");
 		let signedInPlaylists = 0;
@@ -6771,9 +6795,11 @@ describe("first 360p source for a signed-in viewer", () => {
 		expect(await settlePoll(f.poll())).toContain("/picture-by-picture/360/");
 		expect(Date.now() - start).toBeLessThanOrEqual(12500);
 		expect(signedInPlaylists).toBe(2);
-		expect(f.tokens).toEqual(["picture-by-picture", "autoplay-signed-out"]);
+		expect(
+			f.tokens.filter((type) => /^(?:autoplay|picture)/.test(type)),
+		).toEqual(["picture-by-picture", "autoplay-signed-out"]);
 		expect(f.info.FailedBackupPlayerTypes.has("autoplay")).toBe(false);
-		expect(f.maxInFlight()).toBe(1);
+		expect(f.maxPlaylistsInFlight()).toBe(1);
 	});
 
 	const hangToken = (
@@ -6806,7 +6832,12 @@ describe("first 360p source for a signed-in viewer", () => {
 		const f = setupStart("preroll");
 		f.state.BackupPlayerTypes = ["embed", "autoplay"];
 		f.control.autoplayClean = false;
-		slowSignedIn(f, { token: 2300, master: 2300, media: 3450 });
+		slowSignedIn(f, {
+			token: 2300,
+			master: 2300,
+			media: 3450,
+			otherTokens: 1500,
+		});
 		const signedOut = hangToken(f, "autoplay");
 		expect(await settlePoll(f.poll())).toContain(
 			"__ttvab_empty_hold_segment.ts",
@@ -6820,7 +6851,7 @@ describe("first 360p source for a signed-in viewer", () => {
 			output = await settlePoll<string>(f.poll());
 		}
 		expect(output).toContain("/picture-by-picture/360/");
-		expect(signedOut.count).toBe(asked);
+		expect(signedOut.count).toBeLessThanOrEqual(asked + 1);
 		expect(
 			f.tokens.filter((type) => type === "picture-by-picture"),
 		).toHaveLength(1);
@@ -6914,7 +6945,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 			f.fetch.mockImplementation(async (input, options) => {
 				const url = String(input);
 				if (url.includes("/picture-by-picture/")) {
-					f.control.delayMs = ++attempts === 1 ? 1600 : 400;
+					f.control.delayMs = ++attempts === 1 ? 2300 : 400;
 					if (attempts <= 2)
 						return new Promise<Response>((_, reject) =>
 							options?.signal?.addEventListener(

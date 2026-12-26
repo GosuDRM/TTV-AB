@@ -1562,6 +1562,86 @@ function _noteRequestedBackupTokenVariant(
 	record.variants.set(`${playerType}/${variant}`, retryAt);
 }
 
+function _forgetRequestedBackupTokenVariant(
+	info: TTVABStreamInfo,
+	playerType: string,
+	variant: string | null,
+	cycleStartedAt: number,
+) {
+	const record = _RequestedBackupTokenVariants.get(info);
+	if (variant && record?.cycleStartedAt === cycleStartedAt)
+		record.variants.delete(`${playerType}/${variant}`);
+}
+
+function _requestFirstBackupToken(
+	info: TTVABStreamInfo,
+	playerType: string,
+	realFetch,
+	cycleStartedAt: number,
+	bridgeFailed: boolean,
+): Promise<boolean> {
+	const cache = info.BackupEncodingsM3U8Cache?.[playerType];
+	if (cache && !_isBackupCacheEntryFromEarlierBreak(cache, cycleStartedAt))
+		return Promise.resolve(true);
+	const lead = _getLeadBackupTokenVariant(
+		info,
+		playerType,
+		cycleStartedAt,
+		bridgeFailed,
+	);
+	const variant = lead ? _PLAYER_TYPE_BACKUP_TOKEN_VARIANTS[lead] : null;
+	const signedOutFirst = _shouldRequestSignedOutFirst(
+		info,
+		playerType,
+		cycleStartedAt,
+	);
+	return _shareToken(
+		info,
+		variant?.playerType || playerType,
+		realFetch,
+		false,
+		variant ? variant.platform || null : lead,
+		signedOutFirst && (!lead || variant?.signedOut === true),
+		true,
+	).answer.then(
+		(response) => response.status === 200,
+		() => false,
+	);
+}
+
+async function _findReadierBackupSource(
+	token: Promise<unknown>,
+	deadlineAt: number,
+	requestUpcoming: () => { playerType: string; ready: Promise<boolean> }[],
+	isCurrent: () => boolean,
+): Promise<string | null> {
+	const own = token.then(
+		() => null,
+		() => null,
+	);
+	const waitForOwn = await _awaitBackupProbeBeforeDeadline(
+		own,
+		Math.min(deadlineAt, Date.now() + _BACKUP_TOKEN_PATIENCE_MS),
+	);
+	if (waitForOwn.completed || Date.now() >= deadlineAt || !isCurrent())
+		return null;
+	const readier = await _awaitBackupProbeBeforeDeadline(
+		Promise.race([
+			own,
+			...requestUpcoming().map(
+				({ playerType, ready }) =>
+					new Promise<string>((resolve) => {
+						void ready.then((isReady) => {
+							if (isReady) resolve(playerType);
+						});
+					}),
+			),
+		]),
+		deadlineAt,
+	);
+	return readier.value;
+}
+
 function _getLeadBackupTokenVariant(
 	info: TTVABStreamInfo,
 	playerType: string,
@@ -2092,6 +2172,8 @@ function _isBackupProbationCurrent(
 
 const _BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS = 6000;
 const _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS = 8000;
+const _BACKUP_TOKEN_PATIENCE_MS = 1000;
+const _BACKUP_TOKEN_LOOKAHEAD_LIMIT = 3;
 
 function _isBackupProbationCooldownExempt(
 	info: TTVABStreamInfo,
@@ -2157,11 +2239,9 @@ function _getPendingForegroundQualityProbeAt(info: TTVABStreamInfo) {
 	) {
 		return 0;
 	}
-	const explicitHeight = _getExplicitBackupHeight();
-	if (
-		explicitHeight > 0 &&
-		explicitHeight <= _getServedBackupBridgeHeight(info)
-	) {
+	const wantedHeight =
+		_getExplicitBackupHeight() || _getVariantHeight(_getBackupQualityCap(info));
+	if (wantedHeight > 0 && wantedHeight <= _getServedBackupBridgeHeight(info)) {
 		return 0;
 	}
 	const appliedAt = Math.max(
@@ -2206,13 +2286,9 @@ function _isBackupQualityProbeDue(info: TTVABStreamInfo) {
 		info._BackupSearchPromises?.size > 0
 	)
 		return false;
-	const explicitHeight =
-		Number(
-			String(__TTVAB_STATE__.PreferredQualityGroup || "").match(
-				/^(\d+)p/i,
-			)?.[1],
-		) || 0;
-	if (explicitHeight && explicitHeight <= _getServedBackupBridgeHeight(info))
+	const wantedHeight =
+		_getExplicitBackupHeight() || _getVariantHeight(_getBackupQualityCap(info));
+	if (wantedHeight && wantedHeight <= _getServedBackupBridgeHeight(info))
 		return false;
 	const now = Date.now();
 	const completedAt = info._LastBackupSearchCompletedAt;
@@ -3244,22 +3320,32 @@ async function _isAdEndStable(
 			info,
 			"checking that Twitch's own stream stays clean",
 		);
-		hasNativeRecoveryReady = await _awaitM3U8RequestContext(
-			_canReloadNativePlayerAfterAd(
-				info,
-				realFetch,
-				resolution,
-				declaredPodIncomplete,
-				ownedNativeRecoveryTarget,
-				exactNativeCandidateState === "ready" ? visibleSequence : null,
-				ownedNativeRecoveryTarget
-					? requestAdContext?.nativeCatchUp?.probeDeadlineAt
-					: 0,
+		const probeDeadlineAt = ownedNativeRecoveryTarget
+			? requestAdContext?.nativeCatchUp?.probeDeadlineAt || 0
+			: 0;
+		const nativeCheck = await _awaitM3U8RequestContext(
+			_awaitBackupProbeBeforeDeadline(
+				_canReloadNativePlayerAfterAd(
+					info,
+					realFetch,
+					resolution,
+					declaredPodIncomplete,
+					ownedNativeRecoveryTarget,
+					exactNativeCandidateState === "ready" ? visibleSequence : null,
+					probeDeadlineAt,
+				),
+				probeDeadlineAt || Date.now() + _NATIVE_CHECK_WAIT_MS,
+				() =>
+					_noteNativeReturnWait(
+						info,
+						"Twitch has not answered a native check yet",
+					),
 			),
 			info,
 			requestAdContext,
 			requestSignal,
 		);
+		hasNativeRecoveryReady = nativeCheck.value === true;
 		if (
 			hasNativeRecoveryReady &&
 			ownedNativeRecoveryTarget &&
@@ -5354,6 +5440,248 @@ function _noteSegmentRequest(url: string, signal: AbortSignal | null = null) {
 	if (_SegmentSwitchState.recent.length > 24)
 		_SegmentSwitchState.recent.shift()?.release?.();
 	return record;
+}
+
+const _BACKUP_STEP_DOWN_SETTLE_MS = 6000;
+const _BackupPaceByInfo = new WeakMap<
+	object,
+	{
+		cycleStartedAt: number;
+		cap: Partial<TTVABStreamVariant> | null;
+		cappedAt: number;
+		playlistUrl: string | null;
+		segments: Map<string, { listedAt: number; durationMs: number }>;
+	}
+>();
+
+function _getVariantHeight(variant: { Resolution?: string | null } | null) {
+	return Number(String(variant?.Resolution || "").split("x")[1]) || 0;
+}
+
+function _hasViewerChosenQuality() {
+	return !/^(?:auto)?$/i.test(
+		String(__TTVAB_STATE__?.PreferredQualityGroup || "").trim(),
+	);
+}
+
+function _getBackupQualityCap(info: Partial<TTVABStreamInfo>) {
+	const pace = info && _BackupPaceByInfo.get(info);
+	return pace?.cap &&
+		pace.cycleStartedAt === info.VisibleAdStartedAt &&
+		!_hasViewerChosenQuality()
+		? pace.cap
+		: null;
+}
+
+function _capBackupResolution(info: Partial<TTVABStreamInfo>, target) {
+	const cap = _getBackupQualityCap(info);
+	return cap && _getVariantHeight(target) > _getVariantHeight(cap)
+		? cap
+		: target;
+}
+
+function _getLowerBackupVariant(
+	master: string,
+	baseUrl: string,
+	playlistUrl: string,
+	bandwidthShare: number,
+) {
+	const lines = master.split("\n");
+	const variants = [];
+	for (let index = 0; index < lines.length - 1; index++) {
+		const url = lines[index + 1].trim();
+		if (
+			!lines[index].startsWith("#EXT-X-STREAM-INF") ||
+			!url ||
+			url.startsWith("#")
+		)
+			continue;
+		const attributes = _parseAttrs(lines[index]);
+		if (_getVideoCodecFamily(attributes.CODECS) !== "avc") continue;
+		variants.push({
+			Resolution: String(attributes.RESOLUTION || ""),
+			Name: String(attributes.VIDEO || ""),
+			FrameRate: attributes["FRAME-RATE"],
+			Codecs: String(attributes.CODECS),
+			Url: _getExactPlaylistUrlKey(url, baseUrl),
+			bandwidth: Number(attributes.BANDWIDTH) || 0,
+		});
+	}
+	const current = variants.find((variant) => variant.Url === playlistUrl);
+	if (!current) return null;
+	const lower = variants
+		.filter(
+			(variant) =>
+				_getVariantHeight(variant) >= 360 &&
+				_getVariantHeight(variant) < _getVariantHeight(current),
+		)
+		.sort(
+			(a, b) =>
+				_getVariantHeight(b) - _getVariantHeight(a) ||
+				b.bandwidth - a.bandwidth,
+		);
+	return {
+		current,
+		lower:
+			lower.find(
+				(variant) =>
+					variant.bandwidth > 0 &&
+					variant.bandwidth <= current.bandwidth * bandwidthShare,
+			) ||
+			lower.at(-1) ||
+			null,
+	};
+}
+
+function _getBackupDownloadRatio(
+	segments: Map<string, { listedAt: number; durationMs: number }>,
+	isStalled: boolean,
+) {
+	const now = Date.now();
+	let ratio = 0;
+	let previousDoneAt = 0;
+	let previous: { elapsedMs: number; durationMs: number } | null = null;
+	for (const [key, { listedAt, durationMs }] of segments) {
+		const request = _SegmentSwitchState.recent
+			.filter(
+				(entry) =>
+					entry.timingKey === key &&
+					entry.cancelledAfterMs < 0 &&
+					(entry.result === "pending" || entry.result === "HTTP 200"),
+			)
+			.at(-1);
+		if (!request) {
+			previous = null;
+			previousDoneAt = 0;
+			continue;
+		}
+		const isLoaded = request.loadedAfterMs >= 0;
+		const doneAt = isLoaded ? request.at + request.loadedAfterMs : now;
+		const startedAt = Math.max(request.at, previousDoneAt);
+		const elapsedMs = Math.max(0, doneAt - startedAt);
+		const availableMs = doneAt - Math.max(startedAt, listedAt);
+		const overMs = elapsedMs - durationMs;
+		const isKnownStart = previousDoneAt > 0 || request.at >= listedAt;
+		if (
+			availableMs >=
+			(isStalled ? durationMs : Math.max(2000, durationMs * 1.5))
+		) {
+			ratio = Math.max(ratio, availableMs / durationMs);
+		} else if (isKnownStart && overMs >= durationMs * 0.2) {
+			const previousOverMs = previous
+				? previous.elapsedMs - previous.durationMs
+				: 0;
+			if (
+				isStalled ||
+				(previous &&
+					previousOverMs >= previous.durationMs * 0.2 &&
+					previousOverMs + overMs >= durationMs * 0.6)
+			)
+				ratio = Math.max(
+					ratio,
+					(elapsedMs + (previous?.elapsedMs || 0)) /
+						(durationMs + (previous?.durationMs || 0)),
+				);
+		} else if (isLoaded) {
+			ratio = 0;
+		}
+		previous = isLoaded && isKnownStart ? { elapsedMs, durationMs } : null;
+		previousDoneAt = isLoaded ? doneAt : 0;
+	}
+	return ratio;
+}
+
+function _lowerBackupQualityIfSlow(info: TTVABStreamInfo, isStalled = false) {
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	const metadata =
+		info?.BackupPlaylistMetadata instanceof Map
+			? info.BackupPlaylistMetadata.get(info.LastCleanBackupM3U8)
+			: null;
+	if (
+		info?.MediaType !== "live" ||
+		!cycleStartedAt ||
+		!metadata?.playlistUrl ||
+		metadata.ambiguous ||
+		metadata.codecFamily !== "avc" ||
+		metadata.playerType === _RECORDING_BACKUP_TYPE ||
+		!info._BackupSelection?.served ||
+		Number(info.LastCleanBackupAt) < cycleStartedAt ||
+		__TTVAB_STATE__.ServesPagePlayer ||
+		!_SegmentSwitchState.loadsMatched ||
+		!_isAvcDecoderConfirmed(info) ||
+		_hasViewerChosenQuality()
+	)
+		return false;
+	let pace = _BackupPaceByInfo.get(info);
+	if (pace?.cycleStartedAt !== cycleStartedAt) {
+		pace = {
+			cycleStartedAt,
+			cap: null,
+			cappedAt: 0,
+			playlistUrl: null,
+			segments: new Map(),
+		};
+		_BackupPaceByInfo.set(info, pace);
+	}
+	const isStepPending =
+		pace.cap &&
+		_getVariantHeight({ Resolution: metadata.resolution }) >
+			_getVariantHeight(pace.cap);
+	if (isStepPending)
+		return Date.now() - pace.cappedAt < _BACKUP_STEP_DOWN_SETTLE_MS;
+	if (pace.playlistUrl !== metadata.playlistUrl) {
+		pace.playlistUrl = metadata.playlistUrl;
+		pace.segments.clear();
+	}
+	const lines = info.LastCleanBackupM3U8.split("\n");
+	for (let index = 0; index < lines.length; index++) {
+		if (!lines[index].startsWith("#EXTINF:")) continue;
+		const uriIndex = _getMediaSegmentUriIndex(lines, index);
+		if (uriIndex < 0) break;
+		const durationMs = Number.parseFloat(lines[index].slice(8)) * 1000;
+		const key = _getExactPlaylistUrlKey(lines[uriIndex].trim());
+		if (durationMs > 0 && !pace.segments.has(key))
+			pace.segments.set(key, {
+				listedAt: Number(info.LastCleanBackupAt),
+				durationMs,
+			});
+		index = uriIndex;
+	}
+	while (pace.segments.size > 40)
+		pace.segments.delete(pace.segments.keys().next().value);
+	const ratio = _getBackupDownloadRatio(pace.segments, isStalled);
+	if (!ratio)
+		return (
+			isStalled &&
+			pace.cappedAt > 0 &&
+			Date.now() - pace.cappedAt < _BACKUP_STEP_DOWN_SETTLE_MS
+		);
+	const cache = info.BackupEncodingsM3U8Cache?.[metadata.playerType];
+	if (
+		!cache?.m3u8 ||
+		_getExactPlaylistUrlKey(cache.baseUrl) !== metadata.sessionUrl
+	)
+		return false;
+	const choice = _getLowerBackupVariant(
+		cache.m3u8,
+		cache.baseUrl,
+		metadata.playlistUrl,
+		0.85 / ratio,
+	);
+	if (!choice || (!choice.lower && pace.cap)) return false;
+	const { bandwidth: _bandwidth, ...cap } = choice.lower || choice.current;
+	pace.cap = cap;
+	pace.cappedAt = choice.lower ? Date.now() : 0;
+	_log(
+		`[Trace] Downloads take ${ratio.toFixed(1)}x as long as the video they hold at ${metadata.resolution}; ${choice.lower ? `continuing at ${cap.Resolution}` : "keeping this quality"} for this break`,
+		"info",
+	);
+	return Boolean(choice.lower);
+}
+
+function _absorbBackupStall() {
+	const info = __TTVAB_STATE__.StreamInfos?.[__TTVAB_STATE__.CurrentAdMediaKey];
+	return Boolean(info && _lowerBackupQualityIfSlow(info, true));
 }
 
 function _getServedSegmentSlots(
@@ -7867,6 +8195,8 @@ function _isBackupSearchContextCurrent(
 			(info.IsShowingAd === true || info.IsHoldingBackupAfterAd === true),
 	);
 }
+
+const _NATIVE_CHECK_WAIT_MS = 1000;
 
 async function _canReloadNativePlayerAfterAd(
 	info: TTVABStreamInfo,
@@ -13628,6 +13958,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 				_shouldBridgeHeldAutoplayDuringSearch(info),
 		);
 	if (!canRefresh()) return null;
+	_lowerBackupQualityIfSlow(info);
 	const previousCooldown = info.FailedBackupPlayerTypes?.get("autoplay");
 	const encCache = info?.BackupEncodingsM3U8Cache?.autoplay;
 	const enc = typeof encCache === "string" ? encCache : encCache?.m3u8 || null;
@@ -14115,7 +14446,7 @@ function _startRecordingBackupLookup(
 		_log(`[Recovery] ${message}`, level);
 	};
 	record.lookup = (async () => {
-		const deadlineAt = Date.now() + 10000;
+		const deadlineAt = Date.now() + 30000;
 		const videoId = await _getLiveRecordingVideoId(
 			channel,
 			realFetch,
@@ -14916,8 +15247,11 @@ function _prepareRecordingBackup(
 		? record.variant
 		: _selectRecordingVariant(
 				record.variants,
-				_resolveAdBackupTargetResolution(info, url) ||
-					_getDirectPlaybackResolutionForUrl(info, url),
+				_capBackupResolution(
+					info,
+					_resolveAdBackupTargetResolution(info, url) ||
+						_getDirectPlaybackResolutionForUrl(info, url),
+				),
 			);
 	if (!variant) return;
 	if (record.variant?.url !== variant.url) {
@@ -15159,9 +15493,11 @@ function _getSelectedBackupVariant(
 	)
 		return null;
 	const explicitHeight = _getExplicitBackupHeight();
+	const capHeight = _getVariantHeight(_getBackupQualityCap(info));
 	const changeQuality =
 		selectedHeight < 360 ||
 		targetHeight > selectedHeight ||
+		(capHeight > 0 && capHeight < selectedHeight) ||
 		(explicitHeight > 0 && explicitHeight < selectedHeight) ||
 		(explicitHeight === selectedHeight && targetHeight === selectedHeight);
 	return {
@@ -15405,6 +15741,7 @@ async function _refreshActiveBackupMediaPlaylist(
 			info.LastCleanBackupPlayerType) ||
 		null;
 	if (!pt) return null;
+	_lowerBackupQualityIfSlow(info);
 	if (_isBackupPlayerRetryCoolingDown(info, pt)) return null;
 	if (pt === _RECORDING_BACKUP_TYPE)
 		return _refreshRecordingBackupPlaylist(info, realFetch, selectionSequence);
@@ -15429,15 +15766,18 @@ async function _refreshActiveBackupMediaPlaylist(
 		...info,
 		ResolutionList: _getNativeRecoveryMaster(info, true).resolutionList,
 	});
-	const targetRes = _applyBackupResolutionFloor(
-		preferredRefreshResolution ||
-			_getFallbackResolution(info, "") ||
-			info?.ResolutionList?.[0] ||
-			(typeof __TTVAB_STATE__?.PreferredQualityGroup === "string" &&
-			__TTVAB_STATE__.PreferredQualityGroup.trim()
-				? { Name: __TTVAB_STATE__.PreferredQualityGroup.trim() }
-				: null),
-		info?.ResolutionList,
+	const targetRes = _capBackupResolution(
+		info,
+		_applyBackupResolutionFloor(
+			preferredRefreshResolution ||
+				_getFallbackResolution(info, "") ||
+				info?.ResolutionList?.[0] ||
+				(typeof __TTVAB_STATE__?.PreferredQualityGroup === "string" &&
+				__TTVAB_STATE__.PreferredQualityGroup.trim()
+					? { Name: __TTVAB_STATE__.PreferredQualityGroup.trim() }
+					: null),
+			info?.ResolutionList,
+		),
 	);
 	const compatibleMaster = _stripHevcBackupVariants(
 		info,
@@ -15830,9 +16170,11 @@ function _getBackupSearchContext(
 ) {
 	const backupSearchEpoch = Math.max(0, Number(info?.BackupSearchEpoch) || 0);
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
-	const searchResolution =
+	const searchResolution = _capBackupResolution(
+		info,
 		_resolveAdBackupTargetResolution(info, "", currentResolution) ||
-		currentResolution;
+			currentResolution,
+	);
 	const playbackCodec = _getBackupPlaybackCodec(
 		info,
 		searchResolution,
@@ -16575,6 +16917,10 @@ async function _searchBackupStream(
 			);
 
 		let unansweredLeadSession = null;
+		const tokenAskedAt = new Map<string, number>();
+		const postponedTypes = new Set<string>();
+		const postponedVariants = new Map<string, string>();
+		let isPrerollLeadPostponed = false;
 		for (let pi = 0; !backupM3u8 && pi < passPlayerTypes.length; pi++) {
 			if (!searchIsCurrent() || searchDeadlineExceeded()) {
 				return stopSearch();
@@ -16594,10 +16940,12 @@ async function _searchBackupStream(
 				!isExactEnhancedPass &&
 				leadsDuringSiteCooldown &&
 				_canLeadDuringSiteCooldown(info, cycleStartedAt);
+			const postponedVariant = postponedVariants.get(pt) ?? null;
 			if (
 				!keptSession &&
 				!earlyRetry &&
 				!isCooldownLead &&
+				!postponedVariant &&
 				_isBackupPlayerRetryCoolingDown(info, pt) &&
 				!_isBackupProbationCooldownExempt(info, info._BackupProbation, pt) &&
 				!(codecPass > 0 && failedExactCodecPlayerTypes.has(pt))
@@ -16657,7 +17005,11 @@ async function _searchBackupStream(
 			let retrySignedIn = false;
 			isSignedOutFirstAttempt = false;
 			const leadTokenVariant =
-				keptSession || earlyRetry || isExactEnhancedPass
+				keptSession ||
+				earlyRetry ||
+				isExactEnhancedPass ||
+				postponedVariant ||
+				(pt === "autoplay" && isPrerollLeadPostponed)
 					? null
 					: _getLeadBackupTokenVariant(
 							info,
@@ -16668,9 +17020,13 @@ async function _searchBackupStream(
 			if (leadTokenVariant) info.BackupEncodingsM3U8Cache[pt] = null;
 			const isPrerollLead = pt === "autoplay" && leadTokenVariant !== null;
 			if (isPrerollLead) passPlayerTypes.splice(pi + 1, 0, pt);
-			let nextTokenVariant = leadTokenVariant;
+			let nextTokenVariant = postponedVariant ?? leadTokenVariant;
 			let attemptLimit =
-				isCooldownLead || isPrerollLead ? 1 : leadTokenVariant ? 3 : 2;
+				isCooldownLead || isPrerollLead || postponedVariant
+					? 1
+					: leadTokenVariant
+						? 3
+						: 2;
 			let pictureByPicturePlayerChecked = false;
 			let retryAutoplayAfterVariant = false;
 
@@ -16898,6 +17254,7 @@ async function _searchBackupStream(
 					_shouldRequestSignedOutFirst(info, pt, cycleStartedAt);
 				isSignedOutFirstAttempt = signedOutToken;
 				signedOutFirstRefused = false;
+				let isTokenUnanswered = false;
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
@@ -16910,28 +17267,147 @@ async function _searchBackupStream(
 					try {
 						probeStage = "token";
 						probeStartedAt = Date.now();
-						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
-							_getToken(
-								info,
-								tokenPlayerType,
-								realFetch,
-								omitViewerHeaders,
-								typeDeadlineAt,
-								typeSignal,
-								tokenPlatform,
-								signedOutToken ||
-									(playerTypeVariant?.signedOut === true &&
-										_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)),
-								info.MediaType === "live",
-							),
+						const isFirstToken = !tokenVariant || isLeadAttempt;
+						const askedAt =
+							((isFirstToken || tokenVariant === postponedVariant) &&
+								tokenAskedAt.get(pt)) ||
+							probeStartedAt;
+						const tokenDeadlineAt = Math.min(
 							typeDeadlineAt,
-							onTypeTimeout,
+							Math.max(
+								probeStartedAt + 500,
+								askedAt + _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS,
+							),
+						);
+						const tokenLabel = tokenVariant ? `${pt}/${tokenVariant}` : pt;
+						const onTokenTimeout = () => {
+							if (tokenDeadlineAt === typeDeadlineAt) return onTypeTimeout();
+							typeController?.abort();
+							_log(
+								`[Trace] Twitch has not answered the ${tokenLabel} token request for ${((Date.now() - askedAt) / 1000).toFixed(1)}s. Checking the next source`,
+								"warning",
+							);
+						};
+						const tokenAnswer = _getToken(
+							info,
+							tokenPlayerType,
+							realFetch,
+							omitViewerHeaders,
+							tokenDeadlineAt,
+							requestSignal,
+							tokenPlatform,
+							signedOutToken ||
+								(playerTypeVariant?.signedOut === true &&
+									_shouldRequestSignedOutFirst(info, pt, cycleStartedAt)),
+							info.MediaType === "live",
+						);
+						const readierType =
+							info.MediaType === "live" &&
+							!isExactEnhancedPass &&
+							!omitViewerHeaders &&
+							!postponedTypes.has(pt)
+								? await _findReadierBackupSource(
+										tokenAnswer,
+										tokenDeadlineAt,
+										() => {
+											const upcoming: {
+												playerType: string;
+												ready: Promise<boolean>;
+											}[] = [];
+											for (const playerType of new Set(
+												passPlayerTypes.slice(pi + 1),
+											)) {
+												if (upcoming.length >= _BACKUP_TOKEN_LOOKAHEAD_LIMIT)
+													break;
+												if (
+													(playerType === pt && !isPrerollLead) ||
+													postponedTypes.has(playerType) ||
+													_isBackupPlayerRetryCoolingDown(info, playerType) ||
+													(playerType === "autoplay" &&
+														!_isAutoplayBackupAvailableForSearch(
+															autoplaySearchInfo,
+														))
+												)
+													continue;
+												if (!tokenAskedAt.has(playerType))
+													tokenAskedAt.set(playerType, Date.now());
+												const ready = _requestFirstBackupToken(
+													info,
+													playerType,
+													realFetch,
+													cycleStartedAt,
+													Boolean(bridge.outcome.reason),
+												);
+												upcoming.push({
+													playerType,
+													ready:
+														playerType === "autoplay" && playerType !== pt
+															? Promise.resolve(false)
+															: ready,
+												});
+											}
+											return upcoming;
+										},
+										searchIsCurrent,
+									)
+								: null;
+						if (!searchIsCurrent()) {
+							tokenAnswer.catch(() => {});
+							return stopSearch();
+						}
+						if (readierType) {
+							tokenAnswer.catch(() => {});
+							_log(
+								`[Trace] Twitch has not answered the ${tokenLabel} token request for ${((Date.now() - askedAt) / 1000).toFixed(1)}s; checking ${readierType === pt ? `${pt}/${_SIGNED_OUT_BACKUP_TOKEN_VARIANT}` : readierType} first`,
+								"info",
+							);
+							attemptTokenVariant = null;
+							_forgetRequestedBackupTokenVariant(
+								info,
+								pt,
+								tokenVariant,
+								cycleStartedAt,
+							);
+							if (readierType === pt) {
+								isPrerollLeadPostponed = true;
+								break;
+							}
+							postponedTypes.add(pt);
+							tokenAskedAt.set(pt, askedAt);
+							if (!isFirstToken) postponedVariants.set(pt, tokenVariant);
+							const laterTypes = passPlayerTypes
+								.slice(pi + 1)
+								.filter(
+									(playerType) => playerType !== pt && playerType !== readierType,
+								);
+							const fallbackIndex = laterTypes.indexOf("autoplay");
+							laterTypes.splice(
+								fallbackIndex < 0 ? laterTypes.length : fallbackIndex,
+								0,
+								pt,
+							);
+							passPlayerTypes = [
+								...passPlayerTypes.slice(0, pi + 1),
+								readierType,
+								...laterTypes,
+							];
+							break;
+						}
+						const tokenProbe = await _awaitBackupProbeBeforeDeadline(
+							tokenAnswer,
+							tokenDeadlineAt,
+							onTokenTimeout,
 						);
 						if (!searchIsCurrent()) {
 							return stopSearch();
 						}
 						if (!tokenProbe.completed) break;
 						const tokenRes = tokenProbe.value;
+						isTokenUnanswered = tokenRes.status === 0;
+						if (isTokenUnanswered && Date.now() >= tokenDeadlineAt) {
+							onTokenTimeout();
+							break;
+						}
 						if (tokenRes.status === 200) {
 							const tokenBodyProbe = await _awaitBackupProbeBeforeDeadline(
 								tokenRes.json(),
@@ -17050,6 +17526,7 @@ async function _searchBackupStream(
 									}
 								} else {
 									_log(`Usher failed for ${pt}: ${encRes.status}`, "warning");
+									_forgetToken(tokenValue);
 									markRetryCooldown(pt, "token-error");
 								}
 							} else {
@@ -17911,7 +18388,8 @@ async function _searchBackupStream(
 				}
 				if (signedOutToken && signedOutFirstRefused && !backupM3u8) {
 					retrySignedIn = true;
-					_noteSignedOutFirstFailure(info, pt, cycleStartedAt);
+					if (!isTokenUnanswered)
+						_noteSignedOutFirstFailure(info, pt, cycleStartedAt);
 				}
 				isSignedOutFirstAttempt = false;
 				if (
