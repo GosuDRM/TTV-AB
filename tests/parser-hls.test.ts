@@ -515,21 +515,15 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		["no catalog", {}],
 		["VOD", { MediaType: "vod" }],
 		[
-			"an HEVC rendition",
-			{
-				Urls: {
-					hevc: {
-						Resolution: "2560x1440",
-						Codecs: "hev1.1.6.L153.B0,mp4a.40.2",
-					},
-				},
-			},
+			"a rendition of unknown codec",
+			{ Urls: { other: { Resolution: "2560x1440", Codecs: "vp09.00.50.08" } } },
 		],
 		[
-			"an AV1 rendition",
+			"no AVC rendition",
 			{
 				Urls: {
-					av1: { Resolution: "2560x1440", Codecs: "av01.0.13M.08,mp4a.40.2" },
+					source: { Resolution: "1920x1080", Codecs: "hev1.1.6.L153.B0" },
+					low: { Resolution: "640x360", Codecs: "hev1.1.6.L93.B0" },
 				},
 			},
 		],
@@ -558,11 +552,19 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		expect(info._EmptyAdHoldMediaSequence || 0).toBe(0);
 	});
 
-	it("serves fragmented hold media with its own map for an AVC-only live catalog", () => {
+	it.each([
+		["an AVC-only live catalog", {}],
+		["a catalog with an HEVC rendition", { hevc: "hev1.1.6.L153.B0" }],
+		["a catalog with an AV1 rendition", { av1: "av01.0.13M.08" }],
+	])("serves fragmented hold media with its own map for %s", (_label, added) => {
 		const create = T<(text: string, info: Record<string, unknown>) => string>(
 			"_createEmptyAdHoldPlaylist",
 		);
 		const info = makeInfo(mappedAvcInfo());
+		for (const [name, codec] of Object.entries(added))
+			Object.assign(info.Urls, {
+				[name]: { Resolution: "2560x1440", Codecs: `${codec},mp4a.40.2` },
+			});
 		const input = [
 			"#EXTM3U",
 			"#EXT-X-VERSION:3",
@@ -1089,6 +1091,11 @@ describe("_stripAds (empty-playlist recovery)", () => {
 					: "hevc";
 		};
 		g._getVideoCodecFamily ??= family;
+		g._isAvcDecoderConfirmed ??= (info: Record<string, unknown>) =>
+			!info.EnhancedDecoderCodecFamily &&
+			!info.EnhancedDecoderCodec &&
+			!info._CodecHandoffPendingId &&
+			!info.IsUsingModifiedM3U8;
 	});
 
 	function mappedAvcInfo() {

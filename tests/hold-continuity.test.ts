@@ -355,8 +355,8 @@ describe("empty hold playlist continuity", () => {
 				source: type,
 				reason: "behind-served-time",
 				servedSequence: null,
-				holdSequence: held[0][0].sequence,
-				holdLastSequence: held[0].at(-1).sequence,
+				holdSequence: held[1][0].sequence,
+				holdLastSequence: held[1].at(-1).sequence,
 			});
 			offset = 1;
 			now += 1100;
@@ -4520,6 +4520,12 @@ describe("empty hold playlist continuity", () => {
 			context._findBackupStream = search;
 			const ad = playlist(400, 1, "stitched-ad");
 			const fetch = vi.fn();
+			if (usedEmptyHold) {
+				expect(await context._processM3U8(nativeUrl, ad, fetch)).toContain(
+					"__ttvab_empty_hold_segment.ts",
+				);
+				expect(search).toHaveBeenCalledTimes(1);
+			}
 			const first = segments(await context._processM3U8(nativeUrl, ad, fetch));
 			expect(info._EmptyHoldTimelineByUrl.get(nativeUrl).kind).toBe("backup");
 			sequence++;
@@ -5939,18 +5945,48 @@ describe("worker and page-side hook bounds", () => {
 		const first = "https://video-weaver.example.ttvnw.net/first.m3u8";
 		const second = "https://video-weaver.example.ttvnw.net/second.m3u8";
 		const listed = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:2,ad\nad-7.ts";
+		const third = "https://video-weaver.example.ttvnw.net/third.m3u8";
+		type Failure =
+			| number
+			| "network"
+			| "interrupted"
+			| "interrupted in Firefox";
 		const serveDuringBreak = async () => {
 			vi.useFakeTimers({ toFake: ["Date"] });
 			const { context, info } = setup();
 			const { state } = context;
-			const answers: Response[] = [];
-			const answer = (status: number, body = "Internal Server Error") =>
-				answers.push(new Response(body, { status }));
-			context.fetch = vi.fn(async () => answers.shift());
+			const answers: (() => Response)[] = [];
+			const answer = (failure: Failure, body = "Internal Server Error") =>
+				answers.push(() => {
+					if (failure === "network") throw new TypeError("network error");
+					if (
+						failure === "interrupted" ||
+						failure === "interrupted in Firefox"
+					)
+						return new Response(
+							new ReadableStream({
+								start: (stream) =>
+									stream.error(
+										failure === "interrupted"
+											? new TypeError("network error")
+											: new DOMException(
+													"The operation was aborted. ",
+													"AbortError",
+												),
+									),
+							}),
+						);
+					return new Response(body, { status: failure });
+				});
+			context.fetch = vi.fn(async () => answers.shift()());
 			context._processM3U8 = vi.fn(async (_url, text) => text);
 			context._hookWorkerFetch();
-			for (const url of [first, second]) {
-				info.Urls[url] = { Resolution: "1280x720", Codecs: "avc1.4D401F" };
+			for (const [url, codec] of [
+				[first, "avc1.4D401F"],
+				[second, "avc1.4D401F"],
+				[third, "hev1.1.6.L153.B0"],
+			]) {
+				info.Urls[url] = { Resolution: "1280x720", Codecs: codec };
 				state.StreamInfosByUrl[url] = info;
 			}
 			Object.assign(info, {
@@ -5968,16 +6004,20 @@ describe("worker and page-side hook bounds", () => {
 			vi.useRealTimers();
 		});
 
-		it.each([
+		it.each<[Failure, string, Record<string, unknown>]>([
 			[500, "a replacement plays", {}],
+			["network", "a replacement plays", {}],
+			["interrupted", "a replacement plays", {}],
+			["interrupted in Firefox", "a replacement plays", {}],
 			[503, "the blank screen plays", { _LastServedPlaylistKind: "hold" }],
+			["network", "the blank screen plays", { _LastServedPlaylistKind: "hold" }],
 			[
 				500,
 				"a replacement plays after the ads",
 				{ IsShowingAd: false, IsHoldingBackupAfterAd: true },
 			],
 		])(
-			"goes on with its last list after HTTP %i while %s",
+			"goes on with its last list after a failure (%s) while %s",
 			async (status, _case, change) => {
 				const { context, info, answer } = await serveDuringBreak();
 				Object.assign(info, change);
@@ -5992,10 +6032,61 @@ describe("worker and page-side hook bounds", () => {
 			},
 		);
 
+		it("ends a request the player cancelled", async () => {
+			const { context, answer } = await serveDuringBreak();
+			const controller = new AbortController();
+			answer("interrupted in Firefox");
+			const request = context.fetch(first, { signal: controller.signal });
+			controller.abort();
+			await expect(request).rejects.toMatchObject({ name: "AbortError" });
+			expect(context._processM3U8).toHaveBeenCalledTimes(1);
+		});
+
+		it("keeps the last list of every quality", async () => {
+			const { context, answer } = await serveDuringBreak();
+			const other = listed.replaceAll("ad-7", "other-7");
+			answer(200, other);
+			await context.fetch(second);
+			for (const [url, text] of [
+				[first, listed],
+				[second, other],
+				[first, listed],
+			]) {
+				answer("network");
+				expect(await (await context.fetch(url)).text()).toBe(text);
+			}
+		});
+
+		it("goes on with another quality's list for a quality it has not read", async () => {
+			const { context, answer } = await serveDuringBreak();
+			answer(500);
+			const response = await context.fetch(second);
+			expect(response.status).toBe(200);
+			const [url, text, , , start] = context._processM3U8.mock.lastCall;
+			expect(url).toBe(second);
+			expect(text).toBe(listed.replace("ad-7.ts", new URL("ad-7.ts", first).href));
+			expect(start).toMatchObject({
+				isRepeatedPlaylist: true,
+				playlistSourceUrl: first,
+			});
+		});
+
+		it("refuses another quality's list once Twitch's own stream would play from it", async () => {
+			const { context, info, answer } = await serveDuringBreak();
+			context._processM3U8.mockImplementation(async (_url, text) => {
+				info._LastServedPlaylistKind = "native";
+				return text;
+			});
+			answer(500);
+			await expect(context.fetch(second)).rejects.toMatchObject({
+				name: "AbortError",
+			});
+		});
+
 		it.each<[string, number, string, (fixture: Fixture) => void]>([
 			["the quality is gone", 404, first, () => {}],
 			["access is refused", 403, first, () => {}],
-			["another quality fails", 500, second, () => {}],
+			["a quality of another codec fails", 500, third, () => {}],
 			[
 				"the last list is a minute old",
 				500,

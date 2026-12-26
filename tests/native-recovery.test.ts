@@ -434,6 +434,7 @@ describe("rapid native re-entry", () => {
 
 	it("bounds re-entry waits to one target duration and logs an incompatible hold", async () => {
 		const { context, info, advance } = await ended();
+		info.Urls[enhancedUrl].Codecs = "vp09.00.50.08";
 		const marked = playlist(701, "live").replace(
 			"#EXTINF:",
 			`${tail}\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:`,
@@ -466,7 +467,8 @@ describe("rapid native re-entry", () => {
 	});
 
 	it("records the marker composition when no wait is available and a hold would be incompatible", async () => {
-		const { context } = await ended();
+		const { context, info } = await ended();
+		info.Urls[enhancedUrl].Codecs = "vp09.00.50.08";
 		const marked = playlist(701, "live").replace(
 			"#EXTINF:",
 			`${tail}\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:`,
@@ -3110,6 +3112,9 @@ describe("bounded native session preservation", () => {
 		"success",
 		"ad",
 		"http",
+		"network",
+		"interrupted",
+		"interrupted in Firefox",
 		"loader",
 		"abort",
 		"new break",
@@ -3139,6 +3144,21 @@ describe("bounded native session preservation", () => {
 				if (String(url).includes("usher.ttvnw.net")) {
 					await new Promise((resolve) => setTimeout(resolve, masterDelay));
 					if (outcome === "http") return new Response("busy", { status: 503 });
+					if (outcome === "network") throw new TypeError("network error");
+					if (outcome.startsWith("interrupted"))
+						return new Response(
+							new ReadableStream({
+								start: (stream) =>
+									stream.error(
+										outcome === "interrupted"
+											? new TypeError("network error")
+											: new DOMException(
+													"The operation was aborted. ",
+													"AbortError",
+												),
+									),
+							}),
+						);
 					return fetch(url);
 				}
 				expect(url).toBe(enhancedUrl);
@@ -3174,16 +3194,13 @@ describe("bounded native session preservation", () => {
 				return;
 			}
 			const response = await request;
-			if (outcome === "http") {
-				expect(response.status).toBe(503);
-				expect(pending.masterServedAt).toBe(0);
-				return;
-			}
+			expect(response.status).toBe(200);
 			const text = await response.text();
 			expect(text).toContain(nativeUrl);
 			expect(text).not.toContain("token=fresh");
-			if (outcome === "success") expect(text).toContain(enhancedUrl);
-			else expect(text).not.toContain(enhancedUrl);
+			if (["ad", "slow master"].includes(outcome))
+				expect(text).not.toContain(enhancedUrl);
+			else expect(text).toContain(enhancedUrl);
 			expect(checks).toEqual([0, masterDelay]);
 			expect(pending.masterServedAt - start).toBe(masterDelay + 350);
 			expect(pending.consumed).toBe(false);

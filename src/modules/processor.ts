@@ -530,9 +530,7 @@ const _HELD_SESSION_LOOK_WAIT_MS = 4000;
 function _isHeldSessionLookDue(info: TTVABStreamInfo, now = Date.now()) {
 	if (
 		info?._LastServedPlaylistKind !== "hold" ||
-		info.IsUsingModifiedM3U8 ||
-		info.EnhancedDecoderCodecFamily ||
-		info.EnhancedDecoderCodec ||
+		!_isAvcDecoderConfirmed(info) ||
 		_isRecentPostAdReentry(info, now)
 	)
 		return false;
@@ -690,7 +688,7 @@ function _rememberRejectedBackup(
 		playerType === "autoplay" ||
 		(rollType === "preroll" &&
 			info._LastBackupSearchCompletedAt >= candidate.cycleStartedAt &&
-			!_hasAvcOnlyLiveCatalog(info))
+			!_canHoldMappedLiveMedia(info))
 	) {
 		const previous = candidates.get(playerType);
 		const firstKey = `${playerType}:first`;
@@ -754,9 +752,7 @@ function _getEarlyNoBackupRetry(
 		!_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt) ||
 		info._AdCycleRequestController?.signal?.aborted ||
 		now - (Number(info._LastNoBackupProbeAt) || 0) < 1500 ||
-		info.IsUsingModifiedM3U8 ||
-		info.EnhancedDecoderCodecFamily ||
-		info.EnhancedDecoderCodec ||
+		!_isAvcDecoderConfirmed(info) ||
 		_getVideoCodecFamily(codecs) !== "avc" ||
 		info._BackupSearchPromise ||
 		info._BackupSearchPromises?.size > 0 ||
@@ -2799,16 +2795,13 @@ function _advanceExactNativeRecoveryCandidate(
 	return "ready";
 }
 
-function _isNativeRecoveryCodecHandoffReady(
-	info: TTVABStreamInfo,
-	candidateUrl,
-) {
+function _isAvcCodecHandoffFinished(info: Partial<TTVABStreamInfo>) {
 	const handoffId = info?._CodecHandoffPendingId;
-	if (!handoffId) return true;
-	const mediaKey = _normalizeMediaKey(info.MediaKey);
-	const cycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
+	const mediaKey = _normalizeMediaKey(info?.MediaKey);
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
 	return Boolean(
-		info.IsUsingModifiedM3U8 &&
+		handoffId &&
+			info.IsUsingModifiedM3U8 &&
 			handoffId === info._CodecHandoffAcknowledgedId &&
 			handoffId !== info._CodecHandoffFailedId &&
 			handoffId === __TTVAB_STATE__?.ActiveCodecHandoffId &&
@@ -2817,12 +2810,34 @@ function _isNativeRecoveryCodecHandoffReady(
 				_normalizeMediaKey(__TTVAB_STATE__?.ActiveCodecHandoffMediaKey) &&
 			cycleStartedAt > 0 &&
 			_getCodecHandoffCycleStartedAt(handoffId) === cycleStartedAt &&
-			_isCodecHandoffCycleCurrent(mediaKey, cycleStartedAt, info) &&
+			_isCodecHandoffCycleCurrent(
+				mediaKey,
+				cycleStartedAt,
+				info as TTVABStreamInfo,
+			) &&
 			!info.EnhancedDecoderCodecFamily &&
-			!info.EnhancedDecoderCodec &&
+			!info.EnhancedDecoderCodec,
+	);
+}
+
+function _isAvcDecoderConfirmed(info: Partial<TTVABStreamInfo>) {
+	if (info?.EnhancedDecoderCodecFamily || info?.EnhancedDecoderCodec)
+		return false;
+	return info?._CodecHandoffPendingId || info?.IsUsingModifiedM3U8
+		? _isAvcCodecHandoffFinished(info)
+		: true;
+}
+
+function _isNativeRecoveryCodecHandoffReady(
+	info: TTVABStreamInfo,
+	candidateUrl,
+) {
+	return (
+		!info?._CodecHandoffPendingId ||
+		(_isAvcCodecHandoffFinished(info) &&
 			_getVideoCodecFamily(
 				info.Urls?.[_getMediaPlaylistSessionKey(candidateUrl)]?.Codecs,
-			) === "avc",
+			) === "avc")
 	);
 }
 
@@ -8713,6 +8728,7 @@ function _isCodecHandoffAdRecoveryActive(
 function _requestCodecHandoffReload(
 	info: TTVABStreamInfo,
 	expectedCycleStartedAt = null,
+	continuesWithHold = false,
 ) {
 	if (
 		!_isCodecHandoffAdRecoveryActive(info, false, expectedCycleStartedAt) ||
@@ -8764,8 +8780,10 @@ function _requestCodecHandoffReload(
 		);
 	}
 	_log(
-		"[Trace] Clean AVC backup ready; waiting for the retiring HEVC/AV1 request to close",
-		"info",
+		continuesWithHold
+			? "[Trace] No clean source for the HEVC/AV1 decoder; switching the player to AVC and the silent hold"
+			: "[Trace] Clean AVC backup ready; waiting for the retiring HEVC/AV1 request to close",
+		continuesWithHold ? "warning" : "info",
 	);
 	return handoffId;
 }
@@ -9244,10 +9262,7 @@ function _getAdStartBackupWaitDeadline(info: TTVABStreamInfo, text) {
 		__TTVAB_STATE__?.IsAdStrippingEnabled !== true ||
 		!info.IsShowingAd ||
 		info.IsHoldingBackupAfterAd ||
-		info.IsUsingModifiedM3U8 ||
-		info.EnhancedDecoderCodecFamily ||
-		info.EnhancedDecoderCodec ||
-		info._CodecHandoffPendingId ||
+		!_isAvcDecoderConfirmed(info) ||
 		info._LastServedPlaylistKind !== "native" ||
 		info._EmptyAdHoldWindow?.cycleStartedAt === cycleStartedAt ||
 		typeof text !== "string" ||
@@ -10043,6 +10058,8 @@ function _releaseFinishedNativeAdBlock(
 	return released.text;
 }
 
+const _HOLD_HANDOFF_LEAD_MS = 2000;
+
 async function _processM3U8Attempt(
 	url,
 	text,
@@ -10054,7 +10071,11 @@ async function _processM3U8Attempt(
 ) {
 	const initialInfo = _getStreamInfoForPlaylist(url);
 	initialInfo?._RecordingBackup?.checkController?.abort();
-	text = _releaseFinishedNativeAdBlock(initialInfo, url, text);
+	text = _releaseFinishedNativeAdBlock(
+		initialInfo,
+		requestStartContext?.playlistSourceUrl || url,
+		text,
+	);
 	const initialPageMediaKey = _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey);
 	const initialPageGeneration =
 		Number(__TTVAB_STATE__?.PagePlaybackContextGeneration) || 0;
@@ -10200,13 +10221,69 @@ async function _processM3U8Attempt(
 		nativeReturn: null,
 		backupMetadata: null,
 	};
-	const coreResultProbe = await _awaitBackupProbeBeforeDeadline(
-		_awaitWithRequestSignal(
-			_processM3U8Core(url, text, realFetch, requestAdContext, requestSignal),
+	const holdHandoffAt =
+		initialInfo?.MediaType === "live" && initialInfo.ModifiedM3U8
+			? requestAdContext.responseDeadlineAt - _HOLD_HANDOFF_LEAD_MS
+			: 0;
+	const handOffToHold = (): Promise<string> | null => {
+		if (
+			holdHandoffAt <= 0 ||
+			!_isPageMediaOwnerCurrent(initialPageMediaKey, initialPageGeneration)
+		)
+			return null;
+		_assertM3U8RequestContextCurrent(
+			initialInfo,
+			requestAdContext,
 			requestSignal,
-		),
-		requestAdContext.responseDeadlineAt,
+		);
+		const handoffId = _requestCodecHandoffReload(
+			initialInfo,
+			requestAdContext.cycleStartedAt,
+			true,
+		);
+		return handoffId
+			? _holdRetiringCodecRequest(
+					initialInfo,
+					url,
+					text,
+					requestCodecs,
+					requestIsEnhanced,
+					requestSignal,
+					handoffId,
+					initialRetiringCodec,
+					requestAdContext.responseDeadlineAt,
+				).then((output) => _removeClientSideAdSlotMarkers(initialInfo, output))
+			: null;
+	};
+	const coreResult = _awaitWithRequestSignal(
+		_processM3U8Core(url, text, realFetch, requestAdContext, requestSignal),
+		requestSignal,
 	);
+	let coreResultProbe: Awaited<
+		ReturnType<typeof _awaitBackupProbeBeforeDeadline<string>>
+	> | null = null;
+	try {
+		if (holdHandoffAt > 0) {
+			coreResultProbe = await _awaitBackupProbeBeforeDeadline(
+				coreResult,
+				holdHandoffAt,
+			);
+			const held = coreResultProbe.completed ? null : handOffToHold();
+			if (held) return await held;
+		}
+		if (!coreResultProbe?.completed)
+			coreResultProbe = await _awaitBackupProbeBeforeDeadline(
+				coreResult,
+				requestAdContext.responseDeadlineAt,
+			);
+	} catch (error) {
+		const held =
+			error?.message === _INCOMPATIBLE_MAPPED_HOLD_MESSAGE
+				? handOffToHold()
+				: null;
+		if (!held) throw error;
+		return await held;
+	}
 	if (!coreResultProbe.completed) {
 		_log(
 			"[Trace] Enhanced-codec media processing exceeded its response deadline; aborting this loader while the cycle-owned backup search continues",
@@ -10244,6 +10321,16 @@ async function _processM3U8Attempt(
 	const responseHasEnhancedDecoderOwner = Boolean(
 		retiringCodecFamily === "hevc" || retiringCodecFamily === "av1",
 	);
+	if (
+		!responseHasEnhancedDecoderOwner &&
+		initialRequestCodecFamily !== "avc" &&
+		typeof result === "string" &&
+		result.includes("https://www.twitch.tv/__ttvab_empty_hold_segment.m4s") &&
+		info.ResolutionList?.some((variant) =>
+			_isEnhancedCodecString(variant?.Codecs),
+		)
+	)
+		throw _createCodecHandoffAbortError(requestSignal);
 	if (
 		!requestAdContext.backupMetadata &&
 		!responseHasEnhancedDecoderOwner &&
@@ -10287,7 +10374,7 @@ async function _processM3U8Attempt(
 			(!record.joined ||
 				record.failedCycleStartedAt === info.VisibleAdStartedAt ||
 				text.includes("#EXT-X-MAP:") !== result.includes("#EXT-X-MAP:") ||
-				(result.includes("#EXT-X-MAP:") && !_hasAvcOnlyLiveCatalog(info)))
+				(result.includes("#EXT-X-MAP:") && !_canHoldMappedLiveMedia(info)))
 		) {
 			return _applyPlaylistContinuity(
 				info,
@@ -10495,7 +10582,7 @@ async function _processM3U8Attempt(
 		const holdMatchesContainer =
 			/(?:^|\n)\s*#EXT-X-MAP:/.test(text) ===
 				/(?:^|\n)\s*#EXT-X-MAP:/.test(result) &&
-			(!/(?:^|\n)\s*#EXT-X-MAP:/.test(result) || _hasAvcOnlyLiveCatalog(info));
+			(!/(?:^|\n)\s*#EXT-X-MAP:/.test(result) || _canHoldMappedLiveMedia(info));
 		const canContinueEmptyHold = Boolean(
 			info === initialInfo &&
 				info.MediaType === "live" &&
@@ -10703,6 +10790,9 @@ async function _processM3U8Attempt(
 					null,
 					requestAdContext,
 				);
+			const held =
+				holdHandoffAt > 0 && now >= holdHandoffAt ? handOffToHold() : null;
+			if (held) return await held;
 			const backupSearchIsInFlight = Boolean(
 				info._BackupSearchPromise ||
 					(info._BackupSearchPromises instanceof Map &&
@@ -11784,9 +11874,7 @@ async function _processM3U8Core(
 		info._EmptyAdHoldWindow?.cycleStartedAt === info.VisibleAdStartedAt &&
 		requestCodecFamily === "avc" &&
 		!isEnhancedCodec &&
-		!info.EnhancedDecoderCodecFamily &&
-		!info.EnhancedDecoderCodec &&
-		!info._CodecHandoffPendingId
+		_isAvcDecoderConfirmed(info)
 	) {
 		return _createEmptyAdHoldPlaylist(text, info, true);
 	}
@@ -11801,13 +11889,10 @@ async function _processM3U8Core(
 			Number(info._EmptyAdHoldWindow?.startedAt) ||
 		hasLostBackup();
 	const canUseAvcHold = () =>
-		!info.IsUsingModifiedM3U8 &&
-		!info.EnhancedDecoderCodecFamily &&
-		!info.EnhancedDecoderCodec &&
-		!info._CodecHandoffPendingId &&
+		_isAvcDecoderConfirmed(info) &&
 		!isEnhancedCodec &&
 		requestCodecFamily === "avc" &&
-		(!/(?:^|\n)\s*#EXT-X-MAP:/.test(text) || _hasAvcOnlyLiveCatalog(info));
+		(!/(?:^|\n)\s*#EXT-X-MAP:/.test(text) || _canHoldMappedLiveMedia(info));
 	const isPlayingBackup = () =>
 		canUseAvcHold() &&
 		info._LastServedPlaylistKind === "backup" &&
@@ -11821,6 +11906,7 @@ async function _processM3U8Core(
 		!info.IsHoldingBackupAfterAd &&
 		canUseAvcHold();
 	const isPlayingAdHold = () => mayHoldDuringAd() && isPlayingAvcHold();
+	const isHoldWaitingForBackup = () => isPlayingAvcHold() && lacksHoldBackup();
 	const waitForSearchOrHold = async (search, getHoldDelayMs) => {
 		let isSearchDone = false;
 		const finishWait = () => {
@@ -12245,6 +12331,8 @@ async function _processM3U8Core(
 				0,
 				Number(info.VisibleAdStartedAt) || 0,
 			);
+			const pageGeneration =
+				Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
 			info._BackupSearchStartToken = searchStartToken;
 			info._BackupSearchStartedAt = Date.now();
 			const finishSearch = (result = null) => {
@@ -12257,7 +12345,9 @@ async function _processM3U8Core(
 				info._BackupSearchStartedAt = 0;
 				if (
 					(result?.m3u8 ||
-						(canHoldDuringAd() &&
+						((canHoldDuringAd() ||
+							(isHoldWaitingForBackup() &&
+								_isPageMediaOwnerCurrent(info.MediaKey, pageGeneration))) &&
 							info._LastBackupSearchCompletedAt ===
 								previousSearchCompletedAt)) &&
 					_isBackupSearchContextCurrent(
@@ -12433,7 +12523,7 @@ async function _processM3U8Core(
 			!requestAdContext?.responseDeadlineAt &&
 			_getIdentifiedLiveAdRollType(info) &&
 			/(?:^|\n)\s*#EXT-X-MAP:/.test(text) &&
-			!_hasAvcOnlyLiveCatalog(info);
+			!_canHoldMappedLiveMedia(info);
 		const loaderEpoch = info.NativeRecoveryLoaderEpoch;
 		const fallbackDisabled = __TTVAB_STATE__.DisableAutoplayBackup;
 		const stripOrRecheck = async () => {
@@ -12461,10 +12551,7 @@ async function _processM3U8Core(
 						_getStreamInfoForPlaylist(url) === info &&
 						_getVideoCodecIdentity(info.Urls?.[exactRequestUrl]?.Codecs) ===
 							requestCodecIdentity &&
-						!info._CodecHandoffPendingId &&
-						!info.IsUsingModifiedM3U8 &&
-						!info.EnhancedDecoderCodecFamily &&
-						!info.EnhancedDecoderCodec &&
+						_isAvcDecoderConfirmed(info) &&
 						info.IsShowingAd &&
 						!info.IsHoldingBackupAfterAd &&
 						(!info._LastServedPlaylistKind ||
@@ -12695,9 +12782,7 @@ async function _processM3U8Core(
 			info.VisibleAdStartedAt > 0 &&
 			!info.LastCleanBackupM3U8 &&
 			!info.IsUsingBackupStream &&
-			!info.IsUsingModifiedM3U8 &&
-			!info.EnhancedDecoderCodecFamily &&
-			!info.EnhancedDecoderCodec &&
+			_isAvcDecoderConfirmed(info) &&
 			_getVideoCodecFamily(directResolution?.Codecs || res?.Codecs) === "avc" &&
 			_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey) ===
 				_normalizeMediaKey(info.MediaKey)
@@ -12750,6 +12835,7 @@ async function _processM3U8Core(
 			}
 			return _stripAds(text, false, info);
 		}
+		if (isHoldWaitingForBackup()) return holdDuringAd();
 		const waitsForSearch = isPlayingBackup() || mayHoldDuringAd();
 		const backupSearch =
 			(waitsForSearch &&
@@ -13692,9 +13778,7 @@ function _releaseFinishedBackupAdBlock(
 		!cache ||
 		typeof cache !== "object" ||
 		_getIdentifiedLiveAdRollType(info) !== "midroll" ||
-		info.IsUsingModifiedM3U8 ||
-		info.EnhancedDecoderCodecFamily ||
-		info.EnhancedDecoderCodec
+		!_isAvcDecoderConfirmed(info)
 	)
 		return null;
 	const proof = cache.releasedAd;
@@ -13847,10 +13931,7 @@ function _captureRecordingContext(
 		loader === info.NativeRecoveryLoaderEpoch &&
 		__TTVAB_STATE__.IsAdStrippingEnabled === true &&
 		!info._AdCycleRequestController?.signal?.aborted &&
-		!info.EnhancedDecoderCodecFamily &&
-		!info.EnhancedDecoderCodec &&
-		!info.IsUsingModifiedM3U8 &&
-		!info._CodecHandoffPendingId &&
+		_isAvcDecoderConfirmed(info) &&
 		_isBackupSearchContextCurrent(info, epoch, cycle);
 }
 
@@ -14835,7 +14916,8 @@ function _prepareRecordingBackup(
 		? record.variant
 		: _selectRecordingVariant(
 				record.variants,
-				_getDirectPlaybackResolutionForUrl(info, url),
+				_resolveAdBackupTargetResolution(info, url) ||
+					_getDirectPlaybackResolutionForUrl(info, url),
 			);
 	if (!variant) return;
 	if (record.variant?.url !== variant.url) {
@@ -14876,11 +14958,8 @@ function _takeRecordingBackupForHold(
 		_normalizeMediaKey(__TTVAB_STATE__.CurrentAdMediaKey) !==
 			_normalizeMediaKey(info.MediaKey) ||
 		_getVideoCodecFamily(requestCodecs) !== "avc" ||
-		info.EnhancedDecoderCodecFamily ||
-		info.EnhancedDecoderCodec ||
-		info.IsUsingModifiedM3U8 ||
-		info._CodecHandoffPendingId ||
-		(mapped(text) && !_hasAvcOnlyLiveCatalog(info))
+		!_isAvcDecoderConfirmed(info) ||
+		(mapped(text) && !_canHoldMappedLiveMedia(info))
 	)
 		return null;
 	const record = _getRecordingBackup(info);
@@ -14922,7 +15001,7 @@ function _takeRecordingBackupForHold(
 				!current() ||
 				info._LastServedPlaylistKind !== "hold" ||
 				info._BackupSelection?.sequence !== selection ||
-				(needsMap && !_hasAvcOnlyLiveCatalog(info)) ||
+				(needsMap && !_canHoldMappedLiveMedia(info)) ||
 				info._BackupSearchPromise ||
 				info._BackupSearchPromises?.size
 			)
@@ -16142,9 +16221,7 @@ async function _searchBackupStream(
 					((earlyRetry.holdRecheck || earlyRetry.mappedRequest) &&
 						!__TTVAB_STATE__.DisableAutoplayBackup &&
 						_getIdentifiedLiveAdRollType(info))) &&
-				!info.IsUsingModifiedM3U8 &&
-				!info.EnhancedDecoderCodecFamily &&
-				!info.EnhancedDecoderCodec &&
+				_isAvcDecoderConfirmed(info) &&
 				_normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ===
 					earlyRetry.mediaKey)) &&
 		_isBackupSearchContextCurrent(info, backupSearchEpoch, cycleStartedAt);
@@ -17309,9 +17386,7 @@ async function _searchBackupStream(
 													activeCacheEntry.tokenVariant ===
 														_SIGNED_OUT_BACKUP_TOKEN_VARIANT))) &&
 										!isSessionNeutralCandidate &&
-										!info.IsUsingModifiedM3U8 &&
-										!info.EnhancedDecoderCodecFamily &&
-										!info.EnhancedDecoderCodec &&
+										_isAvcDecoderConfirmed(info) &&
 										selectedCodecFamily === "avc"
 									) {
 										_rememberRejectedBackup(info, pt, {
