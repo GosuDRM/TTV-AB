@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v54.0.0 - 2026-12-26
+
+- **Error #2000 During Ad Breaks** - On some channels the player could freeze and stop with error #2000 when no ad-free stream was found during a break, for example on channels that also offer newer video formats such as HEVC or AV1. The blank screen now appears there too, until an ad-free stream or the channel itself is back. ([#139](https://github.com/GosuDRM/TTV-AB/issues/139))
+- **Breaks in HEVC or AV1** - If you watched a stream in HEVC or AV1 and no ad-free stream was found, the video could stand still until the break was over or stop with an error. The player now changes to the usual video format for the rest of the break and returns to your quality afterwards.
+- **Connection Problems During Breaks** - A lost connection, a download that broke off or a server that stopped answering during a break could also stop the video with error #2000. The ad-free stream or the blank screen now keeps going for up to a minute while the connection recovers, also after a change of quality or when the player loads again.
+- **Freeze Before Streams** - During ads before a live stream, the blank screen could stand still for 4 to 9 seconds each time the extension looked for another ad-free stream. It now keeps going.
+- **Low Quality During Breaks** - When the channel's recording filled in for a break, it could play at 160p for the rest of the break, because Twitch's Auto setting drops the quality after a blank screen. It now plays at the quality you watched before the break, or at the one you chose.
+
 ### v53.0.0 - 2026-12-25
 
 - **Small Player During Breaks** - If you opened another page during an ad break, such as the list of channels, Twitch's small player could stop with error #2000 and stay that way. Ad blocking now continues in the small player, so the stream keeps playing.
@@ -100,26 +108,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Blank Screen After Ads** - In rare cases the blank screen stayed for about 2 minutes after the ads were over, because the extension kept waiting for an ad-free stream while Twitch's own was already back. It now returns to Twitch's stream after its usual checks.
 - **Restart During Breaks** - If Twitch's player had paused itself during a break, the extension could restart it just as it began to play again. It now gives the player a few seconds first.
 - **Freeze After Recordings** - After a break filled in by the channel's recording, the stream could freeze and reload again shortly after it returned. One cause of this is now fixed.
-
-### v51.0.0 - 2026-12-24
-
-- **Freeze During Midrolls** - When the 360p stream picked at the start of a mid-stream break got ads too, the blank screen could take 8 to 11 seconds to appear while the video stood still. It now takes over sooner, and the search for an ad-free stream continues behind it.
-- **Freeze When Midrolls End** - When Twitch's stream first looked ad-free again after a blank screen, the player could stop for several seconds while the extension was still searching for another stream. The blank screen now keeps going until the return is confirmed.
-- **Paused During Breaks** - Twitch's player pauses when it runs out of video, and it could stay paused for several seconds after new video had arrived. The extension now resumes it. If you paused the stream yourself, it stays paused.
-- **Recordings During Breaks** - When a channel's recording filled in during an ad break, a few seconds of the stream could play twice or be left out. The recording now continues where the stream stopped. If that place cannot be found, it starts as before.
-- **False Second Break** - Shortly after a break, an ad that had already finished could be mistaken for a new one and interrupt the stream again. One cause of this is now fixed.
-- **Slow Start After Breaks** - After some breaks, the reloaded player took 5 to 10 seconds to show the stream again. It now starts right away when several checks agree that no video would repeat. Otherwise it waits as before.
-- **Second Reload After Breaks** - A short gap in the stream just after a break could make the player freeze and reload again. It now skips the gap instead.
-- **Second Freeze After Breaks** - After some breaks, the stream froze again or repeated part of itself shortly after it returned. In most of those cases, the replacement now keeps playing until the stream can go on smoothly.
-- **Quality Changes After Breaks** - When the player changed quality after a break, the stream could stand still for about 20 seconds. It now continues at the same place.
-- **Blank Screen Before Streams** - If you are signed in and Twitch answered slowly, ads before a live stream could leave you on a blank screen even though an ad-free 360p stream was available. That stream now gets its own time to load.
-- **Streams Already Open** - The automatic refresh now only applies to the stream whose player was restarted. Before, it could also refresh the next channel you opened.
-- **Statistics Accuracy** - If you reset statistics or switched Turbo Mode while the computer clock was ahead, up to a minute of statistics could be lost later, when the real time caught up. The wrong time is now cleared the next time statistics are saved.
-- **Turbo Mode** - Achievement pop-ups still waiting when you turn on Turbo Mode no longer appear after you turn it off.
-- **Generate Log** - Lines about skipped sources showed "[redacted]" where they should name Twitch. The log now also says why when a finished ad was taken for a new one.
-- **Return After Ads** - The extension now checks the stream's numbering more strictly before it accepts that an ad has finished.
-- **Privacy Policy** - The policy now says that around the end of a break the extension also requests the playlists of the stream's other qualities to check that they are free of ads.
-- **Release Safety Checks** - A failed build no longer leaves an earlier package of the same version behind, and the popup's translations are checked like all other packaged code.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

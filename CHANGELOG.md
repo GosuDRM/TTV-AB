@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [54.0.0] - 2026-12-26
+
+Fixed
+
+- **Error #2000 During Ad Breaks** - On some channels the player could freeze and stop with error #2000 when no ad-free stream was found during a break, for example on channels that also offer newer video formats such as HEVC or AV1. The blank screen now appears there too, until an ad-free stream or the channel itself is back. ([#139](https://github.com/GosuDRM/TTV-AB/issues/139))
+- **Breaks in HEVC or AV1** - If you watched a stream in HEVC or AV1 and no ad-free stream was found, the video could stand still until the break was over or stop with an error. The player now changes to the usual video format for the rest of the break and returns to your quality afterwards.
+- **Connection Problems During Breaks** - A lost connection, a download that broke off or a server that stopped answering during a break could also stop the video with error #2000. The ad-free stream or the blank screen now keeps going for up to a minute while the connection recovers, also after a change of quality or when the player loads again.
+- **Freeze Before Streams** - During ads before a live stream, the blank screen could stand still for 4 to 9 seconds each time the extension looked for another ad-free stream. It now keeps going.
+- **Low Quality During Breaks** - When the channel's recording filled in for a break, it could play at 160p for the rest of the break, because Twitch's Auto setting drops the quality after a blank screen. It now plays at the quality you watched before the break, or at the one you chose.
+
 ## [53.0.0] - 2026-12-25
 
 Fixed
