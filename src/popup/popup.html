@@ -3244,9 +3244,27 @@
         }
 
         .supporters-name {
-            flex: 1;
             min-width: 0;
             overflow-wrap: anywhere;
+        }
+
+        .supporters-move {
+            flex: none;
+            font-size: 10px;
+            line-height: 1;
+        }
+
+        .supporters-top-name .supporters-move {
+            margin-left: 6px;
+            vertical-align: middle;
+        }
+
+        .supporters-move.is-up {
+            color: #00e676;
+        }
+
+        .supporters-move.is-down {
+            color: #ff5252;
         }
 
         .supporters-kofi {
