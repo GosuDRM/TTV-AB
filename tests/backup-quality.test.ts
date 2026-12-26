@@ -892,7 +892,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 
 	function setupMappedRetry(disabled = false, roll = "preroll") {
 		const f = setupMidroll(disabled, true);
-		f.info.Urls[nativeUrl(1440)].Codecs = "hev1.1.6.L153.B0";
+		f.info.Urls[nativeUrl(1440)].Codecs = "unknown.1";
 		f.control.roll = roll;
 		const poll = (signal?: AbortSignal) =>
 			f.context._processM3U8(nativeUrl(1080), f.native(), f.fetch, signal);

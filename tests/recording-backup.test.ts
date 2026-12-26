@@ -671,6 +671,19 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 			},
 			codec,
 			true,
+			true,
+		],
+		[
+			"fragmented MP4 media in a catalog with an unknown codec",
+			(f) => {
+				f.info.Urls["https://edge.example/other.m3u8"] = {
+					Resolution: "2560x1440",
+					FrameRate: 60,
+					Codecs: "vp09.00.50.08",
+				};
+			},
+			codec,
+			true,
 		],
 	])(
 		"looks up the recording only for eligible breaks: %s",
@@ -964,6 +977,39 @@ describe("recording that continues the interrupted stream", () => {
 		);
 		expect(await f.play(output)).toEqual(range(502, 510));
 	});
+
+	it.each([
+		["the quality watched before the break", "1920x1080", "auto", "1080p60"],
+		["a lower quality watched before the break", "1280x720", "auto", "720p60"],
+		["the viewer's own choice", "1920x1080", "720p60", "720p60"],
+	])(
+		"plays %s although Twitch's player asks for 160p during the blank screen",
+		async (_case, watched, choice, expected) => {
+			const f = await interrupted();
+			const lowUrl = "https://edge.example/160p.m3u8?token=owned";
+			const variantOf = (Resolution: string) => ({
+				...f.info.Urls[nativeUrl],
+				Resolution,
+				Name: `${Resolution.split("x")[1]}p60`,
+			});
+			f.info.Urls[lowUrl] = variantOf("284x160");
+			f.info.ResolutionList = ["1920x1080", "1280x720", "284x160"].map(
+				variantOf,
+			);
+			f.info.SustainedNativeResolution = variantOf(watched);
+			f.state.PreferredQualityGroup = choice;
+			f.state.StreamInfosByUrl[lowUrl] = f.info;
+			f.recording.segments = 102;
+			let output = "";
+			for (let i = 0; i < 4 && !output.includes("vod.example"); i++)
+				output = await f.poll(2100, undefined, lowUrl);
+			expect(served(output)[0].url).toContain(`/${expected}/`);
+			for (let i = 0; i < 2; i++)
+				expect(served(await f.poll(2100, undefined, lowUrl))[0].url).toContain(
+					`/${expected}/`,
+				);
+		},
+	);
 
 	it("starts nearer to live when the place is too far back", async () => {
 		const f = await interrupted();

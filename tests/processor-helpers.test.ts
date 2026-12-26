@@ -13509,7 +13509,10 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		}
 	});
 
-	it("aborts unsafe enhanced recovery at ten seconds when no loader signal arrives", async () => {
+	it.each([
+		["moves a player without a clean source to AVC after eight seconds", true],
+		["aborts unsafe recovery at ten seconds without an AVC quality list", false],
+	])("%s", async (_label, hasAvcList) => {
 		vi.useFakeTimers();
 		vi.setSystemTime(200000);
 		const realCore = g._processM3U8Core;
@@ -13517,6 +13520,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		const info = makeEnhancedInfo({
 			IsShowingAd: true,
 			VisibleAdStartedAt: cycleStartedAt,
+			...(hasAvcList ? {} : { ModifiedM3U8: null }),
 		});
 		const findBackup = vi.fn(async () => ({ type: null, m3u8: null }));
 		g._findBackupStream = findBackup;
@@ -13532,10 +13536,19 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		});
 
 		try {
-			await vi.advanceTimersByTimeAsync(10000);
+			await vi.advanceTimersByTimeAsync(7900);
+			expect(reloadMessages()).toHaveLength(0);
+			await vi.advanceTimersByTimeAsync(600);
+			expect(reloadMessages()).toHaveLength(hasAvcList ? 1 : 0);
+			await vi.advanceTimersByTimeAsync(1500);
 			await rejection;
 			expect(findBackup).toHaveBeenCalled();
-			expect(reloadMessages()).toHaveLength(0);
+			expect(
+				new Set(reloadMessages().map(([, message]) => message.handoffId)).size,
+			).toBe(hasAvcList ? 1 : 0);
+			expect(info._CodecHandoffPendingId).toEqual(
+				hasAvcList ? expect.any(String) : null,
+			);
 		} finally {
 			g._processM3U8Core = realCore;
 			vi.useRealTimers();

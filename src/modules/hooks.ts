@@ -819,6 +819,7 @@ function _isPlaylistRequest(url) {
 }
 
 const _NATIVE_PLAYLIST_REPEAT_MS = 60000;
+const _NATIVE_PLAYLIST_ANSWER_WAIT_MS = 2000;
 
 function _hookWorkerFetch() {
 	_log("Installing worker fetch hook", "info");
@@ -1355,42 +1356,160 @@ function _hookWorkerFetch() {
 			return null;
 		}
 	};
-	const latestNativePlaylists = new WeakMap<
+	type NativePlaylistCopy = {
+		key: string;
+		url: string;
+		text: string;
+		codecFamily: TTVABVideoCodecFamily | null;
+		requestedAt: number;
+		at: number;
+		pageGeneration: number;
+		isProcessed: boolean;
+	};
+	const nativePlaylistCopies = new WeakMap<
 		TTVABStreamInfo,
-		{ key: string; text: string; at: number; pageGeneration: number }
+		Map<string, NativePlaylistCopy>
 	>();
-	const repeatNativePlaylist = (
+	const rememberNativePlaylist = (
+		info: TTVABStreamInfo | null,
+		copy: Omit<NativePlaylistCopy, "at">,
+	) => {
+		if (!info || !copy.key) return;
+		const copies = nativePlaylistCopies.get(info) || new Map();
+		if (copies.get(copy.key)?.requestedAt > copy.requestedAt) return;
+		copies.delete(copy.key);
+		copies.set(copy.key, { ...copy, at: Date.now() });
+		if (copies.size > 8) copies.delete(copies.keys().next().value);
+		nativePlaylistCopies.set(info, copies);
+	};
+	const getNativePlaylistCopy = (
 		info: TTVABStreamInfo | null,
 		key: string,
-		response: Response,
+		codecFamily: TTVABVideoCodecFamily | null,
 	) => {
-		const latest = info && latestNativePlaylists.get(info);
+		const pageGeneration =
+			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
+		const copies = info && nativePlaylistCopies.get(info);
 		if (
-			response.status < 500 ||
-			latest?.key !== key ||
-			Date.now() - latest.at >= _NATIVE_PLAYLIST_REPEAT_MS ||
-			latest.pageGeneration !==
-				(Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0) ||
+			!copies ||
 			__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
 			info.MediaType !== "live" ||
 			!(info.IsShowingAd || info.IsHoldingBackupAfterAd) ||
-			!["backup", "hold"].includes(info._LastServedPlaylistKind) ||
-			!_isPageMediaOwnerCurrent(info.MediaKey, latest.pageGeneration)
+			pictureByPicturePlaylists.has(key) ||
+			!_isPageMediaOwnerCurrent(info.MediaKey, pageGeneration)
 		)
-			return response;
-		_log(
-			`[Trace] Twitch's playlist server answered HTTP ${response.status} during the break; going on with its list from ${((Date.now() - latest.at) / 1000).toFixed(1)}s ago`,
-			"warning",
+			return null;
+		const usable = [...copies.values()]
+			.reverse()
+			.filter(
+				(copy) =>
+					copy.pageGeneration === pageGeneration &&
+					Date.now() - copy.at < _NATIVE_PLAYLIST_REPEAT_MS &&
+					(["backup", "hold"].includes(info._LastServedPlaylistKind) ||
+						(info.IsShowingAd && _hasPlaylistAdMarkers(copy.text))),
+			);
+		return (
+			usable.find((copy) => copy.key === key) ||
+			(codecFamily === "avc" &&
+				usable.find((copy) => copy.codecFamily === "avc")) ||
+			null
 		);
-		return Object.defineProperties(
-			new Response(latest.text, {
-				headers: { "Content-Type": "application/vnd.apple.mpegurl" },
-			}),
-			{
-				url: { value: response.url },
-				redirected: { value: response.redirected },
-			},
-		);
+	};
+	const readNativePlaylist = async (
+		request: Promise<Response>,
+		info: TTVABStreamInfo | null,
+		source: Pick<NativePlaylistCopy, "key" | "url" | "codecFamily">,
+		signal: AbortSignal | null,
+	): Promise<{
+		response: Response;
+		text: string | null;
+		copy: NativePlaylistCopy | null;
+	}> => {
+		const { key, url, codecFamily } = source;
+		const pageGeneration =
+			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0;
+		const requestedAt = Date.now();
+		const answer = request.then(async (response) => ({
+			response,
+			text:
+				response.status === 200 &&
+				__TTVAB_STATE__.IsAdStrippingEnabled === true
+					? await response.text()
+					: null,
+			copy: null,
+		}));
+		const goOnWithCopy = (reason: string) => {
+			const copy = getNativePlaylistCopy(info, key, codecFamily);
+			if (!copy) return null;
+			_log(
+				`[Trace] ${reason} during the break; going on with ${copy.key === key ? "its" : "another quality's"} list from ${((Date.now() - copy.at) / 1000).toFixed(1)}s ago`,
+				"warning",
+			);
+			return {
+				response: Object.defineProperties(
+					new Response(null, {
+						headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+					}),
+					{ url: { value: url }, redirected: { value: false } },
+				),
+				text: copy.text,
+				copy,
+			};
+		};
+		try {
+			if (getNativePlaylistCopy(info, key, codecFamily)) {
+				let timer: ReturnType<typeof setTimeout>;
+				const slow = await Promise.race([
+					answer.then(() => false),
+					new Promise<true>((resolve) => {
+						timer = setTimeout(
+							() => resolve(true),
+							_NATIVE_PLAYLIST_ANSWER_WAIT_MS,
+						);
+					}),
+				]).finally(() => clearTimeout(timer));
+				const copied =
+					slow &&
+					!signal?.aborted &&
+					goOnWithCopy(
+						`Twitch's playlist server has not answered for ${_NATIVE_PLAYLIST_ANSWER_WAIT_MS / 1000}s`,
+					);
+				if (copied) {
+					answer.then(
+						({ response, text }) => {
+							if (text)
+								rememberNativePlaylist(info, {
+									key,
+									url,
+									text: _resolveRedirectedPlaylist(text, url, response.url),
+									codecFamily,
+									requestedAt,
+									pageGeneration,
+									isProcessed: false,
+								});
+						},
+						() => {},
+					);
+					return copied;
+				}
+			}
+			const answered = await answer;
+			return (
+				(answered.response.status >= 500 &&
+					goOnWithCopy(
+						`Twitch's playlist server answered HTTP ${answered.response.status}`,
+					)) ||
+				answered
+			);
+		} catch (error) {
+			const copied =
+				!signal?.aborted &&
+				goOnWithCopy(
+					`Twitch's playlist could not be loaded (${error?.message ?? String(error)})`,
+				);
+			if (!copied) throw error;
+			return copied;
+		}
 	};
 	const pictureByPicturePlaylists = new Map<
 		string,
@@ -2461,6 +2580,40 @@ function _hookWorkerFetch() {
 					);
 				let prepared: ReturnType<typeof prepareMaster> | null = null;
 				let notifyMasterReady: ((readyAt: number) => void) | undefined;
+				const goOnWithMasterCopy = (reason: string) => {
+					const master = initialInfo?.EncodingsM3U8;
+					if (
+						!master ||
+						requestSignal?.aborted ||
+						playbackContext.MediaType !== "live" ||
+						requestPlayerType === "picture-by-picture" ||
+						__TTVAB_STATE__.IsAdStrippingEnabled !== true ||
+						__TTVAB_STATE__.StreamInfos[requestMediaKey] !== initialInfo ||
+						!_isPageMediaOwnerCurrent(
+							requestMediaKey,
+							requestContextGeneration,
+						) ||
+						!(
+							prepared ||
+							(initialInfo.ModifiedM3U8 &&
+								_getActiveCodecHandoffIdForInfo(initialInfo)) ||
+							((initialInfo.IsShowingAd ||
+								initialInfo.IsHoldingBackupAfterAd) &&
+								["backup", "hold"].includes(
+									initialInfo._LastServedPlaylistKind,
+								))
+						)
+					)
+						return null;
+					_log(
+						`[Trace] ${reason}; going on with the quality list this player already had`,
+						"warning",
+					);
+					return new Response(
+						_replaceServerTime(master, (Date.now() / 1000).toFixed(2)),
+						{ headers: { "Content-Type": "application/vnd.apple.mpegurl" } },
+					);
+				};
 				let response: Response;
 				try {
 					const masterRequest = realFetch.apply(
@@ -2485,7 +2638,18 @@ function _hookWorkerFetch() {
 						);
 						prepared.catch(() => {});
 					}
-					response = await masterRequest;
+					response = await masterRequest.catch((error) => {
+						const copy = goOnWithMasterCopy(
+							`Twitch's quality list could not be loaded (${error?.message ?? String(error)})`,
+						);
+						if (!copy) throw error;
+						return copy;
+					});
+					if (response.status >= 500)
+						response =
+							goOnWithMasterCopy(
+								`Twitch's server answered HTTP ${response.status} for the quality list`,
+							) || response;
 				} catch (error) {
 					notifyMasterReady?.(0);
 					assertMasterRequestCurrent();
@@ -2578,7 +2742,13 @@ function _hookWorkerFetch() {
 						reportPreviewMasterRecoveryFailure("http-status", response.status);
 						return response;
 					}
-					encodings = await response.text();
+					encodings = await response.text().catch((error) => {
+						const copy = goOnWithMasterCopy(
+							`Twitch's quality list stopped loading (${error?.message ?? String(error)})`,
+						);
+						if (!copy) throw error;
+						return copy.text();
+					});
 					assertMasterRequestCurrent();
 					masterReadyAt = Date.now();
 				} finally {
@@ -2915,25 +3085,26 @@ function _hookWorkerFetch() {
 				}
 				if (!initialSmallPlayer)
 					requestStartInfo?._RecordingBackup?.checkController?.abort();
-				const upstreamResponse = await realFetch.apply(
-					this,
-					getFetchArgs(
-						resource,
-						opts,
-						args,
-						_getEmptyHoldUpstreamUrl(requestStartInfo, url),
+				const {
+					response,
+					text: originalText,
+					copy,
+				} = await readNativePlaylist(
+					realFetch.apply(
+						this,
+						getFetchArgs(
+							resource,
+							opts,
+							args,
+							_getEmptyHoldUpstreamUrl(requestStartInfo, url),
+						),
 					),
+					initialSmallPlayer ? null : requestStartInfo,
+					{ key: playlistKey, url, codecFamily: requestStartCodecFamily },
+					mediaRequestSignal,
 				);
-				const response =
-					initialSmallPlayer || pictureByPicturePlaylists.has(playlistKey)
-						? upstreamResponse
-						: repeatNativePlaylist(
-								requestStartInfo,
-								playlistKey,
-								upstreamResponse,
-							);
-				if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) {
-					if (response.status === 200 && requestStartInfo) {
+				if (originalText === null && response.status === 200) {
+					if (requestStartInfo) {
 						reportPlaybackWorkerObserved(
 							requestStartInfo,
 							url,
@@ -2943,8 +3114,7 @@ function _hookWorkerFetch() {
 					}
 					return response;
 				}
-				if (response.status === 200) {
-					const originalText = await response.text();
+				if (originalText !== null) {
 					const responseInfo =
 						requestStartInfo || _getStreamInfoForPlaylist(url);
 					const reportSuccessfulMediaResponse = () => {
@@ -2975,7 +3145,7 @@ function _hookWorkerFetch() {
 					const text = _resolveRedirectedPlaylist(
 						originalText,
 						url,
-						response.url,
+						copy?.url || response.url,
 					);
 					const pictureByPicture =
 						initialSmallPlayer || pictureByPicturePlaylists.get(playlistKey);
@@ -3006,13 +3176,21 @@ function _hookWorkerFetch() {
 							throw _createRequestAbortError(mediaRequestSignal);
 						}
 					}
-					if (responseInfo && response === upstreamResponse)
-						latestNativePlaylists.set(responseInfo, {
+					const isBorrowedCopy = Boolean(copy && copy.key !== playlistKey);
+					const isRepeatedPlaylist = Boolean(
+						copy && (isBorrowedCopy || copy.isProcessed),
+					);
+					if (copy) copy.isProcessed ||= !isBorrowedCopy;
+					else
+						rememberNativePlaylist(responseInfo, {
 							key: playlistKey,
+							url,
 							text,
-							at: Date.now(),
+							codecFamily: requestStartCodecFamily,
+							requestedAt: requestStartContext.requestStartedAt,
 							pageGeneration:
 								Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+							isProcessed: true,
 						});
 					const responseMediaKey = _normalizeMediaKey(responseInfo?.MediaKey);
 					const responseHasExactActiveAdContext = Boolean(
@@ -3060,14 +3238,24 @@ function _hookWorkerFetch() {
 							text,
 							realFetch,
 							mediaRequestSignal,
-							response === upstreamResponse
-								? requestStartContext
-								: { ...requestStartContext, isRepeatedPlaylist: true },
+							isRepeatedPlaylist
+								? {
+										...requestStartContext,
+										isRepeatedPlaylist,
+										playlistSourceUrl: copy.url,
+									}
+								: requestStartContext,
 						);
 						if (__TTVAB_STATE__.IsAdStrippingEnabled !== true) {
 							return returnNativeMediaResponse();
 						}
-						if (!isPlaybackObservationCurrent(playbackRequestOwner)) {
+						if (
+							!isPlaybackObservationCurrent(playbackRequestOwner) ||
+							(isBorrowedCopy &&
+								!["backup", "hold"].includes(
+									responseInfo?._LastServedPlaylistKind,
+								))
+						) {
 							throw _createCodecHandoffAbortError(mediaRequestSignal);
 						}
 						reportSuccessfulMediaResponse();
@@ -3079,7 +3267,7 @@ function _hookWorkerFetch() {
 						) {
 							return returnNativeMediaResponse();
 						}
-						if (err?.name === "AbortError") {
+						if (err?.name === "AbortError" || isBorrowedCopy) {
 							throw err;
 						}
 						_log(
