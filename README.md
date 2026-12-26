@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.1 - 2026-12-27
+
+- **Long Blank Screens During Breaks** - When no ad-free stream was available during a break, the screen could stay blank for several seconds after one had become available again. The extension now finds it sooner, so these blank screens are usually a little shorter.
+- **Error After a Stream Ends** - If a channel went offline right after an ad break, the extension could mistake the end of the stream for a freeze and load the player again, which then stopped with an error. It now leaves the player alone.
+
 ### v55.0.0 - 2026-12-27
 
 - **Stalls on Slow Connections** - If your connection could not keep up during an ad break, the ad-free stream stayed at its quality and stopped again and again. With Auto selected, it now continues at a quality your connection can carry for the rest of the break. A quality you chose yourself is kept.
@@ -94,16 +99,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Connection Problems During Breaks** - A lost connection, a download that broke off or a server that stopped answering during a break could also stop the video with error #2000. The ad-free stream or the blank screen now keeps going for up to a minute while the connection recovers, also after a change of quality or when the player loads again.
 - **Freeze Before Streams** - During ads before a live stream, the blank screen could stand still for 4 to 9 seconds each time the extension looked for another ad-free stream. It now keeps going.
 - **Low Quality During Breaks** - When the channel's recording filled in for a break, it could play at 160p for the rest of the break, because Twitch's Auto setting drops the quality after a blank screen. It now plays at the quality you watched before the break, or at the one you chose.
-
-### v53.0.0 - 2026-12-25
-
-- **Small Player During Breaks** - If you opened another page during an ad break, such as the list of channels, Twitch's small player could stop with error #2000 and stay that way. Ad blocking now continues in the small player, so the stream keeps playing.
-- **Changing Channels With Picture-in-Picture** - If you opened another channel while using picture-in-picture and then went back, the first channel could stay black or stop with error #2000. It now plays again.
-- **Streams in Background Tabs** - When the extension restarted the player after a break while its tab was in the background, the stream stayed silent until you returned to the tab. It now keeps playing there, and in a picture-in-picture window too.
-- **Freeze After Returning to a Tab** - In Chrome, if you came back to a tab while the recording of the stream was filling in for an ad break, the video could freeze for 6 to 19 seconds a little later. It now plays on.
-- **Videos Starting Over** - When a past broadcast or another video ended while its window was not in focus, it could start again from the beginning. It now stops at the end, and Twitch can offer the next video as usual.
-- **Recordings of Live Streams** - If you watched the recording of a stream that was still live in a window that was not in focus, it could stutter non-stop after passing the length it had when you opened it. It now stays paused there, as it does without the extension.
-- **Development Tools** - Biome is no longer used for formatting and linting, because its automatic fixes sometimes changed working code.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
