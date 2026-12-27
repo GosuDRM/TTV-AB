@@ -29,7 +29,11 @@ type Load = {
 	record: { at: number; loadedAfterMs: number };
 };
 
-function setup({ autoplay = false, quality = null as string | null } = {}) {
+function setup({
+	autoplay = false,
+	quality = null as string | null,
+	segmentCount = 3,
+} = {}) {
 	vi.useFakeTimers();
 	vi.setSystemTime(START);
 	const log = vi.fn();
@@ -108,14 +112,15 @@ function setup({ autoplay = false, quality = null as string | null } = {}) {
 			"#EXTM3U",
 			"#EXT-X-TARGETDURATION:2",
 			`#EXT-X-MEDIA-SEQUENCE:${400 + first}`,
-			`#EXT-X-PROGRAM-DATE-TIME:${new Date(START - 6000 + first * 2000).toISOString()}`,
-			...[0, 1, 2].flatMap((index) => [
+			`#EXT-X-PROGRAM-DATE-TIME:${new Date(START - segmentCount * 2000 + first * 2000).toISOString()}`,
+			...Array.from({ length: segmentCount }).flatMap((_, index) => [
 				`#EXTINF:2.000,${ad ? "stitched-ad" : "live"}`,
 				`https://cdn.example/${ad ? "stitched-ad" : type}/${height}/segment-${400 + first + index}.ts`,
 			]),
 		].join("\n");
 	};
 	const unavailable = new Set<string>();
+	const silent = new Set<string>();
 	const fetch = vi.fn(async (input: string, options?: RequestInit) => {
 		const url = String(input);
 		if (url.includes("gql.twitch.tv")) {
@@ -133,6 +138,12 @@ function setup({ autoplay = false, quality = null as string | null } = {}) {
 		const [, type, name] =
 			url.match(/cdn\.example\/([^/]+)\/(\d+)\.m3u8/) || [];
 		if (unavailable.has(type)) return new Response(null, { status: 503 });
+		if (silent.has(type))
+			return new Promise<Response>((_, fail) => {
+				options?.signal?.addEventListener("abort", () =>
+					fail(new DOMException("aborted", "AbortError")),
+				);
+			});
 		return new Response(playlist(type, Number(name)));
 	});
 
@@ -227,6 +238,9 @@ function setup({ autoplay = false, quality = null as string | null } = {}) {
 		segments,
 		player,
 		unavailable,
+		silent,
+		fetch,
+		nativeWithAds: () => playlist("native", 1080, true),
 		poll,
 		play,
 		heightsSince,
@@ -411,5 +425,78 @@ describe("the 360p replacement on a slow connection", () => {
 		f.unavailable.clear();
 		await f.play(60);
 		expect(f.heightsSince(START).at(-1)).toBe(height);
+	});
+});
+
+describe("a replacement whose playlist stops answering", () => {
+	const outage = async (loadedSegments: number) => {
+		const f = setup({ autoplay: true, segmentCount: 10 });
+		f.context._getIdentifiedLiveAdRollType = () => "midroll";
+		f.state.BackupPlayerTypes = ["site"];
+		await f.play(12);
+		expect(f.info._LastServedPlaylistKind).toBe("backup");
+		f.segments.recent.length = 0;
+		const urls = f.info.LastCleanBackupM3U8.split("\n").filter((line: string) =>
+			line.startsWith("https://"),
+		);
+		const load = (url: string) =>
+			f.segments.recent.push({
+				url,
+				at: Date.now() - 10,
+				respondedAt: Date.now(),
+				result: "HTTP 200",
+				timingKey: f.context._getExactPlaylistUrlKey(url),
+				startedAt: 0,
+				loadedAfterMs: 10,
+				cancelledAfterMs: -1,
+				release: null,
+			});
+		for (const url of urls.slice(0, loadedSegments)) load(url);
+		f.silent.add("site");
+		f.silent.add("embed");
+		const askedAt = Date.now();
+		let output: string | null = null;
+		void f.context
+			._processM3U8(nativeUrl, f.nativeWithAds(), f.fetch)
+			.then((text: string) => {
+				output = text;
+			});
+		while (output === null && Date.now() - askedAt < 30_000)
+			await vi.advanceTimersByTimeAsync(100);
+		return { ...f, output, load, urls, waitedMs: Date.now() - askedAt };
+	};
+
+	it("shows blank video after 4.5 s when the player has little left to play", async () => {
+		const { output, waitedMs, messages } = await outage(1);
+		expect(output).toContain("__ttvab_empty_hold");
+		expect(waitedMs).toBeLessThan(4700);
+		expect(
+			messages().filter((message) => message.includes("Lost the replacement")),
+		).toEqual([
+			"[Trace] Lost the replacement being played, site/signed-out: no answer after 3.5s",
+		]);
+	});
+
+	it("waits 1.5 s longer while the player has enough left to play", async () => {
+		const { output, waitedMs } = await outage(7);
+		expect(output).toContain("__ttvab_empty_hold");
+		expect(waitedMs).toBeGreaterThan(5900);
+		expect(waitedMs).toBeLessThan(6200);
+	});
+
+	it("counts only what the player loaded and has not played yet", async () => {
+		const f = await outage(0);
+		const loadedMs = () => f.context._getLoadedBackupMs(f.info);
+		expect(loadedMs()).toBeLessThanOrEqual(0);
+		for (const url of f.urls.slice(0, 3)) f.load(url);
+		expect(loadedMs()).toBe(6000);
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(loadedMs()).toBe(3500);
+		f.load(f.urls[2]);
+		expect(loadedMs()).toBe(2000);
+		f.segments.recent.at(-1).cancelledAfterMs = 5;
+		expect(loadedMs()).toBe(3500);
+		f.segments.loadsMatched = false;
+		expect(loadedMs()).toBe(0);
 	});
 });

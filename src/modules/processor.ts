@@ -440,6 +440,7 @@ function _waitForBackupLoss(info: TTVABStreamInfo) {
 function _noteBackupLoss(
 	info: TTVABStreamInfo,
 	refreshSequence = Number.POSITIVE_INFINITY,
+	reason = "it has ads now",
 	lostAt = Date.now(),
 ) {
 	const selection = info._BackupSelection;
@@ -450,6 +451,11 @@ function _noteBackupLoss(
 	)
 		return;
 	selection.lostAt = lostAt;
+	if (selection.served)
+		_log(
+			`[Trace] Lost the replacement being played, ${_describeBackupSource(info.BackupPlaylistMetadata?.get(info.LastCleanBackupM3U8)) || info.LastCleanBackupPlayerType}: ${reason}`,
+			"info",
+		);
 	_BackupLossNotices.get(info)?.notify();
 	_BackupLossNotices.delete(info);
 }
@@ -458,10 +464,12 @@ function _noteFailedBackupRefresh(
 	info: TTVABStreamInfo,
 	refreshSequence: number,
 	askedAt: number,
+	reason: string,
 ) {
 	_noteBackupLoss(
 		info,
 		refreshSequence,
+		`${reason} after ${((Date.now() - askedAt) / 1000).toFixed(1)}s`,
 		Math.max(askedAt + 1000, Date.now() - 1500),
 	);
 }
@@ -1539,6 +1547,7 @@ function _noteSignedOutFirstFailure(
 	info: TTVABStreamInfo,
 	playerType: string,
 	cycleStartedAt: number,
+	outcome = "refused",
 ) {
 	let failures = _SignedOutFirstFailures.get(info);
 	if (failures?.cycleStartedAt !== cycleStartedAt) {
@@ -1551,8 +1560,8 @@ function _noteSignedOutFirstFailure(
 		: "as this browser";
 	_log(
 		failures.types.size >= _SIGNED_OUT_FIRST_FAILED_TYPE_LIMIT
-			? `[Trace] Twitch refused signed-out ${playerType} too; asking ${fallback} for the rest of this break`
-			: `[Trace] Twitch refused signed-out ${playerType}; asking ${fallback} instead`,
+			? `[Trace] Twitch ${outcome} signed-out ${playerType} too; asking ${fallback} for the rest of this break`
+			: `[Trace] Twitch ${outcome} signed-out ${playerType}; asking ${fallback} instead`,
 		"info",
 	);
 }
@@ -9616,14 +9625,58 @@ const _AD_START_BACKUP_WAIT_MESSAGE = "Ad start is waiting for a live backup";
 const _LOST_BACKUP_HOLD_DELAY_MS = 2500;
 const _LAST_RESORT_LOST_BACKUP_HOLD_DELAY_MS = 4000;
 
+function _getLoadedBackupMs(info: TTVABStreamInfo) {
+	if (
+		__TTVAB_STATE__.ServesPagePlayer ||
+		!_SegmentSwitchState.loadsMatched ||
+		!info.LastCleanBackupM3U8
+	)
+		return 0;
+	const durations = new Map<string, number>();
+	const lines = info.LastCleanBackupM3U8.split("\n");
+	for (let index = 0; index < lines.length; index++) {
+		if (!lines[index].startsWith("#EXTINF:")) continue;
+		const uriIndex = _getMediaSegmentUriIndex(lines, index);
+		if (uriIndex < 0) break;
+		durations.set(
+			_getExactPlaylistUrlKey(lines[uriIndex].trim()),
+			Number.parseFloat(lines[index].slice(8)) * 1000 || 0,
+		);
+		index = uriIndex;
+	}
+	const counted = new Set<string>();
+	let loadedMs = 0;
+	let lastLoadedAt = 0;
+	for (const request of _SegmentSwitchState.recent) {
+		const durationMs = durations.get(request.timingKey);
+		if (
+			!durationMs ||
+			request.result !== "HTTP 200" ||
+			request.loadedAfterMs < 0 ||
+			request.cancelledAfterMs >= 0
+		)
+			continue;
+		if (counted.has(request.timingKey)) loadedMs = 0;
+		counted.add(request.timingKey);
+		const loadedAt = Math.max(lastLoadedAt, request.at + request.loadedAfterMs);
+		loadedMs = Math.max(0, loadedMs - (loadedAt - lastLoadedAt)) + durationMs;
+		lastLoadedAt = loadedAt;
+	}
+	return loadedMs - (Date.now() - lastLoadedAt);
+}
+
 function _getLostBackupHoldDelayMs(info: TTVABStreamInfo) {
-	return (
-		Number(info._BackupSelection?.lostAt) +
-		(__TTVAB_STATE__.DisableAutoplayBackup === true
-			? _LAST_RESORT_LOST_BACKUP_HOLD_DELAY_MS
-			: _LOST_BACKUP_HOLD_DELAY_MS) -
-		Date.now()
-	);
+	const sinceLostMs = Date.now() - Number(info._BackupSelection?.lostAt);
+	const lastResortMs = _LAST_RESORT_LOST_BACKUP_HOLD_DELAY_MS - sinceLostMs;
+	return __TTVAB_STATE__.DisableAutoplayBackup === true
+		? lastResortMs
+		: Math.max(
+				_LOST_BACKUP_HOLD_DELAY_MS - sinceLostMs,
+				Math.min(
+					lastResortMs,
+					_getLoadedBackupMs(info) - _LOST_BACKUP_HOLD_DELAY_MS,
+				),
+			);
 }
 
 function _getLiveCatchUpWindowMs(text) {
@@ -14101,7 +14154,12 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		});
 		if (!result || !current()) return fail("superseded");
 		if (!result.playable)
-			_noteFailedBackupRefresh(info, selectionSequence, askedAt);
+			_noteFailedBackupRefresh(
+				info,
+				selectionSequence,
+				askedAt,
+				result.status === 200 ? "no segments" : `HTTP ${result.status}`,
+			);
 		if (result.status !== 200) return fail(`HTTP ${result.status}`);
 		if (
 			Math.max(0, Number(commitDeadlineAt) || 0) > 0 &&
@@ -14133,8 +14191,77 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		return committed;
 	} catch {
 		if (!current()) return fail("superseded");
-		_noteFailedBackupRefresh(info, selectionSequence, askedAt);
+		_noteFailedBackupRefresh(info, selectionSequence, askedAt, "no answer");
 		return fail("request failed");
+	}
+}
+
+const _PictureByPictureHoldChecks = new WeakSet<object>();
+
+async function _playPictureByPictureDuringHold(
+	info: TTVABStreamInfo | undefined,
+	realFetch,
+) {
+	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
+	if (
+		!info?.IsShowingAd ||
+		info.IsHoldingBackupAfterAd ||
+		info._LastServedPlaylistKind !== "hold" ||
+		info._EmptyAdHoldWindow?.cycleStartedAt !== cycleStartedAt ||
+		info._BackupSelection ||
+		__TTVAB_STATE__.DisableAutoplayBackup === true ||
+		!_getIdentifiedLiveAdRollType(info) ||
+		!_isAvcDecoderConfirmed(info) ||
+		_PictureByPictureHoldChecks.has(info) ||
+		[...(info._NoBackupRecoveryCandidates?.values() || [])].some(
+			({ cleanStartedAt }) =>
+				Date.now() - cleanStartedAt <= _HELD_SESSION_CONFIRM_MS,
+		)
+	)
+		return;
+	const master = _getPictureByPicturePlayerMaster(info, cycleStartedAt);
+	if (!master) return;
+	const previousCache = info.BackupEncodingsM3U8Cache.autoplay;
+	const cache = {
+		m3u8: master.m3u8,
+		baseUrl: master.baseUrl,
+		viewerHeadersOmitted: false,
+		cycleStartedAt: 0,
+		tokenVariant: _PICTURE_BY_PICTURE_PLAYER_VARIANT,
+	};
+	_BackupCacheEntryOpenedAt.set(cache, master.observedAt);
+	_BackupCacheEntryCycles.set(cache, cycleStartedAt);
+	info.BackupEncodingsM3U8Cache.autoplay = cache;
+	_PictureByPictureHoldChecks.add(info);
+	try {
+		const playlist = await _refreshHeldAutoplayBackupPlaylist(
+			info,
+			realFetch,
+			null,
+			"avc",
+			0,
+			{},
+		);
+		if (!playlist) {
+			if (info.BackupEncodingsM3U8Cache.autoplay === cache)
+				info.BackupEncodingsM3U8Cache.autoplay = previousCache;
+			return;
+		}
+		for (const search of info._BackupSearchPromises?.values() || [])
+			_HoldSessionRechecks.get(search)?.abort();
+		info._BackupSearchPromises?.clear();
+		info._BackupSearchPromise = null;
+		info._BackupSearchKey = null;
+		info._BackupSearchStartToken = null;
+		info._BackupSearchStartedAt = 0;
+		info._LastBackupSearchCompletedAt = Date.now();
+		info._NoBackupRecoveryCandidates?.clear();
+		_log(
+			"[Trace] Twitch's picture-by-picture stream is ad-free during the blank video; playing it until a better source is ready",
+			"info",
+		);
+	} finally {
+		_PictureByPictureHoldChecks.delete(info);
 	}
 }
 
@@ -15884,7 +16011,12 @@ async function _refreshActiveBackupMediaPlaylist(
 		});
 		if (!result || !current()) return null;
 		if (!result.playable) {
-			_noteFailedBackupRefresh(info, selectionSequence, askedAt);
+			_noteFailedBackupRefresh(
+				info,
+				selectionSequence,
+				askedAt,
+				result.status === 200 ? "no segments" : `HTTP ${result.status}`,
+			);
 			return null;
 		}
 		if (result.hasAds) {
@@ -15899,7 +16031,13 @@ async function _refreshActiveBackupMediaPlaylist(
 			true,
 		);
 	} catch {
-		if (current()) _noteFailedBackupRefresh(info, selectionSequence, askedAt);
+		if (current())
+			_noteFailedBackupRefresh(
+				info,
+				selectionSequence,
+				askedAt,
+				"no answer",
+			);
 		return null;
 	}
 }
@@ -17316,6 +17454,7 @@ async function _searchBackupStream(
 				isSignedOutFirstAttempt = signedOutToken;
 				signedOutFirstRefused = false;
 				let isTokenUnanswered = false;
+				let hasRequestFailed = false;
 				if (!enc) {
 					if (earlyRetry) break;
 					isFreshM3u8 = true;
@@ -17620,6 +17759,7 @@ async function _searchBackupStream(
 							return stopSearch();
 						}
 						_log(`Backup error: ${e?.message ?? String(e)}`, "warning");
+						hasRequestFailed = true;
 						markRetryCooldown(pt, "error");
 					}
 				}
@@ -18070,16 +18210,21 @@ async function _searchBackupStream(
 											!selected?.servedUrl &&
 											(needsSecondLook || needsStableBridgeLook)
 										) {
+											const firstBridgeDeadlineAt =
+												probeDeadlineAt || _shouldBridgeHeldAutoplayDuringSearch(info)
+													? 0
+													: Date.now() + _BACKUP_VARIANT_RETRY_MS;
 											const bridgedProbe =
 												await _awaitBackupProbeBeforeDeadline(
 													bridge.refresh(codecSelection, probeDeadlineAt),
-													probeDeadlineAt,
+													probeDeadlineAt || firstBridgeDeadlineAt,
 												);
 											if (!searchIsCurrent()) {
 												return stopSearch();
 											}
 											if (!bridgedProbe.completed) {
-												break;
+												if (!firstBridgeDeadlineAt) break;
+												bridge.outcome.reason = `no answer for ${_BACKUP_VARIANT_RETRY_MS / 1000}s`;
 											}
 											const bridged = bridgedProbe.value;
 											if (bridged) {
@@ -18426,7 +18571,11 @@ async function _searchBackupStream(
 						if (!searchIsCurrent()) {
 							return stopSearch();
 						}
-						_log(`Stream error: ${e?.message ?? String(e)}`, "warning");
+						_log(
+							`Stream error (${sourceLabel}): ${e?.message ?? String(e)}`,
+							"warning",
+						);
+						hasRequestFailed = true;
 						markRetryCooldown(pt, "stream-error");
 						if (isExactEnhancedPass) {
 							failedExactCodecPlayerTypes.add(pt);
@@ -18454,7 +18603,12 @@ async function _searchBackupStream(
 				if (signedOutToken && signedOutFirstRefused && !backupM3u8) {
 					retrySignedIn = true;
 					if (!isTokenUnanswered)
-						_noteSignedOutFirstFailure(info, pt, cycleStartedAt);
+						_noteSignedOutFirstFailure(
+							info,
+							pt,
+							cycleStartedAt,
+							hasRequestFailed ? "did not answer" : "refused",
+						);
 				}
 				isSignedOutFirstAttempt = false;
 				if (

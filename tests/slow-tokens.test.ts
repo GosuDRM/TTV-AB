@@ -84,6 +84,7 @@ function setup(types: string[], roll: string | null = null) {
 	beginBreak();
 
 	const tokenDelay: Record<string, number> = {};
+	const mediaDelay: Record<string, number> = {};
 	const adMarked = new Set<string>();
 	const refused = new Set<string>();
 	const isOffline = { value: false };
@@ -153,11 +154,23 @@ function setup(types: string[], roll: string | null = null) {
 		}
 		const [, type, variant] =
 			url.match(/cdn\.example\/([^/]+)\/([^/]+)\.m3u8/) || [];
-		return Promise.resolve(
-			new Response(
-				media(type, adMarked.has(type) || adMarked.has(`${type}/${variant}`)),
-			),
-		);
+		return new Promise<Response>((done, fail) => {
+			const delay = mediaDelay[type] ?? 0;
+			const answer = () =>
+				done(
+					new Response(
+						media(
+							type,
+							adMarked.has(type) || adMarked.has(`${type}/${variant}`),
+						),
+					),
+				);
+			if (!delay) answer();
+			else if (delay !== NEVER) setTimeout(answer, delay);
+			options?.signal?.addEventListener("abort", () =>
+				fail(new DOMException("aborted", "AbortError")),
+			);
+		});
 	});
 	const search = async (limitMs = 60_000) => {
 		const pending = context._findBackupStream(info, fetch).then((result) => ({
@@ -174,6 +187,7 @@ function setup(types: string[], roll: string | null = null) {
 		state,
 		fetch,
 		tokenDelay,
+		mediaDelay,
 		adMarked,
 		refused,
 		isOffline,
@@ -270,5 +284,43 @@ describe("replacement sources while Twitch answers token requests slowly", () =>
 		await vi.advanceTimersByTimeAsync(1000);
 		expect((await answer).status).toBe(200);
 		expect(f.requests).toHaveLength(expected);
+	});
+});
+
+describe("replacement sources while Twitch answers playlist requests slowly", () => {
+	it("does not hold back an ad-free full-quality source for a 360p one that never answers", async () => {
+		const f = setup(["autoplay", "site"], "midroll");
+		f.tokenDelay.autoplay = 600;
+		f.mediaDelay.autoplay = NEVER;
+		const { result, at } = await f.search();
+		expect(result.type).toBe("site");
+		expect(at - START).toBeLessThan(8000 + 1500);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(f.info.LastCleanBackupPlayerType).toBe("site");
+	});
+
+	it("still shows the 360p one first when it answers in time", async () => {
+		const f = setup(["autoplay", "site"], "midroll");
+		f.tokenDelay.autoplay = 600;
+		f.mediaDelay.autoplay = NEVER;
+		setTimeout(() => {
+			f.mediaDelay.autoplay = 600;
+		}, 7900);
+		expect((await f.search()).result.type).toBe("autoplay");
+	});
+
+	it.each([
+		["did not answer", NEVER, false],
+		["refused", 0, true],
+	])("logs that Twitch %s a signed-out request", async (outcome, delay, isRefused) => {
+		const f = setup(["site"], "midroll");
+		f.mediaDelay.site = delay;
+		if (isRefused) f.refused.add("site");
+		await f.search();
+		expect(
+			f.messages().filter((message) => message.includes("signed-out site")),
+		).toEqual([
+			`[Trace] Twitch ${outcome} signed-out site; asking as this browser instead`,
+		]);
 	});
 });

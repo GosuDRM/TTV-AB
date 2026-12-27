@@ -3157,13 +3157,17 @@ function _hookWorkerFetch() {
 							pictureByPicture.mediaKey ===
 							_normalizeMediaKey(__TTVAB_STATE__.PageMediaKey)
 						) {
+							const pageInfo =
+								__TTVAB_STATE__.StreamInfos[pictureByPicture.mediaKey];
 							_notePictureByPictureEvidence(
-								__TTVAB_STATE__.StreamInfos[pictureByPicture.mediaKey],
+								pageInfo,
 								adFree,
 								pictureByPicture.quality,
 							);
-							if (adFree)
+							if (adFree) {
+								void _playPictureByPictureDuringHold(pageInfo, realFetch);
 								return untouchedPlaylistResponse(originalText, response);
+							}
 						}
 						if (!adFree) {
 							if (!pictureByPicture.adsLogged) {

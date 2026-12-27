@@ -23074,6 +23074,220 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 	});
 });
 
+describe("picture-by-picture player's stream while replacements do not answer", () => {
+	it.each([
+		["plays it instead of the blank video", {}, true],
+		[
+			"plays it in a break that begins with ad markers only",
+			{ startsWithMarkers: true },
+			true,
+		],
+		["keeps the blank video while it has ads", { hasAds: true }, false],
+		[
+			"keeps the blank video with Low Quality Fallback off",
+			{ isFallbackOff: true },
+			false,
+		],
+		[
+			"keeps the blank video when it stops answering",
+			{ answersOnce: true },
+			false,
+		],
+	])("%s", async (_name, options, plays) => {
+		const { startsWithMarkers, hasAds, isFallbackOff, answersOnce } = options as {
+			startsWithMarkers?: boolean;
+			hasAds?: boolean;
+			isFallbackOff?: boolean;
+			answersOnce?: boolean;
+		};
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const base = "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8";
+		const tokenOf = (type: string) =>
+			encodeURIComponent(JSON.stringify({ player_type: type }));
+		const mainUrl = `${base}?sig=main&token=${tokenOf("site")}`;
+		const smallUrl = `${base}?sig=pbp&token=${tokenOf("picture-by-picture")}`;
+		const mainMedia = "https://edge.example/main/1080.m3u8";
+		const smallMedia = "https://edge.example/pbp/360.m3u8";
+		const master = (source: string, codec: string, heights: number[]) =>
+			`#EXTM3U\n${heights
+				.map(
+					(height) =>
+						`#EXT-X-STREAM-INF:RESOLUTION=${(height * 16) / 9}x${height},VIDEO="${height}p",CODECS="mp4a.40.2,${codec}"\nhttps://edge.example/${source}/${height}.m3u8`,
+				)
+				.join("\n")}`;
+		let mainAds = false;
+		let adSegmentsFrom = 0;
+		let smallAnswers = false;
+		let fullQualityAnswers = false;
+		const media = (source: string, height: string, ads: boolean) => {
+			const sequence = 100 + Math.floor((Date.now() - 200000) / 2000);
+			const lines = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:6",
+				`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+			];
+			for (let i = 0; i < 4; i++) {
+				const at = new Date((sequence + i) * 2000).toISOString();
+				const ad = ads && i >= 2 && Date.now() >= adSegmentsFrom;
+				if (ads && i === 2)
+					lines.push(
+						`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${at}",DURATION=30,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH=1,X-TV-TWITCH-AD-POD-POSITION=0`,
+					);
+				lines.push(
+					`#EXT-X-PROGRAM-DATE-TIME:${at}`,
+					`#EXTINF:2.000,${ad ? "Amazon" : "live"}`,
+					`https://edge.example/${source}/${height}-${ad ? "ad" : "live"}-${sequence + i}.ts`,
+				);
+			}
+			if (!ads)
+				lines.push(
+					...[4, 5].map(
+						(i) =>
+							`#EXT-X-TWITCH-PREFETCH:https://edge.example/${source}/${height}-live-${sequence + i}.ts`,
+					),
+				);
+			return lines.join("\n");
+		};
+		const rawFetch = vi.fn(
+			(input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+				const url = String(input);
+				if (url === mainUrl)
+					return Promise.resolve(
+						new Response(master("main", "avc1.64002a", [1080, 360])),
+					);
+				if (url === smallUrl)
+					return Promise.resolve(
+						new Response(master("pbp", "avc1.4d401f", [360, 160])),
+					);
+				if (fullQualityAnswers) {
+					if (url.startsWith("https://gql.twitch.tv/"))
+						return Promise.resolve(
+							new Response(
+								JSON.stringify({
+									data: {
+										streamPlaybackAccessToken: {
+											signature: "sig",
+											value: JSON.stringify({ expires: 9999999999 }),
+										},
+									},
+								}),
+							),
+						);
+					if (url.startsWith(base))
+						return Promise.resolve(
+							new Response(master("full", "avc1.64002a", [1080, 360])),
+						);
+				}
+				const match = url.match(
+					/edge\.example\/(main|pbp|full)\/(\d+)\.m3u8$/,
+				);
+				if (match?.[1] === "full")
+					return Promise.resolve(new Response(media("full", match[2], false)));
+				if (match?.[1] === "main")
+					return Promise.resolve(
+						new Response(media("main", match[2], mainAds)),
+					);
+				if (match && smallAnswers) {
+					if (answersOnce) smallAnswers = false;
+					return Promise.resolve(
+						new Response(media("pbp", match[2], Boolean(hasAds))),
+					);
+				}
+				return new Promise((_, reject) => {
+					init?.signal?.addEventListener("abort", () =>
+						reject(new DOMException("aborted", "AbortError")),
+					);
+				});
+			},
+		);
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+			runtime.scope.Date = Date;
+			runtime.scope.navigator = {
+				userAgent: "Mozilla/5.0",
+				language: "en-US",
+				languages: ["en-US"],
+			};
+			runtime.deliverBootstrap();
+			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+			state.PageMediaKey = "live:testchannel";
+			state.DisableAutoplayBackup = Boolean(isFallbackOff);
+			const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+			const read = (url: string) =>
+				workerFetch(url).then(
+					(response) => response.text(),
+					(error) => `failed:${error?.name}`,
+				);
+			await read(mainUrl);
+			expect(await read(mainMedia)).toContain("1080-live-");
+			await read(smallUrl);
+			await vi.advanceTimersByTimeAsync(2000);
+			await read(mainMedia);
+			await vi.advanceTimersByTimeAsync(2000);
+
+			mainAds = true;
+			if (startsWithMarkers) adSegmentsFrom = Date.now() + 2000;
+			const served: string[] = [];
+			const poll = async () => {
+				let output: string | null = null;
+				const startedAt = Date.now();
+				void read(mainMedia).then((text) => {
+					output = text;
+				});
+				while (output === null) await vi.advanceTimersByTimeAsync(50);
+				served.push(output);
+				return { output: String(output), waitedMs: Date.now() - startedAt };
+			};
+			while (!(await poll()).output.includes("__ttvab_empty_hold"))
+				expect(served.length).toBeLessThan(5);
+			for (let index = 0; index < 3; index++) {
+				await vi.advanceTimersByTimeAsync(1000);
+				const { output, waitedMs } = await poll();
+				expect(output).toContain("__ttvab_empty_hold");
+				expect(waitedMs).toBeLessThan(200);
+			}
+
+			smallAnswers = true;
+			const small = await read(smallMedia);
+			expect(small).toContain(hasAds ? "failed:" : "/pbp/360-live-");
+			const from = served.length;
+			for (let index = 0; index < 8; index++) {
+				await vi.advanceTimersByTimeAsync(1000);
+				const { waitedMs } = await poll();
+				if (plays) expect(waitedMs).toBeLessThan(700);
+			}
+			const after = served.slice(from);
+			for (const text of served) {
+				expect(text).not.toMatch(/-ad-\d+\.ts|stitched-ad/);
+				if (served.indexOf(text) >= from) expect(text).not.toContain("/main/");
+			}
+			expect(after[0].includes("/pbp/360-live-")).toBe(plays);
+			expect(after.some((text) => text.includes("/pbp/360-live-"))).toBe(plays);
+			if (plays) {
+				expect(
+					after.filter((text) => text.includes("__ttvab_empty_hold")),
+				).toEqual([]);
+				fullQualityAnswers = true;
+				const startedAt = Date.now();
+				let text = "";
+				while (!text.includes("/full/1080-live-")) {
+					await vi.advanceTimersByTimeAsync(1000);
+					text = (await poll()).output;
+					expect(text).toMatch(/\/(pbp\/360|full\/1080)-live-/);
+					expect(text).not.toContain("__ttvab_empty_hold");
+					expect(Date.now() - startedAt).toBeLessThan(15000);
+				}
+			}
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+});
+
 describe("redirected picture-by-picture master", () => {
 	it("keeps the picture-by-picture player's ads off the main stream when its master was redirected", async () => {
 		vi.useFakeTimers();
