@@ -2,6 +2,18 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [55.0.2] - 2026-12-27
+
+Fixed
+
+- **Blank Screens When Twitch Does Not Answer** - If Twitch left requests for ad-free streams unanswered during a break, the screen could stay blank although an ad-free stream was already available. The extension now plays that stream and changes to full quality once it is ready.
+- **Full Quality Held Back** - With nothing else to show, an ad-free stream in full quality could still wait several seconds for a low-quality one that did not answer. It now waits one second at most.
+- **Blank Screens in the Middle of Breaks** - If Twitch briefly stopped answering for the ad-free stream, the screen could turn blank although the player still had video left to play. The extension now gives the stream up to 1.5 seconds longer to come back in that case.
+
+Changed
+
+- **Clearer Logs** - Generate Log now tells an unanswered request from a refused one and says why an ad-free stream was lost during a break.
+
 ## [55.0.1] - 2026-12-27
 
 Fixed
