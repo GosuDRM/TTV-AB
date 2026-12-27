@@ -78,6 +78,13 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.2 - 2026-12-27
+
+- **Blank Screens When Twitch Does Not Answer** - If Twitch left requests for ad-free streams unanswered during a break, the screen could stay blank although an ad-free stream was already available. The extension now plays that stream and changes to full quality once it is ready.
+- **Full Quality Held Back** - With nothing else to show, an ad-free stream in full quality could still wait several seconds for a low-quality one that did not answer. It now waits one second at most.
+- **Blank Screens in the Middle of Breaks** - If Twitch briefly stopped answering for the ad-free stream, the screen could turn blank although the player still had video left to play. The extension now gives the stream up to 1.5 seconds longer to come back in that case.
+- **Clearer Logs** - Generate Log now tells an unanswered request from a refused one and says why an ad-free stream was lost during a break.
+
 ### v55.0.1 - 2026-12-27
 
 - **Long Blank Screens During Breaks** - When no ad-free stream was available during a break, the screen could stay blank for several seconds after one had become available again. The extension now finds it sooner, so these blank screens are usually a little shorter.
@@ -91,14 +98,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Blank Screens on Slow Connections** - When no ad-free stream was found, the search for the channel's recording gave up after 10 seconds without an answer. It now waits up to 30 seconds, so the recording can replace the blank screen more often.
 - **Ad Reports on Slow Connections** - With Ad Spoofing on, a report to Twitch was given up after 5 seconds without an answer. It now has 15 seconds.
 - **Fewer Requests to Twitch** - The extension now uses Twitch's permission to play a replacement stream again while it is still valid, instead of asking for a new one each time.
-
-### v54.0.0 - 2026-12-26
-
-- **Error #2000 During Ad Breaks** - On some channels the player could freeze and stop with error #2000 when no ad-free stream was found during a break, for example on channels that also offer newer video formats such as HEVC or AV1. The blank screen now appears there too, until an ad-free stream or the channel itself is back. ([#139](https://github.com/GosuDRM/TTV-AB/issues/139))
-- **Breaks in HEVC or AV1** - If you watched a stream in HEVC or AV1 and no ad-free stream was found, the video could stand still until the break was over or stop with an error. The player now changes to the usual video format for the rest of the break and returns to your quality afterwards.
-- **Connection Problems During Breaks** - A lost connection, a download that broke off or a server that stopped answering during a break could also stop the video with error #2000. The ad-free stream or the blank screen now keeps going for up to a minute while the connection recovers, also after a change of quality or when the player loads again.
-- **Freeze Before Streams** - During ads before a live stream, the blank screen could stand still for 4 to 9 seconds each time the extension looked for another ad-free stream. It now keeps going.
-- **Low Quality During Breaks** - When the channel's recording filled in for a break, it could play at 160p for the rest of the break, because Twitch's Auto setting drops the quality after a blank screen. It now plays at the quality you watched before the break, or at the one you chose.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
