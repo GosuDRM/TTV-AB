@@ -455,3 +455,100 @@ describe("playback right after a rebuild", () => {
 		expect(twitch.player.play).toHaveBeenCalledTimes(2);
 	});
 });
+
+describe("a muted tab in the background", () => {
+	const rebuild = (newMediaPlayerInstance = true) => {
+		const setSrc = vi.fn();
+		g._getPlayerAndState = () => ({
+			player: twitch.player,
+			state: {
+				props: { content: { type: "live", channelLogin: "streamer" } },
+				setSrc,
+			},
+		});
+		T<(pausePlay: boolean, reload: boolean, options: unknown) => boolean>(
+			"_doPlayerTask",
+		)(false, true, {
+			reason: "manual",
+			newMediaPlayerInstance,
+			refreshAccessToken: false,
+			channel: "streamer",
+			mediaKey: "live:streamer",
+		});
+		expect(setSrc).toHaveBeenCalledTimes(1);
+	};
+	const setMuted = (muted: boolean) => {
+		video.muted = muted;
+		video.dispatchEvent(new Event("volumechange"));
+	};
+
+	it.each([15, 300])(
+		"stays muted when the rebuilt player turns the sound on after %d ms",
+		(delay) => {
+			setMuted(true);
+			rebuild();
+			vi.advanceTimersByTime(delay);
+			setMuted(false);
+			expect(video.muted).toBe(true);
+			vi.advanceTimersByTime(4000);
+			expect(video.muted).toBe(true);
+		},
+	);
+
+	it("gets its sound back when the viewer returns", () => {
+		setMuted(true);
+		rebuild();
+		vi.advanceTimersByTime(20);
+		setMuted(false);
+		vi.advanceTimersByTime(400);
+		hidden = false;
+		setMuted(false);
+		vi.advanceTimersByTime(4000);
+		expect(video.muted).toBe(false);
+	});
+
+	it("follows a later change made while the tab is hidden", () => {
+		setMuted(true);
+		rebuild();
+		vi.advanceTimersByTime(20);
+		setMuted(false);
+		expect(video.muted).toBe(true);
+		vi.advanceTimersByTime(600);
+		setMuted(false);
+		vi.advanceTimersByTime(4000);
+		expect(video.muted).toBe(false);
+	});
+
+	it.each([
+		["the tab is visible", false, true, 20],
+		["the player was not rebuilt", true, false, 20],
+		["the rebuild is long over", true, true, 10001],
+	])("keeps the sound on when %s", (_, isHidden, rebuilds, delay) => {
+		setMuted(true);
+		hidden = isHidden as boolean;
+		rebuild(rebuilds as boolean);
+		vi.advanceTimersByTime(delay as number);
+		setMuted(false);
+		vi.advanceTimersByTime(4000);
+		expect(video.muted).toBe(false);
+	});
+
+	it("does not mute a tab that had sound", () => {
+		rebuild();
+		vi.advanceTimersByTime(20);
+		setMuted(false);
+		vi.advanceTimersByTime(4000);
+		expect(video.muted).toBe(false);
+	});
+
+	it("does not mute a video that was only silenced during the ad", () => {
+		setMuted(true);
+		(
+			g._AdAudioSuppressionState as { suppressedMedia: Map<unknown, unknown> }
+		).suppressedMedia.set(video, { muted: false, volume: 1 });
+		rebuild();
+		vi.advanceTimersByTime(20);
+		setMuted(false);
+		expect(video.muted).toBe(false);
+	});
+});

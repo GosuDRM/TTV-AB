@@ -6856,6 +6856,46 @@ function _ensurePlayerPreferenceStorageMonitor() {
 	return true;
 }
 
+function _isSilencedByAdBlocking(media) {
+	return (
+		_AdAudioSuppressionState.suppressedMedia.has(media) ||
+		_AdAudioSuppressionState.detachedMediaStates.has(media) ||
+		media.hasAttribute("data-ttvab-audio-suppressed") ||
+		media.hasAttribute(_INDEPENDENT_VIDEO_AD_SUPPRESSED_ATTRIBUTE)
+	);
+}
+
+const _REBUILD_UNMUTE_WINDOW_MS = 10000;
+const _HiddenMuteGuards = new WeakMap<HTMLMediaElement, () => void>();
+
+function _keepMutedThroughHiddenRebuild(media, channel, mediaKey) {
+	if (!(media instanceof HTMLMediaElement)) return;
+	_HiddenMuteGuards.get(media)?.();
+	if (
+		!media.muted ||
+		!_isNativeDocumentHidden() ||
+		_isSilencedByAdBlocking(media)
+	)
+		return;
+	const startedAt = Date.now();
+	const release = () => {
+		media.removeEventListener("volumechange", handleVolumeChange);
+		_HiddenMuteGuards.delete(media);
+	};
+	const handleVolumeChange = () => {
+		const isGuarded =
+			Date.now() - startedAt < _REBUILD_UNMUTE_WINDOW_MS &&
+			media.isConnected &&
+			_isNativeDocumentHidden() &&
+			_isPlaybackRecoveryContextCurrent(channel, mediaKey);
+		if (isGuarded && media.muted) return;
+		release();
+		if (isGuarded) media.muted = true;
+	};
+	_HiddenMuteGuards.set(media, release);
+	media.addEventListener("volumechange", handleVolumeChange);
+}
+
 function _restorePlayerMediaPreferenceSnapshot(
 	mediaState,
 	options: { channel?: string | null; mediaKey?: string | null } = {},
@@ -6888,10 +6928,7 @@ function _restorePlayerMediaPreferenceSnapshot(
 			mediaState.lastApplied &&
 			(previous === media ||
 				(!previous.isConnected &&
-					!_AdAudioSuppressionState.suppressedMedia.has(previous) &&
-					!_AdAudioSuppressionState.detachedMediaStates.has(previous) &&
-					!previous.hasAttribute("data-ttvab-audio-suppressed") &&
-					!previous.hasAttribute(_INDEPENDENT_VIDEO_AD_SUPPRESSED_ATTRIBUTE)))
+					!_isSilencedByAdBlocking(previous)))
 		) {
 			if (previous.muted !== mediaState.lastApplied.muted) {
 				mediaState.muted = previous.muted;
@@ -7727,6 +7764,9 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 		} catch (error) {
 			handleReloadFailure(error);
 			throw error;
+		}
+		if (options.newMediaPlayerInstance !== false) {
+			_keepMutedThroughHiddenRebuild(reloadVideo, taskChannel, taskMediaKey);
 		}
 		if (
 			isTerminalPostAdTask &&
