@@ -1686,6 +1686,49 @@ describe("empty hold playlist continuity", () => {
 				},
 			);
 
+			const markedAtEverySegment = (text: string, newest: number) => {
+				let time = Date.parse(
+					text.match(/#EXT-X-PROGRAM-DATE-TIME:(.*)/)?.[1] || "",
+				);
+				return text
+					.replace(/#EXT-X-PROGRAM-DATE-TIME:.*\n/, "")
+					.replace(/#EXTINF:([\d.]+)/g, (line, seconds) => {
+						const date = new Date(time).toISOString();
+						time += Number(seconds) * 1000;
+						return `#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:${newest}\n#EXT-X-PROGRAM-DATE-TIME:${date}\n${line}`;
+					});
+			};
+
+			it.each([-10000, -1765, 0, 1175, 10000])(
+				"repeats no video when every segment carries the newest number and native's clock is %dms off",
+				async (shiftMs) => {
+					const { context, info, serve } = setup();
+					const native = await serve(
+						markedAtEverySegment(numbered(100, "native", shiftMs), 102),
+					);
+					context._observeServedPrefetchTimeline(
+						info,
+						nativeUrl,
+						markedAtEverySegment(numbered(101, "native", shiftMs), 103),
+					);
+					const backup = await serve(
+						markedAtEverySegment(numbered(102, "a"), 104),
+						"autoplay",
+					);
+					expect(segments(backup)[0].url).toContain("a-104.ts");
+					expect(numberOf(backup, "a-104")).toBe(
+						numberOf(native, "native-104"),
+					);
+					const returned = await serve(
+						markedAtEverySegment(numbered(103, "native", shiftMs), 105),
+					);
+					expect(segments(returned)[0].url).toContain("native-105.ts");
+					expect(numberOf(returned, "native-105")).toBe(
+						numberOf(backup, "a-105"),
+					);
+				},
+			);
+
 			it("counts only the live segments that follow Twitch's number", () => {
 				const { context } = setup();
 				const read = (...lines: string[]) => [
@@ -1703,6 +1746,31 @@ describe("empty hold playlist continuity", () => {
 				expect(read(number, "#EXT-X-SKIP:SKIPPED-SEGMENTS=3", ...live)).toEqual(
 					[],
 				);
+				expect(
+					read(number, ...live, ...ad, number, ...live, ...live),
+				).toEqual([
+					[2, 7],
+					[7, 7],
+					[9, 8],
+				]);
+				const repeated = ["#EXT-X-DISCONTINUITY", number, ...live];
+				const repeats = [...repeated, ...repeated, ...repeated];
+				expect(read("#EXT-X-TWITCH-LIVE-SEQUENCE:5", ...repeats)).toEqual([
+					[4, 5],
+					[8, 6],
+					[12, 7],
+				]);
+				for (const unclear of [
+					repeats,
+					["#EXT-X-TWITCH-LIVE-SEQUENCE:3", ...repeats],
+					["#EXT-X-TWITCH-LIVE-SEQUENCE:5", ...repeated, ...ad, ...repeats],
+				])
+					expect(read(...unclear)).toEqual([]);
+				expect([
+					...context
+						._readLiveSegmentNumbers(["", ...repeats], 1, 5)
+						.values(),
+				]).toEqual([5, 6, 7]);
 				for (const value of ["0", "", "x", "-4"])
 					expect(read(`#EXT-X-TWITCH-LIVE-SEQUENCE:${value}`, ...live)).toEqual(
 						[],

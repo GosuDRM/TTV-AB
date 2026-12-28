@@ -30,6 +30,7 @@ function list(
 		live = true,
 		mapped = false,
 		breaks = 0,
+		marked = false,
 	} = {},
 ) {
 	const first = lastLive - count + 1;
@@ -42,6 +43,12 @@ function list(
 		...(live ? [`#EXT-X-TWITCH-LIVE-SEQUENCE:${first}`] : []),
 		...(mapped ? [`#EXT-X-MAP:URI="https://edge.example/${quality}.mp4"`] : []),
 		...Array.from({ length: count }, (_, index) => [
+			...(marked
+				? [
+						"#EXT-X-DISCONTINUITY",
+						`#EXT-X-TWITCH-LIVE-SEQUENCE:${lastLive}`,
+					]
+				: []),
 			`#EXT-X-PROGRAM-DATE-TIME:${new Date(streamStart + (first + index) * segmentMs + shift).toISOString()}`,
 			`#EXTINF:${segmentMs / 1000},live`,
 			segmentUrl(quality, first + index),
@@ -88,6 +95,7 @@ function setup({
 	offset = 5,
 	backupEnd = 2480,
 	breaks = 0,
+	marked = false,
 } = {}) {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 	vi.setSystemTime(streamStart + 2486 * segmentMs);
@@ -161,7 +169,7 @@ function setup({
 	const served = context._applyPlaylistContinuity(
 		info,
 		hdUrl,
-		list("720p", 2483, { shift, offset, mapped, breaks }),
+		list("720p", 2483, { shift, offset, mapped, breaks, marked }),
 	);
 	info._PendingPostAdNativeMaster = context._createPostAdNativeSession(
 		info,
@@ -626,6 +634,56 @@ describe("first playlist after a player restart", () => {
 					});
 			}
 			expect(f.listRequests()).toEqual([]);
+		},
+	);
+
+	it.each([
+		["after joining a replacement", 2480, 2487],
+		["after a long wait", 2482, 2500],
+	])(
+		"gives a quality the places of the one being watched when every segment starts a new section, %s",
+		async (_case, backupEnd, back) => {
+			const f = setup({ backupEnd, offset: 5, shift: 0, marked: true });
+			let offset = positions(f.served).get(2483).sequence - 2483;
+			const window = { offset: 5, count: 15, marked: true };
+			const watch = async (quality: "720p" | "360p", last: number) => {
+				const { value } = await f.settle(
+					f.ask(list(quality, last, window), {
+						url: quality === "720p" ? hdUrl : lowUrl,
+					}),
+				);
+				expect(segments(value).at(-1)).toBe(`${quality}-${last}`);
+				for (const [live, { sequence }] of positions(value))
+					expect(sequence - live).toBe(offset);
+			};
+			for (let last = 2484; last < back; last++) await watch("360p", last);
+			for (let last = back; last < back + 3; last++) await watch("720p", last);
+			await watch("360p", back + 3);
+			f.context._applyPlaylistContinuity(
+				f.info,
+				hdUrl,
+				list("backup", back + 4, { ...window, offset: 900 }),
+				{
+					playerType: "site",
+					resolution: "1280x720",
+					codec: avc,
+					codecFamily: "avc",
+					playlistUrl: "https://edge.example/later.m3u8?token=later",
+					sessionUrl: "https://usher.ttvnw.net/later.m3u8?token=later",
+				},
+			);
+			const returned = f.context._applyPlaylistContinuity(
+				f.info,
+				lowUrl,
+				list("360p", back + 5, window),
+			);
+			expect(segments(returned)).toEqual([`360p-${back + 5}`]);
+			offset = positions(returned).get(back + 5).sequence - (back + 5);
+			for (let last = back + 6; last < back + 16; last++)
+				await watch("720p", last);
+			await watch("360p", back + 16);
+			await watch("720p", back + 17);
+			expect(f.fileRequests()).toEqual([]);
 		},
 	);
 
