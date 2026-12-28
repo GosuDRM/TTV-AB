@@ -78,6 +78,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.3 - 2026-12-29
+
+- **Repeated Video on Some Channels** - Twitch lists the video of a few channels in an unusual way. When the extension changed streams during an ad break there, almost half a minute of video could play again and leave you that far behind live. It now continues where the video was.
+- **Freezes After Breaks on These Channels** - A quality change shortly after such a break could stop the video for several seconds. It now plays on.
+
 ### v55.0.2 - 2026-12-27
 
 - **Blank Screens When Twitch Does Not Answer** - If Twitch left requests for ad-free streams unanswered during a break, the screen could stay blank although an ad-free stream was already available. The extension now plays that stream and changes to full quality once it is ready.
@@ -89,15 +94,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 - **Long Blank Screens During Breaks** - When no ad-free stream was available during a break, the screen could stay blank for several seconds after one had become available again. The extension now finds it sooner, so these blank screens are usually a little shorter.
 - **Error After a Stream Ends** - If a channel went offline right after an ad break, the extension could mistake the end of the stream for a freeze and load the player again, which then stopped with an error. It now leaves the player alone.
-
-### v55.0.0 - 2026-12-27
-
-- **Stalls on Slow Connections** - If your connection could not keep up during an ad break, the ad-free stream stayed at its quality and stopped again and again. With Auto selected, it now continues at a quality your connection can carry for the rest of the break. A quality you chose yourself is kept.
-- **Slow Answers From Twitch** - If Twitch was slow to answer a request for an ad-free stream, the extension waited up to 8 seconds for each source in turn, so the blank screen or a low quality could stay until the break was over. It now asks the next sources in the meantime and uses the first one that is ready.
-- **Freeze at the End of Breaks** - The video could stand still at the end of a break while the extension waited for Twitch to answer its last check. The ad-free stream now keeps playing meanwhile.
-- **Blank Screens on Slow Connections** - When no ad-free stream was found, the search for the channel's recording gave up after 10 seconds without an answer. It now waits up to 30 seconds, so the recording can replace the blank screen more often.
-- **Ad Reports on Slow Connections** - With Ad Spoofing on, a report to Twitch was given up after 5 seconds without an answer. It now has 15 seconds.
-- **Fewer Requests to Twitch** - The extension now uses Twitch's permission to play a replacement stream again while it is still valid, instead of asking for a new one each time.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
