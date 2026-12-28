@@ -82,6 +82,8 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 - **Repeated Video on Some Channels** - Twitch lists the video of a few channels in an unusual way. When the extension changed streams during an ad break there, almost half a minute of video could play again and leave you that far behind live. It now continues where the video was.
 - **Freezes After Breaks on These Channels** - A quality change shortly after such a break could stop the video for several seconds. It now plays on.
+- **Frozen Video in Hidden Tabs** - After an ad break, the video in a hidden tab could start and stop hundreds of times and sometimes stay frozen until you came back. It now starts once and keeps playing.
+- **Sound in Muted Background Tabs** - With "Mute Invisible Player" from BetterTTV turned on, a hidden tab could start playing sound after an ad break. It now stays muted until you return to it. ([#141](https://github.com/GosuDRM/TTV-AB/issues/141))
 
 ### v55.0.2 - 2026-12-27
 
