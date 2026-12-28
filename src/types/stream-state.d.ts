@@ -194,6 +194,7 @@ type TTVABNativeTimelineAnchor = {
 	duration: number;
 	sequence: number;
 	discontinuity: number;
+	startsSection?: boolean;
 	live: number | null;
 	uri: string;
 };
@@ -384,6 +385,7 @@ type TTVABPlaylistAlignmentDiagnostic = {
 	joinsAtServedEnd?: boolean;
 	restartsNativeNumbering?: boolean;
 	continuedSequence?: number | null;
+	startsSections?: boolean;
 	firstTime?: number;
 	lastTime?: number;
 	lastEndTime?: number;

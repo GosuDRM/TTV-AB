@@ -4076,23 +4076,42 @@ function _readLiveSegmentNumbers(
 ) {
 	const numbers = new Map<number, number>();
 	let next = firstNumber;
+	let first = firstNumber;
+	let newest = Number.NaN;
+	let repeats = false;
 	let title = null;
 	for (let index = start; index < lines.length; index++) {
 		const line = lines[index];
 		if (line.startsWith("#EXT-X-TWITCH-LIVE-SEQUENCE:")) {
 			const value = line.slice(28);
 			next = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
+			if (!numbers.size && Number.isNaN(first)) first = next;
+			if (next === newest) repeats = true;
 		} else if (line.startsWith("#EXT-X-SKIP:")) {
 			next = Number.NaN;
 		} else if (line.startsWith("#EXTINF:")) {
 			title = line;
 		} else if (line && !line.startsWith("#") && title !== null) {
 			if (!title.endsWith(",live")) next = Number.NaN;
-			else if (Number.isSafeInteger(next)) numbers.set(index, next++);
+			newest = next;
+			if (Number.isSafeInteger(next)) numbers.set(index, next++);
 			title = null;
 		}
 	}
-	return numbers;
+	if (!repeats) return numbers;
+	return first + numbers.size - 1 === newest
+		? new Map([...numbers.keys()].map((index, place) => [index, first + place]))
+		: new Map<number, number>();
+}
+
+function _sharesSection(
+	left: { discontinuity: number; startsSection?: boolean },
+	right: { discontinuity: number; startsSection?: boolean },
+) {
+	return (
+		(left.startsSection && right.startsSection) ||
+		left.discontinuity === right.discontinuity
+	);
 }
 
 const _PLAYLIST_CLOCK_TOLERANCE_MS = 50;
@@ -4257,6 +4276,7 @@ function _findRestartJoin(
 		end: number;
 		duration: number;
 		discontinuity: number;
+		startsSection?: boolean;
 	}[],
 	liveNumbers: Map<number, number>,
 	lines: string[],
@@ -4326,7 +4346,7 @@ function _sharesServedPlaces(
 					anchor.live === numbers.get(entry.uriIndex) &&
 					anchor.time === entry.time &&
 					anchor.duration === entry.duration &&
-					anchor.discontinuity === entry.discontinuity,
+					_sharesSection(anchor, entry),
 			),
 		)
 	);
@@ -4633,7 +4653,15 @@ function _alignLivePlaylist(
 			entry.derived = true;
 		}
 	}
+	const startsSections =
+		entries.length > 2 &&
+		entries.every(
+			(entry, index) =>
+				index === 0 || entry.discontinuity > entries[index - 1].discontinuity,
+		);
+	for (const entry of entries) entry.startsSection = startsSections;
 	if (diagnostic) {
+		diagnostic.startsSections = startsSections;
 		diagnostic.firstTime = entries[0].time;
 		diagnostic.lastTime = entries.at(-1).time;
 		diagnostic.lastEndTime = entries.at(-1).end;
@@ -4913,7 +4941,7 @@ function _alignLivePlaylist(
 					(entry) =>
 						entry.time === anchor.time &&
 						entry.duration === anchor.duration &&
-						entry.discontinuity === anchor.discontinuity,
+						_sharesSection(entry, anchor),
 				),
 			);
 			if (!sharesNativeClock) {
@@ -4943,7 +4971,7 @@ function _alignLivePlaylist(
 				return (
 					matching?.time === expected.time &&
 					matching.duration === expected.duration &&
-					matching.discontinuity === expected.discontinuity
+					_sharesSection(matching, expected)
 				);
 			}) &&
 			lastAnchor &&
@@ -7060,6 +7088,7 @@ function _applyPlaylistContinuity(
 			diagnostic.joinsAtServedEnd === true,
 			diagnostic.restartsNativeNumbering === true,
 			diagnostic.continuedSequence,
+			diagnostic.startsSections === true,
 		);
 		if (mapped == null && diagnostic.joinsAtServedEnd)
 			throw new DOMException(_LIVE_HANDOFF_BEHIND_MESSAGE, "AbortError");
@@ -7554,6 +7583,7 @@ function _applyEmptyHoldPlaylistContinuity(
 	retainsServedEndSegment = false,
 	restartsNativeNumbering = false,
 	continuedSequence: number | null = null,
+	startsSections = false,
 ) {
 	if (
 		!info ||
@@ -7618,6 +7648,7 @@ function _applyEmptyHoldPlaylistContinuity(
 					duration: segmentDuration,
 					sequence: segmentSequence,
 					discontinuity,
+					startsSection: startsSections,
 					live: liveNumbers.get(index) ?? null,
 					uri: line,
 				});
@@ -7741,7 +7772,7 @@ function _applyEmptyHoldPlaylistContinuity(
 							(anchor) =>
 								anchor.time === shared.time &&
 								anchor.duration === shared.duration &&
-								anchor.discontinuity === shared.discontinuity,
+								_sharesSection(anchor, shared),
 						);
 						return Boolean(matchingNativeAnchor);
 					},
@@ -7770,6 +7801,7 @@ function _applyEmptyHoldPlaylistContinuity(
 		changedSource = true;
 	if (
 		changedSource &&
+		!startsSections &&
 		previous &&
 		sharedTimeline &&
 		firstDiscontinuity + sharedTimeline.discontinuityOffset <=
