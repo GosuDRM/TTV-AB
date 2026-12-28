@@ -364,3 +364,94 @@ describe("a video that has ended", () => {
 		);
 	});
 });
+
+describe("playback right after a rebuild", () => {
+	const resume = () =>
+		T<(channel: string, mediaKey: string) => boolean>(
+			"_resumeActivePlayerIfPaused",
+		)("streamer", "live:streamer");
+
+	const startRebuiltPlayer = (deliversEvents = () => true) => {
+		let paused = true;
+		let expectsPlay = false;
+		let playedFor = 0;
+		const monitor = {
+			play: vi.fn(() => {
+				expectsPlay = true;
+				if (!paused) return;
+				paused = false;
+				if (deliversEvents())
+					setTimeout(() => video.dispatchEvent(new Event("play")), 1);
+			}),
+			pause: () => {
+				paused = true;
+				playedFor = 0;
+			},
+		};
+		const player = twitch.player;
+		player.play.mockImplementation(() => {
+			if (playedFor < 20) {
+				monitor.play();
+				monitor.pause();
+			}
+			if (!hidden) twitch.core.postMessage("play");
+		});
+		twitch.core.postMessage.mockImplementation((action: string) => {
+			if (action === "play") setTimeout(monitor.play, 8);
+		});
+		video.addEventListener("play", () => {
+			if (!expectsPlay) {
+				monitor.pause();
+				player.play();
+			}
+			expectsPlay = false;
+		});
+		Object.defineProperties(video, {
+			paused: { configurable: true, get: () => paused },
+			played: {
+				configurable: true,
+				get: () => ({ length: playedFor < 20 ? 0 : 1 }),
+			},
+		});
+		setInterval(() => {
+			if (!paused && !expectsPlay) playedFor++;
+		}, 1);
+		return { monitor, isPlaying: () => !paused && playedFor >= 20 };
+	};
+
+	it.each([
+		["hidden", true],
+		["visible", false],
+	])(
+		"starts once when several resume attempts come at the same moment in a %s tab",
+		(_, isHidden) => {
+			hidden = isHidden as boolean;
+			const { monitor, isPlaying } = startRebuiltPlayer();
+			for (let attempt = 0; attempt < 3; attempt++) resume();
+			vi.advanceTimersByTime(500);
+			expect(isPlaying()).toBe(true);
+			expect(monitor.play.mock.calls.length).toBeLessThan(4);
+		},
+	);
+
+	it("tries again when the browser never answers the first attempt", () => {
+		let delivers = false;
+		const { isPlaying } = startRebuiltPlayer(() => delivers);
+		twitch.core.isLoaded = false;
+		resume();
+		vi.advanceTimersByTime(1000);
+		delivers = true;
+		twitch.core.isLoaded = true;
+		resume();
+		vi.advanceTimersByTime(500);
+		expect(isPlaying()).toBe(true);
+	});
+
+	it("tries again at once when the source was replaced in between", () => {
+		startRebuiltPlayer(() => false);
+		resume();
+		video.dispatchEvent(new Event("emptied"));
+		resume();
+		expect(twitch.player.play).toHaveBeenCalledTimes(2);
+	});
+});

@@ -2694,10 +2694,12 @@ describe("_syncPrimaryMediaPlaybackIntent (unfocused pause recovery)", () => {
 			pause();
 			expect(plays).toBe(1);
 
-			intentState.lastProgrammaticPlayAt = Date.now() - 1600;
+			const later = Date.now() + 1600;
+			vi.spyOn(Date, "now").mockReturnValue(later);
 			pause();
 			expect(plays).toBe(2);
 		} finally {
+			vi.mocked(Date.now).mockRestore?.();
 			g._getPlayerAndState = savedPlayerAndState;
 		}
 	});

@@ -2753,6 +2753,40 @@ const _RecentMediaPlays = new WeakMap<
 	}
 >();
 
+const _PLAY_START_WAIT_MS = 1000;
+const _PlayStarts = new WeakMap<
+	HTMLMediaElement,
+	{ at: number; hasPlayCommand: boolean }
+>();
+
+function _startPlayer(player, media, core = null) {
+	let start = _PlayStarts.get(media);
+	let playResult = null;
+	if (!start || Math.abs(Date.now() - start.at) >= _PLAY_START_WAIT_MS) {
+		start = { at: Date.now(), hasPlayCommand: false };
+		if (media?.paused && media.played?.length === 0) {
+			_trackPlayStart(media, start);
+		}
+		playResult = player?.play?.();
+	}
+	if (core && core.isLoaded !== false && !start.hasPlayCommand) {
+		start.hasPlayCommand = true;
+		core.postMessage("play");
+	}
+	return playResult;
+}
+
+function _trackPlayStart(media, start) {
+	const finish = () => {
+		media.removeEventListener("play", finish);
+		media.removeEventListener("emptied", finish);
+		if (_PlayStarts.get(media) === start) _PlayStarts.delete(media);
+	};
+	_PlayStarts.set(media, start);
+	media.addEventListener("play", finish);
+	media.addEventListener("emptied", finish);
+}
+
 function _playPlaybackTarget(
 	target,
 	channel = null,
@@ -2786,7 +2820,8 @@ function _playPlaybackTarget(
 		}
 		_markProgrammaticPlay();
 		if (_playInHiddenTab(media)) return true;
-		const playResult = target?.play?.();
+		const playResult =
+			target === media ? target?.play?.() : _startPlayer(target, media);
 		if (typeof playResult?.catch === "function") {
 			playResult.catch((error) => _logRefusedPlay(target, error));
 		}
@@ -2807,8 +2842,7 @@ function _playInHiddenTab(media) {
 		typeof core?.postMessage !== "function"
 	)
 		return false;
-	player.play();
-	if (core.isLoaded !== false) core.postMessage("play");
+	_startPlayer(player, media, core);
 	return true;
 }
 
