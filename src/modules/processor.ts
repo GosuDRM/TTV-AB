@@ -10026,11 +10026,15 @@ function _getLiveCatchUpWindowMs(text) {
 	);
 }
 
+const _AutoplayCheckedCycles = new WeakMap<object, number>();
+
 function _haveFirstBackupsAds(info: TTVABStreamInfo) {
 	const adMarkedTypes = info.LoggedBackupAdsByType;
 	return Boolean(
 		adMarkedTypes?.has("autoplay") &&
 			adMarkedTypes.size >= (_hasSignedInViewerAuthorization() ? 3 : 2) &&
+			(__TTVAB_STATE__.DisableAutoplayBackup !== true ||
+				_AutoplayCheckedCycles.get(info) === info.VisibleAdStartedAt) &&
 			!info._AdReentryStartedAt &&
 			(Number(info._BackupSelection?.lostAt) > 0 ||
 				!(Number(info.LastCleanBackupAt) >= info.VisibleAdStartedAt)),
@@ -19023,6 +19027,8 @@ async function _searchBackupStream(
 						? Date.now() + _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS
 						: _TOKEN_VARIANT_UNANSWERED,
 				);
+			if (pt === "autoplay" && !isPrerollLead)
+				_AutoplayCheckedCycles.set(info, cycleStartedAt);
 			if (isPrerollLead && !backupM3u8) {
 				unansweredLeadSession = info.BackupEncodingsM3U8Cache[pt];
 				info.BackupEncodingsM3U8Cache[pt] = null;
