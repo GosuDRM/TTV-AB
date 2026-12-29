@@ -14606,6 +14606,34 @@ describe("injected worker ad playlist validation", () => {
 			},
 		);
 
+		it("starts the silent hold before the player runs dry when the 360p gets ads before it was played", async () => {
+			let lowPolls = 0;
+			const f = setup((url, _options, wait) => {
+				if (
+					wait.control.ad &&
+					url.hostname === "usher.ttvnw.net" &&
+					url.searchParams.get("token") === "autoplay"
+				)
+					return undefined;
+				if (url.href === "https://edge.example/autoplay/index.m3u8")
+					return lowPolls++ === 0
+						? undefined
+						: sourceWithAds(new URL(sourceUrl("autoplay")), wait);
+				return sourceWithAds(url, wait);
+			});
+			f.control.tokenDelay = 100;
+			try {
+				await startBreak(f);
+				const first = await timePoll(f, 3500);
+				expect(f.logs("[Trace] Selected: autoplay")).toHaveLength(1);
+				expect(first.served).toBe("hold");
+				expect(first.elapsed).toBeGreaterThanOrEqual(2400);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
+
 		it("keeps waiting for a slow ad-free source while only the 360p has had ads", async () => {
 			const siteUrl = sourceUrl("site");
 			const f = setup(async (url, options, wait) => {

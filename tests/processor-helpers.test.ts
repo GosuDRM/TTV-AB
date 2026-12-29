@@ -14974,6 +14974,24 @@ describe("_getAdStartBackupWaitDeadline (bounded backup wait before the first ho
 			{ LastCleanBackupAt: 100500 },
 		],
 		[
+			"two sources, the first one lost before it was played",
+			["autoplay", "site"],
+			102500,
+			{
+				LastCleanBackupAt: 100500,
+				_BackupSelection: { lostAt: 101500 },
+			},
+		],
+		[
+			"only the 360p, lost before it was played",
+			["autoplay"],
+			106000,
+			{
+				LastCleanBackupAt: 100500,
+				_BackupSelection: { lostAt: 101500 },
+			},
+		],
+		[
 			"two sources before the ads came back",
 			["autoplay", "site"],
 			110000,
