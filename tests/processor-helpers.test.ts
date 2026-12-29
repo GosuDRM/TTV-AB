@@ -9181,6 +9181,9 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 			expect(waits()).toEqual([
 				"[Trace] Twitch's own playlist has listed nothing new for 10.0s, so the return waits (newest 1596, live number 13)",
 			]);
+			poll(228500, numbered(1593));
+			poll(229000, numbered(1594));
+			expect(waits()).toHaveLength(1);
 			poll(230000, numbered(1595));
 			poll(232000, numbered(1596));
 			expect(waits().slice(1)).toEqual([
@@ -11319,6 +11322,31 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			);
 		});
 
+		it("reports a late broadcast with low-latency entries after the last segment", () => {
+			const info = makeInfo({ MediaType: "live" });
+			const poll = (first: number) =>
+				note(
+					info,
+					[
+						live(first).replace("#EXTINF:2.000", "#EXTINF:6.000"),
+						`#EXT-X-TWITCH-PREFETCH:https://edge.example/${first + 4}.ts`,
+						`#EXT-X-TWITCH-PREFETCH:https://edge.example/${first + 5}.ts`,
+					].join("\r\n"),
+				);
+			for (let at = 1000000; at < 1006000; at += 2000) {
+				vi.setSystemTime(at);
+				poll(100);
+			}
+			vi.setSystemTime(1006000);
+			poll(101);
+			expect(lines("arrived late")).toEqual([
+				{
+					text: "[Trace] The broadcast arrived late: Twitch's playlist listed nothing new for 6.0s in 3 requests (segments last 2.0s)",
+					level: "warning",
+				},
+			]);
+		});
+
 		it("does not call a normal pause between two segments late", () => {
 			const info = makeInfo({ MediaType: "live" });
 			for (let index = 0; index < 8; index++) {
@@ -11380,6 +11408,25 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 					level,
 				},
 			]);
+		});
+
+		it("reports a more serious problem immediately and limits repeats", () => {
+			const info = makeInfo({ MediaType: "live" });
+			const warning = list(100, ["Amazon|1", "live", "live", "live"]);
+			const error = list(105, ["live", "live", "live", "Amazon|2"]);
+			const levels = () =>
+				lines("ads in the playlist").map((line) => line.level);
+			note(info, live(100), warning);
+			vi.setSystemTime(1010000);
+			note(info, live(105), error);
+			expect(levels()).toEqual(["warning", "error"]);
+			vi.setSystemTime(1039999);
+			note(info, live(106), warning);
+			note(info, live(107), error);
+			expect(levels()).toEqual(["warning", "error"]);
+			vi.setSystemTime(1040000);
+			note(info, live(108), error);
+			expect(levels()).toEqual(["warning", "error", "error"]);
 		});
 
 		it("stays silent about clean playlists, untitled segments and videos", () => {
@@ -15506,6 +15553,26 @@ describe("replacement ad pod summary", () => {
 		expect(described).not.toContain("203.0.113.7");
 	});
 
+	it("keeps the last listed time when a playlist is reused or has no listed ad", () => {
+		const info = makeInfo({
+			MediaType: "live",
+			MediaKey: "live:testchannel",
+			VisibleAdStartedAt: cycleStartedAt,
+		});
+		const note = T<(...args: unknown[]) => void>("_noteAdSegmentEvidence");
+		const marked = playlist(ad("first", 0, 0));
+		note(info, marked);
+		nowSpy.mockRestore();
+		nowSpy = vi.spyOn(Date, "now").mockReturnValue(cycleStartedAt + 12_000);
+		note(info, marked, false, true);
+		note(info, marked, true);
+		note(info, playlist());
+		summarize(info);
+		expect(logs.find((line) => line.startsWith("[Break] Twitch's ads "))).toContain(
+			"last listed 3.0s into the break",
+		);
+	});
+
 	it("names the attributes of Twitch's own ad once per break", () => {
 		const info = makeInfo({
 			MediaType: "live",
@@ -15992,6 +16059,42 @@ describe("_processM3U8 finished ad block release", () => {
 	afterEach(() => {
 		restore();
 		restore = () => {};
+	});
+
+	it("times the last ad listing through the return to live video", async () => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(1000000);
+		try {
+			const info = setupHeldBreak();
+			const adStartedAt = Number(info.VisibleAdStartedAt);
+			for (
+				let liveSegments = 1;
+				liveSegments <= 6 && info.IsShowingAd;
+				liveSegments++
+			) {
+				now.mockReturnValue(1000000 + (liveSegments - 1) * 2000);
+				await processM3U8()(
+					NATIVE_URL,
+					makeHeldAdPlaylist({
+						adStartedAt,
+						liveSegments,
+						adSegmentsRolledOut: liveSegments > 2,
+					}),
+					noFetch,
+				);
+			}
+			expect(info.IsShowingAd).toBe(false);
+			const last = ((Date.now() - adStartedAt) / 1000).toFixed(1);
+			expect(Number(last)).toBeGreaterThan(40);
+			const log = g._log as ReturnType<typeof vi.fn>;
+			const summary = log.mock.calls.find(([message]) =>
+				String(message).startsWith("[Break] Twitch's ads "),
+			);
+			expect(summary?.[0]).toContain(
+				`6.0s in all, last listed ${last}s into the break`,
+			);
+		} finally {
+			now.mockRestore();
+		}
 	});
 
 	it("ends a held break on the live stream Twitch queues behind the finished ad", async () => {

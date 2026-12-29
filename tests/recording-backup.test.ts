@@ -505,6 +505,28 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 		).toHaveLength(1);
 	});
 
+	it("includes the recording served after a hold in the break summary", async () => {
+		const f = setup();
+		expect(await f.start()).toContain("__ttvab_empty_hold_segment.ts");
+		f.recording.segments = 103;
+		let output = "";
+		for (let poll = 0; poll < 6 && !output.includes(recordingBase); poll++)
+			output = await f.poll(1000);
+		expect(output).toContain(recordingBase);
+		f.info.VisibleAdStartedAt = 0;
+		f.context._recordAdBreakStep(
+			f.info,
+			f.info._PlaylistContinuityDiagnostics,
+			"native 1920x1080",
+		);
+		expect(f.messages()).toEqual(
+			expect.arrayContaining([
+				expect.stringMatching(/^\[Break\] ended .* -> recording 1920x1080 @/),
+				expect.stringMatching(/^\[Break\] empty hold .*channel recording: played$/),
+			]),
+		);
+	});
+
 	it("takes over from the hold while Twitch's playlist is being confirmed", async () => {
 		const f = setup();
 		await f.start();
