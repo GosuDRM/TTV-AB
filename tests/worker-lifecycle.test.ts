@@ -14606,33 +14606,91 @@ describe("injected worker ad playlist validation", () => {
 			},
 		);
 
-		it("starts the silent hold before the player runs dry when the 360p gets ads before it was played", async () => {
-			let lowPolls = 0;
-			const f = setup((url, _options, wait) => {
-				if (
-					wait.control.ad &&
-					url.hostname === "usher.ttvnw.net" &&
-					url.searchParams.get("token") === "autoplay"
-				)
-					return undefined;
-				if (url.href === "https://edge.example/autoplay/index.m3u8")
-					return lowPolls++ === 0
-						? undefined
-						: sourceWithAds(new URL(sourceUrl("autoplay")), wait);
-				return sourceWithAds(url, wait);
-			});
-			f.control.tokenDelay = 100;
-			try {
-				await startBreak(f);
-				const first = await timePoll(f, 3500);
-				expect(f.logs("[Trace] Selected: autoplay")).toHaveLength(1);
-				expect(first.served).toBe("hold");
-				expect(first.elapsed).toBeGreaterThanOrEqual(2400);
-			} finally {
-				f.harness.restore();
-				vi.clearAllTimers();
-			}
-		});
+		it.each([
+			["on", false],
+			["off", true],
+		])(
+			"starts the silent hold before the player runs dry when the 360p gets ads before it was played, with Low Quality Fallback %s",
+			async (_label, disableFallback) => {
+				let lowPolls = 0;
+				const f = setup((url, _options, wait) => {
+					if (
+						wait.control.ad &&
+						url.hostname === "usher.ttvnw.net" &&
+						url.searchParams.get("token") === "autoplay"
+					)
+						return undefined;
+					if (url.href === "https://edge.example/autoplay/index.m3u8")
+						return lowPolls++ === 0
+							? undefined
+							: sourceWithAds(new URL(sourceUrl("autoplay")), wait);
+					return sourceWithAds(url, wait);
+				});
+				f.control.tokenDelay = 100;
+				f.state.DisableAutoplayBackup = disableFallback;
+				try {
+					await startBreak(f);
+					const first = await timePoll(f, 3500);
+					expect(f.logs("[Trace] Selected: autoplay")).toHaveLength(1);
+					expect(first.served).toBe("hold");
+					expect(first.elapsed).toBeGreaterThanOrEqual(2400);
+				} finally {
+					f.harness.restore();
+					vi.clearAllTimers();
+				}
+			},
+		);
+
+		it.each([
+			["is ad-free", 900, true, 2500, 3500, "backup"],
+			["has ads too", 900, false, 2500, 3700, "hold"],
+			["never answers", 60000, true, 4900, 5000, "hold"],
+		] as const)(
+			"waits for the second 360p request of a signed-in viewer with Low Quality Fallback off when it %s",
+			async (_label, extraDelay, isAdFree, earliest, latest, expected) => {
+				const lowUrl = sourceUrl("picture-by-picture");
+				const f = setup(async (url, options, wait) => {
+					if (!wait.control.ad) return undefined;
+					if (url.hostname === "usher.ttvnw.net") {
+						const type = url.searchParams.get("token");
+						const isLow = type === "picture-by-picture";
+						await delayed(80 + (isLow ? extraDelay : 0), options?.signal);
+						if (isLow || type === "autoplay")
+							return new Response(
+								`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,VIDEO="360p",CODECS="avc1.64002a,mp4a.40.2"\n${sourceUrl(type)}`,
+							);
+					}
+					if (url.href.startsWith("https://edge.example/source/"))
+						await delayed(40, options?.signal);
+					if (url.href !== lowUrl || !isAdFree) return sourceWithAds(url, wait);
+					return new Response(
+						[
+							"#EXTM3U",
+							"#EXT-X-TARGETDURATION:5",
+							"#EXT-X-MEDIA-SEQUENCE:691",
+							"#EXT-X-DISCONTINUITY-SEQUENCE:0",
+							`#EXT-X-PROGRAM-DATE-TIME:${new Date(Date.parse("2026-10-12T03:45:24.423Z") + 4167).toISOString()}`,
+							...Array.from({ length: 7 }, (_, index) => [
+								"#EXTINF:4.167,live",
+								`https://edge.example/backup-${691 + index}.ts`,
+							]).flat(),
+						].join("\n"),
+					);
+				});
+				f.control.tokenDelay = 60;
+				f.state.DisableAutoplayBackup = true;
+				f.state.AuthorizationHeader = "OAuth abcdefghij0123456789abcd";
+				try {
+					await startBreak(f);
+					const first = await timePoll(f, latest);
+					expect(first.served).toBe(expected);
+					expect(first.elapsed).toBeGreaterThanOrEqual(earliest);
+				} finally {
+					f.harness.restore();
+					vi.clearAllTimers();
+				}
+			},
+		);
 
 		it("keeps waiting for a slow ad-free source while only the 360p has had ads", async () => {
 			const siteUrl = sourceUrl("site");
