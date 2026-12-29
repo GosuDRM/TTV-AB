@@ -352,6 +352,7 @@ type TTVABRecordingBackup = {
 	waitingForSearch: Promise<TTVABBackupSearchResult> | null;
 	state: "pending" | "ready" | "unavailable";
 	retryAt: number;
+	problem: string;
 	masterUrl: string | null;
 	variants: TTVABRecordingVariant[];
 	lookup: Promise<void> | null;
