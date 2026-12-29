@@ -78,6 +78,14 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.6 - 2026-12-30
+
+- **Channel Recordings** - Generate Log now shows when the player received a channel recording during a break. The summary could say the recording was never used.
+- **Ad Timing** - The log now shows when Twitch last listed an ad, even if the stream had already resumed in the same playlist.
+- **Late Streams** - The log now catches delays on low-latency streams.
+- **Stream Recovery** - An older playlist could make the log say new video had arrived. It now waits for the stream to advance.
+- **Ad Warnings** - A recent warning no longer hides a more serious error in the log.
+
 ### v55.0.5 - 2026-12-30
 
 - **Frozen Video at the Start of Some Breaks** - An ad-free stream can get ads of its own before it was ever shown. The video could then stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out.
@@ -86,13 +94,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 ### v55.0.4 - 2026-12-29
 
 - **Frozen Video at the Start of Breaks** - When every stream has ads at first, the video could stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out, so the player keeps running while the extension goes on looking for an ad-free stream. Breaks with an ad-free stream play as before.
-
-### v55.0.3 - 2026-12-29
-
-- **Repeated Video on Some Channels** - Twitch lists the video of a few channels in an unusual way. When the extension changed streams during an ad break there, almost half a minute of video could play again and leave you that far behind live. It now continues where the video was.
-- **Freezes After Breaks on These Channels** - A quality change shortly after such a break could stop the video for several seconds. It now plays on.
-- **Frozen Video in Hidden Tabs** - After an ad break, the video in a hidden tab could start and stop hundreds of times and sometimes stay frozen until you came back. It now starts once and keeps playing.
-- **Sound in Muted Background Tabs** - With "Mute Invisible Player" from BetterTTV turned on, a hidden tab could start playing sound after an ad break. It now stays muted until you return to it. ([#141](https://github.com/GosuDRM/TTV-AB/issues/141))
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
