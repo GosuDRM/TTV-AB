@@ -12797,6 +12797,8 @@ describe("injected worker ad playlist validation", () => {
 			let ads = false;
 			let lookups = 0;
 			const checks: number[] = [];
+			const nativeSegments: number[] = [];
+			let segmentsAtLastCheck = 0;
 			const tails: number[] = [];
 			let inFlight = 0;
 			let maxInFlight = 0;
@@ -12885,6 +12887,11 @@ describe("injected worker ad playlist validation", () => {
 						6,
 						ads ? "stitched-ad" : "live",
 					);
+					if (url.href === variantUrl) {
+						nativeSegments.push(Math.floor(elapsed() / 2000));
+						if (options?.redirect === "error")
+							segmentsAtLastCheck = nativeSegments.length;
+					}
 					if (downloads && !ads && url.href === variantUrl)
 						return Object.defineProperty(
 							new Response(
@@ -13020,6 +13027,7 @@ describe("injected worker ad playlist validation", () => {
 						Array.from({ length: 585 - 494 }, (_, index) => 494 + index),
 					);
 				ads = false;
+				nativeSegments.length = 0;
 				expect(checks).toHaveLength(0);
 				Object.assign(runtime.scope.__TTVAB_STATE__ as object, {
 					ServesPagePlayer: pagePolls,
@@ -13041,7 +13049,10 @@ describe("injected worker ad playlist validation", () => {
 					pagePolls ? [] : [{ id: 1, funcName: "setVisible", args: [true] }],
 				);
 				if (pagePolls) {
-					expect(checks).toHaveLength(6);
+					expect(
+						new Set(nativeSegments.slice(0, segmentsAtLastCheck)).size,
+					).toBe(7);
+					expect(checks.length).toBeLessThanOrEqual(6);
 					expect(
 						tails.some(
 							(time) => time > cleanStart + 8000 && time < cleanStart + 10000,
@@ -14376,7 +14387,7 @@ describe("injected worker ad playlist validation", () => {
 		const nativeUrl = "https://video-weaver.example.ttvnw.net/native.m3u8";
 		const lowUrl = "https://edge.example/autoplay/index.m3u8";
 		const start = Date.parse("2026-10-12T03:45:24.423Z");
-		const control = { ad: false, fresh: false, nativeFetches: 0 };
+		const control = { ad: false, fresh: false, nativeFetches: 0, tokenDelay };
 		const media = (backup: boolean) => {
 			const offset = backup && control.fresh ? 1 : 0;
 			return [
@@ -14399,7 +14410,7 @@ describe("injected worker ad playlist validation", () => {
 				if (injected) return injected;
 				if (url.hostname === "gql.twitch.tv") {
 					const type = JSON.parse(String(options?.body)).variables.playerType;
-					await new Promise((resolve) => setTimeout(resolve, tokenDelay));
+					await new Promise((resolve) => setTimeout(resolve, control.tokenDelay));
 					return Response.json({
 						data: {
 							streamPlaybackAccessToken: { signature: "test", value: type },
@@ -14551,6 +14562,85 @@ describe("injected worker ad playlist validation", () => {
 			expect(f.state.PinnedBackupPlayerType).toBe("autoplay");
 			await vi.advanceTimersByTimeAsync(2000);
 		}
+
+		const sourceUrl = (type: string | null) =>
+			`https://edge.example/source/${type}/index.m3u8`;
+		const sourceWithAds = (url: URL, f: AdStartWait) => {
+			if (!f.control.ad) return undefined;
+			if (url.hostname === "usher.ttvnw.net")
+				return new Response(
+					`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p60",CODECS="avc1.64002a,mp4a.40.2"\n${sourceUrl(url.searchParams.get("token"))}`,
+				);
+			if (!url.href.startsWith("https://edge.example/source/"))
+				return undefined;
+			return new Response(
+				[
+					"#EXTM3U",
+					"#EXT-X-TARGETDURATION:5",
+					"#EXT-X-MEDIA-SEQUENCE:697",
+					'#EXT-X-DATERANGE:ID="midroll",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+					"#EXTINF:4.167,Amazon|1",
+					"https://edge.example/stitched-ad-697.ts",
+				].join("\n"),
+			);
+		};
+
+		it.each([400, 700, 1000])(
+			"starts the silent hold before the player runs dry once the first sources have ads too (%s ms per source)",
+			async (sourceDelay) => {
+				const f = setup(async (url, options, wait) => {
+					if (wait.control.ad && url.hostname === "usher.ttvnw.net")
+						await delayed(sourceDelay, options?.signal);
+					return sourceWithAds(url, wait);
+				});
+				f.control.tokenDelay = 0;
+				try {
+					await startBreak(f);
+					const first = await timePoll(f, 3500);
+					expect(first.served).toBe("hold");
+					expect(first.elapsed).toBeGreaterThanOrEqual(2400);
+				} finally {
+					f.harness.restore();
+					vi.clearAllTimers();
+				}
+			},
+		);
+
+		it("keeps waiting for a slow ad-free source while only the 360p has had ads", async () => {
+			const siteUrl = sourceUrl("site");
+			const f = setup(async (url, options, wait) => {
+				if (
+					wait.control.ad &&
+					url.hostname === "usher.ttvnw.net" &&
+					url.searchParams.get("token") === "site"
+				)
+					await delayed(3200, options?.signal);
+				if (url.href !== siteUrl) return sourceWithAds(url, wait);
+				return new Response(
+					[
+						"#EXTM3U",
+						"#EXT-X-TARGETDURATION:5",
+						"#EXT-X-MEDIA-SEQUENCE:691",
+						"#EXT-X-DISCONTINUITY-SEQUENCE:0",
+						`#EXT-X-PROGRAM-DATE-TIME:${new Date(Date.parse("2026-10-12T03:45:24.423Z") + 4167).toISOString()}`,
+						...Array.from({ length: 7 }, (_, index) => [
+							"#EXTINF:4.167,live",
+							`https://edge.example/backup-${691 + index}.ts`,
+						]).flat(),
+					].join("\n"),
+				);
+			});
+			f.control.tokenDelay = 0;
+			try {
+				await startBreak(f);
+				const first = await timePoll(f, 4800);
+				expect(first.served).toBe("backup");
+				expect(first.elapsed).toBeGreaterThan(3000);
+			} finally {
+				f.harness.restore();
+				vi.clearAllTimers();
+			}
+		});
 
 		it.each<[string, (attempt: number) => Response | undefined]>([
 			[

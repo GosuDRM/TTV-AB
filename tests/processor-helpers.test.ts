@@ -14582,6 +14582,89 @@ describe("_getAdStartBackupWaitDeadline (bounded backup wait before the first ho
 		expect(deadline()(eligibleInfo(overrides), media(6))).toBe(0);
 	});
 
+	const signedIn = "OAuth abcdefghij0123456789abcd";
+	it.each([
+		["the 360p and one full-quality source", ["autoplay", "site"], 102500],
+		["only the 360p", ["autoplay"], 106000],
+		["full-quality sources only", ["site", "embed", "popout"], 106000],
+		[
+			"two sources of a signed-in viewer",
+			["autoplay", "site"],
+			106000,
+			{},
+			signedIn,
+		],
+		[
+			"three sources of a signed-in viewer",
+			["autoplay", "site", "channel_home_live"],
+			102500,
+			{},
+			signedIn,
+		],
+		[
+			"two sources after an ad-free one in this break",
+			["autoplay", "site"],
+			106000,
+			{ LastCleanBackupAt: 100500 },
+		],
+		[
+			"two sources before the ads came back",
+			["autoplay", "site"],
+			110000,
+			{ _AdReentryStartedAt: 104000 },
+		],
+	])(
+		"stops waiting early only once the first sources have ads too: %s",
+		(_label, types, expected, overrides = {}, authorization = null) => {
+			(g.__TTVAB_STATE__ as Record<string, unknown>).AuthorizationHeader =
+				authorization;
+			expect(
+				deadline()(
+					eligibleInfo({
+						LoggedBackupAdsByType: new Set(types),
+						...overrides,
+					}),
+					media(6),
+				),
+			).toBe(expected);
+		},
+	);
+
+	it.each([
+		["a silent hold fits it", "avc1.64002a", 102500],
+		["no silent hold fits it", "vp09.00.41.08", 106000],
+	])(
+		"stops waiting early for media with an initialization map only when %s",
+		(_label, codec, expected) => {
+			const url = "https://edge.example/native.m3u8";
+			const variant = { RawResolution: "1920x1080", Codecs: codec, Url: url };
+			expect(
+				deadline()(
+					eligibleInfo({
+						LoggedBackupAdsByType: new Set(["autoplay", "site"]),
+						ResolutionList: [variant],
+						Urls: { [url]: variant },
+					}),
+					media(6).replace(
+						"#EXT-X-MEDIA-SEQUENCE",
+						'#EXT-X-MAP:URI="init.mp4"\n#EXT-X-MEDIA-SEQUENCE',
+					),
+				),
+			).toBe(expected);
+		},
+	);
+
+	it("never waits longer than one target duration when the first sources have ads", () => {
+		expect(
+			deadline()(
+				eligibleInfo({
+					LoggedBackupAdsByType: new Set(["autoplay", "site"]),
+				}),
+				media(2),
+			),
+		).toBe(102000);
+	});
+
 	it("waits for media with an initialization map even when no silent hold fits it, but not with blocking off", () => {
 		expect(
 			deadline()(

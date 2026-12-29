@@ -9721,6 +9721,16 @@ function _getLiveCatchUpWindowMs(text) {
 	);
 }
 
+function _haveFirstBackupsAds(info: TTVABStreamInfo) {
+	const adMarkedTypes = info.LoggedBackupAdsByType;
+	return Boolean(
+		adMarkedTypes?.has("autoplay") &&
+			adMarkedTypes.size >= (_hasSignedInViewerAuthorization() ? 3 : 2) &&
+			!info._AdReentryStartedAt &&
+			!(Number(info.LastCleanBackupAt) >= info.VisibleAdStartedAt),
+	);
+}
+
 function _getAdStartBackupWaitDeadline(info: TTVABStreamInfo, text) {
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
 	if (
@@ -9740,9 +9750,13 @@ function _getAdStartBackupWaitDeadline(info: TTVABStreamInfo, text) {
 		)
 	)
 		return 0;
+	const catchUpWindowMs = _getLiveCatchUpWindowMs(text);
 	return (
 		Math.max(cycleStartedAt, Number(info._AdReentryStartedAt) || 0) +
-		_getLiveCatchUpWindowMs(text)
+		(_haveFirstBackupsAds(info) &&
+		(!text.includes("#EXT-X-MAP:") || _canHoldMappedLiveMedia(info))
+			? Math.min(catchUpWindowMs, _LOST_BACKUP_HOLD_DELAY_MS)
+			: catchUpWindowMs)
 	);
 }
 

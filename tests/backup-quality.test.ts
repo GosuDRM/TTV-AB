@@ -1548,17 +1548,17 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		);
 
 	it.each([
-		[false, 2, true],
-		[true, 2, true],
-		[false, 6, true],
-		[true, 6, true],
-		[false, 2, false],
-		[true, 2, false],
-		[false, 6, false],
-		[true, 6, false],
+		[false, 2, true, 2000],
+		[true, 2, true, 2000],
+		[false, 6, true, 4000],
+		[true, 6, true, 6000],
+		[false, 2, false, 2000],
+		[true, 2, false, 2000],
+		[false, 6, false, 4000],
+		[true, 6, false, 6000],
 	] as const)(
-		"bounds the first hold during an all-ad midroll with fallback disabled=%s, target=%i s, fresh native bridge=%s",
-		async (disabled, target, bridge) => {
+		"bounds the first hold during an all-ad midroll with fallback disabled=%s, target=%i s, fresh native bridge=%s to %i ms",
+		async (disabled, target, bridge, holdAfterMs) => {
 			const f = setupFullMidroll(disabled, 500);
 			const url = nativeUrl(1080);
 			const native = [
@@ -1611,8 +1611,8 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			expect(output).toContain(hold);
 			expect(output).not.toContain("stitched-ad");
 			expect(f.maxInFlight()).toBe(1);
-			expect(elapsed).toBeGreaterThanOrEqual(target * 1000 - 250);
-			expect(elapsed).toBeLessThanOrEqual(target * 1000 + 250);
+			expect(elapsed).toBeGreaterThanOrEqual(holdAfterMs - 250);
+			expect(elapsed).toBeLessThanOrEqual(holdAfterMs + 250);
 		},
 	);
 
