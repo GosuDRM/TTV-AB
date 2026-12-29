@@ -3970,6 +3970,7 @@ function _noteNativePlaylistProgress(
 	const now = Date.now();
 	const key = `${Number(info.VisibleAdStartedAt) || 0}|${url}`;
 	const progress = _NativePlaylistProgress.get(info);
+	if (progress?.key === key && sequence < progress.sequence) return;
 	if (progress?.key !== key || progress.sequence !== sequence) {
 		_NativePlaylistProgress.set(info, {
 			key,
@@ -4156,8 +4157,9 @@ function _noteLateBroadcast(
 		longestPollGap: 0,
 	});
 	if (progress?.key !== key || sequence < progress.sequence) return;
-	const segmentMs =
-		(Number(text.match(/#EXTINF:([\d.]+)[^#]*$/)?.[1]) || 0) * 1000;
+	const lastSegment = text.lastIndexOf("\n#EXTINF:");
+	if (lastSegment < 0) return;
+	const segmentMs = Number.parseFloat(text.slice(lastSegment + 9)) * 1000;
 	const waited = now - progress.since;
 	if (
 		segmentMs > 0 &&
@@ -4200,24 +4202,28 @@ function _logLongAdBreak(info: Partial<TTVABStreamInfo>, nativeText: string) {
 
 const _SERVED_AD_LOG_INTERVAL_MS = 30000;
 const _SAFE_SEGMENTS_AFTER_ADS = 3;
-const _ServedAdLogs = new WeakMap<object, number>();
+const _ServedAdLogs = new WeakMap<object, { at: number; error: boolean }>();
 
 function _warnAboutServedAds(info: Partial<TTVABStreamInfo>, text: string) {
 	const segments = [...text.matchAll(/^#EXTINF:[\d.]+,([^\r\n]*)/gm)].map(
 		(match) => match[1] !== "" && !match[1].startsWith("live"),
 	);
 	const adSegments = segments.filter(Boolean).length;
+	if (adSegments === 0) return;
+	const following = segments.length - 1 - segments.lastIndexOf(true);
+	const error = following < _SAFE_SEGMENTS_AFTER_ADS;
 	const now = Date.now();
+	const previous = _ServedAdLogs.get(info);
 	if (
-		adSegments === 0 ||
-		now - (_ServedAdLogs.get(info) || 0) < _SERVED_AD_LOG_INTERVAL_MS
+		previous &&
+		now - previous.at < _SERVED_AD_LOG_INTERVAL_MS &&
+		(previous.error || !error)
 	)
 		return;
-	_ServedAdLogs.set(info, now);
-	const following = segments.length - 1 - segments.lastIndexOf(true);
+	_ServedAdLogs.set(info, { at: now, error });
 	_log(
 		`[Break] ads in the playlist given to the player ${_normalizeMediaKey(info.MediaKey)} cycle ${Math.max(0, Number(info.VisibleAdStartedAt) || 0)}: ${adSegments} ad segment${adSegments === 1 ? "" : "s"} with ${following} of the stream after ${adSegments === 1 ? "it" : "them"}, served as ${info._LastServedPlaylistKind || "unknown"}`,
-		following < _SAFE_SEGMENTS_AFTER_ADS ? "error" : "warning",
+		error ? "error" : "warning",
 	);
 }
 
@@ -6301,7 +6307,8 @@ function _logPlaylistContinuity(
 			? "hold"
 			: !metadata
 				? "native"
-				: _C?.PLAYER_TYPES?.includes(metadata.playerType)
+				: metadata.playerType === _RECORDING_BACKUP_TYPE ||
+						_C?.PLAYER_TYPES?.includes(metadata.playerType)
 					? _describeBackupSource(metadata)
 					: "backup";
 		_flushSegmentSwitchWatch();
@@ -6941,6 +6948,7 @@ function _noteAdSegmentEvidence(
 	info: Partial<TTVABStreamInfo>,
 	text,
 	rejectedBackup = false,
+	isRepeatedPlaylist = false,
 ) {
 	const cycleStartedAt = Math.max(0, Number(info?.VisibleAdStartedAt) || 0);
 	if (
@@ -6973,12 +6981,13 @@ function _noteAdSegmentEvidence(
 		evidence.markedNative++;
 		if (hasAdSegments) evidence.nativeWithAdSegments++;
 		evidence.adAttributes ||= _describeListedAdAttributes(text);
-		evidence.lastListedAt = Date.now();
-		for (const { startsAt, roll, position, length, duration } of _readListedAds(
-			text,
-		))
-			if (evidence.ads.size < 20)
-				evidence.ads.set(startsAt, { roll, position, length, duration });
+		if (!isRepeatedPlaylist) {
+			const ads = _readListedAds(text);
+			if (ads.length) evidence.lastListedAt = Date.now();
+			for (const { startsAt, roll, position, length, duration } of ads)
+				if (evidence.ads.size < 20)
+					evidence.ads.set(startsAt, { roll, position, length, duration });
+		}
 		const listedPod = _getListedAdPod(text);
 		const podStartsAt = listedPod?.podStartsAt || 0;
 		const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);
@@ -10849,6 +10858,7 @@ async function _processM3U8Attempt(
 ) {
 	const initialInfo = _getStreamInfoForPlaylist(url);
 	initialInfo?._RecordingBackup?.checkController?.abort();
+	const nativeText = text;
 	text = _releaseFinishedNativeAdBlock(
 		initialInfo,
 		requestStartContext?.playlistSourceUrl || url,
@@ -10991,6 +11001,7 @@ async function _processM3U8Attempt(
 				requestStartContext?.includeCachedAdSegments,
 		),
 		isRepeatedPlaylist: requestStartContext?.isRepeatedPlaylist === true,
+		releasedAdBlock: text !== nativeText,
 		responseDeadlineAt: initialHasEnhancedDecoderOwner ? Date.now() + 10000 : 0,
 		awaitAdStartBackup: awaitAdStartBackup === true,
 		verifiedMidrollBackup: false,
@@ -11848,6 +11859,14 @@ async function _processM3U8Core(
 	);
 
 	if (!isBackupUrl) {
+		if (
+			requestAdContext?.releasedAdBlock &&
+			!requestAdContext.isRepeatedPlaylist
+		) {
+			const evidence = _AdSegmentEvidence.get(info);
+			if (evidence && evidence.cycleStartedAt === info.VisibleAdStartedAt)
+				evidence.lastListedAt = Date.now();
+		}
 		if (isExactCurrentNativeVariant) _reportLiveStreamStatus(info, text);
 		_logClientSideAdSlots(info, text);
 	}
@@ -12180,7 +12199,12 @@ async function _processM3U8Core(
 		ensureVisibleAdCycle();
 	}
 	if (hasAds && !isBackupUrl) {
-		_noteAdSegmentEvidence(info, text);
+		_noteAdSegmentEvidence(
+			info,
+			text,
+			false,
+			requestAdContext?.isRepeatedPlaylist,
+		);
 		const exactAdPlaylistUrl = exactRequestUrl;
 		const adMediaKey = _normalizeMediaKey(info.MediaKey);
 		const adCycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
