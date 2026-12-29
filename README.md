@@ -80,7 +80,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ### v55.0.5 - 2026-12-30
 
-- **Clearer Logs** - Generate Log now shows how long the screen was blank during a break and whether a channel recording could have replaced it. It also says when Twitch's own stream stands still and delays the return after a break.
+- **Clearer Logs** - Generate Log now shows how long the screen was blank during a break and whether a channel recording could have replaced it. It also notes player errors, a frozen page, slow answers from Twitch, late streams, the length of each ad and new entries in Twitch's playlists.
 
 ### v55.0.4 - 2026-12-29
 
