@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.5 - 2026-12-30
+
+- **Clearer Logs** - Generate Log now shows how long the screen was blank during a break and whether a channel recording could have replaced it. It also says when Twitch's own stream stands still and delays the return after a break.
+
 ### v55.0.4 - 2026-12-29
 
 - **Frozen Video at the Start of Breaks** - When every stream has ads at first, the video could stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out, so the player keeps running while the extension goes on looking for an ad-free stream. Breaks with an ad-free stream play as before.
@@ -88,13 +92,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Freezes After Breaks on These Channels** - A quality change shortly after such a break could stop the video for several seconds. It now plays on.
 - **Frozen Video in Hidden Tabs** - After an ad break, the video in a hidden tab could start and stop hundreds of times and sometimes stay frozen until you came back. It now starts once and keeps playing.
 - **Sound in Muted Background Tabs** - With "Mute Invisible Player" from BetterTTV turned on, a hidden tab could start playing sound after an ad break. It now stays muted until you return to it. ([#141](https://github.com/GosuDRM/TTV-AB/issues/141))
-
-### v55.0.2 - 2026-12-27
-
-- **Blank Screens When Twitch Does Not Answer** - If Twitch left requests for ad-free streams unanswered during a break, the screen could stay blank although an ad-free stream was already available. The extension now plays that stream and changes to full quality once it is ready.
-- **Full Quality Held Back** - With nothing else to show, an ad-free stream in full quality could still wait several seconds for a low-quality one that did not answer. It now waits one second at most.
-- **Blank Screens in the Middle of Breaks** - If Twitch briefly stopped answering for the ad-free stream, the screen could turn blank although the player still had video left to play. The extension now gives the stream up to 1.5 seconds longer to come back in that case.
-- **Clearer Logs** - Generate Log now tells an unanswered request from a refused one and says why an ad-free stream was lost during a break.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

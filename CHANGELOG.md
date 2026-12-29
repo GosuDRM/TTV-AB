@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [55.0.5] - 2026-12-30
+
+Changed
+
+- **Clearer Logs** - Generate Log now shows how long the screen was blank during a break and whether a channel recording could have replaced it. It also says when Twitch's own stream stands still and delays the return after a break.
+
 ## [55.0.4] - 2026-12-29
 
 Fixed
