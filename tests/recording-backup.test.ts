@@ -578,13 +578,15 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 			"no recording",
 			{ archive: null },
 			"[Recovery] The channel is not recording this stream, so ad breaks without an ad-free stream keep the empty hold",
+			"none",
 		],
 		[
 			"a subscriber-only recording",
 			{ masterStatus: 403 },
 			"[Recovery] The channel's recording is for subscribers only, so ad breaks without an ad-free stream keep the empty hold",
+			"subscribers only",
 		],
-	])("keeps the empty hold with %s", async (_label, options, message) => {
+	])("keeps the empty hold with %s", async (_label, options, message, status) => {
 		const f = setup(options);
 		await f.start();
 		f.recording.segments = 110;
@@ -597,6 +599,19 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 		expect(f.requests.some((request) => request.url === recordingUrl)).toBe(
 			false,
 		);
+		f.info.VisibleAdStartedAt = 0;
+		f.context._recordAdBreakStep(
+			f.info,
+			f.info._PlaylistContinuityDiagnostics,
+			"native 1920x1080",
+		);
+		expect(
+			f.messages().filter((entry) => entry.startsWith("[Break] empty hold ")),
+		).toEqual([
+			expect.stringMatching(
+				new RegExp(`: 6\\.0s in 1 part; channel recording: ${status}$`),
+			),
+		]);
 	});
 
 	it("refuses a recording whose container differs from the stream", async () => {

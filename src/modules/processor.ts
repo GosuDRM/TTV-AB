@@ -2871,6 +2871,12 @@ function _advanceExactNativeRecoveryCandidate(
 		_resetNativeRecoveryCandidateState(info);
 		return "pending";
 	}
+	_noteNativePlaylistProgress(
+		info,
+		exactCandidateUrl,
+		candidateText,
+		mediaSequence,
+	);
 	const previousMediaSequence =
 		info.NativeRecoveryCandidateLastMediaSequence != null &&
 		Number.isFinite(Number(info.NativeRecoveryCandidateLastMediaSequence))
@@ -3947,6 +3953,47 @@ function _noteNativeReturnWait(info: Partial<TTVABStreamInfo>, reason) {
 	if (wait.loggedReasons.has(reason) || wait.loggedReasons.size >= 8) return;
 	wait.loggedReasons.add(reason);
 	_log(`[Trace] Native return waiting: ${reason}`, "info");
+}
+
+const _NATIVE_STANDSTILL_LOG_MS = 10000;
+const _NativePlaylistProgress = new WeakMap<
+	object,
+	{ key: string; sequence: number; since: number; logged: boolean }
+>();
+
+function _noteNativePlaylistProgress(
+	info: Partial<TTVABStreamInfo>,
+	url: string,
+	text: string,
+	sequence: number,
+) {
+	const now = Date.now();
+	const key = `${Number(info.VisibleAdStartedAt) || 0}|${url}`;
+	const progress = _NativePlaylistProgress.get(info);
+	if (progress?.key !== key || progress.sequence !== sequence) {
+		_NativePlaylistProgress.set(info, {
+			key,
+			sequence,
+			since: now,
+			logged: false,
+		});
+		if (progress?.key === key && progress.logged)
+			_log(
+				`[Trace] Twitch's own playlist lists new segments again after ${((now - progress.since) / 1000).toFixed(1)}s (newest ${sequence})`,
+				"info",
+			);
+		return;
+	}
+	const waited = now - progress.since;
+	if (progress.logged || waited < _NATIVE_STANDSTILL_LOG_MS) return;
+	progress.logged = true;
+	const newestLive = [..._readLiveSegmentNumbers(text.split("\n")).values()].at(
+		-1,
+	);
+	_log(
+		`[Trace] Twitch's own playlist has listed nothing new for ${(waited / 1000).toFixed(1)}s, so the return waits (newest ${sequence}, live number ${newestLive ?? "unknown"})`,
+		"info",
+	);
 }
 
 function _getNativeReturnWait(info: Partial<TTVABStreamInfo>) {
@@ -6294,6 +6341,16 @@ function _logAdBreakSummary(
 		`[Break] ${outcome} ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}${timeline.rollType ? ` (${timeline.rollType})` : ""}: ${path || "no media served"}${timeline.dropped > 0 ? ` (${timeline.dropped} earlier steps omitted)` : ""}${timeline.nativeReturn ? `; native return by ${timeline.nativeReturn}` : ""}; ${measuredSummary}`,
 		"info",
 	);
+	const holds = timeline.steps.flatMap((step, index, steps) =>
+		step.source === "hold" && !(timeline.dropped && index === 0)
+			? [(steps[index + 1]?.at ?? Date.now()) - step.at]
+			: [],
+	);
+	if (holds.length > 0)
+		_log(
+			`[Break] empty hold ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: ${timeline.dropped ? "at least " : ""}${(holds.reduce((sum, hold) => sum + hold, 0) / 1000).toFixed(1)}s in ${holds.length} part${holds.length === 1 ? "" : "s"}; channel recording: ${_describeRecordingUse(info, timeline)}`,
+			"info",
+		);
 	const pictureByPicture = _PictureByPictureEvidence.get(info);
 	if (pictureByPicture?.cycleStartedAt === timeline.cycleStartedAt) {
 		_PictureByPictureEvidence.delete(info);
@@ -6354,6 +6411,23 @@ function _logAdBreakSummary(
 		`[Break] replacement ad pods ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt} (ad/pod length, ad duration, pod start vs Twitch's stream): ${pods.entries.map(describe).join("; ")}${pods.omitted > 0 ? `; ${pods.omitted} more not listed` : ""}`,
 		"info",
 	);
+}
+
+function _describeRecordingUse(
+	info: Partial<TTVABStreamInfo>,
+	timeline: TTVABAdBreakTimeline,
+) {
+	if (
+		timeline.steps.some((step) => step.source.startsWith(_RECORDING_BACKUP_TYPE))
+	)
+		return "played";
+	const record = info._RecordingBackup;
+	if (record?.cycleStartedAt !== timeline.cycleStartedAt)
+		return "not looked for";
+	if (record.failedCycleStartedAt === timeline.cycleStartedAt)
+		return "not usable in this break";
+	if (record.state === "unavailable") return record.problem;
+	return record.state === "ready" ? "found but not reached" : "not found yet";
 }
 
 const _REPLACEMENT_AD_POD_ENTRY_LIMIT = 16;
@@ -14401,6 +14475,7 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 			waitingForSearch: null,
 			state: "pending",
 			retryAt: 0,
+			problem: "",
 			masterUrl: null,
 			variants: [],
 			lookup: null,
@@ -14674,9 +14749,10 @@ function _startRecordingBackupLookup(
 	const current = _captureRecordingContext(info, record);
 	const signal = info._AdCycleRequestController?.signal;
 	const channel = info.ChannelName;
-	const settle = (retryMs, message, level = "info") => {
+	const settle = (retryMs, problem: string, message, level = "info") => {
 		record.state = "unavailable";
 		record.retryAt = Date.now() + retryMs;
+		record.problem = problem;
 		_log(`[Recovery] ${message}`, level);
 	};
 	record.lookup = (async () => {
@@ -14691,12 +14767,14 @@ function _startRecordingBackupLookup(
 		if (videoId === null)
 			return settle(
 				60000,
+				"lookup failed",
 				"Could not look up the channel's recording; trying again in a minute",
 				"warning",
 			);
 		if (!videoId)
 			return settle(
 				600000,
+				"none",
 				"The channel is not recording this stream, so ad breaks without an ad-free stream keep the empty hold",
 			);
 		const tokenResponse = await _getToken(
@@ -14719,6 +14797,7 @@ function _startRecordingBackupLookup(
 		if (!token?.value || !token?.signature)
 			return settle(
 				tokenResponse.status === 200 ? 600000 : 60000,
+				"no access",
 				`Twitch did not give access to the channel's recording (HTTP ${tokenResponse.status})`,
 				"warning",
 			);
@@ -14745,10 +14824,12 @@ function _startRecordingBackupLookup(
 			return masterResponse.status === 403
 				? settle(
 						600000,
+						"subscribers only",
 						"The channel's recording is for subscribers only, so ad breaks without an ad-free stream keep the empty hold",
 					)
 				: settle(
 						60000,
+						`HTTP ${masterResponse.status}`,
 						`The channel's recording did not load (HTTP ${masterResponse.status})`,
 						"warning",
 					);
@@ -14760,6 +14841,7 @@ function _startRecordingBackupLookup(
 		if (!variants.length)
 			return settle(
 				600000,
+				"no compatible quality",
 				"The channel's recording has no compatible quality",
 				"warning",
 			);
@@ -14776,6 +14858,7 @@ function _startRecordingBackupLookup(
 			if (current())
 				settle(
 					60000,
+					"lookup failed",
 					`Could not load the channel's recording: ${error?.message ?? String(error)}`,
 					"warning",
 				);
@@ -14921,9 +15004,10 @@ function _pollRecordingBackupPlaylist(
 		return null;
 	record.polledAt = Date.now();
 	const current = _captureRecordingContext(info, record);
-	const expire = () => {
+	const expire = (problem: string) => {
 		record.state = "unavailable";
 		record.retryAt = Date.now() + 60000;
+		record.problem = problem;
 		record.variant = null;
 		record.baseUrl = null;
 		record.text = null;
@@ -14941,7 +15025,7 @@ function _pollRecordingBackupPlaylist(
 			if (!response || !current() || record.variant !== variant) return;
 			const { text, baseUrl } = response;
 			if (/^#EXT-X-ENDLIST\b/m.test(text)) {
-				expire();
+				expire("ended");
 				return;
 			}
 			record.baseUrl = baseUrl;
@@ -14973,7 +15057,7 @@ function _pollRecordingBackupPlaylist(
 				record.variant !== variant
 			)
 				return;
-			expire();
+			expire("failed to load");
 			_log(
 				"[Recovery] The channel's recording could not be loaded (network or access error); trying again in a minute",
 				"warning",

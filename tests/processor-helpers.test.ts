@@ -9135,6 +9135,67 @@ describe("_isAdEndStable (escalating confirmation)", () => {
 		},
 	);
 
+	it("reports once when Twitch's own playlist lists nothing new and when it goes on", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		const previousLog = g._log;
+		const messages: string[] = [];
+		g._log = (message: string) => {
+			messages.push(String(message));
+		};
+		const url =
+			"https://video-weaver.example.ttvnw.net/v1/playlist/native.m3u8?token=player";
+		const info = makePendingInfo({
+			ExpectedAdPodLength: 1,
+			ObservedAdPodIds: new Set(["stitched-ad-1"]),
+			VisibleAdStartedAt: 100000,
+			IsShowingAd: false,
+			IsHoldingBackupAfterAd: true,
+		});
+		ownExactNativeUrl(info, url);
+		activateExactAdCycle(info, 100000);
+		const poll = (at: number, text: string) => {
+			vi.setSystemTime(at);
+			T<(...args: unknown[]) => string>("_advanceExactNativeRecoveryCandidate")(
+				info,
+				text,
+				url,
+				true,
+				String(info.MediaKey),
+				100000,
+			);
+		};
+		const waits = () =>
+			messages.filter((message) => message.includes("own playlist"));
+		const numbered = (sequence: number) =>
+			makePlaylist(sequence, 3).replace(
+				"#EXTINF:",
+				"#EXT-X-TWITCH-LIVE-SEQUENCE:11\n#EXTINF:",
+			);
+		try {
+			poll(200000, numbered(1593));
+			poll(202000, numbered(1594));
+			for (let at = 204000; at < 212000; at += 2000) poll(at, numbered(1594));
+			expect(waits()).toEqual([]);
+			for (let at = 212000; at < 230000; at += 2000) poll(at, numbered(1594));
+			expect(waits()).toEqual([
+				"[Trace] Twitch's own playlist has listed nothing new for 10.0s, so the return waits (newest 1596, live number 13)",
+			]);
+			poll(230000, numbered(1595));
+			poll(232000, numbered(1596));
+			expect(waits().slice(1)).toEqual([
+				"[Trace] Twitch's own playlist lists new segments again after 28.0s (newest 1597)",
+			]);
+			for (let at = 234000; at < 243000; at += 2000)
+				poll(at, makePlaylist(1596, 3));
+			expect(waits()).toHaveLength(3);
+			expect(waits()[2]).toContain("(newest 1598, live number unknown)");
+		} finally {
+			g._log = previousLog;
+			vi.useRealTimers();
+		}
+	});
+
 	it("restarts the hold proof when ads return after a complete pod's visible proof", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(200000);
@@ -11121,6 +11182,105 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			);
 		} finally {
 			g._log = previousLog;
+		}
+	});
+
+	it("adds up the empty hold of a break and says what became of the recording", () => {
+		const log = vi.fn();
+		const previousLog = g._log;
+		const now = vi.spyOn(Date, "now");
+		g._log = log;
+		const holds = () =>
+			log.mock.calls
+				.map(([message]) => String(message))
+				.filter((message) => message.startsWith("[Break] empty hold "));
+		const runBreak = (
+			steps: [number, string][],
+			recording: Record<string, unknown> | null,
+			ending = "native 1920x1080",
+		) => {
+			log.mockClear();
+			const info = makeInfo({
+				MediaType: "live",
+				MediaKey: "live:testchannel",
+				VisibleAdStartedAt: 5000,
+				_RecordingBackup: recording,
+			});
+			const diagnostics = {
+				nextSourceId: 0,
+				nextRequestId: 0,
+				sources: new Map(),
+			};
+			const record =
+				T<(info: unknown, state: unknown, source: string) => void>(
+					"_recordAdBreakStep",
+				);
+			for (const [at, source] of steps) {
+				now.mockReturnValue(at);
+				record(info, diagnostics, source);
+			}
+			info.VisibleAdStartedAt = ending.startsWith("native") ? 0 : 60000;
+			now.mockReturnValue(40000);
+			record(info, diagnostics, ending);
+			return holds();
+		};
+		const line = (rest: string) => [
+			`[Break] empty hold live:testchannel cycle 5000: ${rest}`,
+		];
+		const recording = (fields: Record<string, unknown>) => ({
+			cycleStartedAt: 5000,
+			failedCycleStartedAt: 0,
+			state: "unavailable",
+			problem: "subscribers only",
+			...fields,
+		});
+		try {
+			expect(runBreak([[7000, "autoplay 640x360"]], recording({}))).toEqual([]);
+			const twice: [number, string][] = [
+				[7000, "hold"],
+				[20000, "autoplay 640x360"],
+				[29500, "hold"],
+			];
+			for (const [fields, status] of [
+				[{}, "subscribers only"],
+				[{ state: "ready" }, "found but not reached"],
+				[{ state: "pending" }, "not found yet"],
+				[{ failedCycleStartedAt: 5000 }, "not usable in this break"],
+				[{ cycleStartedAt: 1000 }, "not looked for"],
+			] as const)
+				expect(runBreak(twice, recording(fields))).toEqual(
+					line(`23.5s in 2 parts; channel recording: ${status}`),
+				);
+			expect(runBreak(twice, null)).toEqual(
+				line("23.5s in 2 parts; channel recording: not looked for"),
+			);
+			expect(
+				runBreak(
+					[
+						[7000, "hold"],
+						[20000, "recording 1280x720"],
+					],
+					recording({ state: "ready" }),
+				),
+			).toEqual(line("13.0s in 1 part; channel recording: played"));
+			expect(runBreak(twice, null, "hold")).toEqual(
+				line("23.5s in 2 parts; channel recording: not looked for"),
+			);
+			const many = Array.from(
+				{ length: 14 },
+				(_, index): [number, string] => [
+					6000 + index * 1000,
+					index % 2 ? "autoplay 640x360" : "hold",
+				],
+			);
+			expect(runBreak(many, null)).toEqual(
+				line(
+					"at least 5.0s in 5 parts; channel recording: not looked for",
+				),
+			);
+		} finally {
+			g._log = previousLog;
+			now.mockRestore();
 		}
 	});
 

@@ -1724,7 +1724,7 @@ function _releaseFinishedAdBlock(
 	let liveStartsAt = 0;
 	const ads = new Map();
 	const finishedTags = new Set<number>();
-	const adMarkers = [];
+	const adMarkers: { time: number; name: string }[] = [];
 	let mediaSequence = -1;
 	let firstLiveSequence = 0;
 	let discontinuitySequence = 0;
@@ -1788,14 +1788,17 @@ function _releaseFinishedAdBlock(
 			) {
 				return refuse("an ad has no usable ID");
 			} else if (attrs.CLASS === "twitch-ad-quartile") {
-				adMarkers.push(startsAt);
+				adMarkers.push({ time: startsAt, name: "progress" });
 				finishedTags.add(index);
 			} else if (attrs.CLASS === "twitch-stream-source") {
 				if (!Number.isFinite(startsAt)) return refuse("a source has no date");
-				if (attrs["X-TV-TWITCH-STREAM-SOURCE"] === "live")
-					liveStartsAt = Math.max(liveStartsAt, startsAt);
+				const source = attrs["X-TV-TWITCH-STREAM-SOURCE"] || "";
+				if (source === "live") liveStartsAt = Math.max(liveStartsAt, startsAt);
 				else {
-					adMarkers.push(startsAt);
+					adMarkers.push({
+						time: startsAt,
+						name: `source ${source.match(/^[a-z_-]{1,24}/i)?.[0] || "unknown"}`,
+					});
 					finishedTags.add(index);
 				}
 			}
@@ -1876,14 +1879,17 @@ function _releaseFinishedAdBlock(
 		return refuse(
 			`the stream is dated ${((adEndsAt - liveStartsAt) / 1000).toFixed(1)}s before the ad's end`,
 		);
-	if (
-		adMarkers.some(
-			(time) =>
-				(!isPastAds && time >= liveStartsAt) ||
-				!listedAds.some((ad) => time >= ad.startsAt && time < ad.endsAt),
-		)
-	)
-		return refuse("another ad marker lies outside the listed ads");
+	const strayMarker = adMarkers.find(
+		({ time }) =>
+			(!isPastAds && time >= liveStartsAt) ||
+			!listedAds.some((ad) => time >= ad.startsAt && time < ad.endsAt),
+	);
+	if (strayMarker) {
+		const offset = (strayMarker.time - adEndsAt) / 1000;
+		return refuse(
+			`another ad marker lies outside the listed ads (${strayMarker.name}, ${Number.isFinite(offset) ? `${Math.abs(offset).toFixed(1)}s ${offset < 0 ? "before" : "after"} their end` : "undated"})`,
+		);
+	}
 	if (!(_isLatestListedAdPodComplete(listedAds) || listsCompletedPod))
 		return refuse("the last ad of the break is not listed");
 	let keepFrom = segments.length;

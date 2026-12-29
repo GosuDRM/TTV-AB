@@ -1986,7 +1986,14 @@ describe("_releaseFinishedAdBlock", () => {
 					"#EXT-X-TWITCH-PREFETCH:",
 					source(`START-DATE="${iso(1009000)}",`),
 				),
-				"another ad marker lies outside the listed ads",
+				"another ad marker lies outside the listed ads (source DCM, 3.0s after their end)",
+			],
+			[
+				change(
+					"#EXT-X-TWITCH-PREFETCH:",
+					`#EXT-X-DATERANGE:ID="quartile",CLASS="twitch-ad-quartile"\n#EXT-X-TWITCH-PREFETCH:`,
+				),
+				"another ad marker lies outside the listed ads (progress, undated)",
 			],
 			[
 				makeHeldAdPlaylist({ ads: [{ position: 0, length: 2, segments: 3 }] }),
