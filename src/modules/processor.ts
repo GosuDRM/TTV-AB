@@ -6604,6 +6604,13 @@ function _logAdBreakSummary(
 	)
 		return;
 	_ReplacementAdPodEvidence.delete(info);
+	_log(
+		`[Break] replacement ad pods ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt} (${_REPLACEMENT_AD_POD_LEGEND}): ${_describeReplacementAdPods(pods)}`,
+		"info",
+	);
+}
+
+function _describeReplacementAdPods(pods: TTVABReplacementAdPods) {
 	const seconds = (milliseconds: number) =>
 		`${(milliseconds / 1000).toFixed(1)}s`;
 	const describe = (entry: (typeof pods.entries)[number]) =>
@@ -6618,10 +6625,7 @@ function _logAdBreakSummary(
 				: "";
 		return `${entry.source} @${seconds(entry.at)} ${roll || "unknown"} ${Number.isInteger(position) ? position + 1 : "?"}/${Number.isInteger(length) ? length : "?"} ${duration > 0 ? seconds(duration * 1000) : "?"}${offset}`;
 	};
-	_log(
-		`[Break] replacement ad pods ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt} (ad/pod length, ad duration, pod start vs Twitch's stream): ${pods.entries.map(describe).join("; ")}${pods.omitted > 0 ? `; ${pods.omitted} more not listed` : ""}`,
-		"info",
-	);
+	return `${pods.entries.map(describe).join("; ")}${pods.omitted > 0 ? `; ${pods.omitted} more not listed` : ""}`;
 }
 
 function _describeRecordingUse(
@@ -6641,7 +6645,79 @@ function _describeRecordingUse(
 	return record.state === "ready" ? "found but not reached" : "not found yet";
 }
 
+const _SourcesWithAds = new WeakMap<
+	object,
+	{ cycleStartedAt: number; types: Set<string> }
+>();
+
+function _noteSourceWithAds(
+	info: Partial<TTVABStreamInfo>,
+	playerType: string,
+) {
+	info.LoggedBackupAdsByType ??= new Set();
+	info.LoggedBackupAdsByType.add(playerType);
+	const cycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
+	let sources = _SourcesWithAds.get(info);
+	if (sources?.cycleStartedAt !== cycleStartedAt) {
+		sources = { cycleStartedAt, types: new Set() };
+		_SourcesWithAds.set(info, sources);
+	}
+	sources.types.add(playerType);
+}
+
+function _noteSourceWithoutAds(
+	info: Partial<TTVABStreamInfo>,
+	playerType: string,
+) {
+	info.LoggedBackupAdsByType?.delete(playerType);
+	_SourcesWithAds.get(info)?.types.delete(playerType);
+}
+
+function _getSourcesNotSeenWithAds(info: Partial<TTVABStreamInfo>): string[] {
+	const sources = _SourcesWithAds.get(info);
+	const seen =
+		sources?.cycleStartedAt === Number(info.VisibleAdStartedAt)
+			? sources.types
+			: null;
+	return (__TTVAB_STATE__?.BackupPlayerTypes || []).filter(
+		(playerType) =>
+			!seen?.has(playerType) &&
+			(playerType !== "autoplay" ||
+				_isAutoplayBackupAvailableForSearch(info as TTVABStreamInfo)),
+	);
+}
+
+function _haveAllSourcesAds(info: Partial<TTVABStreamInfo>) {
+	return (
+		Number(info.VisibleAdStartedAt) > 0 &&
+		_SourcesWithAds.has(info) &&
+		_getSourcesNotSeenWithAds(info).length === 0
+	);
+}
+
+function _logSourcesDuringHold(info: Partial<TTVABStreamInfo>) {
+	const cycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
+	const pods = _ReplacementAdPodEvidence.get(info);
+	const missing = _getSourcesNotSeenWithAds(info);
+	if (
+		!cycleStartedAt ||
+		pods?.cycleStartedAt !== cycleStartedAt ||
+		pods.entries.length === 0 ||
+		(missing.length > 0 &&
+			!(Number(info._LastBackupSearchCompletedAt) >= cycleStartedAt))
+	)
+		return;
+	_logOncePerAdBreak(
+		info,
+		"hold-sources",
+		`[Break] silent hold ${_normalizeMediaKey(info.MediaKey)} cycle ${cycleStartedAt}: ${missing.length > 0 ? `no ads seen yet in ${missing.join(", ")}` : "every source has ads"} (${_REPLACEMENT_AD_POD_LEGEND}): ${_describeReplacementAdPods(pods)}`,
+		"info",
+	);
+}
+
 const _REPLACEMENT_AD_POD_ENTRY_LIMIT = 16;
+const _REPLACEMENT_AD_POD_LEGEND =
+	"ad/pod length, ad duration, pod start vs Twitch's stream";
 
 function _sanitizeDiagnosticWord(value, maxLength = 24) {
 	return String(value ?? "")
@@ -6805,21 +6881,20 @@ type TTVABListedAdPod = {
 	podEndsAt: number;
 };
 
-const _ReplacementAdPodEvidence = new WeakMap<
-	object,
-	{
-		cycleStartedAt: number;
-		mainPodStartsAt: number;
-		mainPodEndsAt: number;
-		entries: Array<{
-			source: string;
-			at: number;
-			pod: TTVABListedAdPod | null;
-			details: string;
-		}>;
-		omitted: number;
-	}
->();
+type TTVABReplacementAdPods = {
+	cycleStartedAt: number;
+	mainPodStartsAt: number;
+	mainPodEndsAt: number;
+	entries: Array<{
+		source: string;
+		at: number;
+		pod: TTVABListedAdPod | null;
+		details: string;
+	}>;
+	omitted: number;
+};
+
+const _ReplacementAdPodEvidence = new WeakMap<object, TTVABReplacementAdPods>();
 
 function _readListedAds(text: string) {
 	const ads: Array<Omit<TTVABListedAdPod, "podEndsAt"> & { startsAt: number }> =
@@ -7295,6 +7370,9 @@ function _getServedPlaylistReport(info: Partial<TTVABStreamInfo>) {
 			...report,
 			catalog: _describeStreamCatalog(info),
 			...(holdRechecks ? { holdRechecks } : {}),
+			...(report.served === "hold" && _haveAllSourcesAds(info)
+				? { allSourcesHaveAds: true }
+				: {}),
 		};
 	} catch {
 		return { ...report, catalog: "" };
@@ -7345,6 +7423,7 @@ function _recordServedPlaylist(
 			...(served !== "hold" && codec ? { codec } : {}),
 			since: unchanged ? previous.since : Date.now(),
 		});
+		if (served === "hold") _logSourcesDuringHold(info);
 		return !unchanged;
 	} catch {
 		return false;
@@ -12265,10 +12344,7 @@ async function _processM3U8Core(
 				? exactBackupOwner
 				: null;
 		if (contaminatedBackupType) {
-			if (!info.LoggedBackupAdsByType) {
-				info.LoggedBackupAdsByType = new Set();
-			}
-			info.LoggedBackupAdsByType.add(contaminatedBackupType);
+			_noteSourceWithAds(info, contaminatedBackupType);
 			_markBackupPlayerRetryCooldown(info, contaminatedBackupType, "ad-marked");
 			if (info.BackupEncodingsM3U8Cache) {
 				info.BackupEncodingsM3U8Cache[contaminatedBackupType] = null;
@@ -18665,7 +18741,7 @@ async function _searchBackupStream(
 													};
 										if (pt !== "autoplay") info._BackupProbationByType?.clear();
 										_clearBackupPlayerRetryCooldown(info, pt);
-										info.LoggedBackupAdsByType?.delete(pt);
+										_noteSourceWithoutAds(info, pt);
 										backupType = pt;
 										backupSourceLabel = sourceLabel;
 										backupM3u8 = m3u8;
@@ -18725,7 +18801,7 @@ async function _searchBackupStream(
 											break;
 										}
 										_clearBackupPlayerRetryCooldown(info, pt);
-										info.LoggedBackupAdsByType?.delete(pt);
+										_noteSourceWithoutAds(info, pt);
 										backupType = pt;
 										backupSourceLabel = sourceLabel;
 										backupM3u8 = m3u8;
@@ -18830,10 +18906,7 @@ async function _searchBackupStream(
 												);
 											}
 										}
-										if (!info.LoggedBackupAdsByType) {
-											info.LoggedBackupAdsByType = new Set();
-										}
-										info.LoggedBackupAdsByType.add(pt);
+										_noteSourceWithAds(info, pt);
 										if (isMidrollLeadSession && pt === "site")
 											_noteRequestedBackupTokenVariant(
 												info,
