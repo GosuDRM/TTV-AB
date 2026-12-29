@@ -199,6 +199,59 @@ describe("playback intent monitor cadence", () => {
 	});
 });
 
+describe("page diagnostics from the buffer monitor", () => {
+	it("logs Twitch's error screen once with its code and how long it stayed", async () => {
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(makePlayback());
+		const log = vi.spyOn(g, "_log");
+		const lines = () =>
+			log.mock.calls.filter(([text]) => /player.*error #/.test(String(text)));
+		const gate = document.createElement("div");
+		gate.dataset.aTarget = "player-overlay-content-gate";
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(3000);
+		gate.textContent = "This channel is for subscribers";
+		document.body.append(gate);
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(lines()).toEqual([]);
+		gate.textContent =
+			"There was a network error. Please try again. (Error #2000)";
+		await vi.advanceTimersByTimeAsync(6000);
+		expect(lines()).toEqual([
+			["[Recovery] Twitch's player shows error #2000, outside an ad break", "error"],
+		]);
+		gate.remove();
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(lines()).toHaveLength(2);
+		expect(lines()[1][0]).toMatch(
+			/^\[Recovery\] Twitch's player error #2000 is gone after [56]\.\ds$/,
+		);
+		log.mockClear();
+	});
+
+	it.each([
+		["visible", 1],
+		["hidden", 0],
+	])("logs a page that stood still while %s", async (visibility, count) => {
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(makePlayback());
+		vi.spyOn(g, "_isNativeDocumentHidden").mockReturnValue(
+			visibility === "hidden",
+		);
+		const log = vi.spyOn(g, "_log");
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(6000);
+		vi.setSystemTime(Date.now() + 4000);
+		await vi.advanceTimersByTimeAsync(6000);
+		const lines = log.mock.calls.filter(([text]) =>
+			String(text).includes("page stood still"),
+		);
+		expect(lines).toHaveLength(count);
+		if (count)
+			expect(lines[0][0]).toBe(
+				"[Trace] The page stood still for 4.0s (computer busy or asleep, or the tab was frozen)",
+			);
+	});
+});
+
 describe("clean live playback failure recovery", () => {
 	it.each([0, 3])(
 		"rebuilds once after advancing playback becomes persistently empty with media error %s",

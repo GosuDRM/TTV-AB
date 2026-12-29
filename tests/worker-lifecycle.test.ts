@@ -22357,6 +22357,8 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			adFrom: Number.POSITIVE_INFINITY,
 			pictureByPictureAdMarked: false,
 			pictureByPictureAdFrom: null as number | null,
+			nativeExtra: "",
+			nativeDelayMs: 0,
 		};
 		const master = (type: string) =>
 			`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=2560x1440,VIDEO="chunked",CODECS="${codec},mp4a.40.2"\n${type === "native" ? nativeUrl : `https://edge.example/${type}/index.m3u8`}`;
@@ -22418,7 +22420,18 @@ describe("ad break backup joining at the served end in the injected worker", () 
 						);
 					return new Response(master(token || "native"));
 				}
-				if (url.href === nativeUrl) return new Response(media("native"));
+				if (url.href === nativeUrl) {
+					if (control.nativeDelayMs)
+						await new Promise((resolve) =>
+							setTimeout(resolve, control.nativeDelayMs),
+						);
+					return new Response(
+						media("native").replace(
+							"#EXT-X-TARGETDURATION",
+							`${control.nativeExtra ? `${control.nativeExtra}\n` : ""}#EXT-X-TARGETDURATION`,
+						),
+					);
+				}
 				if (url.href === pictureByPictureMediaUrl)
 					return new Response(media("pbp"));
 				await new Promise((resolve) => setTimeout(resolve, backupDelayMs));
@@ -22589,6 +22602,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			const f = setupServedEndJoin("avc1.64002a", 0, {
 				markersOnly,
 				backupAdMarked: true,
+				adSeconds: 30.2,
 			});
 			try {
 				await f.startBreak();
@@ -22621,10 +22635,18 @@ describe("ad break backup joining at the served end in the injected worker", () 
 						),
 					),
 				]);
+				expect(f.logs("[Break] Twitch's ads ")).toEqual([
+					expect.stringMatching(
+						new RegExp(
+							`^\\[Break\\] Twitch's ads live:testchannel cycle ${cycleStartedAt}: midroll \\?/\\? 30\\.2s at \\+0\\.0s; 30\\.2s in all, last listed \\d+\\.\\ds into the break$`,
+						),
+					),
+				]);
+				expect(f.logs("[Break] ads in the playlist ")).toEqual([]);
 				expect(f.logs("[Break] replacement ad pods ")).toEqual([
 					expect.stringMatching(
 						new RegExp(
-							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site/signed-out @\\d+\\.\\ds midroll \\?/\\? \\? \\+0\\.0s \\[\\d+\\.\\ds old, ad (segments|markers only)\\](; .+)?$`,
+							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site/signed-out @\\d+\\.\\ds midroll \\?/\\? 30\\.2s \\+0\\.0s \\[\\d+\\.\\ds old, ad (segments|markers only)\\](; .+)?$`,
 						),
 					),
 				]);
@@ -22634,6 +22656,43 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			}
 		},
 	);
+
+	it("notes unknown entries, slow answers and a long break in the worker's log", async () => {
+		const f = setupServedEndJoin("avc1.64002a", 0, { backupAdMarked: true });
+		const fetch = f.runtime.scope.fetch as typeof globalThis.fetch;
+		try {
+			await f.startBreak();
+			expect(f.logs("[Trace] Twitch's playlist has something ")).toEqual([]);
+			const start = Date.now();
+			while (Date.now() - start < 62000) {
+				await f.poll();
+				f.control.offset += 2000;
+			}
+			expect(f.logs("[Break] still running ")).toEqual([
+				expect.stringMatching(
+					/^\[Break\] still running live:testchannel cycle \d+ after 6\ds: hold since \d+\.\ds; Twitch's playlist lists midroll \?\/\?$/,
+				),
+			]);
+			expect(f.logs("[Break] ads in the playlist ")).toEqual([]);
+			expect(f.logs("[Trace] Slow answer ")).toEqual([]);
+			f.control.nativeExtra = "#EXT-X-TWITCH-NEW:1";
+			f.control.nativeDelayMs = 5500;
+			void fetch(f.nativeUrl).catch(() => {});
+			await vi.advanceTimersByTimeAsync(6000);
+			expect(f.logs("[Trace] Slow answer ")).toEqual([
+				"[Trace] Slow answer from Twitch: playlist request HTTP 200 after 5.5s",
+			]);
+			f.control.nativeDelayMs = 0;
+			await f.poll();
+			await f.poll();
+			expect(f.logs("[Trace] Twitch's playlist has something ")).toEqual([
+				"[Trace] Twitch's playlist has something this version does not know: tag ext-x-twitch-new",
+			]);
+		} finally {
+			f.harness.restore();
+			vi.clearAllTimers();
+		}
+	});
 
 	it("reports whether Twitch's picture-by-picture stream stayed ad-free during the break", async () => {
 		const f = setupServedEndJoin("avc1.64002a", 0);
