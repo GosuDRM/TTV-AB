@@ -2,6 +2,15 @@ export function isRecordingLookup(options?: RequestInit | null) {
 	return String(options?.body ?? "").includes("archiveVideo");
 }
 
+export function isRecordingRequest(url: string, options?: RequestInit | null) {
+	return (
+		isRecordingLookup(options) ||
+		String(options?.body ?? "").includes('"isVod":true') ||
+		url.includes("/vod/v2/") ||
+		url.endsWith("/index-dvr.m3u8")
+	);
+}
+
 export function notRecordingResponse() {
 	return new Response(JSON.stringify({ data: { user: { stream: null } } }));
 }

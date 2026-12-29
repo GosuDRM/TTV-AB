@@ -15,6 +15,7 @@ import {
 import { makeHeldAdPlaylist } from "./helpers/held-ad-playlist";
 import {
 	isRecordingLookup,
+	isRecordingRequest,
 	nativePlaylist,
 	notRecordingResponse,
 	recordingBase,
@@ -12844,7 +12845,8 @@ describe("injected worker ad playlist validation", () => {
 					const candidate =
 						url.href !== variantUrl &&
 						url.href !== masterUrl &&
-						!url.pathname.endsWith(".ts");
+						!url.pathname.endsWith(".ts") &&
+						!isRecordingRequest(url.href, options);
 					if (candidate) maxInFlight = Math.max(maxInFlight, ++inFlight);
 					await new Promise((resolve) => setTimeout(resolve, 600));
 					if (candidate) inFlight--;
@@ -13012,6 +13014,7 @@ describe("injected worker ad playlist validation", () => {
 				expect(reachesPlayer(1, "setVisible", false)).toBe(true);
 				expect(reachesPlayer(1, "setVisible", true)).toBe(true);
 				ads = true;
+				const adsStart = elapsed();
 				let firstRecording = 0;
 				while (elapsed() < (pagePolls ? 40000 : 180000)) {
 					output = await read();
@@ -13035,10 +13038,24 @@ describe("injected worker ad playlist validation", () => {
 				expect(reachesPlayer(2, "delete")).toBe(true);
 				expect(released).toEqual([]);
 				if (!pagePolls) expect(output).toContain(`${recordingBase}116.ts`);
-				if (downloads)
-					expect(played).toEqual(
-						Array.from({ length: 585 - 494 }, (_, index) => 494 + index),
+				if (downloads) {
+					const recordedFrom = played.findIndex(
+						(number, index) => index > 0 && number <= played[index - 1],
 					);
+					const last = Math.max(...played);
+					const steps = (from: number) =>
+						Array.from({ length: last + 1 - from }, (_, index) => from + index);
+					expect(played.slice(recordedFrom)).toEqual(
+						steps(played[recordedFrom]),
+					);
+					expect([...new Set(played)].sort((a, b) => a - b)).toEqual(
+						steps(494),
+					);
+					const repeated = played.length - new Set(played).size;
+					expect(repeated).toBeGreaterThan(0);
+					expect(repeated * 2).toBeLessThanOrEqual(30);
+					expect(firstRecording - adsStart).toBeLessThan(15000);
+				}
 				ads = false;
 				nativeSegments.length = 0;
 				expect(checks).toHaveLength(0);

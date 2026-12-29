@@ -377,6 +377,9 @@ type TTVABRecordingBackup = {
 	checkController: AbortController | null;
 	nativeCheckCount: number;
 	holdCheckCount: number;
+	holdStartedAt: number;
+	hasSearched: boolean;
+	repeatsFrom: number;
 };
 
 type TTVABPlaylistAlignmentDiagnostic = {
