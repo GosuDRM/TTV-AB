@@ -4822,6 +4822,11 @@ function _alignLivePlaylist(
 			? previous?.lastEndTime || 0
 			: 0
 		: previous.minimumTime;
+	const repeatsFrom =
+		changedSource && backupMetadata?.playerType === _RECORDING_BACKUP_TYPE
+			? info._RecordingBackup?.repeatsFrom || 0
+			: 0;
+	if (repeatsFrom > 0) minimumTime = Math.min(minimumTime, repeatsFrom);
 	if (diagnostic) diagnostic.minimumTime = minimumTime;
 	const lines = text.split(/\r?\n/);
 	const entries = [];
@@ -5492,7 +5497,7 @@ function _alignLivePlaylist(
 			? { nativeJoin }
 			: {}),
 		lastEndSequence:
-			previous && lastEndTime === previousEndTime
+			previous && !repeatsFrom && lastEndTime === previousEndTime
 				? (previous.lastEndSequence ?? null)
 				: null,
 		lastEndLive:
@@ -14772,6 +14777,8 @@ const _RECORDING_BACKUP_WINDOW_SEGMENTS = 6;
 const _RECORDING_BACKUP_STALL_MS = 30000;
 const _RECORDING_NATIVE_CHECK_LIMIT = 8;
 const _RECORDING_START_RESERVE_MS = 16000;
+const _RECORDING_REPEAT_LIMIT_MS = 30000;
+const _RECORDING_SEARCH_WAIT_MS = 5000;
 
 function _isServingRecordingBackup(info: Partial<TTVABStreamInfo>) {
 	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
@@ -14827,8 +14834,21 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 			checkController: null,
 			nativeCheckCount: 0,
 			holdCheckCount: 0,
+			holdStartedAt: 0,
+			hasSearched: false,
+			repeatsFrom: 0,
 		};
 	return info._RecordingBackup;
+}
+
+function _mayRepeatWithRecording(info: Partial<TTVABStreamInfo>) {
+	const timeline = info._LivePlaylistTimeline;
+	return Boolean(
+		timeline?.lastEndTime > 0 &&
+			!timeline.identity.startsWith(`["backup","${_RECORDING_BACKUP_TYPE}"`) &&
+			info.IsShowingAd &&
+			!info.IsHoldingBackupAfterAd,
+	);
 }
 
 function _parseRecordingVariants(master: string, baseUrl: string) {
@@ -15724,6 +15744,7 @@ function _getRecordingBackupWindow(
 	info: TTVABStreamInfo,
 	record: TTVABRecordingBackup,
 	nativeText: string | null,
+	mayRepeat = false,
 ) {
 	const parsed = record.parsed;
 	const variant = record.variant;
@@ -15774,6 +15795,7 @@ function _getRecordingBackupWindow(
 	const startOf = (segment) => segment.elapsed + offset;
 	const servedEnd = Number(timeline?.lastEndTime) || 0;
 	let firstIndex = usesStart ? startIndex : Math.max(0, segments.length - 4);
+	let repeatedMs = 0;
 	if (record.joined)
 		firstIndex = Math.max(
 			record.firstSequence - segments[0].sequence,
@@ -15787,16 +15809,25 @@ function _getRecordingBackupWindow(
 		if (
 			eligible < 0 ||
 			segments.length - eligible < _RECORDING_BACKUP_CUSHION_SEGMENTS
-		)
-			return {
-				reason: "behind",
-				coveredMs: newestEnd(offset) - servedEnd,
-			};
-		usesStart = startReserveMs >= newest.duration + 3500;
-		if (usesStart) offset = start.clockOffset;
-		firstIndex = usesStart
-			? startIndex
-			: Math.max(eligible, segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS);
+		) {
+			firstIndex = segments.length - _RECORDING_BACKUP_CUSHION_SEGMENTS;
+			if (mayRepeat && firstIndex >= 0)
+				repeatedMs = servedEnd - startOf(segments[firstIndex]);
+			if (!(repeatedMs > 0 && repeatedMs <= _RECORDING_REPEAT_LIMIT_MS))
+				return {
+					reason: "behind",
+					coveredMs: newestEnd(offset) - servedEnd,
+				};
+		} else {
+			usesStart = startReserveMs >= newest.duration + 3500;
+			if (usesStart) offset = start.clockOffset;
+			firstIndex = usesStart
+				? startIndex
+				: Math.max(
+						eligible,
+						segments.length - _RECORDING_BACKUP_WINDOW_SEGMENTS,
+					);
+		}
 	}
 	const window = segments.slice(firstIndex);
 	const first = window[0];
@@ -15829,6 +15860,8 @@ function _getRecordingBackupWindow(
 		firstSequence: first.sequence,
 		offset,
 		usesStart,
+		repeatedMs,
+		repeatsFrom: repeatedMs > 0 ? startOf(first) : 0,
 		behindLiveMs: Number.isFinite(nativeClock?.newestEnd)
 			? nativeClock.newestEnd - startOf(first) - skippedOf(first)
 			: Number.NaN,
@@ -15881,8 +15914,8 @@ function _prepareRecordingBackup(
 				current() &&
 				record.state === "ready" &&
 				info._LastServedPlaylistKind === "hold" &&
-				!info._BackupSearchPromise &&
-				!info._BackupSearchPromises?.size
+				(_mayRepeatWithRecording(info) ||
+					(!info._BackupSearchPromise && !info._BackupSearchPromises?.size))
 			)
 				_prepareRecordingBackup(info, record, url, realFetch);
 		});
@@ -15948,6 +15981,8 @@ function _takeRecordingBackupForHold(
 		record.nativeCheckCount = 0;
 		record.holdCheckCount = 0;
 		record.waitingForSearch = null;
+		record.holdStartedAt = Date.now();
+		record.hasSearched = false;
 		record.clockOffset = null;
 		record.joined = false;
 		record.servedLive = null;
@@ -15964,6 +15999,10 @@ function _takeRecordingBackupForHold(
 	)
 		return null;
 	_noteServedLiveSegments(info, record);
+	if (info._LastServedPlaylistKind !== "hold") {
+		record.holdStartedAt = Date.now();
+		record.hasSearched = false;
+	}
 	const search =
 		info._BackupSearchPromise ||
 		info._BackupSearchPromises?.values().next().value;
@@ -15975,6 +16014,7 @@ function _takeRecordingBackupForHold(
 		const prepare = (result: TTVABBackupSearchResult | null) => {
 			if (record.waitingForSearch !== search) return;
 			record.waitingForSearch = null;
+			record.hasSearched ||= !result?.m3u8;
 			if (
 				result?.m3u8 ||
 				!current() ||
@@ -15989,8 +16029,10 @@ function _takeRecordingBackupForHold(
 		};
 		void search.then(prepare, () => prepare(null));
 	} else if (!search) {
-		_prepareRecordingBackup(info, record, url, realFetch);
+		record.hasSearched = true;
 	}
+	if (!search || _mayRepeatWithRecording(info))
+		_prepareRecordingBackup(info, record, url, realFetch);
 	const variant = record.variant;
 	if (
 		!variant ||
@@ -15998,7 +16040,15 @@ function _takeRecordingBackupForHold(
 		info._LastServedPlaylistKind !== "hold"
 	)
 		return null;
-	const window = _getRecordingBackupWindow(info, record, text);
+	const window = _getRecordingBackupWindow(
+		info,
+		record,
+		text,
+		_mayRepeatWithRecording(info) &&
+			!_isConfirmingHeldSession(info) &&
+			(record.hasSearched ||
+				Date.now() - record.holdStartedAt >= _RECORDING_SEARCH_WAIT_MS),
+	);
 	if (!window.text) {
 		if (
 			window.reason === "behind" &&
@@ -16012,7 +16062,7 @@ function _takeRecordingBackupForHold(
 		}
 		return null;
 	}
-	if (record.start?.search && !window.usesStart) {
+	if (record.start?.search && !window.usesStart && !window.repeatsFrom) {
 		record.start.waitUntil ||= Date.now() + 3000;
 		if (Date.now() < record.start.waitUntil) return null;
 	}
@@ -16042,10 +16092,11 @@ function _takeRecordingBackupForHold(
 	record.joined = true;
 	record.firstSequence = window.firstSequence;
 	record.clockOffset = window.offset;
+	record.repeatsFrom = window.repeatsFrom;
 	info.IsUsingBackupStream = true;
 	info._LastBackupSearchCompletedAt = Date.now();
 	_log(
-		`[Recovery] No ad-free live stream; playing the channel's recording at ${variant.resolution}${Number.isFinite(window.behindLiveMs) ? ` ${Math.max(0, window.behindLiveMs / 1000).toFixed(0)}s behind live` : ""} until the break ends`,
+		`[Recovery] No ad-free live stream; playing the channel's recording at ${variant.resolution}${Number.isFinite(window.behindLiveMs) ? ` ${Math.max(0, window.behindLiveMs / 1000).toFixed(0)}s behind live` : ""} until the break ends${window.repeatsFrom ? `; the first ${(window.repeatedMs / 1000).toFixed(1)}s repeat what was already shown` : ""}`,
 		"info",
 	);
 	return committed;

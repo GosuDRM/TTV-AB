@@ -679,7 +679,8 @@ function setupEmergencyBridge(roll = "preroll") {
 		const url = new URL(String(input));
 		if (url.pathname.endsWith(".ts")) return new Response("");
 		if (isRecordingLookup(options)) {
-			maxInFlight = Math.max(maxInFlight, inFlight + 1);
+			if (!(info._LivePlaylistTimeline?.lastEndTime > 0))
+				maxInFlight = Math.max(maxInFlight, inFlight + 1);
 			return notRecordingResponse();
 		}
 		requests.push(String(input));

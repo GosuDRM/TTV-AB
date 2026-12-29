@@ -49,6 +49,7 @@ function setup({
 	masterStatus = 200,
 	mapped = false,
 	recordingMapped = mapped,
+	mayRepeat = false,
 } = {}) {
 	let now = Date.parse("2026-12-13T06:40:00.000Z");
 	const context = createContext({
@@ -91,6 +92,7 @@ function setup({
 	const { info, state } = context;
 	const log = vi.fn();
 	context._log = log;
+	if (!mayRepeat) context._mayRepeatWithRecording = () => false;
 	context.self = context;
 	context._postWorkerBridgeMessage = vi.fn();
 	info.EncodingsM3U8 = `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,FRAME-RATE=60.000,CODECS="${codec}"\n${nativeUrl}`;
@@ -745,6 +747,210 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 			expect(f.fetch.mock.calls.length > 0).toBe(eligible);
 		},
 	);
+});
+
+describe("recording that starts a little earlier instead of a blank screen", () => {
+	const urls = (output: string) =>
+		served(output).map(({ url }) => Number(/(\d+)\.ts$/.exec(url)?.[1]));
+	const sequence = (output: string) =>
+		Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(output)?.[1]);
+	const blank = "__ttvab_empty_hold_segment.ts";
+
+	it("plays right away, then every segment once, and never moves the watched end back", async () => {
+		const f = setup({ mayRepeat: true });
+		expect(await f.start()).toContain(blank);
+		const watchedEnd = f.info._LivePlaylistTimeline.lastEndTime;
+		expect(watchedEnd).toBe(Date.parse(nativeAt(1_000_000)));
+		await f.poll(1000);
+		const first = await f.poll(1000);
+		expect(urls(first)).toEqual([98, 99]);
+		expect(first).toContain("#EXT-X-DISCONTINUITY");
+		expect(f.messages()).toContain(
+			"[Recovery] No ad-free live stream; playing the channel's recording at 1920x1080 24s behind live until the break ends; the first 20.0s repeat what was already shown",
+		);
+		expect(f.info._LivePlaylistTimeline.lastEndTime).toBe(watchedEnd);
+		expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+		const places = new Map(
+			urls(first).map((url, index) => [url, sequence(first) + index]),
+		);
+		for (const segments of [100, 101, 102, 105]) {
+			f.recording.segments = segments;
+			const output = await f.poll(2100);
+			for (const [index, url] of urls(output).entries()) {
+				const place = sequence(output) + index;
+				expect(place).toBe(places.get(url) ?? Math.max(...places.values()) + 1);
+				places.set(url, place);
+			}
+		}
+		expect([...places.keys()]).toEqual([98, 99, 100, 101, 102, 103, 104]);
+		expect(f.info._LivePlaylistTimeline.lastEndTime).toBe(
+			Date.parse(nativeAt(1_050_000)),
+		);
+	});
+
+	it.each([
+		[99, [97, 98]],
+		[98, null],
+	])(
+		"goes back 30 seconds at most with %i segments listed",
+		async (segments, expected) => {
+			const f = setup({ mayRepeat: true });
+			f.recording.segments = segments;
+			await f.start();
+			let output = "";
+			for (let i = 0; i < 3; i++)
+				output = await f.poll(1000, nativePlaylist(1_000_000, 4, "stitched-ad"));
+			if (expected) expect(urls(output)).toEqual(expected);
+			else expect(output).toContain(blank);
+		},
+	);
+
+	it("returns to Twitch's stream after what was watched, even before the recording got there", async () => {
+		const f = setup({ mayRepeat: true });
+		f.recording.segments = 99;
+		await f.start();
+		await f.poll(1000, nativePlaylist(1_000_000, 4, "stitched-ad"));
+		const repeated = await f.poll(
+			1000,
+			nativePlaylist(1_000_000, 4, "stitched-ad"),
+		);
+		expect(urls(repeated)).toEqual([97, 98]);
+		f.info.IsShowingAd = false;
+		f.info.VisibleAdStartedAt = 0;
+		f.info.IsUsingBackupStream = false;
+		const back = f.context._applyPlaylistContinuity(
+			f.info,
+			nativeUrl,
+			nativePlaylist(996_000, 6),
+		);
+		expect(served(back)[0].time).toBe(nativeAt(1_000_000));
+		expect(sequence(back)).toBeGreaterThan(sequence(repeated) + 1);
+	});
+
+	it.each([
+		["finds nothing", null, true],
+		["finds an ad-free stream", "#EXTM3U", false],
+	])(
+		"gets ready during the first search and waits until it %s",
+		async (_label, m3u8, plays) => {
+			const f = setup({ mayRepeat: true });
+			let finish = (_result: unknown) => {};
+			f.info._BackupSearchPromise = new Promise((resolve) => {
+				finish = resolve;
+			});
+			f.context._processM3U8Core = async (_url: string, text: string) =>
+				f.context._createEmptyAdHoldPlaylist(text, f.info);
+			await f.start();
+			f.context._processM3U8Core = async (_url: string, text: string) =>
+				f.context._createEmptyAdHoldPlaylist(text, f.info);
+			for (let i = 0; i < 3; i++) expect(await f.poll(1000)).toContain(blank);
+			expect(f.info._RecordingBackup.parsed.segments).toHaveLength(100);
+			finish({ m3u8 });
+			f.info._BackupSearchPromise = null;
+			await f.flush();
+			f.info._BackupSearchPromise = new Promise(() => {});
+			const output = await f.poll(1000);
+			if (plays) expect(urls(output)).toEqual([98, 99]);
+			else expect(output).toContain(blank);
+		},
+	);
+
+	it("waits for a new break's own search when that break begins during a blank screen", async () => {
+		const f = setup({ mayRepeat: true });
+		f.recording.segments = 97;
+		await f.start();
+		const native = () => nativePlaylist(1_000_000, 4, "stitched-ad");
+		for (let i = 0; i < 3; i++)
+			expect(await f.poll(1000, native())).toContain(blank);
+		expect(f.info._RecordingBackup.hasSearched).toBe(true);
+		let finish = (_result: unknown) => {};
+		f.info._BackupSearchPromise = new Promise((resolve) => {
+			finish = resolve;
+		});
+		f.context._processM3U8Core = async (_url: string, text: string) =>
+			f.context._createEmptyAdHoldPlaylist(text, f.info);
+		f.recording.segments = 100;
+		f.info.VisibleAdStartedAt += 3000;
+		for (let i = 0; i < 4; i++)
+			expect(await f.poll(1000, native())).toContain(blank);
+		finish({ m3u8: null });
+		await f.flush();
+		expect(urls(await f.poll(100, native()))).toEqual([98, 99]);
+	});
+
+	it("does not wait longer than five seconds for a slow search, whose late result changes nothing", async () => {
+		const f = setup({ mayRepeat: true });
+		f.info._BackupSearchPromise = new Promise(() => {});
+		f.context._processM3U8Core = async (_url: string, text: string) =>
+			f.context._createEmptyAdHoldPlaylist(text, f.info);
+		const searchSequence = ++f.info._BackupSelectionSequence;
+		await f.start();
+		const core = f.context._processM3U8Core;
+		f.context._processM3U8Core = async (_url: string, text: string) =>
+			f.context._createEmptyAdHoldPlaylist(text, f.info);
+		for (let i = 0; i < 4; i++) expect(await f.poll(1000)).toContain(blank);
+		expect(urls(await f.poll(1000))).toEqual([98, 99]);
+		f.context._processM3U8Core = core;
+		const late = f.context._commitBackupPlaylist(
+			f.info,
+			nativePlaylist(1_010_000, 4),
+			searchSequence,
+			{
+				playerType: "site",
+				playlistUrl: "https://edge.example/site.m3u8",
+				sessionUrl: "https://usher.example/site.m3u8",
+				resolution: "1920x1080",
+				codecFamily: "avc",
+				codec: "avc1.64002a",
+			},
+			true,
+		);
+		expect(late).toBeNull();
+		expect(f.info.LastCleanBackupPlayerType).toBe("recording");
+	});
+
+	it.each([
+		[
+			"another stream is about to be ad-free",
+			(f: ReturnType<typeof setup>) => {
+				f.context._isConfirmingHeldSession = () => true;
+			},
+		],
+		[
+			"the ads are over",
+			(f: ReturnType<typeof setup>) => {
+				f.info.IsHoldingBackupAfterAd = true;
+			},
+		],
+		[
+			"the recording already played in this break",
+			(f: ReturnType<typeof setup>) => {
+				f.info._LivePlaylistTimeline.identity = '["backup","recording","x"]';
+			},
+		],
+		[
+			"nothing was watched yet",
+			(f: ReturnType<typeof setup>) => {
+				f.info._LivePlaylistTimeline = null;
+			},
+		],
+	])("repeats nothing when %s", async (_label, change) => {
+		const f = setup({ mayRepeat: true });
+		await f.start();
+		change(f);
+		const output = f.context._takeRecordingBackupForHold(
+			f.info,
+			nativeUrl,
+			nativePlaylist(1_000_000, 4, "stitched-ad"),
+			f.fetch,
+			codec,
+		);
+		expect(f.info._RecordingBackup.parsed.segments).toHaveLength(100);
+		expect(f.info._RecordingBackup.repeatsFrom).toBe(0);
+		expect(output && urls(output)).toEqual(
+			f.info._LivePlaylistTimeline ? null : [96, 97, 98, 99],
+		);
+	});
 });
 
 describe("recording that continues the interrupted stream", () => {
