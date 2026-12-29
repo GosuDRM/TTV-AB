@@ -93,6 +93,117 @@ function _getAdTimerVisibleSpan(
 	return { top, bottom };
 }
 
+const _AD_NOTICE_TAIL_MS = 8000;
+
+const _AdNoticeState = {
+	mediaKey: null as string | null,
+	allSourcesHaveAds: false,
+	reportedAt: 0,
+	video: null as WeakRef<HTMLVideoElement> | null,
+	source: "",
+	startsAt: 0,
+	endsAt: 0,
+	expiresAt: 0,
+};
+
+function _noteServedForAdNotice(serving, worker, mediaKey) {
+	const notice = _AdNoticeState;
+	const safeMediaKey = _normalizeMediaKey(mediaKey);
+	if (
+		!safeMediaKey ||
+		safeMediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey)
+	)
+		return;
+	const isHold = serving?.served === "hold";
+	const wasHold = notice.mediaKey === safeMediaKey && !notice.expiresAt;
+	if (!isHold && !wasHold) return;
+	const { player } = _getPlayerAndState();
+	const owner = player ? _getPlayerCore(player)?.worker : null;
+	if (!player || (owner && owner !== worker)) return;
+	const now = Date.now();
+	const video = player.getHTMLVideoElement?.() || null;
+	const currentTime = Number(video?.currentTime) || 0;
+	const switchesAt = Math.max(
+		currentTime,
+		video ? _getContiguousBufferedEnd(video, currentTime) : 0,
+	);
+	if (!isHold) {
+		notice.endsAt = switchesAt;
+		notice.expiresAt = now + _AD_NOTICE_TAIL_MS;
+	} else {
+		if (!wasHold) {
+			notice.mediaKey = safeMediaKey;
+			notice.video = video ? new WeakRef(video) : null;
+			notice.source = String(video?.currentSrc || video?.src || "");
+			notice.startsAt = switchesAt;
+			notice.endsAt = 0;
+			notice.expiresAt = 0;
+		}
+		notice.allSourcesHaveAds = serving.allSourcesHaveAds === true;
+		notice.reportedAt = now;
+	}
+	_updateAdTimerOverlay();
+}
+
+function _isAdNoticePending(mediaKey, cycleStartedAt, now) {
+	const notice = _AdNoticeState;
+	return (
+		notice.allSourcesHaveAds &&
+		notice.mediaKey === mediaKey &&
+		notice.reportedAt >= cycleStartedAt &&
+		(!notice.expiresAt || now < notice.expiresAt)
+	);
+}
+
+function _isAdNoticeDue(video: HTMLVideoElement) {
+	const notice = _AdNoticeState;
+	const isSameTimeline =
+		notice.video?.deref() === video &&
+		notice.source === String(video.currentSrc || video.src || "");
+	if (notice.expiresAt)
+		return isSameTimeline && video.currentTime < notice.endsAt - 0.1;
+	if (isSameTimeline && video.currentTime < notice.startsAt - 0.3) return false;
+	notice.startsAt = 0;
+	return true;
+}
+
+function _formatAdClock(seconds: number) {
+	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function _renderAdNotice(
+	host: Element,
+	rect: DOMRect,
+	visibleTop: number,
+	visibleBottom: number,
+	reasonText: string,
+	outlookText: string,
+) {
+	let notice = document.getElementById("ttvab-ad-notice");
+	if (!notice) {
+		notice = document.createElement("div");
+		notice.id = "ttvab-ad-notice";
+		notice.setAttribute("role", "status");
+		notice.style.cssText =
+			"position:fixed;z-index:2147483645;pointer-events:none;user-select:none;box-sizing:border-box;width:max-content;padding:12px 18px;border-radius:8px;background:rgba(14,14,16,.8);color:#efeff1;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center;transform:translate(-50%,-50%)";
+		const reason = document.createElement("div");
+		reason.style.fontWeight = "600";
+		const outlook = document.createElement("div");
+		outlook.setAttribute("aria-live", "off");
+		outlook.style.cssText = "font-size:13px;color:#c8c8d0";
+		notice.append(reason, outlook);
+	}
+	const [reason, outlook] = notice.children;
+	if (reason.textContent !== reasonText) reason.textContent = reasonText;
+	if (outlook.textContent !== outlookText) outlook.textContent = outlookText;
+	const { localeTag } = _getPageLanguage();
+	if (notice.lang !== localeTag) notice.lang = localeTag;
+	notice.style.maxWidth = `${Math.min(380, rect.width - 24)}px`;
+	notice.style.left = `${rect.left + rect.width / 2}px`;
+	notice.style.top = `${(visibleTop + visibleBottom) / 2}px`;
+	if (notice.parentElement !== host) host.appendChild(notice);
+}
+
 function _cancelAdTimerTick() {
 	if (_adTimerTickTimer === null) return;
 	clearTimeout(_adTimerTickTimer);
@@ -105,6 +216,7 @@ function _clearAdTimerOverlay() {
 	_adTimerVideo = null;
 	try {
 		document.getElementById("ttvab-ad-timer")?.remove();
+		document.getElementById("ttvab-ad-notice")?.remove();
 	} catch {}
 }
 
@@ -130,8 +242,10 @@ function _updateAdTimerOverlay() {
 		const adProgress = state?.AdPodProgressByMediaKey?.[mediaKey];
 		const progress = recovery || adProgress;
 		const cycleStartedAt = Number(progress?.cycleStartedAt);
+		const isNoticePending =
+			!recovery && _isAdNoticePending(mediaKey, cycleStartedAt, now);
 		if (
-			!_adTimerEnabled ||
+			(!_adTimerEnabled && !isNoticePending) ||
 			state?.IsAdStrippingEnabled !== true ||
 			!mediaKey ||
 			mediaKey !== _normalizeMediaKey(state.PageMediaKey) ||
@@ -184,25 +298,7 @@ function _updateAdTimerOverlay() {
 			_clearAdTimerOverlay();
 			return;
 		}
-		let overlay = document.getElementById("ttvab-ad-timer");
-		if (!overlay) {
-			overlay = document.createElement("div");
-			overlay.id = "ttvab-ad-timer";
-			overlay.setAttribute("role", "timer");
-			overlay.setAttribute("aria-live", "off");
-			overlay.style.cssText =
-				"position:fixed;z-index:2147483646;pointer-events:none;user-select:none;padding:5px 9px;border-radius:5px;background:rgba(14,14,16,.72);color:#efeff1;font:12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden";
-		}
-		if (overlay.parentElement !== host) host.appendChild(overlay);
-		overlay.style.top = `${visibleTop + 12}px`;
-		const viewportWidth =
-			document.documentElement?.clientWidth || window.innerWidth;
-		overlay.style.right = `${Math.max(0, viewportWidth - rect.right) + 12}px`;
 		const elapsedMs = now - cycleStartedAt;
-		const seconds = Math.floor(elapsedMs / 1000);
-		const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-		const { localeTag } = _getPageLanguage();
-		if (overlay.lang !== localeTag) overlay.lang = localeTag;
 		const control = _pageAdCycleControlByMediaKey.get(mediaKey);
 		const labels = _getPageText();
 		const label = recovery
@@ -216,12 +312,44 @@ function _updateAdTimerOverlay() {
 				: null;
 		const end = timing?.podEndsAt || timing?.estimatedPodEndsAt;
 		const remaining = Math.ceil((end - now) / 1000);
-		let text = `${label} · ${elapsed}`;
-		if (timing?.startsAt <= now && remaining > 0 && remaining <= 600) {
-			const time = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
-			text += ` · ${_formatPageText(labels.adTimeLeft, { time })}`;
-		}
-		if (overlay.textContent !== text) overlay.textContent = text;
+		const timeLeft =
+			timing?.startsAt <= now && remaining > 0 && remaining <= 600
+				? _formatPageText(labels.adTimeLeft, {
+						time: _formatAdClock(remaining),
+					})
+				: "";
+		if (_adTimerEnabled) {
+			let overlay = document.getElementById("ttvab-ad-timer");
+			if (!overlay) {
+				overlay = document.createElement("div");
+				overlay.id = "ttvab-ad-timer";
+				overlay.setAttribute("role", "timer");
+				overlay.setAttribute("aria-live", "off");
+				overlay.style.cssText =
+					"position:fixed;z-index:2147483646;pointer-events:none;user-select:none;padding:5px 9px;border-radius:5px;background:rgba(14,14,16,.72);color:#efeff1;font:12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden";
+			}
+			if (overlay.parentElement !== host) host.appendChild(overlay);
+			overlay.style.top = `${visibleTop + 12}px`;
+			const viewportWidth =
+				document.documentElement?.clientWidth || window.innerWidth;
+			overlay.style.right = `${Math.max(0, viewportWidth - rect.right) + 12}px`;
+			const { localeTag } = _getPageLanguage();
+			if (overlay.lang !== localeTag) overlay.lang = localeTag;
+			const text = `${label} · ${_formatAdClock(Math.floor(elapsedMs / 1000))}${timeLeft ? ` · ${timeLeft}` : ""}`;
+			if (overlay.textContent !== text) overlay.textContent = text;
+		} else document.getElementById("ttvab-ad-timer")?.remove();
+		if (isNoticePending && _isAdNoticeDue(video))
+			_renderAdNotice(
+				host,
+				rect,
+				visibleTop,
+				visibleBottom,
+				label === labels.adBreak ? labels.adNoticeTitle : label,
+				label === labels.adBreak
+					? `${labels.adNoticeBody}${timeLeft ? ` · ${timeLeft}` : ""}`
+					: "",
+			);
+		else document.getElementById("ttvab-ad-notice")?.remove();
 		if (_adTimerVideo?.deref() !== video) _adTimerVideo = new WeakRef(video);
 		_setAdTimerRefreshListening(true);
 		_cancelAdTimerTick();
@@ -235,7 +363,9 @@ function _updateAdTimerOverlay() {
 					_adTimerTickTimer = null;
 					_updateAdTimerOverlay();
 				},
-				1000 - (elapsedMs % 1000) + 20,
+				isNoticePending && _AdNoticeState.expiresAt
+					? 100
+					: 1000 - (elapsedMs % 1000) + 20,
 			);
 		}
 	} catch {
@@ -375,6 +505,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Active",
 		adBreak: "Ad break",
 		adTimeLeft: "≈{time} left",
+		adNoticeTitle: "Every source has ads right now",
+		adNoticeBody: "The stream returns when they end",
 		checkingStream: "Checking stream",
 		returningToStream: "Returning to stream",
 		welcomeTitle: "You're all set",
@@ -405,6 +537,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Activo",
 		adBreak: "Pausa publicitaria",
 		adTimeLeft: "Quedan ≈{time}",
+		adNoticeTitle: "Ahora todas las fuentes tienen anuncios",
+		adNoticeBody: "El directo volverá cuando terminen",
 		checkingStream: "Comprobando directo",
 		returningToStream: "Volviendo al directo",
 		welcomeTitle: "Todo listo",
@@ -436,6 +570,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Actif",
 		adBreak: "Coupure pub",
 		adTimeLeft: "≈{time} restantes",
+		adNoticeTitle: "Toutes les sources ont des pubs en ce moment",
+		adNoticeBody: "Le direct reprendra dès qu'elles seront finies",
 		checkingStream: "Vérification du direct",
 		returningToStream: "Retour au direct",
 		welcomeTitle: "Tout est prêt",
@@ -467,6 +603,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Aktiv",
 		adBreak: "Werbepause",
 		adTimeLeft: "Noch ≈{time}",
+		adNoticeTitle: "Gerade läuft in jeder Quelle Werbung",
+		adNoticeBody: "Der Stream kommt zurück, sobald sie endet",
 		checkingStream: "Stream wird geprüft",
 		returningToStream: "Zurück zum Stream",
 		welcomeTitle: "Alles bereit",
@@ -498,6 +636,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Ativo",
 		adBreak: "Intervalo de anúncios",
 		adTimeLeft: "Faltam ≈{time}",
+		adNoticeTitle: "Todas as fontes têm anúncios agora",
+		adNoticeBody: "A transmissão volta quando eles terminarem",
 		checkingStream: "Verificando transmissão",
 		returningToStream: "Voltando à transmissão",
 		welcomeTitle: "Tudo pronto",
@@ -529,6 +669,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Attivo",
 		adBreak: "Pausa pubblicitaria",
 		adTimeLeft: "Restano ≈{time}",
+		adNoticeTitle: "In questo momento tutte le fonti hanno pubblicità",
+		adNoticeBody: "La diretta riprende quando finisce",
 		checkingStream: "Verifica della diretta",
 		returningToStream: "Ritorno alla diretta",
 		welcomeTitle: "È tutto pronto",
@@ -560,6 +702,8 @@ const _PAGE_TEXT = {
 		welcomePill: "有効",
 		adBreak: "広告ブレイク",
 		adTimeLeft: "残り約{time}",
+		adNoticeTitle: "現在、すべての配信元で広告が流れています",
+		adNoticeBody: "広告が終わると配信に戻ります",
 		checkingStream: "配信を確認中",
 		returningToStream: "配信に復帰中",
 		welcomeTitle: "準備完了です",
@@ -591,6 +735,8 @@ const _PAGE_TEXT = {
 		welcomePill: "활성",
 		adBreak: "광고 구간",
 		adTimeLeft: "약 {time} 남음",
+		adNoticeTitle: "지금 모든 방송 소스에 광고가 나오고 있습니다",
+		adNoticeBody: "광고가 끝나면 방송으로 돌아갑니다",
 		checkingStream: "방송 확인 중",
 		returningToStream: "방송 복귀 중",
 		welcomeTitle: "준비 완료",
@@ -622,6 +768,8 @@ const _PAGE_TEXT = {
 		welcomePill: "已启用",
 		adBreak: "广告时段",
 		adTimeLeft: "约剩 {time}",
+		adNoticeTitle: "目前所有直播源都有广告",
+		adNoticeBody: "广告结束后会恢复直播",
 		checkingStream: "正在检查直播",
 		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就绪",
@@ -651,6 +799,8 @@ const _PAGE_TEXT = {
 		welcomePill: "已啟用",
 		adBreak: "廣告時段",
 		adTimeLeft: "約剩 {time}",
+		adNoticeTitle: "目前所有實況來源都有廣告",
+		adNoticeBody: "廣告結束後會恢復實況",
 		checkingStream: "正在檢查實況",
 		returningToStream: "正在返回實況",
 		welcomeTitle: "一切就緒",
@@ -680,6 +830,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Включено",
 		adBreak: "Рекламная пауза",
 		adTimeLeft: "Осталось ≈{time}",
+		adNoticeTitle: "Сейчас реклама идёт во всех источниках",
+		adNoticeBody: "Стрим вернётся, когда она закончится",
 		checkingStream: "Проверка стрима",
 		returningToStream: "Возврат к стриму",
 		welcomeTitle: "Всё готово",
@@ -711,6 +863,8 @@ const _PAGE_TEXT = {
 		welcomePill: "Увімкнено",
 		adBreak: "Рекламна пауза",
 		adTimeLeft: "Залишилося ≈{time}",
+		adNoticeTitle: "Зараз реклама йде в усіх джерелах",
+		adNoticeBody: "Стрім повернеться, коли вона закінчиться",
 		checkingStream: "Перевірка стріму",
 		returningToStream: "Повернення до стріму",
 		welcomeTitle: "Усе готово",

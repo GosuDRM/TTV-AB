@@ -1046,6 +1046,51 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		expect(report()?.holdRechecks).toBeUndefined();
 	});
 
+	it.each([
+		["every source has ads", 200],
+		["no ads seen yet in popout", 500],
+	])(
+		"says during the hold what the sources contained (%s)",
+		async (verdict, status) => {
+			const f = setupMidroll();
+			const logs: string[] = [];
+			f.context._log = (message: string) => logs.push(message);
+			const answer = f.fetch.getMockImplementation();
+			f.fetch.mockImplementation(async (address, init) =>
+				status !== 200 && new URL(address).pathname.startsWith("/popout/")
+					? new Response("", { status })
+					: answer(address, init),
+			);
+			const report = () => f.context._getServedPlaylistReport(f.info);
+			for (let step = 0; step < 12; step++) {
+				expect(await f.poll()).toContain(hold);
+				if (step > 3)
+					expect(report()?.allSourcesHaveAds).toBe(
+						status === 200 ? true : undefined,
+					);
+			}
+			expect(
+				logs.filter((message) => message.startsWith("[Break] silent hold ")),
+			).toEqual([
+				expect.stringMatching(
+					new RegExp(
+						`^\\[Break\\] silent hold live:testchannel cycle ${f.info.VisibleAdStartedAt}: ${verdict} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): autoplay/signed-out @\\d+\\.\\ds .+; embed/signed-out @${status === 200 ? ".+; popout/signed-out @" : ""}[^;]+$`,
+					),
+				),
+			]);
+			expect(logs.some((message) => message.startsWith("[Break] ended "))).toBe(
+				false,
+			);
+			let sequence = 500;
+			f.playlist.mockImplementation(() => media("recovered", 1080, sequence++));
+			for (let step = 0; step < 12 && report()?.served === "hold"; step++)
+				await f.poll();
+			expect(report()?.served).toBe("backup");
+			expect(report()?.allSourcesHaveAds).toBeUndefined();
+			expect(f.context._haveAllSourcesAds(f.info)).toBe(false);
+		},
+	);
+
 	const heldWindow = (first: number, last: number) => {
 		const lines = [
 			"#EXTM3U",

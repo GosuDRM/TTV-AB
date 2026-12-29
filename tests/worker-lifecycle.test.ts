@@ -6342,11 +6342,24 @@ describe("worker recovery lifecycle", () => {
 			expect(
 				worker.__TTVABPlaybackBootstrapObservedAtByMediaKey,
 			).toBeUndefined();
+			const noteServed = vi.fn();
+			vi.stubGlobal("_noteServedForAdNotice", noteServed);
+			const serving = { served: "hold", allSourcesHaveAds: true };
+			harness.worker.emitMessage({
+				...message,
+				key: "PlaybackWorkerObserved",
+				serving,
+			});
+			expect(noteServed).not.toHaveBeenCalled();
 			harness.worker.emitMessage({
 				...message,
 				key: "PlaybackWorkerObserved",
 				pageContextGeneration: 7,
+				serving,
 			});
+			expect(noteServed.mock.calls).toEqual([
+				[serving, harness.worker, "live:testchannel"],
+			]);
 			expect(
 				T<(worker: unknown, context: unknown) => number>(
 					"_getWorkerPlaybackObservationAt",
@@ -22742,6 +22755,42 @@ describe("ad break backup joining at the served end in the injected worker", () 
 			}
 		},
 	);
+
+	it("tells the page at once when the last source turned out to have ads", async () => {
+		const f = setupServedEndJoin("avc1.64002a", 0, {
+			backupAdMarked: true,
+			delayMs: 400,
+		});
+		try {
+			f.control.pictureByPictureAdMarked = true;
+			await f.startBreak();
+			const holds = () =>
+				f
+					.messages()
+					.filter(
+						(message) =>
+							message?.key === "PlaybackWorkerObserved" &&
+							message.serving?.served === "hold",
+					);
+			for (
+				let index = 0;
+				index < 40 && !f.logs("[Break] silent hold ").length;
+				index++
+			) {
+				await vi.advanceTimersByTimeAsync(1000);
+				await f.poll();
+				f.control.offset += 2000;
+			}
+			expect(f.logs("[Break] silent hold ")).toEqual([
+				expect.stringMatching(/: every source has ads \(/),
+			]);
+			expect(holds()[0].serving.allSourcesHaveAds).toBeUndefined();
+			expect(holds().at(-1).serving.allSourcesHaveAds).toBe(true);
+		} finally {
+			f.harness.restore();
+			vi.clearAllTimers();
+		}
+	});
 
 	it("notes unknown entries, slow answers and a long break in the worker's log", async () => {
 		const f = setupServedEndJoin("avc1.64002a", 0, { backupAdMarked: true });

@@ -1727,11 +1727,14 @@ function _hookWorkerFetch() {
 			_getVideoCodecFamily(context?.EnhancedDecoderCodecFamily) ||
 			null;
 		const observedHandoffId = _getActiveCodecHandoffIdForInfo(context);
-		const servingSince =
-			observedPlaylistUrl && typeof _ServedPlaylistReports !== "undefined"
-				? _ServedPlaylistReports.get(context)?.since
-				: 0;
-		const observationKey = `${servingSince || 0}|${requestOwner.pageMediaKey}|${requestOwner.pageContextGeneration}|${observedContext.MediaKey}|${observedPlaylistUrl || "context"}|${observedCodec || "unknown"}|${observedDecoderCodec || "native"}|${observedHandoffId || "settled"}`;
+		const serving =
+			typeof _getServedPlaylistReport === "function"
+				? _getServedPlaylistReport(context)
+				: null;
+		const servingKey = observedPlaylistUrl
+			? `${serving?.since || 0}${serving?.allSourcesHaveAds ? "|all" : ""}`
+			: 0;
+		const observationKey = `${servingKey}|${requestOwner.pageMediaKey}|${requestOwner.pageContextGeneration}|${observedContext.MediaKey}|${observedPlaylistUrl || "context"}|${observedCodec || "unknown"}|${observedDecoderCodec || "native"}|${observedHandoffId || "settled"}`;
 		const now = Date.now();
 		const lastObservedAt = Math.max(
 			0,
@@ -1758,10 +1761,7 @@ function _hookWorkerFetch() {
 					decoderCodec: observedDecoderCodec,
 					handoffId: observedHandoffId,
 					requestStartedAt: Math.max(0, Number(requestOwner.startedAt) || 0),
-					serving:
-						typeof _getServedPlaylistReport === "function"
-							? _getServedPlaylistReport(context)
-							: null,
+					serving,
 				});
 				observedPlaybackMediaKeys.delete(observationKey);
 				observedPlaybackMediaKeys.set(observationKey, now);
@@ -7594,6 +7594,15 @@ function _hookWorker() {
 							)
 								_noteServedHoldTail(
 									data.serving.served,
+									this,
+									observedContext.MediaKey,
+								);
+							if (
+								data.serving?.served &&
+								typeof _noteServedForAdNotice === "function"
+							)
+								_noteServedForAdNotice(
+									data.serving,
 									this,
 									observedContext.MediaKey,
 								);

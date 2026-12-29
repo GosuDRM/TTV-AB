@@ -31,6 +31,18 @@ const g = globalThis as unknown as {
 			};
 		};
 	};
+	_getPlayerCore: (player: unknown) => { worker?: object } | null;
+	_getContiguousBufferedEnd: (video: HTMLVideoElement, time: number) => number;
+	_noteServedForAdNotice: (
+		serving: { served: string; allSourcesHaveAds?: boolean },
+		worker: object,
+		mediaKey: string,
+	) => void;
+	_AdNoticeState: {
+		mediaKey: string | null;
+		allSourcesHaveAds: boolean;
+		expiresAt: number;
+	};
 	_broadcastWorkers: ReturnType<typeof vi.fn>;
 	_log: ReturnType<typeof vi.fn>;
 	__TTVAB_STATE__: {
@@ -702,6 +714,202 @@ describe("ad break timer updates", () => {
 			expect(overlay()?.style.top).toBe("212px");
 			expect(vi.getTimerCount()).toBe(1);
 		});
+	});
+});
+
+describe("message over the blank screen", () => {
+	const worker = {};
+	let position: number;
+	let bufferedEnd: number;
+	const notice = () => document.getElementById("ttvab-ad-notice");
+	const lines = () =>
+		[...(notice()?.children || [])].map((line) => line.textContent);
+	const serve = (
+		served: string,
+		allSourcesHaveAds = false,
+		from: object = worker,
+	) =>
+		g._noteServedForAdNotice(
+			{ served, ...(allSourcesHaveAds ? { allSourcesHaveAds } : {}) },
+			from,
+			"live:example",
+		);
+
+	beforeEach(() => {
+		position = 40;
+		bufferedEnd = 40;
+		Object.defineProperty(video, "currentTime", {
+			configurable: true,
+			get: () => position,
+		});
+		g._getPlayerCore = () => ({ worker });
+		g._getContiguousBufferedEnd = () => bufferedEnd;
+	});
+
+	afterEach(() => {
+		Object.assign(g._AdNoticeState, {
+			mediaKey: null,
+			allSourcesHaveAds: false,
+			expiresAt: 0,
+		});
+		g._setPageLanguagePreference("auto", "");
+	});
+
+	it("says in the middle of the video why it is blank, without turning on the timer", () => {
+		g.__TTVAB_STATE__.AdPodProgressByMediaKey["live:example"].adTiming = {
+			startsAt: now - 83000,
+			podEndsAt: now + 24000,
+		};
+		serve("hold", true);
+		expect(lines()).toEqual([
+			"Every source has ads right now",
+			"The stream returns when they end · ≈0:24 left",
+		]);
+		expect(notice()?.style.left).toBe("410px");
+		expect(notice()?.style.top).toBe("275px");
+		expect(notice()?.style.pointerEvents).toBe("none");
+		expect(overlay()).toBeNull();
+		vi.advanceTimersByTime(1100);
+		expect(lines()[1]).toBe("The stream returns when they end · ≈0:23 left");
+		vi.advanceTimersByTime(24000);
+		expect(lines()[1]).toBe("The stream returns when they end");
+	});
+
+	it("no longer speaks of ads while Twitch's stream is being checked after them", () => {
+		serve("hold", true);
+		const control = { cycleStartedAt: now - 83000, checkingStream: true };
+		g._pageAdCycleControlByMediaKey.set("live:example", control);
+		g._updateAdTimerOverlay();
+		expect(lines()).toEqual(["Checking stream", ""]);
+		control.checkingStream = false;
+		g._updateAdTimerOverlay();
+		expect(lines()[0]).toBe("Every source has ads right now");
+	});
+
+	it("leaves the timer in its corner while both are shown", () => {
+		toggle(true);
+		const before = overlay()?.style.cssText;
+		serve("hold", true);
+		expect(notice()).not.toBeNull();
+		expect(overlay()?.style.cssText).toBe(before);
+		expect(overlay()?.textContent).toBe("Ad break · 1:23");
+		toggle(false);
+		expect(overlay()).toBeNull();
+		expect(notice()).not.toBeNull();
+	});
+
+	it("shows nothing until every source was found with ads", () => {
+		serve("hold");
+		expect(notice()).toBeNull();
+		serve("hold", true);
+		expect(notice()).not.toBeNull();
+		serve("hold");
+		expect(notice()).toBeNull();
+		serve("backup");
+		expect(notice()).toBeNull();
+	});
+
+	it("waits until the video before the blank has played", () => {
+		bufferedEnd = 43;
+		serve("hold", true);
+		expect(notice()).toBeNull();
+		position = 42;
+		g._updateAdTimerOverlay();
+		expect(notice()).toBeNull();
+		position = 43;
+		g._updateAdTimerOverlay();
+		expect(notice()).not.toBeNull();
+		position = 1;
+		g._updateAdTimerOverlay();
+		expect(notice()).not.toBeNull();
+	});
+
+	it("stays until the rest of the blank has played, then goes at once", () => {
+		serve("hold", true);
+		position = 60;
+		bufferedEnd = 63;
+		serve("backup");
+		expect(notice()).not.toBeNull();
+		bufferedEnd = 70;
+		position = 62;
+		vi.advanceTimersByTime(200);
+		expect(notice()).not.toBeNull();
+		position = 63;
+		vi.advanceTimersByTime(100);
+		expect(notice()).toBeNull();
+	});
+
+	it("does not outlast a blank whose end is never reached", () => {
+		serve("hold", true);
+		bufferedEnd = 90;
+		serve("backup");
+		expect(notice()).not.toBeNull();
+		vi.advanceTimersByTime(8200);
+		expect(notice()).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("goes when the player gets a new source for the returning stream", () => {
+		serve("hold", true);
+		bufferedEnd = 90;
+		serve("native");
+		Object.defineProperty(video, "currentSrc", { value: "blob:new" });
+		g._updateAdTimerOverlay();
+		expect(notice()).toBeNull();
+	});
+
+	it.each([
+		["the break ends", () => (g.__TTVAB_STATE__.CurrentAdMediaKey = null)],
+		[
+			"another channel opens",
+			() => (g.__TTVAB_STATE__.PageMediaKey = "live:other"),
+		],
+		[
+			"blocking is turned off",
+			() => (g.__TTVAB_STATE__.IsAdStrippingEnabled = false),
+		],
+		[
+			"a later break starts",
+			() => {
+				g.__TTVAB_STATE__.AdPodProgressByMediaKey["live:example"] = {
+					cycleStartedAt: now + 500,
+				};
+			},
+		],
+	])("goes when %s", (_label, change) => {
+		serve("hold", true);
+		expect(notice()).not.toBeNull();
+		change();
+		vi.advanceTimersByTime(1100);
+		expect(notice()).toBeNull();
+	});
+
+	it("listens only to the worker of the current player", () => {
+		serve("hold", true, {});
+		expect(notice()).toBeNull();
+		serve("hold", true);
+		serve("backup", false, {});
+		expect(notice()).not.toBeNull();
+		g._getPlayerCore = () => null;
+		serve("hold");
+		expect(notice()).toBeNull();
+	});
+
+	it("moves into the fullscreen player and speaks the page's language", () => {
+		serve("hold", true);
+		const player = document.createElement("div");
+		document.body.append(player);
+		player.append(video);
+		Object.defineProperty(document, "fullscreenElement", {
+			value: player,
+			configurable: true,
+		});
+		g._setPageLanguagePreference("de", "");
+		document.dispatchEvent(new Event("fullscreenchange"));
+		expect(notice()?.parentElement).toBe(player);
+		expect(notice()?.lang).toBe("de");
+		expect(lines()[0]).toBe("Gerade läuft in jeder Quelle Werbung");
+		expect(document.querySelectorAll("#ttvab-ad-notice")).toHaveLength(1);
 	});
 });
 
