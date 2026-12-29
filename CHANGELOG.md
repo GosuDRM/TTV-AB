@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [56.0.0] - 2026-12-30
+
+Added
+
+- **Message on the Blank Screen** - When every source of a stream has ads, the screen stays blank until they end. A short message in the middle now says so and, when Twitch provides the timing, how much ad time is left. It needs no setting, and the Ad Break Timer stays where it is. ([#142](https://github.com/GosuDRM/TTV-AB/issues/142))
+
+Changed
+
+- **Earlier Details in the Log** - Generate Log now shows what each source contained while the screen is still blank. Before, this appeared only after the break.
+
 ## [55.0.6] - 2026-12-30
 
 Fixed
