@@ -4,6 +4,10 @@ All notable changes to TTV AB will be documented in this file.
 
 ## [55.0.5] - 2026-12-30
 
+Fixed
+
+- **Frozen Video at the Start of Some Breaks** - An ad-free stream can get ads of its own before it was ever shown. The video could then stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out.
+
 Changed
 
 - **Clearer Logs** - Generate Log now shows how long the screen was blank during a break and whether a channel recording could have replaced it. It also notes player errors, a frozen page, slow answers from Twitch, late streams, the length of each ad and new entries in Twitch's playlists.
