@@ -10023,7 +10023,8 @@ function _haveFirstBackupsAds(info: TTVABStreamInfo) {
 		adMarkedTypes?.has("autoplay") &&
 			adMarkedTypes.size >= (_hasSignedInViewerAuthorization() ? 3 : 2) &&
 			!info._AdReentryStartedAt &&
-			!(Number(info.LastCleanBackupAt) >= info.VisibleAdStartedAt),
+			(Number(info._BackupSelection?.lostAt) > 0 ||
+				!(Number(info.LastCleanBackupAt) >= info.VisibleAdStartedAt)),
 	);
 }
 
