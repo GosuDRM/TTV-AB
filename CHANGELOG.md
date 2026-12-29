@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [55.0.6] - 2026-12-30
+
+Fixed
+
+- **Channel Recordings** - Generate Log now shows when the player received a channel recording during a break. The summary could say the recording was never used.
+- **Ad Timing** - The log now shows when Twitch last listed an ad, even if the stream had already resumed in the same playlist.
+- **Late Streams** - The log now catches delays on low-latency streams.
+- **Stream Recovery** - An older playlist could make the log say new video had arrived. It now waits for the stream to advance.
+- **Ad Warnings** - A recent warning no longer hides a more serious error in the log.
+
 ## [55.0.5] - 2026-12-30
 
 Fixed
