@@ -79,6 +79,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v56.0.1 - 2026-12-30
+
+- **Shorter Black Screens** - When every source of a stream has ads, the channel's recording can fill in. It now starts a little earlier in the stream, usually 15 to 25 seconds back, instead of waiting for new video. The screen stays black for a few seconds instead of up to half a minute. You see that part of the stream again, and playback jumps to live after the break. This only works on channels with a public recording of the current stream.
+
 ### v56.0.0 - 2026-12-30
 
 - **Message on the Blank Screen** - When every source of a stream has ads, the screen stays blank until they end. A short message in the middle now says so and, when Twitch provides the timing, how much ad time is left. It needs no setting, and the Ad Break Timer stays where it is. ([#142](https://github.com/GosuDRM/TTV-AB/issues/142))
@@ -92,11 +96,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Late Streams** - The log now catches delays on low-latency streams.
 - **Stream Recovery** - An older playlist could make the log say new video had arrived. It now waits for the stream to advance.
 - **Ad Warnings** - A recent warning no longer hides a more serious error in the log.
-
-### v55.0.5 - 2026-12-30
-
-- **Frozen Video at the Start of Some Breaks** - An ad-free stream can get ads of its own before it was ever shown. The video could then stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out.
-- **Clearer Logs** - Generate Log now shows how long the screen was blank during a break and whether a channel recording could have replaced it. It also notes player errors, a frozen page, slow answers from Twitch, late streams, the length of each ad and new entries in Twitch's playlists.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

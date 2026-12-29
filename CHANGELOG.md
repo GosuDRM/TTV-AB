@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [56.0.1] - 2026-12-30
+
+Changed
+
+- **Shorter Black Screens** - When every source of a stream has ads, the channel's recording can fill in. It now starts a little earlier in the stream, usually 15 to 25 seconds back, instead of waiting for new video. The screen stays black for a few seconds instead of up to half a minute. You see that part of the stream again, and playback jumps to live after the break. This only works on channels with a public recording of the current stream.
+
 ## [56.0.0] - 2026-12-30
 
 Added
