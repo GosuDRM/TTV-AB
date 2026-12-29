@@ -11185,6 +11185,212 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 		}
 	});
 
+	describe("diagnostics about Twitch and the connection", () => {
+		let messages: { text: string; level: string }[];
+		let previousLog: unknown;
+		const lines = (part: string) =>
+			messages.filter(({ text }) => text.includes(part));
+		const list = (
+			first: number,
+			titles: string[],
+			extra: string[] = [],
+			start = 1000000,
+		) =>
+			[
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:2",
+				`#EXT-X-MEDIA-SEQUENCE:${first}`,
+				...extra,
+				...titles.flatMap((title, index) => [
+					`#EXT-X-PROGRAM-DATE-TIME:${new Date(start + (first + index) * 2000).toISOString()}`,
+					`#EXTINF:2.000,${title}`,
+					`https://edge.example/${first + index}.ts`,
+				]),
+			].join("\n");
+		const live = (first: number, count = 4) =>
+			list(first, Array(count).fill("live"));
+		const note = (info: unknown, nativeText: string, servedText = nativeText) =>
+			T<(...args: unknown[]) => void>("_noteServedPlaylist")(
+				info,
+				"https://edge.example/native.m3u8",
+				nativeText,
+				servedText,
+			);
+
+		beforeEach(() => {
+			vi.useFakeTimers();
+			vi.setSystemTime(1000000);
+			messages = [];
+			previousLog = g._log;
+			g._log = (text: string, level: string) =>
+				messages.push({ text: String(text), level });
+			(g._reportedPlaylistMarkers as Set<string>).clear();
+			Object.assign(g._slowAnswers as object, { loggedAt: 0, omitted: 0 });
+		});
+
+		afterEach(() => {
+			g._log = previousLog;
+			vi.useRealTimers();
+		});
+
+		it("names each playlist entry this version does not know once and leaves out its value", () => {
+			const check = T<(text: string) => void>("_noteUnknownPlaylistMarkers");
+			const known = [
+				'#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="Amazon|2474283100495.0"',
+				'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="2"',
+				'#EXT-X-SESSION-DATA:DATA-ID="USER-IP",VALUE="203.0.113.7"',
+				"#EXT-X-TWITCH-LIVE-SEQUENCE:12",
+			];
+			check(list(1, ["live"], known));
+			check(
+				[
+					"#EXTM3U",
+					...[
+						..."BCDE",
+						..."NODE MANIFEST-NODE MANIFEST-NODE-TYPE MANIFEST-CLUSTER CLUSTER SUPPRESS SERVER-TIME STREAM-TIME USER-IP USER-COUNTRY SERVING-ID ABS ORIGIN FUTURE TRANSCODESTACK TRANSCODEMODE VIDEO-SESSION-ID BROADCAST-ID CHANNEL-METADATA".split(
+							" ",
+						),
+					].map((id) => `#EXT-X-SESSION-DATA:DATA-ID="${id}",VALUE="1"`),
+					"#EXT-X-STREAM-INF:BANDWIDTH=1",
+					"https://edge.example/index.m3u8",
+				].join("\n"),
+			);
+			expect(messages).toEqual([]);
+			const added = [
+				"#EXT-X-TWITCH-NEW:private-1",
+				'#EXT-X-DATERANGE:ID="x",CLASS="twitch-new-ad",X-TV-TWITCH-STREAM-SOURCE="DCM|private-2"',
+				'#EXT-X-DATERANGE:ID="y",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-SKIP="private-3"',
+				'#EXT-X-SESSION-DATA:DATA-ID="com.amazon.ivs.new",VALUE="private-4"',
+			];
+			check(list(1, ["live"], [...known, ...added]));
+			check(list(2, ["live"], added));
+			expect(messages.map(({ text }) => text)).toEqual([
+				"[Trace] Twitch's playlist has something this version does not know: tag ext-x-twitch-new, marker class twitch-new-ad, stream source dcm, ad attribute x-tv-twitch-ad-skip, session data com.amazon.ivs.new",
+			]);
+		});
+
+		it("stops naming unknown entries after 40", () => {
+			T<(text: string) => void>("_noteUnknownPlaylistMarkers")(
+				list(
+					1,
+					["live"],
+					Array.from({ length: 60 }, (_, index) => `#EXT-X-NEW-${index}`),
+				),
+			);
+			expect(messages[0].text.match(/tag /g)).toHaveLength(40);
+		});
+
+		it("reports answers slower than 5 s at most every 15 s and counts the rest", () => {
+			const slow = T<(kind: string, startedAt: number, result: string) => void>(
+				"_noteSlowAnswer",
+			);
+			slow("segment", 1000000 - 4999, "HTTP 200");
+			expect(messages).toEqual([]);
+			slow("segment", 1000000 - 6200, "HTTP 200");
+			slow("playlist", 1000000 - 9000, "failed");
+			vi.setSystemTime(1016000);
+			slow("playlist", 1016000 - 5000, "cancelled");
+			expect(messages.map(({ text }) => text)).toEqual([
+				"[Trace] Slow answer from Twitch: segment request HTTP 200 after 6.2s",
+				"[Trace] Slow answer from Twitch: playlist request cancelled after 5.0s; 1 more since the last such line",
+			]);
+		});
+
+		it.each([
+			["listed nothing new although it was asked", 2000, {}, 1],
+			["was not asked in between", 9000, {}, 0],
+			["belongs to a break", 2000, { IsShowingAd: true }, 0],
+			["is checked for the return", 2000, { IsHoldingBackupAfterAd: true }, 0],
+		])("tells a late broadcast when the playlist %s", (_case, every, change, count) => {
+			const info = makeInfo({ MediaType: "live", ...change });
+			note(info, live(100));
+			vi.setSystemTime(1002000);
+			note(info, live(101));
+			for (let at = 1002000 + every; at < 1011000; at += every) {
+				vi.setSystemTime(at);
+				note(info, live(101));
+			}
+			vi.setSystemTime(1011000);
+			note(info, live(102));
+			expect(lines("arrived late").map(({ text }) => text)).toEqual(
+				Array(count).fill(
+					"[Trace] The broadcast arrived late: Twitch's playlist listed nothing new for 9.0s in 5 requests (segments last 2.0s)",
+				),
+			);
+		});
+
+		it("does not call a normal pause between two segments late", () => {
+			const info = makeInfo({ MediaType: "live" });
+			for (let index = 0; index < 8; index++) {
+				vi.setSystemTime(1000000 + index * 2400);
+				note(info, live(100 + Math.floor(index / 2)));
+			}
+			expect(messages).toEqual([]);
+		});
+
+		it("says every so often why a long break is still running", () => {
+			const info = makeInfo({
+				MediaType: "live",
+				MediaKey: "live:testchannel",
+				IsShowingAd: true,
+				VisibleAdStartedAt: 1000000,
+				_PlaylistContinuityDiagnostics: {
+					adBreak: { steps: [{ at: 1004100, source: "hold" }] },
+				},
+			});
+			const ad = list(100, ["Amazon|1", "Amazon|1"], [
+				'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="1970-01-01T00:20:00.000Z",DURATION=30.2,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-POSITION="1",X-TV-TWITCH-AD-POD-LENGTH="5"',
+			]);
+			for (let at = 1000000; at < 1200000; at += 2000) {
+				vi.setSystemTime(at);
+				if (at === 1100000)
+					T<(info: unknown, reason: string) => void>("_noteNativeReturnWait")(
+						info,
+						"confirming",
+					);
+				note(info, at < 1100000 ? ad : live(at / 2000), live(1));
+			}
+			expect(lines("still running").map(({ text }) => text)).toEqual([
+				"[Break] still running live:testchannel cycle 1000000 after 60s: hold since 4.1s; Twitch's playlist lists midroll 2/5",
+				"[Break] still running live:testchannel cycle 1000000 after 120s: hold since 4.1s; Twitch's playlist has no ads; last reason for waiting: confirming",
+			]);
+			Object.assign(info, { IsShowingAd: false });
+			vi.setSystemTime(1400000);
+			note(info, live(700));
+			expect(lines("still running")).toHaveLength(2);
+		});
+
+		it.each([
+			[["live", "Amazon|1", "Amazon|1"], 0, "error"],
+			[["Amazon|1", "Amazon|1", "live", "live"], 2, "error"],
+			[["Amazon|1", "Amazon|1", "live", "live", "live"], 3, "warning"],
+		])("reports ad segments in a playlist the player got (%j)", (titles, after, level) => {
+			const info = makeInfo({
+				MediaType: "live",
+				MediaKey: "live:testchannel",
+				VisibleAdStartedAt: 0,
+				_LastServedPlaylistKind: "native",
+			});
+			note(info, live(1), list(1, titles));
+			vi.setSystemTime(1010000);
+			note(info, live(6), list(2, titles));
+			expect(messages).toEqual([
+				{
+					text: `[Break] ads in the playlist given to the player live:testchannel cycle 0: 2 ad segments with ${after} of the stream after them, served as native`,
+					level,
+				},
+			]);
+		});
+
+		it("stays silent about clean playlists, untitled segments and videos", () => {
+			const info = makeInfo({ MediaType: "live" });
+			note(info, live(1), list(1, ["live", "", "live"]));
+			note(makeInfo({ MediaType: "vod" }), list(1, ["Amazon|1"]));
+			note(null, list(1, ["Amazon|1"]));
+			expect(messages).toEqual([]);
+		});
+	});
+
 	it("adds up the empty hold of a break and says what became of the recording", () => {
 		const log = vi.fn();
 		const previousLog = g._log;

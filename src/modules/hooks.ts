@@ -1438,6 +1438,16 @@ function _hookWorkerFetch() {
 					: null,
 			copy: null,
 		}));
+		answer.then(
+			({ response }) =>
+				_noteSlowAnswer("playlist", requestedAt, `HTTP ${response.status}`),
+			(error) =>
+				_noteSlowAnswer(
+					"playlist",
+					requestedAt,
+					error?.name === "AbortError" ? "cancelled" : "failed",
+				),
+		);
 		const goOnWithCopy = (reason: string) => {
 			const copy = getNativePlaylistCopy(info, key, codecFamily);
 			if (!copy) return null;
@@ -2754,6 +2764,8 @@ function _hookWorkerFetch() {
 				} finally {
 					notifyMasterReady?.(masterReadyAt);
 				}
+				if (playbackContext.MediaType === "live")
+					_noteUnknownPlaylistMarkers(encodings);
 				const serverTime = _getServerTime(encodings);
 				let info = __TTVAB_STATE__.StreamInfos[playbackContext.MediaKey];
 				const adsAllowed = isAdsAllowedMaster(info, playbackContext);
@@ -3147,6 +3159,8 @@ function _hookWorkerFetch() {
 						url,
 						copy?.url || response.url,
 					);
+					if (responseInfo?.MediaType === "live")
+						_noteUnknownPlaylistMarkers(text);
 					const pictureByPicture =
 						initialSmallPlayer || pictureByPicturePlaylists.get(playlistKey);
 					if (pictureByPicture) {
@@ -3262,6 +3276,12 @@ function _hookWorkerFetch() {
 						) {
 							throw _createCodecHandoffAbortError(mediaRequestSignal);
 						}
+						_noteServedPlaylist(
+							responseInfo || _getStreamInfoForPlaylist(url),
+							url,
+							text,
+							processedText,
+						);
 						reportSuccessfulMediaResponse();
 						return playlistResponse(processedText, response);
 					} catch (err) {
@@ -3401,12 +3421,14 @@ function _hookWorkerFetch() {
 					segmentRequest.respondedAt = Date.now();
 					segmentRequest.result =
 						error?.name === "AbortError" ? "cancelled" : "failed";
+					_noteSlowAnswer("segment", segmentRequest.at, segmentRequest.result);
 				}
 				throw error;
 			}
 			if (segmentRequest) {
 				segmentRequest.respondedAt = Date.now();
 				segmentRequest.result = `HTTP ${response?.status}`;
+				_noteSlowAnswer("segment", segmentRequest.at, segmentRequest.result);
 			}
 			if (response?.ok && segmentInfo?.MediaKey) {
 				reportPlaybackWorkerObserved(

@@ -4037,6 +4037,204 @@ function _logServedEndAheadOfClock(
 	} catch {}
 }
 
+const _KNOWN_PLAYLIST_TAG =
+	/^EXT(?:M3U|INF|-X-(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY|DISCONTINUITY-SEQUENCE|PROGRAM-DATE-TIME|DATERANGE|MAP|START|ENDLIST|PLAYLIST-TYPE|MEDIA|STREAM-INF|SESSION-DATA|INDEPENDENT-SEGMENTS|TWITCH-(?:INFO|PREFETCH|ELAPSED-SECS|TOTAL-SECS|LIVE-SEQUENCE)))$/;
+const _KNOWN_MARKER_CLASS =
+	/^(?:timestamp|twitch-(?:session|stream-source|trigger|assignment|stitched-ad|ad-quartile|maf-ad))$/;
+const _KNOWN_STREAM_SOURCE = /^(?:live|Amazon)$/;
+const _KNOWN_AD_ATTRIBUTE =
+	/^X-(?:TV-TWITCH-AD-(?:QUARTILE|URL|LOUDNESS|CREATIVE-ID|CLICK-TRACKING-URL|CLICK-BEACON-ID|LINE-ITEM-ID|COMMERCIAL-ID|ROLL-TYPE|RADS-TOKEN|AD-SESSION-ID|AD-FORMAT|ADVERIFICATIONS|POD-(?:POSITION|LENGTH|FILLED-DURATION)|DSA-(?:VERSION|SS-CONTEXT|SS-LOCATION)|AF-ICR-(?:AD-ID|CREATIVE-ID|MEDIA-DURATION))|TTV-MAF-AD-(?:SDA-SEQUENCE-LENGTH|COMMERCIAL-ID|RADS-TOKEN|DECISION|PRIMARY-POD|FALLBACK-FORMATS|AD-SESSION-ID))$/;
+const _KNOWN_SESSION_DATA =
+	/^(?:[B-E]|SUPPRESS|USER-IP|SERVING-ID|CLUSTER|ABS|USER-COUNTRY|NODE|MANIFEST-(?:CLUSTER|NODE|NODE-TYPE)|ORIGIN|SERVER-TIME|STREAM-TIME|FUTURE|TRANSCODE(?:STACK|MODE)|VIDEO-SESSION-ID|BROADCAST-ID|CHANNEL-METADATA|com\.amazon\.ivs\.unavailable-media)$/;
+const _UNKNOWN_PLAYLIST_MARKER_LIMIT = 40;
+const _reportedPlaylistMarkers = new Set<string>();
+
+function _noteUnknownPlaylistMarkers(text: string) {
+	const found = new Set<string>();
+	const note = (kind: string, name: string, known: RegExp) => {
+		const marker = `${kind} ${_sanitizeDiagnosticWord(name, 48)}`;
+		if (
+			name &&
+			!known.test(name) &&
+			!_reportedPlaylistMarkers.has(marker) &&
+			_reportedPlaylistMarkers.size < _UNKNOWN_PLAYLIST_MARKER_LIMIT
+		) {
+			_reportedPlaylistMarkers.add(marker);
+			found.add(marker);
+		}
+	};
+	for (const match of text.matchAll(/^#(EXT[^:\r\n]*)(?::([^\r\n]*))?/gm)) {
+		note("tag", match[1], _KNOWN_PLAYLIST_TAG);
+		if (match[1] !== "EXT-X-DATERANGE" && match[1] !== "EXT-X-SESSION-DATA")
+			continue;
+		const attrs = _parseAttrs(match[2] || "");
+		note("session data", attrs["DATA-ID"], _KNOWN_SESSION_DATA);
+		note("marker class", attrs.CLASS, _KNOWN_MARKER_CLASS);
+		note(
+			"stream source",
+			attrs["X-TV-TWITCH-STREAM-SOURCE"]?.split("|")[0],
+			_KNOWN_STREAM_SOURCE,
+		);
+		for (const name of Object.keys(attrs))
+			if (/^X-(?:TV-TWITCH|TTV-MAF)-AD-/.test(name))
+				note("ad attribute", name, _KNOWN_AD_ATTRIBUTE);
+	}
+	if (found.size > 0)
+		_log(
+			`[Trace] Twitch's playlist has something this version does not know: ${[...found].join(", ")}`,
+			"info",
+		);
+}
+
+const _SLOW_ANSWER_MS = 5000;
+const _SLOW_ANSWER_LOG_INTERVAL_MS = 15000;
+const _slowAnswers = { loggedAt: 0, omitted: 0 };
+
+function _noteSlowAnswer(kind: string, startedAt: number, result: string) {
+	const now = Date.now();
+	const waited = now - startedAt;
+	if (waited < _SLOW_ANSWER_MS) return;
+	if (now - _slowAnswers.loggedAt < _SLOW_ANSWER_LOG_INTERVAL_MS) {
+		_slowAnswers.omitted++;
+		return;
+	}
+	_log(
+		`[Trace] Slow answer from Twitch: ${kind} request ${result} after ${(waited / 1000).toFixed(1)}s${_slowAnswers.omitted > 0 ? `; ${_slowAnswers.omitted} more since the last such line` : ""}`,
+		"warning",
+	);
+	_slowAnswers.loggedAt = now;
+	_slowAnswers.omitted = 0;
+}
+
+const _LATE_BROADCAST_MARGIN_MS = 3000;
+const _LATE_BROADCAST_POLL_GAP_MS = 3500;
+const _BroadcastProgress = new WeakMap<
+	object,
+	{
+		key: string;
+		sequence: number;
+		since: number;
+		polledAt: number;
+		polls: number;
+		longestPollGap: number;
+	}
+>();
+
+function _noteLateBroadcast(
+	info: Partial<TTVABStreamInfo>,
+	url: string,
+	text: string,
+) {
+	const sequence = _parsePlaylistNewestMediaSequence(text);
+	if (
+		sequence == null ||
+		info.IsShowingAd ||
+		info.IsHoldingBackupAfterAd ||
+		_hasPlaylistAdMarkers(text)
+	) {
+		_BroadcastProgress.delete(info);
+		return;
+	}
+	const now = Date.now();
+	const key = _getMediaPlaylistSessionKey(url);
+	const progress = _BroadcastProgress.get(info);
+	if (progress?.key === key && sequence === progress.sequence) {
+		progress.longestPollGap = Math.max(
+			progress.longestPollGap,
+			now - progress.polledAt,
+		);
+		progress.polledAt = now;
+		progress.polls++;
+		return;
+	}
+	_BroadcastProgress.set(info, {
+		key,
+		sequence,
+		since: now,
+		polledAt: now,
+		polls: 0,
+		longestPollGap: 0,
+	});
+	if (progress?.key !== key || sequence < progress.sequence) return;
+	const segmentMs =
+		(Number(text.match(/#EXTINF:([\d.]+)[^#]*$/)?.[1]) || 0) * 1000;
+	const waited = now - progress.since;
+	if (
+		segmentMs > 0 &&
+		waited >= segmentMs + _LATE_BROADCAST_MARGIN_MS &&
+		Math.max(progress.longestPollGap, now - progress.polledAt) <=
+			_LATE_BROADCAST_POLL_GAP_MS
+	)
+		_log(
+			`[Trace] The broadcast arrived late: Twitch's playlist listed nothing new for ${(waited / 1000).toFixed(1)}s in ${progress.polls + 1} requests (segments last ${(segmentMs / 1000).toFixed(1)}s)`,
+			"warning",
+		);
+}
+
+const _LONG_BREAK_FIRST_LOG_MS = 60000;
+const _LongBreakLogs = new WeakMap<
+	object,
+	{ cycleStartedAt: number; nextAt: number }
+>();
+
+function _logLongAdBreak(info: Partial<TTVABStreamInfo>, nativeText: string) {
+	const cycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
+	if (!cycleStartedAt || !(info.IsShowingAd || info.IsHoldingBackupAfterAd))
+		return;
+	const elapsed = Date.now() - cycleStartedAt;
+	const logged = _LongBreakLogs.get(info);
+	const nextAt =
+		logged?.cycleStartedAt === cycleStartedAt
+			? logged.nextAt
+			: _LONG_BREAK_FIRST_LOG_MS;
+	if (elapsed < nextAt) return;
+	_LongBreakLogs.set(info, { cycleStartedAt, nextAt: elapsed * 2 });
+	const ad = _getListedAdPod(nativeText);
+	const wait = _getNativeReturnWait(info);
+	const step = info._PlaylistContinuityDiagnostics?.adBreak?.steps.at(-1);
+	_log(
+		`[Break] still running ${_normalizeMediaKey(info.MediaKey)} cycle ${cycleStartedAt} after ${(elapsed / 1000).toFixed(0)}s: ${step ? `${step.source} since ${((step.at - cycleStartedAt) / 1000).toFixed(1)}s` : "no media served"}; Twitch's playlist ${ad ? `lists ${ad.roll || "unknown"} ${ad.position + 1 || "?"}/${ad.length || "?"}` : _hasPlaylistAdMarkers(nativeText) ? "has ad markers without details" : "has no ads"}${wait ? `; last reason for waiting: ${wait.reason}` : ""}`,
+		"info",
+	);
+}
+
+const _SERVED_AD_LOG_INTERVAL_MS = 30000;
+const _SAFE_SEGMENTS_AFTER_ADS = 3;
+const _ServedAdLogs = new WeakMap<object, number>();
+
+function _warnAboutServedAds(info: Partial<TTVABStreamInfo>, text: string) {
+	const segments = [...text.matchAll(/^#EXTINF:[\d.]+,([^\r\n]*)/gm)].map(
+		(match) => match[1] !== "" && !match[1].startsWith("live"),
+	);
+	const adSegments = segments.filter(Boolean).length;
+	const now = Date.now();
+	if (
+		adSegments === 0 ||
+		now - (_ServedAdLogs.get(info) || 0) < _SERVED_AD_LOG_INTERVAL_MS
+	)
+		return;
+	_ServedAdLogs.set(info, now);
+	const following = segments.length - 1 - segments.lastIndexOf(true);
+	_log(
+		`[Break] ads in the playlist given to the player ${_normalizeMediaKey(info.MediaKey)} cycle ${Math.max(0, Number(info.VisibleAdStartedAt) || 0)}: ${adSegments} ad segment${adSegments === 1 ? "" : "s"} with ${following} of the stream after ${adSegments === 1 ? "it" : "them"}, served as ${info._LastServedPlaylistKind || "unknown"}`,
+		following < _SAFE_SEGMENTS_AFTER_ADS ? "error" : "warning",
+	);
+}
+
+function _noteServedPlaylist(
+	info: Partial<TTVABStreamInfo> | null,
+	url: string,
+	nativeText: string,
+	servedText: string,
+) {
+	if (info?.MediaType !== "live") return;
+	try {
+		_warnAboutServedAds(info, servedText);
+		_noteLateBroadcast(info, url, nativeText);
+		_logLongAdBreak(info, nativeText);
+	} catch {}
+}
+
 const _ClientSideAdSlotLogs = new WeakMap<object, Map<string, boolean>>();
 
 function _logClientSideAdSlots(info: Partial<TTVABStreamInfo>, text) {
@@ -6376,6 +6574,12 @@ function _logAdBreakSummary(
 			`[Break] ad segments ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: Twitch's stream had them in ${evidence.nativeWithAdSegments} of ${evidence.markedNative} ad-marked playlists, rejected HD replacements in ${evidence.backupsWithAdSegments} of ${evidence.rejectedBackups}${evidence.markersOnlyStart ? "; the break began with ad markers only" : ""}${evidence.adAttributes ? `; Twitch's ad lists ${evidence.adAttributes}` : ""}`,
 			"info",
 		);
+		const ads = [...evidence.ads].sort(([first], [second]) => first - second);
+		if (ads.length > 0)
+			_log(
+				`[Break] Twitch's ads ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: ${ads.map(([startsAt, ad]) => `${ad.roll || "unknown"} ${ad.position + 1 || "?"}/${ad.length || "?"} ${ad.duration > 0 ? `${ad.duration.toFixed(1)}s` : "unknown length"} at +${((startsAt - ads[0][0]) / 1000).toFixed(1)}s`).join(", ")}; ${ads.reduce((sum, [, ad]) => sum + (ad.duration > 0 ? ad.duration : 0), 0).toFixed(1)}s in all, last listed ${((evidence.lastListedAt - timeline.cycleStartedAt) / 1000).toFixed(1)}s into the break`,
+				"info",
+			);
 		const downloads = evidence.downloads;
 		if (downloads) {
 			_log(
@@ -6610,7 +6814,7 @@ const _ReplacementAdPodEvidence = new WeakMap<
 	}
 >();
 
-function _getListedAdPod(text: string): TTVABListedAdPod | null {
+function _readListedAds(text: string) {
 	const ads: Array<Omit<TTVABListedAdPod, "podEndsAt"> & { startsAt: number }> =
 		[];
 	for (const line of text.split(/\r?\n/)) {
@@ -6631,6 +6835,11 @@ function _getListedAdPod(text: string): TTVABListedAdPod | null {
 			podStartsAt: startsAt,
 		});
 	}
+	return ads;
+}
+
+function _getListedAdPod(text: string): TTVABListedAdPod | null {
+	const ads = _readListedAds(text);
 	if (ads.length === 0) return null;
 	const newest = ads.reduce((latest, ad) =>
 		ad.startsAt >= latest.startsAt ? ad : latest,
@@ -6713,6 +6922,11 @@ const _AdSegmentEvidence = new WeakMap<
 		rejectedBackups: number;
 		backupsWithAdSegments: number;
 		adAttributes: string;
+		ads: Map<
+			number,
+			{ roll: string; position: number; length: number; duration: number }
+		>;
+		lastListedAt: number;
 		downloads?: {
 			completed: number;
 			failed: number;
@@ -6745,6 +6959,8 @@ function _noteAdSegmentEvidence(
 			rejectedBackups: 0,
 			backupsWithAdSegments: 0,
 			adAttributes: "",
+			ads: new Map(),
+			lastListedAt: 0,
 		};
 		_AdSegmentEvidence.set(info, evidence);
 	}
@@ -6757,6 +6973,12 @@ function _noteAdSegmentEvidence(
 		evidence.markedNative++;
 		if (hasAdSegments) evidence.nativeWithAdSegments++;
 		evidence.adAttributes ||= _describeListedAdAttributes(text);
+		evidence.lastListedAt = Date.now();
+		for (const { startsAt, roll, position, length, duration } of _readListedAds(
+			text,
+		))
+			if (evidence.ads.size < 20)
+				evidence.ads.set(startsAt, { roll, position, length, duration });
 		const listedPod = _getListedAdPod(text);
 		const podStartsAt = listedPod?.podStartsAt || 0;
 		const pods = _getReplacementAdPodEvidence(info, cycleStartedAt);

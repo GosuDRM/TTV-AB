@@ -9600,9 +9600,50 @@ function _checkCleanPlaybackFailure(player, playerState) {
 	return true;
 }
 
+const _PlayerErrorScreen = { code: "", since: 0 };
+
+function _notePlayerErrorScreen() {
+	const code =
+		document
+			.querySelector('[data-a-target="player-overlay-content-gate"]')
+			?.textContent?.match(/#(\d{4})\b/)?.[1] || "";
+	const shown = _PlayerErrorScreen;
+	if (code === shown.code) return;
+	const now = Date.now();
+	if (shown.code)
+		_log(
+			`[Recovery] Twitch's player error #${shown.code} is gone after ${((now - shown.since) / 1000).toFixed(1)}s`,
+			"info",
+		);
+	if (code)
+		_log(
+			`[Recovery] Twitch's player shows error #${code}, ${__TTVAB_STATE__?.CurrentAdMediaKey ? "during an ad break" : "outside an ad break"}`,
+			"error",
+		);
+	shown.code = code;
+	shown.since = now;
+}
+
+const _PAGE_STANDSTILL_LOG_MS = 2000;
+
+function _notePageStandstill(expectedAt: number) {
+	const late = Date.now() - expectedAt;
+	if (!expectedAt || late < _PAGE_STANDSTILL_LOG_MS) return;
+	_log(
+		`[Trace] The page stood still for ${(late / 1000).toFixed(1)}s (computer busy or asleep, or the tab was frozen)`,
+		"warning",
+	);
+}
+
 function _monitorPlayerBuffering() {
+	let expectedAt = 0;
+
 	function check() {
 		_playerBufferMonitorTimer = null;
+		try {
+			if (!_isNativeDocumentHidden()) _notePageStandstill(expectedAt);
+			_notePlayerErrorScreen();
+		} catch {}
 		let scheduledDelay = Number(__TTVAB_STATE__?.PlayerBufferingDelay) || 600;
 		try {
 			scheduledDelay = runCheck();
@@ -9614,6 +9655,7 @@ function _monitorPlayerBuffering() {
 		try {
 			if (typeof _updateAdTimerOverlay === "function") _updateAdTimerOverlay();
 		} catch {}
+		expectedAt = _isNativeDocumentHidden() ? 0 : Date.now() + scheduledDelay;
 		_playerBufferMonitorTimer = setTimeout(check, scheduledDelay);
 	}
 
