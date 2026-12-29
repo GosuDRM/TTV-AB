@@ -6,6 +6,7 @@ All notable changes to TTV AB will be documented in this file.
 
 Fixed
 
+- **Blank Screen with Low Quality Fallback Off** - With Low Quality Fallback turned off, signed-in viewers could get a blank screen at the start of a break while the last ad-free stream was still loading. The extension now waits for that stream, so the video comes back sooner.
 - **Channel Recordings** - Generate Log now shows when the player received a channel recording during a break. The summary could say the recording was never used.
 - **Ad Timing** - The log now shows when Twitch last listed an ad, even if the stream had already resumed in the same playlist.
 - **Late Streams** - The log now catches delays on low-latency streams.
