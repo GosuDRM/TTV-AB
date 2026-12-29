@@ -78,6 +78,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v55.0.4 - 2026-12-29
+
+- **Frozen Video at the Start of Breaks** - When every stream has ads at first, the video could stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out, so the player keeps running while the extension goes on looking for an ad-free stream. Breaks with an ad-free stream play as before.
+
 ### v55.0.3 - 2026-12-29
 
 - **Repeated Video on Some Channels** - Twitch lists the video of a few channels in an unusual way. When the extension changed streams during an ad break there, almost half a minute of video could play again and leave you that far behind live. It now continues where the video was.
@@ -91,11 +95,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Full Quality Held Back** - With nothing else to show, an ad-free stream in full quality could still wait several seconds for a low-quality one that did not answer. It now waits one second at most.
 - **Blank Screens in the Middle of Breaks** - If Twitch briefly stopped answering for the ad-free stream, the screen could turn blank although the player still had video left to play. The extension now gives the stream up to 1.5 seconds longer to come back in that case.
 - **Clearer Logs** - Generate Log now tells an unanswered request from a refused one and says why an ad-free stream was lost during a break.
-
-### v55.0.1 - 2026-12-27
-
-- **Long Blank Screens During Breaks** - When no ad-free stream was available during a break, the screen could stay blank for several seconds after one had become available again. The extension now finds it sooner, so these blank screens are usually a little shorter.
-- **Error After a Stream Ends** - If a channel went offline right after an ad break, the extension could mistake the end of the stream for a freeze and load the player again, which then stopped with an error. It now leaves the player alone.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

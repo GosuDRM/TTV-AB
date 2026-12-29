@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [55.0.4] - 2026-12-29
+
+Fixed
+
+- **Frozen Video at the Start of Breaks** - When every stream has ads at first, the video could stand still for several seconds before the blank screen came. The blank screen now starts before the video runs out, so the player keeps running while the extension goes on looking for an ad-free stream. Breaks with an ad-free stream play as before.
+
 ## [55.0.3] - 2026-12-29
 
 Fixed
