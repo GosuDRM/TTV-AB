@@ -1644,6 +1644,58 @@ describe("crashed worker recovery with the real player task", () => {
 		expect(refresh).not.toHaveBeenCalled();
 	});
 
+	describe("when the player paused itself without video left", () => {
+		const video = (ahead: number, paused = true) => {
+			const element = document.createElement("video");
+			Object.defineProperties(element, {
+				paused: { value: paused },
+				currentTime: { value: 20 },
+				buffered: {
+					value: { length: 1, start: () => 0, end: () => 20 + ahead },
+				},
+			});
+			vi.spyOn(g, "_getPrimaryMediaElement").mockReturnValue(element);
+		};
+		const recordPause = (explicit: boolean) =>
+			Object.assign(T<Record<string, unknown>>("_PlaybackIntentState"), {
+				userPausedMediaKey: context.MediaKey,
+				userPausedAt: Date.now(),
+				userPausedHadExplicitInteraction: explicit,
+			});
+
+		it("repairs the player and refreshes the tab", () => {
+			video(0.09);
+			recordPause(false);
+			crash();
+			vi.advanceTimersByTime(1000);
+			expect(setSrc).toHaveBeenCalledOnce();
+			recordPause(false);
+			advanceUntilExhausted();
+			recordPause(false);
+			vi.advanceTimersByTime(5000);
+			expect(refresh).toHaveBeenCalledOnce();
+		});
+
+		it.each([
+			["the viewer paused", 0.09, true, true],
+			["video is left", 2, false, true],
+			["the video plays", 0.09, false, false],
+		])("leaves the pause alone when %s", (_reason, ahead, explicit, paused) => {
+			video(ahead, paused);
+			recordPause(explicit);
+			crash();
+			vi.advanceTimersByTime(60000);
+			expect(setSrc).not.toHaveBeenCalled();
+			expect(refresh).not.toHaveBeenCalled();
+			expect(
+				T<(channel: null, mediaKey: string) => boolean>("_hasUserPauseIntent")(
+					null,
+					context.MediaKey,
+				),
+			).toBe(true);
+		});
+	});
+
 	it("keeps the 3-second warning without authorizing more recovery after a recent automatic refresh", () => {
 		rememberRecentAutoRefresh();
 		exhaust();
@@ -2156,6 +2208,16 @@ describe("automatic tab refresh after worker recovery is used up", () => {
 		expect(refresh).not.toHaveBeenCalled();
 		expect(notice()?.textContent).toContain("Refreshing this tab in 5s");
 		chat.blur();
+		vi.advanceTimersByTime(5000);
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("holds the countdown while the computer is offline", () => {
+		const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+		show();
+		vi.advanceTimersByTime(30000);
+		expect(refresh).not.toHaveBeenCalled();
+		onLine.mockReturnValue(true);
 		vi.advanceTimersByTime(5000);
 		expect(refresh).toHaveBeenCalledOnce();
 	});

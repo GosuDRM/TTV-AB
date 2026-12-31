@@ -4748,6 +4748,7 @@ function _reviveCrashedPlaybackWorker(worker, now = Date.now()) {
 		recoveryState.timerID = null;
 	}
 	worker.__TTVABCrashed = false;
+	worker.__TTVABCoreFailed = false;
 	worker.__TTVABCrashRevivable = false;
 	worker.__TTVABRetiredMessageLogged = false;
 	worker.__TTVABRevivalObservedAt = 0;
@@ -5586,7 +5587,18 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 		}
 		if (
 			typeof _hasUserPauseIntent === "function" &&
-			_hasUserPauseIntent(recoveryContext.ChannelName, recoveryContext.MediaKey)
+			_hasUserPauseIntent(
+				recoveryContext.ChannelName,
+				recoveryContext.MediaKey,
+			) &&
+			!(
+				contextIsCurrent &&
+				typeof _clearStarvedPauseIntent === "function" &&
+				_clearStarvedPauseIntent(
+					recoveryContext.ChannelName,
+					recoveryContext.MediaKey,
+				)
+			)
 		) {
 			recoveryState.hiddenLastMediaTime = -1;
 			recoveryState.hiddenLastMediaRef = null;
@@ -5718,10 +5730,14 @@ function _attemptWorkerRestart(worker, pagePlaybackContext) {
 			recoveryContext.MediaKey,
 		);
 		const workerAnswered = _hasCrashedWorkerAnswered(worker);
+		const reloadLeftCoreBroken =
+			recoveryState.reloadDispatchedAt > 0 &&
+			worker.__TTVABCoreFailed === true &&
+			!(Number(worker.__TTVABRevivalObservedAt) > 0);
 		if (
 			recoveryState.attempts > 0 &&
 			playerStillUsesWorker &&
-			!workerAnswered
+			(!workerAnswered || reloadLeftCoreBroken)
 		) {
 			exhaustRecovery(
 				"Twitch's player still uses the stopped worker, so another reload cannot restart it; the tab needs a refresh",
@@ -9168,6 +9184,8 @@ function _hookWorker() {
 				});
 
 				this.addEventListener("error", (e) => {
+					if (/\bRuntimeError\b/.test(e.message || ""))
+						this.__TTVABCoreFailed = true;
 					if (typeof _recordWorkerFailureDiagnostic === "function") {
 						_recordWorkerFailureDiagnostic(
 							this,

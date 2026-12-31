@@ -7890,14 +7890,10 @@ describe("crashed playback worker that keeps playing", () => {
 			requestStartedAt,
 			...overrides,
 		});
-	const fail = () =>
-		worker.dispatchEvent(
-			Object.assign(new Event("error"), {
-				message: "RuntimeError: index out of bounds",
-			}),
-		);
-	const crashAndReload = () => {
-		fail();
+	const fail = (message = "RuntimeError: index out of bounds") =>
+		worker.dispatchEvent(Object.assign(new Event("error"), { message }));
+	const crashAndReload = (message?: string) => {
+		fail(message);
 		expect(worker.__TTVABCrashed).toBe(true);
 		vi.advanceTimersByTime(1000);
 		expect(g._doPlayerTask).toHaveBeenCalledOnce();
@@ -8414,7 +8410,7 @@ describe("crashed playback worker that keeps playing", () => {
 	});
 
 	it("keeps reloading through a crashed worker that still answers", () => {
-		crashAndReload();
+		crashAndReload("Error: probe crash");
 		emitHarnessWorkerPong(worker);
 		vi.advanceTimersByTime(33000);
 		expect(g._doPlayerTask).toHaveBeenCalledTimes(2);
@@ -8425,6 +8421,45 @@ describe("crashed playback worker that keeps playing", () => {
 			allowCrashedWorkerReload: true,
 		});
 		expect(recovery().attempts).toBe(2);
+	});
+
+	it.each([
+		"RuntimeError: index out of bounds",
+		"Uncaught RuntimeError: memory access out of bounds",
+	])(
+		"asks for a tab refresh once a reload left the player's core broken by %s",
+		(message) => {
+			crashAndReload(message);
+			emitHarnessWorkerPong(worker);
+			vi.advanceTimersByTime(28000);
+			expect(recovery().phase).toBe("awaiting-successor");
+			vi.advanceTimersByTime(5000);
+			expect(recovery().phase).toBe("exhausted");
+			expect(g._doPlayerTask).toHaveBeenCalledOnce();
+			expect(g._showWorkerRecoveryNotice).toHaveBeenCalledWith(mediaKey);
+			observe();
+			emitHarnessWorkerPong(worker);
+			expect(worker.__TTVABCrashed).toBe(false);
+			expect(recovery().phase).toBe("stabilizing");
+		},
+	);
+
+	it("gives a later crash of the same core its own reload", () => {
+		crashAndReload();
+		observe();
+		emitHarnessWorkerPong(worker);
+		expect(worker.__TTVABCrashed).toBe(false);
+		for (let tick = 0; tick < 12; tick++) {
+			vi.advanceTimersByTime(5000);
+			emitHarnessWorkerPong(worker);
+			observe();
+		}
+		fail();
+		vi.advanceTimersByTime(100);
+		emitHarnessWorkerPong(worker);
+		vi.advanceTimersByTime(3000);
+		expect(g._doPlayerTask).toHaveBeenCalledTimes(2);
+		expect(recovery().phase).toBe("awaiting-successor");
 	});
 
 	it("gives up quickly on a silent worker the player keeps using", () => {
