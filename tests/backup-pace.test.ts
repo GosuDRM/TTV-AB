@@ -477,6 +477,22 @@ describe("a replacement whose playlist stops answering", () => {
 		]);
 	});
 
+	it("names a refresh that breaks off instead of calling it unanswered", async () => {
+		const f = setup({ autoplay: true });
+		f.context._getIdentifiedLiveAdRollType = () => "midroll";
+		await f.play(12);
+		expect(f.info._LastServedPlaylistKind).toBe("backup");
+		await vi.advanceTimersByTimeAsync(1000);
+		await f.context._refreshActiveBackupMediaPlaylist(f.info, async () => {
+			throw new TypeError("network error");
+		});
+		expect(
+			f.messages().filter((message) => message.includes("Lost the replacement")),
+		).toEqual([
+			"[Trace] Lost the replacement being played, site/signed-out: failed (network error) after 0.0s",
+		]);
+	});
+
 	it("waits 1.5 s longer while the player has enough left to play", async () => {
 		const { output, waitedMs } = await outage(7);
 		expect(output).toContain("__ttvab_empty_hold");

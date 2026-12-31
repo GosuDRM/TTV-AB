@@ -453,11 +453,9 @@ type TTVABPlaylistContinuityDiagnostics = {
 
 interface TTVABStreamInfo extends TTVABPlaybackContext {
 	IsShowingAd: boolean;
-	LastPlayerReload: number;
 	EncodingsM3U8: string | null;
 	ModifiedM3U8: string | null;
 	IsUsingModifiedM3U8: boolean;
-	IsUsingFallbackStream: boolean;
 	IsUsingBackupStream: boolean;
 	UsherBaseUrl: string;
 	UsherParams: string;

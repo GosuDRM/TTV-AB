@@ -198,6 +198,85 @@ describe("empty hold playlist continuity", () => {
 		},
 	);
 
+	it.each([false, true])(
+		"searches again when a stream ends and returns within one break (markers only %s)",
+		async (csai) => {
+			const { context, info, fetch } = setup();
+			useFakeClock(context);
+			context.state.DisableAutoplayBackup = false;
+			const pending: Array<(value: unknown) => void> = [];
+			const search = vi.fn(() => new Promise((done) => pending.push(done)));
+			context._searchBackupStream = search;
+			const poll = async (sequence: number, end = "") => {
+				const list = playlist(sequence).replace(
+					"#EXTINF:",
+					'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n#EXTINF:',
+				);
+				const text = csai ? list : list.replaceAll("/clean-", "/adsquared/");
+				const answer = context
+					._processM3U8(nativeUrl, text + end, fetch)
+					.catch(() => null);
+				await vi.advanceTimersByTimeAsync(7000);
+				return answer;
+			};
+			const finish = async () => {
+				for (const done of pending.splice(0)) done({ type: null, m3u8: null });
+				await vi.advanceTimersByTimeAsync(0);
+			};
+			await context._processM3U8(nativeUrl, playlist(400), fetch);
+			await poll(401);
+			await poll(404);
+			expect(search).toHaveBeenCalledOnce();
+			await poll(405, "\n#EXT-X-ENDLIST\n");
+			expect(info._ReportedLiveStreamEnded).toBe(true);
+			await finish();
+			for (let sequence = 408; sequence < 420; sequence += 3) {
+				void poll(sequence);
+				await vi.advanceTimersByTimeAsync(7000);
+				await finish();
+			}
+			expect(info._ReportedLiveStreamEnded).toBe(false);
+			expect(search.mock.calls.length).toBeGreaterThan(1);
+		},
+	);
+
+	it("keeps searching when ads return right after a break and the first search finds nothing", async () => {
+		const { context, info, fetch } = setup();
+		useFakeClock(context);
+		context.state.DisableAutoplayBackup = false;
+		info.IsShowingAd = false;
+		info.VisibleAdStartedAt = 0;
+		context.state.CurrentAdMediaKey = null;
+		context.state.CurrentAdChannel = null;
+		context.state.LastAdEndedMediaKey = info.MediaKey;
+		context.state.LastAdEndedChannel = info.ChannelName;
+		context.state.LastAdEndedAt = Date.now() - 500;
+		context.state.LastAdEndedCycleStartedAt = Date.now() - 30000;
+		const search = vi.fn(async () => ({ type: null, m3u8: null }));
+		context._searchBackupStream = search;
+		const clean = playlist(400);
+		await context._processM3U8(nativeUrl, clean, fetch);
+		await vi.advanceTimersByTimeAsync(500);
+		const poll = async (sequence: number) => {
+			const text = playlist(sequence)
+				.replace(
+					"#EXTINF:",
+					'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n#EXTINF:',
+				)
+				.replaceAll("/clean-", "/adsquared/");
+			const answer = context
+				._processM3U8(nativeUrl, text, fetch)
+				.catch(() => "");
+			await vi.advanceTimersByTimeAsync(2000);
+			return answer;
+		};
+		expect(segments(await poll(401))).toEqual(segments(clean));
+		const firstSearches = search.mock.calls.length;
+		for (let sequence = 402; sequence < 422; sequence++)
+			expect(await poll(sequence)).not.toMatch(/adsquared|stitched-ad/);
+		expect(search.mock.calls.length).toBeGreaterThan(firstSearches);
+	});
+
 	it("cancels backup refreshes and rejects a late result after the stream returns", async () => {
 		const { context, info, fetch } = setup();
 		const epoch = info.BackupSearchEpoch;
@@ -208,8 +287,8 @@ describe("empty hold playlist continuity", () => {
 		);
 		context.state.DisableAutoplayBackup = false;
 		info.ActiveBackupPlayerType = "site";
-		info.BackupEncodingsM3U8Cache.site = master;
-		info.BackupEncodingsM3U8Cache.autoplay = master;
+		info.BackupEncodingsM3U8Cache.site = { m3u8: master };
+		info.BackupEncodingsM3U8Cache.autoplay = { m3u8: master };
 		expect(context._isBackupSearchContextCurrent(info, epoch, cycle)).toBe(
 			true,
 		);

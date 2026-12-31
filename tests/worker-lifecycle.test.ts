@@ -21241,7 +21241,6 @@ describe("worker ad-segment codec ownership", () => {
 		state.IsAdStrippingEnabled = false;
 		state.CurrentAdChannel = "testchannel";
 		state.CurrentAdMediaKey = "live:testchannel";
-		state.SimulatedAdsDepth = 1;
 		g.fetch = rawFetch;
 
 		try {
@@ -21310,7 +21309,6 @@ describe("worker ad-segment codec ownership", () => {
 			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 			state.CurrentAdChannel = "testchannel";
 			state.CurrentAdMediaKey = "live:testchannel";
-			state.SimulatedAdsDepth = 0;
 			state.AdSignifier = "stitched";
 			state.AdSegmentCache = new Map(cached ? [[exactKey, Date.now()]] : []);
 			state.SegmentCodecOwners = new Map(owner ? [[exactKey, owner]] : []);
@@ -21348,7 +21346,6 @@ describe("worker ad-segment codec ownership", () => {
 		const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 		state.CurrentAdChannel = "testchannel";
 		state.CurrentAdMediaKey = "live:testchannel";
-		state.SimulatedAdsDepth = 0;
 		state.AdSignifier = "stitched";
 		state.AdSegmentCache = new Map([[url, Date.now()]]);
 		state.SegmentCodecOwners = new Map([
@@ -21407,7 +21404,6 @@ describe("worker ad-segment codec ownership", () => {
 			const state = g.__TTVAB_STATE__ as Record<string, unknown>;
 			state.CurrentAdChannel = "testchannel";
 			state.CurrentAdMediaKey = "live:testchannel";
-			state.SimulatedAdsDepth = 0;
 			state.AdSignifier = "stitched";
 			state.AdSegmentCache = new Map([[url, Date.now()]]);
 			state.SegmentCodecOwners = new Map([
@@ -25475,6 +25471,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 		| "interrupted"
 		| "interrupted in Firefox"
 		| "silent"
+		| "unfinished"
 		| "refused";
 	type Scenario = {
 		enhanced?: string;
@@ -25484,7 +25481,12 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 		backupUntil?: number;
 		replyMs?: number;
 		marksFirst?: boolean;
-		failure?: { kind: Failure; from: number; until: number; masters?: boolean };
+		failure?: {
+			kind: Failure;
+			from: number;
+			until: number;
+			masters?: boolean | "only";
+		};
 		polls?: Partial<Record<number, Quality>>;
 		freshMasterAt?: number;
 	};
@@ -25547,6 +25549,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 							),
 					}),
 				);
+			if (kind === "unfinished") return new Response(new ReadableStream());
 			if (kind === "silent")
 				return new Promise<Response>((_, reject) => {
 					signal?.addEventListener("abort", () =>
@@ -25603,7 +25606,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 					);
 				}
 				if (url.hostname.startsWith("video-weaver"))
-					return failing
+					return failing && failure.masters !== "only"
 						? fail(failing, init?.signal)
 						: new Response(media(`native-${url.pathname.slice(1, -5)}`, true));
 				await wait(scenario.replyMs ?? 150);
@@ -25638,6 +25641,19 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 					.slice(handled)
 					.map(([event]) => event.message)
 					.find((message) => message?.key === "ReloadPlayer");
+			const settle = async <Result>(answer: Promise<Result>) => {
+				const requestedAt = Date.now();
+				let settled = false;
+				const done = () => {
+					settled = true;
+				};
+				answer.then(done, done);
+				await vi.advanceTimersByTimeAsync(0);
+				while (!settled && Date.now() - requestedAt < 20000)
+					await vi.advanceTimersByTimeAsync(50);
+				if (!settled) throw new Error("no answer after 20s");
+				return answer;
+			};
 			const reloadPlayer = async () => {
 				const message = nextReload();
 				handled = messages.length;
@@ -25659,9 +25675,11 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 						},
 					}),
 				);
-				const master = await (
-					await workerFetch(`${masterUrl}?reload=${reloads.length}`)
-				).text();
+				const master = await settle(
+					workerFetch(`${masterUrl}?reload=${reloads.length}`).then((list) =>
+						list.text(),
+					),
+				);
 				playing =
 					scenario.playsEnhanced && master.includes("/enhanced.m3u8")
 						? "enhanced"
@@ -25721,7 +25739,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 				await reloadPlayer();
 				if (step === scenario.freshMasterAt) {
 					session++;
-					await workerFetch(`${masterUrl}?fresh=${step}`);
+					await settle(workerFetch(`${masterUrl}?fresh=${step}`));
 				}
 				polls.push(
 					await poll((!reloads.length && scenario.polls?.[step]) || playing),
@@ -25819,6 +25837,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 		["breaks off its answers", "interrupted"],
 		["breaks off its answers in Firefox", "interrupted in Firefox"],
 		["stops answering", "silent"],
+		["starts answers without finishing them", "unfinished"],
 	])("when Twitch's playlist server %s during a break", (_name, kind) => {
 		it.each<[string, Scenario, string]>([
 			["a replacement", {}, "backup"],
@@ -25847,7 +25866,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 					kind,
 					from: 5,
 					until: 9,
-					masters: kind !== "silent" && Boolean(scenario.freshMasterAt),
+					masters: Boolean(scenario.freshMasterAt),
 				},
 			});
 			const during = polls.filter(({ step }) => step >= 5 && step < 9);
@@ -25866,20 +25885,21 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 		["a network failure", "network"],
 		["an interrupted answer", "interrupted"],
 		["an interrupted answer in Firefox", "interrupted in Firefox"],
+		["no answer", "silent"],
+		["an unfinished answer", "unfinished"],
 	])(
-		"moves the decoder to AVC and back through %s on every quality list",
+		"moves the decoder to AVC and back when the quality list for AVC meets %s",
 		async (_name, kind) => {
-			const outage = { kind, until: 4, from: 0 };
-			for (const failure of [
-				{ ...outage, from: 1, masters: true },
-				{ ...outage, from: 23, until: 27, masters: true },
-			]) {
-				const { outcomes, reloads } = await playBreak({
+			for (const backupUntil of [noSource, undefined]) {
+				const { outcomes, reloads, logs } = await playBreak({
 					enhanced: codecs[0][1],
 					playsEnhanced: true,
-					backupUntil: failure.from === 1 ? noSource : undefined,
-					failure,
+					backupUntil,
+					failure: { kind, from: 0, until: 10, masters: "only" },
 				});
+				expect(
+					logs.filter((line) => line.includes("the quality list this player")),
+				).toHaveLength(1);
 				expect(
 					outcomes.filter((outcome) => /HTTP|failed|pending/.test(outcome)),
 				).toEqual([]);

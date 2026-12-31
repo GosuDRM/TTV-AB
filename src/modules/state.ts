@@ -1783,13 +1783,6 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		AdSignifier: _C.AD_SIGNIFIER,
 		BackupPlayerTypes: [..._C.PLAYER_TYPES],
 		FallbackPlayerType: _C.FALLBACK_TYPE,
-		PlayerReloadMinimalRequestsTime: _C.RELOAD_TIME,
-		PlayerReloadMinimalRequestsPlayerIndex: Math.max(
-			0,
-			_C.PLAYER_TYPES.indexOf("autoplay") > -1
-				? _C.PLAYER_TYPES.indexOf("autoplay")
-				: _C.PLAYER_TYPES.indexOf(_C.FALLBACK_TYPE),
-		),
 		PlayerReloadDebounceMs: _C.PLAYER_RELOAD_DEBOUNCE_MS ?? 1500,
 		AdCycleStaleMs: _C.AD_CYCLE_STALE_MS ?? 30000,
 		AdEndGraceMs: _C.AD_END_GRACE_MS ?? 500,
@@ -1843,7 +1836,6 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		ClientSession: null,
 		ClientIntegrityHeader: null,
 		AuthorizationHeader: null,
-		SimulatedAdsDepth: 0,
 		V2API: false,
 		IsAdStrippingEnabled: true,
 		AdsAllowedChannels: [],

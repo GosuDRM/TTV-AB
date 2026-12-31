@@ -411,7 +411,6 @@ describe("_stripAds (empty-playlist recovery)", () => {
 				text: string,
 				stripAll: boolean,
 				info: Record<string, unknown>,
-				skipAutoForceStrip?: boolean,
 				preserveLiveSegments?: boolean,
 			) => string
 		>("_stripAds");
@@ -419,8 +418,6 @@ describe("_stripAds (empty-playlist recovery)", () => {
 
 	it("serves an empty hold segment when stripping leaves nothing and no clean backup is cached", () => {
 		const st = getState();
-		const originalSimulated = st.SimulatedAdsDepth;
-		st.SimulatedAdsDepth = 0;
 
 		const adPlaylist = [
 			"#EXTM3U",
@@ -443,7 +440,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		].join("\n");
 
 		const info = makeInfo();
-		const result = fn()(adPlaylist, true, info, false);
+		const result = fn()(adPlaylist, true, info);
 		expect(result).not.toBe(adPlaylist);
 		expect(result).not.toContain("stitched-ad");
 		expect(result).not.toContain("https://edge/stitched-ad");
@@ -455,10 +452,9 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		expect(result).not.toContain("data:video/mp4;base64,");
 		expect(result).toContain("#EXT-X-MEDIA-SEQUENCE:3");
 
-		const nextResult = fn()(adPlaylist, true, info, false);
+		const nextResult = fn()(adPlaylist, true, info);
 		expect(nextResult).toBe(result);
 
-		st.SimulatedAdsDepth = originalSimulated;
 	});
 
 	it("advances discontinuity ownership as earlier hold boundaries leave the playlist", () => {
@@ -981,7 +977,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 			LastCleanNativePlaylistAt: Date.now(),
 		});
 
-		const result = fn()(adPlaylist, true, info, false);
+		const result = fn()(adPlaylist, true, info);
 
 		expect(result).not.toContain("old-clean-backup.ts");
 		expect(result).not.toContain("old-clean-native.ts");
@@ -1012,7 +1008,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 				'#EXT-X-PRELOAD-HINT:TYPE=PART,URI="next.mp4"',
 				"#EXT-X-TWITCH-PREFETCH:next.ts",
 			].join("\r\n");
-			const out = fn()(playlist, enhanced, makeInfo(), false, enhanced);
+			const out = fn()(playlist, enhanced, makeInfo(), enhanced);
 			expect(out).toContain("before.ts");
 			expect(out).not.toMatch(
 				/crossing|opaque|stitched|part.mp4|next\.|#EXT-X-DATERANGE/,
@@ -1035,7 +1031,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 			"",
 		].join("\n");
 
-		const result = fn()(playlist, false, makeInfo(), true, true);
+		const result = fn()(playlist, false, makeInfo(), true);
 
 		expect(result).not.toContain("segment-70.ts");
 		expect(result).not.toContain("segment-71.ts");
@@ -1064,7 +1060,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 				"",
 			].join("\n");
 			const info = makeInfo({ NumStrippedAdSegments: 0 });
-			const result = fn()(playlist, false, info, true);
+			const result = fn()(playlist, false, info);
 
 			expect(result).not.toContain("https://edge.example/stitched-ad-1.ts");
 			expect(result).toContain("https://edge.example/live-1.ts");

@@ -1470,7 +1470,7 @@ afterEach(() => {
 });
 
 describe("owned native recovery after a codec fallback", () => {
-	it.each(["vod", "disabled", "auxiliary", "ad", "hold", "backup", "fallback"])(
+	it.each(["vod", "disabled", "auxiliary", "ad", "hold", "backup"])(
 		"does not seed the initial native catalog from %s playback",
 		async (reason) => {
 			const { context, info, state } = setup(false);
@@ -1482,7 +1482,6 @@ describe("owned native recovery after a codec fallback", () => {
 			if (reason === "ad") info.IsShowingAd = true;
 			if (reason === "hold") info.IsHoldingBackupAfterAd = true;
 			if (reason === "backup") info.IsUsingBackupStream = true;
-			if (reason === "fallback") info.IsUsingFallbackStream = true;
 			const url =
 				reason === "vod"
 					? "https://usher.ttvnw.net/vod/123456.m3u8?sig=owned"
@@ -3119,6 +3118,8 @@ describe("bounded native session preservation", () => {
 		"abort",
 		"new break",
 		"slow master",
+		"silent",
+		"unfinished",
 	])(
 		"overlaps a confirmed rebuild's quality checks with the live master but waits for both (%s)",
 		async (outcome) => {
@@ -3139,10 +3140,16 @@ describe("bounded native session preservation", () => {
 			Object.assign(context, { Date, setTimeout, clearTimeout });
 			const controller = new AbortController();
 			const checks: number[] = [];
-			const masterDelay = outcome === "slow master" ? 3100 : 900;
+			const isLate = ["slow master", "silent", "unfinished"].includes(outcome);
+			const masterReadyMs = isLate ? 2000 : 900;
 			context.fetch = async (url: string) => {
 				if (String(url).includes("usher.ttvnw.net")) {
-					await new Promise((resolve) => setTimeout(resolve, masterDelay));
+					await new Promise((resolve) => {
+						if (outcome !== "silent")
+							setTimeout(resolve, outcome === "slow master" ? 3100 : 900);
+					});
+					if (outcome === "unfinished")
+						return new Response(new ReadableStream());
 					if (outcome === "http") return new Response("busy", { status: 503 });
 					if (outcome === "network") throw new TypeError("network error");
 					if (outcome.startsWith("interrupted"))
@@ -3169,7 +3176,7 @@ describe("bounded native session preservation", () => {
 						2000 + checks.length,
 						"other",
 						(outcome === "ad" && checks.length === 2) ||
-							(outcome === "slow master" && Date.now() - start > 2500),
+							(outcome === "slow master" && Date.now() - start > 1900),
 					),
 				);
 			};
@@ -3201,8 +3208,8 @@ describe("bounded native session preservation", () => {
 			if (["ad", "slow master"].includes(outcome))
 				expect(text).not.toContain(enhancedUrl);
 			else expect(text).toContain(enhancedUrl);
-			expect(checks).toEqual([0, masterDelay]);
-			expect(pending.masterServedAt - start).toBe(masterDelay + 350);
+			expect(checks).toEqual([0, masterReadyMs]);
+			expect(pending.masterServedAt - start).toBe(masterReadyMs + 350);
 			expect(pending.consumed).toBe(false);
 		},
 	);

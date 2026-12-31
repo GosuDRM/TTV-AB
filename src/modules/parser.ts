@@ -1261,7 +1261,6 @@ function _stripAds(
 	text,
 	stripAll,
 	info: Partial<TTVABStreamInfo>,
-	_skipAutoForceStrip = false,
 	preserveLiveSegments = false,
 ) {
 	const lines = text.split("\n");
@@ -2534,10 +2533,7 @@ function _stripHevcBackupVariants(
 	return kept.join("\n");
 }
 
-function _resolvePreferredBackupResolution(
-	info: TTVABStreamInfo,
-	floorHeight = 360,
-) {
+function _resolvePreferredBackupResolution(info: TTVABStreamInfo) {
 	const resolutionList = Array.isArray(info?.ResolutionList)
 		? info.ResolutionList.filter(Boolean)
 		: [];
@@ -2569,5 +2565,5 @@ function _resolvePreferredBackupResolution(
 	if (!target) {
 		return null;
 	}
-	return _applyBackupResolutionFloor(target, resolutionList, floorHeight);
+	return _applyBackupResolutionFloor(target, resolutionList);
 }

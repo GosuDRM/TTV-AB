@@ -251,7 +251,6 @@ describe("redirected backup playlists", () => {
 		const output = await context._findBackupStream(
 			info,
 			fetch,
-			0,
 			info.ResolutionList[0],
 		);
 		expect(output.m3u8, JSON.stringify({ requested, logs })).toContain(

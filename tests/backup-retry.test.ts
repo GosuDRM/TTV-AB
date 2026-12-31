@@ -235,7 +235,7 @@ function setup(
 			startedAt + firstSweepDuration,
 		);
 	};
-	const earlyRetry = () => context._getEarlyNoBackupRetry(info, 0, codecs);
+	const earlyRetry = () => context._getEarlyNoBackupRetry(info, codecs);
 	return {
 		context,
 		info,
@@ -1105,7 +1105,7 @@ describe("bounded recovery with low quality fallback disabled", () => {
 			for (const entry of fixture.info._NoBackupRecoveryCandidates.values())
 				entry.createdAt = Date.now() - 60001;
 		expect(
-			fixture.context._getEarlyNoBackupRetry(fixture.info, 0, requestCodecs),
+			fixture.context._getEarlyNoBackupRetry(fixture.info, requestCodecs),
 		).toBeNull();
 		expect(fixture.tokens).toHaveLength(4);
 	});
