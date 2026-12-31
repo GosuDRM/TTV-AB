@@ -897,11 +897,9 @@ describe("_suppressCompetingMediaDuringAd (idempotent logging)", () => {
 		const state = g._AdAudioSuppressionState as {
 			suppressedMedia: Map<unknown, unknown>;
 			activeMediaKey: unknown;
-			lastSuppressedCount: number;
 		};
 		state.suppressedMedia.clear();
 		state.activeMediaKey = null;
-		state.lastSuppressedCount = 0;
 		g._getPrimaryMediaElement = previousGetPrimaryMediaElement;
 		g._resolvePlayerMediaKey = previousResolvePlayerMediaKey;
 		g._log = previousLog;

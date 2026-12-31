@@ -252,6 +252,142 @@ describe("page diagnostics from the buffer monitor", () => {
 	});
 });
 
+describe("buffer monitor robustness", () => {
+	it("keeps checking the player after a lookup that fails", async () => {
+		const playback = makePlayback();
+		let failing = true;
+		const lookup = vi.spyOn(g, "_getPlayerAndState").mockImplementation(() => {
+			if (failing) throw new Error("page data changed");
+			return playback;
+		});
+		const log = vi.spyOn(g, "_log");
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(4000);
+		failing = false;
+		lookup.mockClear();
+		await vi.advanceTimersByTimeAsync(10000);
+		expect(lookup.mock.calls.length).toBeGreaterThan(3);
+		expect(log).toHaveBeenCalledWith(
+			"Buffer monitor tick failed: page data changed",
+			"error",
+		);
+		log.mockClear();
+	});
+
+	it.each([
+		["a playing video without a player", "missing", 1],
+		["a paused video without a player", "paused", 0],
+		["a player that is found", "found", 0],
+		["a player that shows up after 20 seconds", "late", 0],
+	])("reports a page with %s", async (_name, page, count) => {
+		const playback = makePlayback();
+		if (page === "paused") playback.sample.paused = true;
+		const startedAt = Date.now();
+		vi.spyOn(g, "_getPlayerAndState").mockImplementation(() =>
+			page === "found" || (page === "late" && Date.now() - startedAt > 20000)
+				? playback
+				: { player: null, state: null },
+		);
+		const log = vi.spyOn(g, "_log");
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(25000);
+		const lines = () =>
+			log.mock.calls.filter(([text]) =>
+				String(text).startsWith("Twitch's player was not found"),
+			);
+		expect(lines()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(100000);
+		expect(lines()).toHaveLength(count);
+	});
+
+	it("names each failing delayed step once", async () => {
+		const log = vi.spyOn(g, "_log");
+		for (const message of ["first", "first", "second"]) {
+			run("_schedulePlaybackRecoveryTimeout", () => {
+				throw new Error(message);
+			});
+			await vi.advanceTimersByTimeAsync(10);
+		}
+		expect(log.mock.calls).toEqual([
+			["Delayed playback step failed: first", "warning"],
+			["Delayed playback step failed: second", "warning"],
+		]);
+	});
+
+	it("says so when a rebuild after a break became a pause and resume", () => {
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		vi.spyOn(g, "_isPlaybackRecoveryContextCurrent").mockReturnValue(true);
+		vi.spyOn(g, "_startPostAdRecoveryTransaction").mockReturnValue(true);
+		vi.spyOn(g, "_maintainPostAdRecoveryTransactionLifetime").mockReturnValue(
+			true,
+		);
+		Object.assign(g.__TTVAB_STATE__ as object, {
+			LastAdRecoveryReloadAt: Date.now() - 5000,
+		});
+		const log = vi.spyOn(g, "_log");
+		run(
+			"_requestPostAdRecoveryReload",
+			"testchannel",
+			"live:testchannel",
+			0,
+			"Rebuilding native player...",
+		);
+		expect(playback.player.pause).toHaveBeenCalledOnce();
+		expect(playback.state.setSrc).not.toHaveBeenCalled();
+		expect(log).toHaveBeenLastCalledWith(
+			"The last rebuild was too recent, so the player was paused and resumed instead; keeping recovery active",
+			"warning",
+		);
+	});
+});
+
+describe("player that freezes shortly after a break", () => {
+	async function freeze(tickMs: number) {
+		const playback = makePlayback();
+		vi.spyOn(g, "_getPlayerAndState").mockReturnValue(playback);
+		Object.assign(g.__TTVAB_STATE__ as object, { PlayerBufferingDelay: tickMs });
+		const tasks: string[] = [];
+		vi.spyOn(g, "_doPlayerTask").mockImplementation((...args: unknown[]) => {
+			const options = args[2] as Record<string, unknown>;
+			tasks.push(
+				args[0] ? "pause/play" : options.newMediaPlayerInstance ? "new" : "reload",
+			);
+			return true;
+		});
+		run("_monitorPlayerBuffering");
+		await vi.advanceTimersByTimeAsync(3000);
+		run("_armPostAdGraceWindow", 20);
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(tasks).toEqual([]);
+		return { playback, tasks };
+	}
+
+	it.each([600, 760, 900, 1600])(
+		"tries pause and play once and then reloads (checks every %s ms)",
+		async (tickMs) => {
+			const { playback, tasks } = await freeze(tickMs);
+			playback.sample.advancing = false;
+			await vi.advanceTimersByTimeAsync(tickMs * 3 + 100);
+			expect(tasks).toEqual(["pause/play"]);
+			await vi.advanceTimersByTimeAsync(tickMs * 2);
+			expect(tasks).toEqual(["pause/play", "reload"]);
+		},
+	);
+
+	it("starts with pause and play again when the video ran in between", async () => {
+		const { playback, tasks } = await freeze(900);
+		for (let round = 0; round < 3; round++) {
+			playback.sample.advancing = false;
+			await vi.advanceTimersByTimeAsync(2600);
+			playback.sample.advancing = true;
+			await vi.advanceTimersByTimeAsync(30000 * (round + 1));
+			run("_armPostAdGraceWindow", 20);
+		}
+		expect(tasks).toEqual(["pause/play", "pause/play", "pause/play"]);
+	});
+});
+
 describe("clean live playback failure recovery", () => {
 	it.each([0, 3])(
 		"rebuilds once after advancing playback becomes persistently empty with media error %s",
@@ -1664,7 +1800,6 @@ describe("buffer holes while the player reports paused", () => {
 			mediaKey: "live:testchannel",
 			cycleStartedAt: 1000000,
 			expiresAt: Date.now() + 60000,
-			lastCheckedAt: Date.now(),
 		});
 	}
 

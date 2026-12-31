@@ -40,26 +40,22 @@ const _PlayerBufferState = {
 		nextStart: number;
 	} | null,
 	postAdUnhealthyCount: 0,
-	postAdRecoveryStartedAt: 0,
-	postAdLastCurrentTime: 0,
-	postAdStallTicks: 0,
-	postAdSoftReloadAttempted: false,
 	postAdGraceUntil: 0,
 	postAdGraceLastCurrentTime: 0,
 	postAdGraceStallTicks: 0,
-	postAdGracePauseResumeAt: 0,
-	postAdGraceReloadAttempted: false,
+	postAdGraceNudged: false,
 };
 
 let _cachedPlayerRef = null;
 let _cachedPlayerRefMediaKey = null;
 let _cachedReactRootNode = null;
 let _cachedReactContainerKey = null;
+const _PLAYER_SEARCH_WARNING_MS = 30000;
+const _PlayerSearchState = { missingSince: 0, reported: false };
 const _AdAudioSuppressionState = {
 	suppressedMedia: new Map(),
 	detachedMediaStates: new WeakMap(),
 	activeMediaKey: null,
-	lastSuppressedCount: 0,
 };
 const _PlaybackIntentState = {
 	observedMedia: null,
@@ -148,7 +144,6 @@ const _POST_AD_SOFT_RELOAD_DELAY_MS = 10000;
 const _POST_AD_PAUSE_RESUME_RETRY_MS = 2500;
 const _POST_AD_GRACE_WINDOW_MS = 90000;
 const _POST_AD_GRACE_STALL_TICKS_REQUIRED = 2;
-const _POST_AD_GRACE_PAUSE_RESUME_COOLDOWN_MS = 1500;
 const _POST_AD_RECOVERY_MAX_RELOAD_REQUESTS = 4;
 const _POST_AD_RECOVERY_MAX_ACCEPTED_RELOADS = 2;
 const _POST_AD_RECOVERY_TRANSACTION_TIMEOUT_MS = 30000;
@@ -217,7 +212,6 @@ const _PostAdRecoveryTransactionState = {
 	acceptedReloadCount: 0,
 	lastReloadRequestAt: 0,
 	expiresAt: 0,
-	lastCheckedAt: 0,
 	suspendedAt: 0,
 	requiresReplacement: false,
 	requiredReplacementVideo: null as WeakRef<HTMLMediaElement> | null,
@@ -637,27 +631,9 @@ function _disarmPostBreakWedgeWatch() {
 	_PostBreakWedgeState.mediaKey = null;
 	_PostBreakWedgeState.remainingEvals = 0;
 }
-function _clearPinnedBackupTimelineRestore(
-	mediaKey = null,
-	cycleStartedAt = 0,
-) {
-	const safeMediaKey = _normalizeMediaKey(mediaKey);
-	const safeCycleStartedAt = Math.max(0, Number(cycleStartedAt) || 0);
-	if (
-		safeMediaKey &&
-		_PinnedBackupTimelineRestoreState.mediaKey !== safeMediaKey
-	) {
-		return false;
-	}
-	if (
-		safeCycleStartedAt > 0 &&
-		_PinnedBackupTimelineRestoreState.cycleStartedAt !== safeCycleStartedAt
-	) {
-		return false;
-	}
+function _clearPinnedBackupTimelineRestore() {
 	_PinnedBackupTimelineRestoreState.mediaKey = null;
 	_PinnedBackupTimelineRestoreState.cycleStartedAt = 0;
-	return true;
 }
 function _markPinnedBackupTimelineRestore(mediaKey, cycleStartedAt) {
 	const safeMediaKey = _normalizeMediaKey(mediaKey);
@@ -985,7 +961,8 @@ function _restartPlayerStartedBeforeHooks() {
 			restarted ? "info" : "warning",
 		);
 		return true;
-	} catch {
+	} catch (error) {
+		_logFailureOnce("Restart of the player that was already open", error);
 		return false;
 	}
 }
@@ -1030,10 +1007,10 @@ function _checkUnhookedPlayer() {
 				_checkpointPageDiagnostics(true);
 			}
 		}
-	} catch {}
+	} catch (error) {
+		_logFailureOnce("Check for a player without ad blocking", error);
+	}
 }
-
-let _loggedReactRootSearchFailure = false;
 
 function _findReactRoot() {
 	let rootNode = _cachedReactRootNode;
@@ -1042,13 +1019,6 @@ function _findReactRoot() {
 		if (!rootNode) {
 			_cachedReactRootNode = null;
 			_cachedReactContainerKey = null;
-			if (_debugLogging && !_loggedReactRootSearchFailure) {
-				_loggedReactRootSearchFailure = true;
-				_log(
-					"React root node #root not found in DOM — player features unavailable",
-					"debug",
-				);
-			}
 			return null;
 		}
 		_cachedReactRootNode = rootNode;
@@ -1056,7 +1026,6 @@ function _findReactRoot() {
 	}
 
 	if (rootNode._reactRootContainer?._internalRoot?.current) {
-		_loggedReactRootSearchFailure = false;
 		return rootNode._reactRootContainer._internalRoot.current;
 	}
 
@@ -1068,18 +1037,36 @@ function _findReactRoot() {
 		_cachedReactContainerKey = containerName;
 	}
 	if (containerName) {
-		_loggedReactRootSearchFailure = false;
 		return rootNode[containerName];
 	}
 
-	if (_debugLogging && !_loggedReactRootSearchFailure) {
-		_loggedReactRootSearchFailure = true;
-		_log(
-			"React fiber root not found on #root — possible React upgrade",
-			"debug",
-		);
-	}
 	return null;
+}
+
+function _notePlayerSearchResult(isFound) {
+	if (_PlayerSearchState.reported) return;
+	const isPlaying =
+		!isFound &&
+		[...document.querySelectorAll("video")].some(
+			(video) => !video.paused && video.readyState >= 3 && video.currentTime > 0,
+		);
+	const now = Date.now();
+	if (!isPlaying) {
+		_PlayerSearchState.missingSince = 0;
+		return;
+	}
+	_PlayerSearchState.missingSince ||= now;
+	if (now - _PlayerSearchState.missingSince < _PLAYER_SEARCH_WARNING_MS) return;
+	_PlayerSearchState.reported = true;
+	const reason = !document.querySelector("#root")
+		? "no page root"
+		: !_findReactRoot()
+			? "no page data on the root"
+			: "no player in the page data";
+	_log(
+		`Twitch's player was not found on this page while a stream played for ${_PLAYER_SEARCH_WARNING_MS / 1000}s (${reason}); stalls cannot be repaired here`,
+		"warning",
+	);
 }
 
 function _findReactNodesByConstraints(
@@ -1177,10 +1164,6 @@ function _resetPlayerBufferMonitorState(
 	_PlayerBufferState.gapJumpHoleSinceAt = 0;
 	_PlayerBufferState.hiddenHole = null;
 	_PlayerBufferState.postAdUnhealthyCount = 0;
-	_PlayerBufferState.postAdRecoveryStartedAt = 0;
-	_PlayerBufferState.postAdLastCurrentTime = 0;
-	_PlayerBufferState.postAdStallTicks = 0;
-	_PlayerBufferState.postAdSoftReloadAttempted = false;
 	_resetPostAdGrace();
 	_resetHiddenCleanLiveStallState();
 	_PlayerBufferState.lastFixTime =
@@ -1284,11 +1267,11 @@ function _getDocumentPropertyGetter(propertyName) {
 	return null;
 }
 
-function _getDocumentPrototypeMethod(propertyName) {
+function _getNativeHasFocusMethod() {
 	let owner = Object.getPrototypeOf(document);
 	while (owner) {
 		try {
-			const descriptor = Object.getOwnPropertyDescriptor(owner, propertyName);
+			const descriptor = Object.getOwnPropertyDescriptor(owner, "hasFocus");
 			if (typeof descriptor?.value === "function") return descriptor.value;
 			owner = Object.getPrototypeOf(owner);
 		} catch {
@@ -1319,7 +1302,7 @@ function _isNativeDocumentFocused() {
 	const hasFocus =
 		typeof nativeVisibility?.hasFocus === "function"
 			? nativeVisibility.hasFocus
-			: _getDocumentPrototypeMethod("hasFocus");
+			: _getNativeHasFocusMethod();
 	try {
 		if (typeof hasFocus === "function") {
 			return hasFocus.call(document) === true;
@@ -1339,7 +1322,6 @@ function _isNativeVisibilityHidden() {
 	for (const [propertyName, capturedGetter] of [
 		["hidden", nativeVisibility?.hidden],
 		["webkitHidden", nativeVisibility?.webkitHidden],
-		["mozHidden", nativeVisibility?.mozHidden],
 	]) {
 		const getter =
 			typeof capturedGetter === "function"
@@ -2046,7 +2028,9 @@ function _schedulePlaybackRecoveryTimeout(
 			}
 			try {
 				callback();
-			} catch {}
+			} catch (error) {
+				_logFailureOnce("Delayed playback step", error);
+			}
 		},
 		Math.max(0, delay),
 	);
@@ -3341,48 +3325,6 @@ function _monitorPlaybackIntent() {
 	_log("Playback intent monitor active", "info");
 }
 
-function _hasLikelyPlaybackSurface() {
-	const primaryMedia = _getPrimaryMediaElement();
-	if (primaryMedia instanceof HTMLMediaElement && primaryMedia.isConnected) {
-		return true;
-	}
-
-	const { player } = _getPlayerAndState();
-	const playerVideo = player?.getHTMLVideoElement?.() || null;
-	return playerVideo instanceof HTMLMediaElement && playerVideo.isConnected;
-}
-
-function _hasPlaybackIntentMonitorRelevantContext() {
-	if (typeof __TTVAB_STATE__ === "undefined" || !__TTVAB_STATE__) {
-		return false;
-	}
-
-	const currentMediaKey = _normalizeMediaKey(__TTVAB_STATE__.PageMediaKey);
-	const hasLiveOrVodContext =
-		(__TTVAB_STATE__.PageMediaType === "live" ||
-			__TTVAB_STATE__.PageMediaType === "vod") &&
-		Boolean(currentMediaKey);
-	const hasActiveAdContext = Boolean(
-		__TTVAB_STATE__.CurrentAdMediaKey || __TTVAB_STATE__.CurrentAdChannel,
-	);
-	const hasPendingPostAdRecovery = _hasPendingAdResumeIntent(
-		__TTVAB_STATE__.PageChannel,
-		currentMediaKey,
-	);
-	const hasSecondaryPlayerHandoff = _hasActiveSecondaryPlayerHandoff(
-		__TTVAB_STATE__.PageChannel,
-		currentMediaKey,
-	);
-
-	return (
-		hasLiveOrVodContext ||
-		hasActiveAdContext ||
-		hasPendingPostAdRecovery ||
-		hasSecondaryPlayerHandoff ||
-		_hasLikelyPlaybackSurface()
-	);
-}
-
 function _hasPlayerBufferMonitorRelevantContext() {
 	if (typeof __TTVAB_STATE__ === "undefined" || !__TTVAB_STATE__) {
 		return false;
@@ -3411,22 +3353,16 @@ function _hasPlayerBufferMonitorRelevantContext() {
 	);
 }
 
-function _ensurePlaybackMonitorsRunning(forceStart = false) {
+function _ensurePlaybackMonitorsRunning() {
 	let didStart = false;
 
-	if (
-		!_playbackIntentMonitorStarted &&
-		(forceStart || _hasPlaybackIntentMonitorRelevantContext())
-	) {
+	if (!_playbackIntentMonitorStarted) {
 		_playbackIntentMonitorStarted = true;
 		_monitorPlaybackIntent();
 		didStart = true;
 	}
 
-	if (
-		!_playerBufferMonitorStarted &&
-		(forceStart || _hasPlayerBufferMonitorRelevantContext())
-	) {
+	if (!_playerBufferMonitorStarted) {
 		_playerBufferMonitorStarted = true;
 		_monitorPlayerBuffering();
 		didStart = true;
@@ -4800,12 +4736,6 @@ function _pruneDisconnectedSuppressedMedia() {
 
 	if (_AdAudioSuppressionState.suppressedMedia.size === 0) {
 		_AdAudioSuppressionState.activeMediaKey = null;
-		_AdAudioSuppressionState.lastSuppressedCount = 0;
-	} else if (prunedCount > 0) {
-		_AdAudioSuppressionState.lastSuppressedCount = Math.max(
-			0,
-			_AdAudioSuppressionState.suppressedMedia.size,
-		);
 	}
 
 	return prunedCount;
@@ -4858,7 +4788,6 @@ function _clearSuppressedMediaTracking(
 
 	_AdAudioSuppressionState.suppressedMedia.clear();
 	_AdAudioSuppressionState.activeMediaKey = null;
-	_AdAudioSuppressionState.lastSuppressedCount = 0;
 	return restoredCount;
 }
 
@@ -4936,8 +4865,6 @@ function _suppressCompetingMediaDuringAd(channel = null, mediaKey = null) {
 	}
 
 	_AdAudioSuppressionState.activeMediaKey = safeMediaKey;
-	_AdAudioSuppressionState.lastSuppressedCount =
-		_AdAudioSuppressionState.suppressedMedia.size;
 	if (suppressedCount > 0) {
 		_log(
 			`Suppressed ${suppressedCount} competing media element${suppressedCount === 1 ? "" : "s"} during ad recovery`,
@@ -5009,7 +4936,6 @@ function _restoreSuppressedMediaAfterAd(channel = null, mediaKey = null) {
 
 	_AdAudioSuppressionState.suppressedMedia.clear();
 	_AdAudioSuppressionState.activeMediaKey = null;
-	_AdAudioSuppressionState.lastSuppressedCount = 0;
 	if (restoredCount > 0) {
 		_log(
 			`Restored ${restoredCount} suppressed media element${restoredCount === 1 ? "" : "s"} after ad`,
@@ -5482,16 +5408,14 @@ function _resetPostAdGrace() {
 	_PlayerBufferState.postAdGraceUntil = 0;
 	_PlayerBufferState.postAdGraceLastCurrentTime = 0;
 	_PlayerBufferState.postAdGraceStallTicks = 0;
-	_PlayerBufferState.postAdGracePauseResumeAt = 0;
-	_PlayerBufferState.postAdGraceReloadAttempted = false;
+	_PlayerBufferState.postAdGraceNudged = false;
 }
 
 function _armPostAdGraceWindow(currentTime = 0) {
 	_PlayerBufferState.postAdGraceUntil = Date.now() + _POST_AD_GRACE_WINDOW_MS;
 	_PlayerBufferState.postAdGraceLastCurrentTime = Number(currentTime) || 0;
 	_PlayerBufferState.postAdGraceStallTicks = 0;
-	_PlayerBufferState.postAdGracePauseResumeAt = 0;
-	_PlayerBufferState.postAdGraceReloadAttempted = false;
+	_PlayerBufferState.postAdGraceNudged = false;
 }
 
 function _handlePostAdGraceWatch(
@@ -5536,6 +5460,7 @@ function _handlePostAdGraceWatch(
 		liveCurrentTime > _PlayerBufferState.postAdGraceLastCurrentTime + 0.05;
 	if (advanced) {
 		_PlayerBufferState.postAdGraceStallTicks = 0;
+		if (liveVideoWidth > 0) _PlayerBufferState.postAdGraceNudged = false;
 	} else {
 		_PlayerBufferState.postAdGraceStallTicks++;
 	}
@@ -5547,11 +5472,8 @@ function _handlePostAdGraceWatch(
 			_POST_AD_GRACE_STALL_TICKS_REQUIRED;
 	if (!isStalled) return false;
 
-	if (
-		now - _PlayerBufferState.postAdGracePauseResumeAt >=
-		_POST_AD_GRACE_PAUSE_RESUME_COOLDOWN_MS
-	) {
-		_PlayerBufferState.postAdGracePauseResumeAt = now;
+	if (!_PlayerBufferState.postAdGraceNudged) {
+		_PlayerBufferState.postAdGraceNudged = true;
 		_PlayerBufferState.postAdGraceStallTicks = 0;
 		_log(
 			"Post-ad stall detected. Nudging player with pause/play...",
@@ -5577,29 +5499,19 @@ function _handlePostAdGraceWatch(
 		return false;
 	}
 
-	const escalateToNewInstance = _PlayerBufferState.postAdGraceReloadAttempted;
 	_log(
 		contentType && contentType !== "live"
-			? escalateToNewInstance
-				? "Replay/VOD player still stalling in post-ad window. Rebuilding native player..."
-				: "Replay/VOD player still stalling in post-ad window. Reloading native player..."
-			: escalateToNewInstance
-				? "Player still stalling in post-ad window. Rebuilding native player..."
-				: "Player still stalling in post-ad window. Reloading native player...",
+			? "Replay/VOD player still stalling in post-ad window. Reloading native player..."
+			: "Player still stalling in post-ad window. Reloading native player...",
 		"warning",
 	);
 	_doPlayerTask(false, true, {
 		reason: "buffer-recovery",
 		refreshAccessToken: true,
-		newMediaPlayerInstance: escalateToNewInstance,
+		newMediaPlayerInstance: false,
 	});
 	_PlayerBufferState.lastFixTime = now;
-	if (escalateToNewInstance) {
-		_resetPostAdGrace();
-	} else {
-		_PlayerBufferState.postAdGraceReloadAttempted = true;
-		_PlayerBufferState.postAdGraceStallTicks = 0;
-	}
+	_PlayerBufferState.postAdGraceStallTicks = 0;
 	return true;
 }
 
@@ -5807,7 +5719,6 @@ function _resetPostAdRecoveryTransaction() {
 	_PostAdRecoveryTransactionState.acceptedReloadCount = 0;
 	_PostAdRecoveryTransactionState.lastReloadRequestAt = 0;
 	_PostAdRecoveryTransactionState.expiresAt = 0;
-	_PostAdRecoveryTransactionState.lastCheckedAt = 0;
 	_PostAdRecoveryTransactionState.suspendedAt = 0;
 	_PostAdRecoveryTransactionState.requiresReplacement = false;
 	_PostAdRecoveryTransactionState.requiredReplacementVideo = null;
@@ -5820,10 +5731,6 @@ function _resetPostAdRecoveryTransaction() {
 
 function _resetPostAdRecoveryMonitorSamples() {
 	_PlayerBufferState.postAdUnhealthyCount = 0;
-	_PlayerBufferState.postAdRecoveryStartedAt = 0;
-	_PlayerBufferState.postAdLastCurrentTime = 0;
-	_PlayerBufferState.postAdStallTicks = 0;
-	_PlayerBufferState.postAdSoftReloadAttempted = false;
 }
 
 function _isPostAdRecoveryCycleCurrent(mediaKey, cycleStartedAt) {
@@ -5965,7 +5872,6 @@ function _startPostAdRecoveryTransaction(
 	const startedAt = Date.now();
 	_PostAdRecoveryTransactionState.expiresAt =
 		startedAt + _POST_AD_RECOVERY_TRANSACTION_TIMEOUT_MS;
-	_PostAdRecoveryTransactionState.lastCheckedAt = startedAt;
 	if (
 		_isNativeDocumentHidden({
 			ChannelName: safeChannel,
@@ -6000,13 +5906,11 @@ function _finishPostAdRecoveryTransaction(
 	__TTVAB_STATE__._AdRecoveryConsecutiveFailures = 0;
 }
 
-function _cancelPostAdRecoveryTransaction(clearResumeIntent = true) {
+function _cancelPostAdRecoveryTransaction() {
 	_recordPostAdRecoveryTransition("cancelled");
 	_resetPostAdRecoveryTransaction();
 	_resetPostAdRecoveryMonitorSamples();
-	if (clearResumeIntent) {
-		_clearAdResumeIntent();
-	}
+	_clearAdResumeIntent();
 }
 
 function _rememberPendingPostAdRecoveryOperation(
@@ -6043,14 +5947,14 @@ function _tryRunPendingPostAdRecoveryOperation(
 	const safeMediaKey = _normalizeMediaKey(mediaKey);
 	if (!_PostAdRecoveryTransactionState.pendingOperation) return false;
 	if (!_isPostAdRecoveryTransactionCurrent(safeChannel, safeMediaKey)) {
-		_cancelPostAdRecoveryTransaction(true);
+		_cancelPostAdRecoveryTransaction();
 		return false;
 	}
 	if (
 		_hasUserPauseIntent(safeChannel, safeMediaKey) ||
 		_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey)
 	) {
-		_cancelPostAdRecoveryTransaction(true);
+		_cancelPostAdRecoveryTransaction();
 		return false;
 	}
 	if (_hasLiveStreamEnded(safeMediaKey)) return false;
@@ -6206,7 +6110,6 @@ function _requestPostAdRecoveryReload(
 		taskAccepted && reloadAtAfter > reloadAtBefore,
 	);
 	_PlayerBufferState.lastFixTime = now;
-	_PlayerBufferState.postAdSoftReloadAttempted = reloadAccepted;
 	if (reloadAccepted) {
 		_PostAdRecoveryTransactionState.acceptedReloadCount++;
 		_PostAdRecoveryTransactionState.video = null;
@@ -6226,7 +6129,9 @@ function _requestPostAdRecoveryReload(
 		}
 	} else {
 		_log(
-			"Post-ad recovery reload was not accepted; keeping recovery active",
+			taskAccepted
+				? "The last rebuild was too recent, so the player was paused and resumed instead; keeping recovery active"
+				: "Post-ad recovery reload was not accepted; keeping recovery active",
 			"warning",
 		);
 		if (
@@ -6259,7 +6164,7 @@ function _maintainPostAdRecoveryTransactionLifetime() {
 			_PostAdRecoveryTransactionState.expiresAt > 0 &&
 			now >= _PostAdRecoveryTransactionState.expiresAt
 		) {
-			_cancelPostAdRecoveryTransaction(true);
+			_cancelPostAdRecoveryTransaction();
 			return false;
 		}
 		if (!_PostAdRecoveryTransactionState.suspendedAt) {
@@ -6274,7 +6179,6 @@ function _maintainPostAdRecoveryTransactionLifetime() {
 			_PostAdRecoveryTransactionState.lastTotalFrames = -1;
 			_PostAdRecoveryTransactionState.stallTicks = 0;
 		}
-		_PostAdRecoveryTransactionState.lastCheckedAt = now;
 		return true;
 	}
 	if (_PostAdRecoveryTransactionState.suspendedAt > 0) {
@@ -6291,7 +6195,6 @@ function _maintainPostAdRecoveryTransactionLifetime() {
 		_PostAdRecoveryTransactionState.lastTotalFrames = -1;
 		_PostAdRecoveryTransactionState.stallTicks = 0;
 	}
-	_PostAdRecoveryTransactionState.lastCheckedAt = now;
 	if (
 		_PostAdRecoveryTransactionState.expiresAt <= 0 ||
 		now < _PostAdRecoveryTransactionState.expiresAt
@@ -6353,14 +6256,14 @@ function _handlePendingPostAdRecovery(
 	const safeChannel = _normalizePlayerChannel(channel);
 	const safeMediaKey = _normalizeMediaKey(mediaKey);
 	if (!_isPostAdRecoveryTransactionCurrent(safeChannel, safeMediaKey)) {
-		_cancelPostAdRecoveryTransaction(true);
+		_cancelPostAdRecoveryTransaction();
 		return false;
 	}
 	if (
 		_hasUserPauseIntent(safeChannel, safeMediaKey) ||
 		_shouldSuppressAutomaticPlaybackResume(safeChannel, safeMediaKey)
 	) {
-		_cancelPostAdRecoveryTransaction(true);
+		_cancelPostAdRecoveryTransaction();
 		return false;
 	}
 	if (_hasLiveStreamEnded(safeMediaKey)) {
@@ -6370,7 +6273,7 @@ function _handlePendingPostAdRecovery(
 			_getContiguousBufferedEnd(video, time) - time < 0.5 ||
 			!_isPlayerPaused(player, playerCore, video)
 		) {
-			_cancelPostAdRecoveryTransaction(true);
+			_cancelPostAdRecoveryTransaction();
 			return false;
 		}
 	}
@@ -6456,11 +6359,6 @@ function _handlePendingPostAdRecovery(
 	}
 	_PostAdRecoveryTransactionState.lastCurrentTime = liveCurrentTime;
 	_PostAdRecoveryTransactionState.lastTotalFrames = totalFrames;
-	_PlayerBufferState.postAdRecoveryStartedAt =
-		_PostAdRecoveryTransactionState.observedAt;
-	_PlayerBufferState.postAdLastCurrentTime = liveCurrentTime;
-	_PlayerBufferState.postAdStallTicks =
-		_PostAdRecoveryTransactionState.stallTicks;
 	const isDeadFrame =
 		!isLivePaused &&
 		!liveVideo.ended &&
@@ -7006,12 +6904,11 @@ function _schedulePlayerMediaPreferenceRestores(
 	snapshot,
 	channel = null,
 	mediaKey = null,
-	delays = [120, 500, 1500, 3000],
 	cycleStartedAt = 0,
 ) {
 	if (!snapshot?.__mediaState) return false;
 
-	for (const delay of delays) {
+	for (const delay of [120, 500, 1500, 3000]) {
 		_schedulePlaybackRecoveryTimeout(
 			() => {
 				_restorePlayerMediaPreferenceSnapshot(snapshot.__mediaState, {
@@ -7883,7 +7780,6 @@ function _doPlayerTask(isPausePlay, isReload, options: PlayerTaskOptions = {}) {
 					preferenceSnapshot,
 					taskChannel,
 					taskMediaKey,
-					undefined,
 					requestedCycleStartedAt,
 				);
 				_schedulePlayerPreferenceRestore(
@@ -7998,10 +7894,7 @@ function _checkPinnedBackupStall(player, channel = null, mediaKey = null) {
 		500,
 		Number(__TTVAB_STATE__.PinnedBackupStallDetectionMs) || 3000,
 	);
-	const rearmCooldownMs = Math.max(
-		stallThresholdMs * 2,
-		(Number(__TTVAB_STATE__.PinnedBackupStallDetectionMs) || 3000) * 2,
-	);
+	const rearmCooldownMs = stallThresholdMs * 2;
 
 	const bufferAdvanced =
 		_PinnedBackupStallState.lastBufferedEnd > 0 &&
@@ -9650,8 +9543,13 @@ function _monitorPlayerBuffering() {
 		try {
 			scheduledDelay = runCheck();
 		} catch (err) {
-			_log(`Buffer monitor tick failed: ${err.message}`, "error");
-			_clearCachedPlayerRef();
+			try {
+				_log(
+					`Buffer monitor tick failed: ${err?.message ?? String(err)}`,
+					"error",
+				);
+				_clearCachedPlayerRef();
+			} catch {}
 			scheduledDelay = Math.max(scheduledDelay * 5, 3000);
 		}
 		try {
@@ -9699,7 +9597,7 @@ function _monitorPlayerBuffering() {
 			_hasPendingAdResumeIntent(__TTVAB_STATE__.PageChannel, currentMediaKey);
 		if (_PostAdRecoveryTransactionState.mediaKey) {
 			if (_hasUserPauseIntent(__TTVAB_STATE__.PageChannel, currentMediaKey)) {
-				_cancelPostAdRecoveryTransaction(true);
+				_cancelPostAdRecoveryTransaction();
 				hasPendingPostAdRecovery = false;
 			}
 		}
@@ -9749,12 +9647,11 @@ function _monitorPlayerBuffering() {
 			)
 		) {
 			_resetCleanPlaybackFailureSamples();
-			_cancelPostAdRecoveryTransaction(true);
+			_cancelPostAdRecoveryTransaction();
 			_PlayerBufferState.numSame = 0;
 			_PlayerBufferState.fixAttempts = 0;
 			_PlayerBufferState.liveEdgeStarveCount = 0;
 			_PlayerBufferState.postAdUnhealthyCount = 0;
-			_PlayerBufferState.postAdRecoveryStartedAt = 0;
 			_resetPostAdGrace();
 			return idleDelay;
 		}
@@ -9766,7 +9663,7 @@ function _monitorPlayerBuffering() {
 					__TTVAB_STATE__.PageMediaType === "vod")) ||
 			Boolean(activeAdMediaKey);
 		if (!hasAdCapablePlaybackContext) {
-			_cancelPostAdRecoveryTransaction(true);
+			_cancelPostAdRecoveryTransaction();
 			_resetPlayerBufferMonitorState();
 			return idleDelay;
 		}
@@ -9933,6 +9830,7 @@ function _monitorPlayerBuffering() {
 			playerAndState.player && playerAndState.state
 				? playerAndState.player
 				: null;
+		_notePlayerSearchResult(Boolean(currentPlayer));
 		if (_checkCleanPlaybackFailure(currentPlayer, playerAndState.state))
 			return nextDelay;
 		if (isHidden) {
@@ -10269,10 +10167,6 @@ function _hookVisibilityState() {
 		typeof nativeVisibility.webkitHidden === "function"
 			? nativeVisibility.webkitHidden
 			: _getDocumentPropertyGetter("webkitHidden");
-	nativeVisibility.mozHidden =
-		typeof nativeVisibility.mozHidden === "function"
-			? nativeVisibility.mozHidden
-			: _getDocumentPropertyGetter("mozHidden");
 	nativeVisibility.visibilityState =
 		typeof nativeVisibility.visibilityState === "function"
 			? nativeVisibility.visibilityState
@@ -10280,7 +10174,7 @@ function _hookVisibilityState() {
 	nativeVisibility.hasFocus =
 		typeof nativeVisibility.hasFocus === "function"
 			? nativeVisibility.hasFocus
-			: _getDocumentPrototypeMethod("hasFocus");
+			: _getNativeHasFocusMethod();
 	window.__TTVAB_NATIVE_VISIBILITY__ = nativeVisibility;
 
 	if (!window.__TTVAB_VISIBILITY_HARDENED__) {
@@ -10295,11 +10189,7 @@ function _hookVisibilityState() {
 		let isInstalled = false;
 		const install = () => {
 			if (isInstalled) return;
-			for (const eventName of [
-				"visibilitychange",
-				"webkitvisibilitychange",
-				"mozvisibilitychange",
-			]) {
+			for (const eventName of ["visibilitychange", "webkitvisibilitychange"]) {
 				document.addEventListener(eventName, queueVisibilityPlaybackGuard);
 			}
 			window.addEventListener("blur", queueVisibilityPlaybackGuard);
@@ -10309,11 +10199,7 @@ function _hookVisibilityState() {
 		const uninstall = () => {
 			if (!isInstalled) return;
 			_syncPagePlaybackVisibilityState(true);
-			for (const eventName of [
-				"visibilitychange",
-				"webkitvisibilitychange",
-				"mozvisibilitychange",
-			]) {
+			for (const eventName of ["visibilitychange", "webkitvisibilitychange"]) {
 				document.removeEventListener(eventName, queueVisibilityPlaybackGuard);
 			}
 			window.removeEventListener("blur", queueVisibilityPlaybackGuard);

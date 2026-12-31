@@ -1370,7 +1370,7 @@ function _init(startedAfterPageLoad = document.readyState !== "loading") {
 		_hookSecondaryPlayerHandoffDetection();
 	}
 	if (typeof _ensurePlaybackMonitorsRunning === "function") {
-		_ensurePlaybackMonitorsRunning(true);
+		_ensurePlaybackMonitorsRunning();
 	}
 
 	_showWelcome();
