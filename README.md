@@ -79,6 +79,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v56.0.2 - 2026-12-31
+
+- **Faster Return from Black Screens** - When ad-free video is ready again, the black video still left in the player now plays faster after a short black screen too. Before, this only happened after about eight seconds. The stream usually comes back 2 to 3 seconds sooner.
+
 ### v56.0.1 - 2026-12-30
 
 - **Shorter Black Screens** - When every source of a stream has ads, the channel's recording can fill in. It now starts a little earlier in the stream, usually 15 to 25 seconds back, instead of waiting for new video. The screen stays black for a few seconds instead of up to half a minute. You see that part of the stream again, and playback jumps to live after the break. This only works on channels with a public recording of the current stream.
@@ -87,15 +91,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 - **Message on the Blank Screen** - When every source of a stream has ads, the screen stays blank until they end. A short message in the middle now says so and, when Twitch provides the timing, how much ad time is left. It needs no setting, and the Ad Break Timer stays where it is. ([#142](https://github.com/GosuDRM/TTV-AB/issues/142))
 - **Earlier Details in the Log** - Generate Log now shows what each source contained while the screen is still blank. Before, this appeared only after the break.
-
-### v55.0.6 - 2026-12-30
-
-- **Blank Screen with Low Quality Fallback Off** - With Low Quality Fallback turned off, signed-in viewers could get a blank screen at the start of a break while the last ad-free stream was still loading. The extension now waits for that stream, so the video comes back sooner.
-- **Channel Recordings** - Generate Log now shows when the player received a channel recording during a break. The summary could say the recording was never used.
-- **Ad Timing** - The log now shows when Twitch last listed an ad, even if the stream had already resumed in the same playlist.
-- **Late Streams** - The log now catches delays on low-latency streams.
-- **Stream Recovery** - An older playlist could make the log say new video had arrived. It now waits for the stream to advance.
-- **Ad Warnings** - A recent warning no longer hides a more serious error in the log.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
