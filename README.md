@@ -95,7 +95,7 @@ _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
 ## 🛠️ Development
 
-Use the `main` branch for Chrome or `firefox` for Firefox. With Node.js 22 and Python 3 installed, `npm ci` installs dependencies and `npm run build` creates `dist/` and the browser packages.
+Use the `main` branch for Chrome or `firefox` for Firefox. With Node.js 24 and Python 3 installed, `npm ci` installs dependencies and `npm run build` creates `dist/` and the browser packages.
 
 Edit the TypeScript source, never `dist/`:
 

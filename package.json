@@ -15,7 +15,7 @@
 		"@types/chrome": "^0.1.38",
 		"@types/node": "^25.5.0",
 		"esbuild": "^0.28.2",
-		"happy-dom": "^20.9.0",
+		"happy-dom": "^21.0.4",
 		"typescript": "^6.0.2",
 		"vitest": "^4.1.11"
 	},
