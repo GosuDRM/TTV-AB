@@ -2428,11 +2428,16 @@ function _hookWorkerFetch() {
 				) {
 					throw _createCodecHandoffAbortError(playbackRequestOwner.signal);
 				}
-				return await _getEmptyAdHoldResponse(
+				const emptyHoldResponse = await _getEmptyAdHoldResponse(
 					url,
 					realFetch,
 					playbackRequestOwner.signal,
 				);
+				const holdWindow = emptyHoldInfo?._EmptyAdHoldWindow;
+				const holdSequence = Number(new URL(url).searchParams.get("seq"));
+				if (holdWindow && holdSequence >= holdWindow.firstSequence)
+					holdWindow.loadedSequences.add(holdSequence);
+				return emptyHoldResponse;
 			}
 			const segmentCodecOwners = __TTVAB_STATE__.SegmentCodecOwners;
 			let segmentOwner = segmentCodecOwners?.get?.(url);
@@ -7593,7 +7598,7 @@ function _hookWorker() {
 								typeof _noteServedHoldTail === "function"
 							)
 								_noteServedHoldTail(
-									data.serving.served,
+									data.serving,
 									this,
 									observedContext.MediaKey,
 								);

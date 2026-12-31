@@ -23455,6 +23455,10 @@ describe("picture-by-picture player's stream while replacements do not answer", 
 		const rawFetch = vi.fn(
 			(input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 				const url = String(input);
+				if (url.startsWith("data:video/mp2t;base64,"))
+					return Promise.resolve(
+						new Response(Buffer.from(url.split(",")[1], "base64")),
+					);
 				if (url === mainUrl)
 					return Promise.resolve(
 						new Response(master("main", "avc1.64002a", [1080, 360])),
@@ -23544,11 +23548,16 @@ describe("picture-by-picture player's stream while replacements do not answer", 
 			};
 			while (!(await poll()).output.includes("__ttvab_empty_hold"))
 				expect(served.length).toBeLessThan(5);
+			const blankSegments = new Set<string>();
 			for (let index = 0; index < 3; index++) {
 				await vi.advanceTimersByTimeAsync(1000);
 				const { output, waitedMs } = await poll();
 				expect(output).toContain("__ttvab_empty_hold");
 				expect(waitedMs).toBeLessThan(200);
+				for (const url of output.match(/https:\S+empty_hold_segment\S+/g) || []) {
+					blankSegments.add(url);
+					expect((await workerFetch(url)).ok).toBe(true);
+				}
 			}
 
 			smallAnswers = true;
@@ -23570,6 +23579,21 @@ describe("picture-by-picture player's stream while replacements do not answer", 
 			if (plays) {
 				expect(
 					after.filter((text) => text.includes("__ttvab_empty_hold")),
+				).toEqual([]);
+				const reports = (
+					runtime.scope.postMessage as ReturnType<typeof vi.fn>
+				).mock.calls
+					.map(([value]) => value.message)
+					.filter((message) => message?.key === "PlaybackWorkerObserved")
+					.map(({ serving }) => serving);
+				expect(blankSegments.size).toBeGreaterThan(3);
+				expect(
+					reports.find(({ served }) => served === "backup").blankMs,
+				).toBe(blankSegments.size * 1024);
+				expect(
+					reports.filter(
+						({ served, blankMs }) => served !== "backup" && blankMs,
+					),
 				).toEqual([]);
 				fullQualityAnswers = true;
 				const startedAt = Date.now();

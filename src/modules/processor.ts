@@ -7418,6 +7418,11 @@ function _recordServedPlaylist(
 		const codec = _getVideoCodecIdentity(
 			native?.Codecs || backupMetadata?.codec,
 		);
+		const blankMs = unchanged
+			? previous.blankMs
+			: previous?.served === "hold"
+				? (info._EmptyAdHoldWindow?.loadedSequences.size || 0) * 1024
+				: 0;
 		_ServedPlaylistReports.set(info, {
 			served,
 			source,
@@ -7426,6 +7431,7 @@ function _recordServedPlaylist(
 				? { resolution }
 				: {}),
 			...(served !== "hold" && codec ? { codec } : {}),
+			...(served !== "hold" && blankMs > 0 ? { blankMs } : {}),
 			since: unchanged ? previous.since : Date.now(),
 		});
 		if (served === "hold") _logSourcesDuringHold(info);
@@ -7588,11 +7594,11 @@ function _applyPlaylistContinuity(
 				info._RecordingBackup?.start?.controller.abort();
 		}
 		if (info?._BackupSelection) info._BackupSelection.served = false;
-		if (info && info._LastServedPlaylistKind !== "hold")
-			info._EmptyAdHoldWindow = null;
 		if (__TTVAB_STATE__?.IsAdStrippingEnabled === true)
 			_recordServedPlaylist(info, output, backupMetadata, url);
 		else if (info) _ServedPlaylistReports.delete(info);
+		if (info && info._LastServedPlaylistKind !== "hold")
+			info._EmptyAdHoldWindow = null;
 		if (
 			info?.MediaType === "live" &&
 			(info.IsShowingAd || info.IsHoldingBackupAfterAd) &&
@@ -15976,13 +15982,18 @@ function _takeRecordingBackupForHold(
 		return null;
 	const record = _getRecordingBackup(info);
 	if (!record) return null;
+	if (
+		record.cycleStartedAt !== cycleStartedAt ||
+		info._LastServedPlaylistKind !== "hold"
+	) {
+		record.holdStartedAt = Date.now();
+		record.hasSearched = false;
+	}
 	if (record.cycleStartedAt !== cycleStartedAt) {
 		record.cycleStartedAt = cycleStartedAt;
 		record.nativeCheckCount = 0;
 		record.holdCheckCount = 0;
 		record.waitingForSearch = null;
-		record.holdStartedAt = Date.now();
-		record.hasSearched = false;
 		record.clockOffset = null;
 		record.joined = false;
 		record.servedLive = null;
@@ -15999,10 +16010,7 @@ function _takeRecordingBackupForHold(
 	)
 		return null;
 	_noteServedLiveSegments(info, record);
-	if (info._LastServedPlaylistKind !== "hold") {
-		record.holdStartedAt = Date.now();
-		record.hasSearched = false;
-	}
+	const mayRepeat = _mayRepeatWithRecording(info);
 	const search =
 		info._BackupSearchPromise ||
 		info._BackupSearchPromises?.values().next().value;
@@ -16031,7 +16039,7 @@ function _takeRecordingBackupForHold(
 	} else if (!search) {
 		record.hasSearched = true;
 	}
-	if (!search || _mayRepeatWithRecording(info))
+	if (!search || mayRepeat)
 		_prepareRecordingBackup(info, record, url, realFetch);
 	const variant = record.variant;
 	if (
@@ -16044,7 +16052,7 @@ function _takeRecordingBackupForHold(
 		info,
 		record,
 		text,
-		_mayRepeatWithRecording(info) &&
+		mayRepeat &&
 			!_isConfirmingHeldSession(info) &&
 			(record.hasSearched ||
 				Date.now() - record.holdStartedAt >= _RECORDING_SEARCH_WAIT_MS),
