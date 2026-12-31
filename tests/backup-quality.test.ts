@@ -565,7 +565,7 @@ it("adds at most 1 second to a search when no quality of any source answers", as
 	f.state.CurrentAdMediaKey = f.info.MediaKey;
 	const { type, elapsed } = await settlePoll<{ type: string; elapsed: number }>(
 		f.context
-			._findBackupStream(f.info, f.request, 0, f.info.ResolutionList[1])
+			._findBackupStream(f.info, f.request, f.info.ResolutionList[1])
 			.then((result: { type: string }) => ({
 				type: result.type,
 				elapsed: Date.now() - startedAt,
@@ -4680,15 +4680,25 @@ describe.each(["preroll", "midroll"])(
 			}
 		});
 
-		it("does not let minimal-request offsets skip normal sources before emergency autoplay", async () => {
-			const f = setupEmergencyBridge(roll);
-			f.info.LastPlayerReload = Date.now();
-			f.state.PlayerReloadMinimalRequestsPlayerIndex = 4;
-			const response = f.poll();
-			await vi.advanceTimersByTimeAsync(7500 + siteVariantMs);
-			expect(await response).toContain("/autoplay/360/");
-			expect(f.tokens).toEqual([...normalTokens, "autoplay"]);
-		});
+		it.each([false, true])(
+			"asks the HD sources in the first search after a player reload (fallback off=%s)",
+			async (disabled) => {
+				const f = setupEmergencyBridge(roll);
+				f.state.DisableAutoplayBackup = disabled;
+				f.control.autoplayClean = false;
+				f.control.normalClean = true;
+				f.state.HasTriggeredPlayerReload = true;
+				f.state.PendingTriggeredPlayerReloadMediaKey = f.info.MediaKey;
+				f.state.PendingTriggeredPlayerReloadChannel = f.info.ChannelName;
+				f.state.PendingTriggeredPlayerReloadAt = Date.now();
+				f.state.PendingTriggeredPlayerReloadCycleStartedAt = 0;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(5000);
+				expect(await response).toContain("/site/1080/");
+				expect(f.state.HasTriggeredPlayerReload).toBe(false);
+				expect(f.tokens).toEqual(disabled ? ["site"] : ["autoplay", "site"]);
+			},
+		);
 
 		it("retains midroll identity over conflicting preroll metadata within the same owned cycle", async () => {
 			const f = setupEmergencyBridge(roll);
@@ -5952,7 +5962,6 @@ describe("HD backup probation through playlist polling", () => {
 		const result = await f.context._findBackupStream(
 			f.info,
 			f.fetch,
-			0,
 			f.info.ResolutionList[0],
 		);
 		expect(result.type).toBe("autoplay");
@@ -7150,7 +7159,6 @@ describe("mixed-codec preroll playback", () => {
 			const acquire = context._findBackupStream(
 				info,
 				fetch,
-				0,
 				info.ResolutionList[1],
 			);
 			await vi.advanceTimersByTimeAsync(500);
@@ -7205,7 +7213,6 @@ describe("mixed-codec preroll playback", () => {
 			const acquire = context._findBackupStream(
 				info,
 				fetch,
-				0,
 				info.ResolutionList[1],
 			);
 			await vi.advanceTimersByTimeAsync(1000);
@@ -7233,13 +7240,11 @@ describe("mixed-codec preroll playback", () => {
 		const ordinary = context._findBackupStream(
 			info,
 			fetch,
-			0,
 			info.ResolutionList[0],
 		);
 		const matching = context._findBackupStream(
 			info,
 			fetch,
-			0,
 			info.ResolutionList[1],
 			info.SustainedNativeResolution.Codecs,
 		);
@@ -7269,7 +7274,6 @@ describe("mixed-codec preroll playback", () => {
 			const acquire = context._findBackupStream(
 				info,
 				fetch,
-				0,
 				info.ResolutionList[1],
 				"avc",
 			);
@@ -7549,7 +7553,6 @@ describe("codec ordering and backup quality ownership", () => {
 				await expect(old).rejects.toMatchObject({ name: "AbortError" });
 			}
 			expect(info.ActiveBackupResolution).toBe("2560x1440");
-			expect(info.IsUsingFallbackStream).toBe(false);
 			const next = await context._processM3U8(
 				nativeUrl(1440),
 				media("native", 1440, 401, true),
@@ -7620,7 +7623,6 @@ describe("codec ordering and backup quality ownership", () => {
 		const old = context._findBackupStream(
 			info,
 			delayedFetch,
-			0,
 			info.ResolutionList[1],
 		);
 		await started.promise;
@@ -7629,7 +7631,6 @@ describe("codec ordering and backup quality ownership", () => {
 			const failed = await context._findBackupStream(
 				info,
 				delayedFetch,
-				0,
 				info.ResolutionList[0],
 			);
 			expect(failed.m3u8).toBeNull();
@@ -7667,7 +7668,6 @@ describe("codec ordering and backup quality ownership", () => {
 					}
 					return fetch(url, options);
 				},
-				0,
 				info.ResolutionList[1],
 			);
 			await started.promise;
@@ -7688,7 +7688,7 @@ describe("codec ordering and backup quality ownership", () => {
 			gate.resolve();
 			await high;
 			now += 6000;
-			await context._findBackupStream(info, fetch, 0, info.ResolutionList[1]);
+			await context._findBackupStream(info, fetch, info.ResolutionList[1]);
 			expect(info.LastCleanBackupPlayerType).toBe("site");
 			lateGate.resolve();
 			expect(await lateBridge).toBeNull();
@@ -7729,7 +7729,7 @@ describe("codec ordering and backup quality ownership", () => {
 			).toContain("/autoplay/360/");
 			state.DisableAutoplayBackup = disableAfterServing;
 			now += 9000;
-			await context._findBackupStream(info, fetch, 0, target);
+			await context._findBackupStream(info, fetch, target);
 			expect(info.LastCleanBackupPlayerType).toBe("autoplay");
 			now += 6000;
 			const started = deferred();
@@ -7756,7 +7756,7 @@ describe("codec ordering and backup quality ownership", () => {
 			const lateBridge =
 				path === "refresh"
 					? context._refreshHeldAutoplayBackupPlaylist(info, lateFetch)
-					: context._findBackupStream(info, lateFetch, 0, target);
+					: context._findBackupStream(info, lateFetch, target);
 			try {
 				await lateStarted.promise;
 				gate.resolve();
@@ -7815,7 +7815,6 @@ describe("codec ordering and backup quality ownership", () => {
 				}
 				return fetch(url, options);
 			},
-			0,
 			info.ResolutionList[1],
 		);
 		await started.promise;

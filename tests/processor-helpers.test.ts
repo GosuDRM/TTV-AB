@@ -86,7 +86,6 @@ beforeEach(() => {
 		PinnedBackupStallPollMs: 1500,
 		BackupSearchForceRefreshAt: 0,
 		SilentBackupHoldMaxMs: 120000,
-		SimulatedAdsDepth: 0,
 		LqHqHoldMinMs: 8000,
 		ClientVersion: null,
 		ClientSession: null,
@@ -128,7 +127,6 @@ function makeInfo(overrides: Record<string, unknown> = {}) {
 		MediaKey: "live:testchannel",
 		IsShowingAd: false,
 		IsUsingModifiedM3U8: false,
-		IsUsingFallbackStream: false,
 		IsUsingBackupStream: false,
 		RequestedAds: new Set<string>(),
 		SpoofedAdIds: new Set<string>(),
@@ -198,7 +196,6 @@ function makeInfo(overrides: Record<string, unknown> = {}) {
 		HevcReloadPendingAfterHold: false,
 		LastAdEndBounceAt: 0,
 		LastAdEndReloadAt: 0,
-		LastPlayerReload: 0,
 		LastCleanBackupM3U8: null,
 		LastCleanBackupPlayerType: null,
 		LastCleanBackupResolution: null,
@@ -321,7 +318,7 @@ function rememberBackupPlaylistMetadata(
 			codecFamily: string,
 			codec: string,
 			variant: Record<string, unknown> | null,
-		) => string
+		) => void
 	>("_rememberBackupPlaylistMetadata")(info, m3u8, codecFamily, codec, variant);
 }
 
@@ -454,18 +451,14 @@ describe("playlist scan fast paths", () => {
 		const segmentUrl = "https://edge.example/live/segment-1.m4s";
 
 		try {
-			expect(
-				T<
-					(
-						info: Record<string, unknown>,
-						text: string,
-						codecFamily: string,
-						exactSegmentUrls: string[],
-					) => boolean
-				>("_rememberSegmentCodecOwnership")(info, "#EXTM3U", "avc", [
-					segmentUrl,
-				]),
-			).toBe(true);
+			T<
+				(
+					info: Record<string, unknown>,
+					text: string,
+					codecFamily: string,
+					exactSegmentUrls: string[],
+				) => void
+			>("_rememberSegmentCodecOwnership")(info, "#EXTM3U", "avc", [segmentUrl]);
 			expect(exactKey).not.toHaveBeenCalled();
 			expect(
 				(state.SegmentCodecOwners as Map<string, Record<string, unknown>>).get(
@@ -536,7 +529,7 @@ describe("playlist scan fast paths", () => {
 				text: string,
 				codecFamily: string,
 				exactSegmentUrls: string[],
-			) => boolean
+			) => void
 		>("_rememberSegmentCodecOwnership");
 		const info = makeInfo();
 		const segment = (index: number) =>
@@ -928,7 +921,6 @@ describe("_resetStreamAdState", () => {
 		const info = makeInfo({
 			IsShowingAd: true,
 			IsUsingModifiedM3U8: true,
-			IsUsingFallbackStream: true,
 			IsUsingBackupStream: true,
 			NumStrippedAdSegments: 5,
 			IsMidroll: true,
@@ -1063,7 +1055,6 @@ describe("_resetStreamAdState", () => {
 		expect(info._BackupSelection).toBe(null);
 		expect(info.IsShowingAd).toBe(false);
 		expect(info.IsUsingModifiedM3U8).toBe(false);
-		expect(info.IsUsingFallbackStream).toBe(false);
 		expect(info.IsUsingBackupStream).toBe(false);
 		expect(info.NumStrippedAdSegments).toBe(0);
 		expect(info.IsMidroll).toBe(false);
@@ -1393,7 +1384,7 @@ describe("_resetStreamAdState", () => {
 		);
 		const findBackup = vi.fn((info: Record<string, unknown>) => {
 			info._BackupSearchPromise = pendingBackupSearch;
-			info._BackupSearchKey = "live:testchannel|0|1234|0|unknown|unknown";
+			info._BackupSearchKey = "live:testchannel|0|1234|live:testchannel|0|unknown|unknown";
 			(info._BackupSearchPromises as Map<string, Promise<unknown>>).set(
 				"unknown",
 				pendingBackupSearch,
@@ -1517,15 +1508,6 @@ describe("_resetStreamAdState", () => {
 		}
 	});
 
-	it("reports wasUsingModifiedM3U8 when active", () => {
-		const fn = T<(info: Record<string, unknown>) => Record<string, unknown>>(
-			"_resetStreamAdState",
-		);
-		const info = makeInfo({ IsUsingModifiedM3U8: true });
-		const result = fn(info);
-		expect(result.wasUsingModifiedM3U8).toBe(true);
-	});
-
 	it("does not let an older stream reset clear a newer exact handoff", () => {
 		const fn = T<(info: Record<string, unknown>) => Record<string, unknown>>(
 			"_resetStreamAdState",
@@ -1567,15 +1549,6 @@ describe("_resetStreamAdState", () => {
 			state.AdPodProgressByMediaKey = previous.adPodProgress;
 		}
 	});
-
-	it("reports hadStrippedAdSegments when count > 0", () => {
-		const fn = T<(info: Record<string, unknown>) => Record<string, unknown>>(
-			"_resetStreamAdState",
-		);
-		const info = makeInfo({ NumStrippedAdSegments: 10 });
-		const result = fn(info);
-		expect(result.hadStrippedAdSegments).toBe(true);
-	});
 });
 
 describe("_findBackupStream fresh-session probation", () => {
@@ -1584,7 +1557,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			(
 				info: Record<string, unknown>,
 				realFetch: (url: string, options?: unknown) => Promise<Response>,
-				startIdx?: number,
 				currentResolution?: Record<string, unknown>,
 			) => Promise<{ type: string | null; m3u8: string | null }>
 		>("_findBackupStream");
@@ -1631,7 +1603,12 @@ describe("_findBackupStream fresh-session probation", () => {
 			LastCleanBackupM3U8: bridgePlaylist,
 			LastCleanBackupAt: 999_000,
 			_LqHoldStartAt: 940_000,
-			BackupEncodingsM3U8Cache: { autoplay: masterPlaylist("autoplay") },
+			BackupEncodingsM3U8Cache: {
+				autoplay: {
+					m3u8: masterPlaylist("autoplay"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
+			},
 		});
 		activateExactAdCycle(info, 991_000);
 		return info;
@@ -1812,7 +1789,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const first = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 
@@ -1833,7 +1809,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const second = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 
@@ -1854,7 +1829,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const nextBreak = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(nextBreak).toEqual({
@@ -1876,7 +1850,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			(
 				info: Record<string, unknown>,
 				realFetch: (url: string) => Promise<Response>,
-				startIdx?: number,
 				currentResolution?: Record<string, unknown>,
 			) => Promise<{ type: string | null; m3u8: string | null }>
 		>("_searchBackupStream");
@@ -1985,7 +1958,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const firstSearch = searchBackupStream(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			await neutralTokenStarted;
@@ -1993,7 +1965,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const secondSearch = searchBackupStream(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			await authenticatedMasterStarted;
@@ -2045,7 +2016,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const result = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(result).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2079,7 +2049,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const first = await findBackupStream()(
 				info,
 				unavailableBridgeFetch,
-				0,
 				currentResolution,
 			);
 
@@ -2101,7 +2070,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const second = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(second).toEqual({ type: "site", m3u8: sitePlaylist });
@@ -2148,7 +2116,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const result = await findBackupStream()(
 					info,
 					unavailableBridgeFetch,
-					0,
 					currentResolution,
 				);
 				expect(result).toEqual({ type: null, m3u8: null });
@@ -2189,7 +2156,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const result = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(result).toEqual({ type: "site", m3u8: sitePlaylist });
@@ -2223,7 +2189,7 @@ describe("_findBackupStream fresh-session probation", () => {
 						getState().BackupPlayerTypes = ["autoplay"];
 						info.BackupEncodingsM3U8Cache = Object.create(null);
 					}
-					await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+					await findBackupStream()(info, sweep.realFetch, currentResolution);
 					expect(sweep.tokenCalls.some((call) => call.omitViewerHeaders)).toBe(
 						false,
 					);
@@ -2248,7 +2214,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			info.LastCleanBackupPlayerType = null;
 			info.LastCleanBackupM3U8 = null;
 			info.LastCleanBackupAt = 0;
-			await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+			await findBackupStream()(info, sweep.realFetch, currentResolution);
 			expect(sweep.tokenCalls.some((call) => call.omitViewerHeaders)).toBe(
 				false,
 			);
@@ -2270,7 +2236,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			await findBackupStream()(
 				makeHoldInfo(),
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(sweep.tokenCalls.some((call) => call.omitViewerHeaders)).toBe(
@@ -2293,7 +2258,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const result = await findBackupStream()(
 				makeHoldInfo(),
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(result).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2320,7 +2284,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const result = await findBackupStream()(
 					makeHoldInfo(),
 					sweep.realFetch,
-					0,
 					currentResolution,
 				);
 				expect(sweep.tokenCalls).toEqual([
@@ -2342,13 +2305,13 @@ describe("_findBackupStream fresh-session probation", () => {
 		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		try {
 			const info = makeHoldInfo();
-			await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+			await findBackupStream()(info, sweep.realFetch, currentResolution);
 			expect(
 				sweep.tokenCalls.filter((call) => call.omitViewerHeaders),
 			).toHaveLength(1);
 
 			nowSpy.mockReturnValue(1_002_100);
-			await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+			await findBackupStream()(info, sweep.realFetch, currentResolution);
 			expect(
 				sweep.tokenCalls.filter((call) => call.omitViewerHeaders),
 			).toHaveLength(1);
@@ -2361,7 +2324,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			info.LastCleanBackupM3U8 = bridgePlaylist;
 			info.LastCleanBackupAt = nextCycle;
 			activateExactAdCycle(info, nextCycle);
-			await findBackupStream()(info, sweep.realFetch, 0, currentResolution);
+			await findBackupStream()(info, sweep.realFetch, currentResolution);
 			expect(
 				sweep.tokenCalls.filter((call) => call.omitViewerHeaders),
 			).toHaveLength(2);
@@ -2388,7 +2351,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const result = await findBackupStream()(
 				info,
 				sweep.realFetch,
-				0,
 				currentResolution,
 			);
 			expect(result).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2410,7 +2372,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const first = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(first.type).toBe("autoplay");
@@ -2426,7 +2387,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const second = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(second).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2439,14 +2399,13 @@ describe("_findBackupStream fresh-session probation", () => {
 
 			nowSpy.mockReturnValue(1_003_200);
 			expect(
-				await findBackupStream()(info, realFetch, 0, currentResolution),
+				await findBackupStream()(info, realFetch, currentResolution),
 			).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
 
 			nowSpy.mockReturnValue(1_006_000);
 			const promoted = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(promoted.type).toBe("site");
@@ -2462,7 +2421,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const later = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(later.type).toBe("site");
@@ -2483,7 +2441,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const first = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(first.type).toBe("autoplay");
@@ -2493,7 +2450,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const second = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(second.type).toBe("autoplay");
@@ -2520,7 +2476,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			for (const at of [1_000_000, 1_001_600, 1_003_200]) {
 				nowSpy.mockReturnValue(at);
 				expect(
-					await findBackupStream()(info, realFetch, 0, currentResolution),
+					await findBackupStream()(info, realFetch, currentResolution),
 				).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
 			}
 			expect(info._BackupProbation).toMatchObject({ cleanChecks: 3 });
@@ -2529,7 +2485,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const rejected = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(rejected).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2550,8 +2505,14 @@ describe("_findBackupStream fresh-session probation", () => {
 		try {
 			const info = makeHoldInfo();
 			info.BackupEncodingsM3U8Cache = {
-				site: masterPlaylist("site"),
-				autoplay: masterPlaylist("autoplay"),
+				site: {
+					m3u8: masterPlaylist("site"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
+				autoplay: {
+					m3u8: masterPlaylist("autoplay"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
 			};
 			let staleSessionChecked = false;
 			const sweepFetch = async (url: string) => {
@@ -2565,7 +2526,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const first = await findBackupStream()(
 				info,
 				sweepFetch,
-				0,
 				currentResolution,
 			);
 			expect(first).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2586,14 +2546,13 @@ describe("_findBackupStream fresh-session probation", () => {
 			for (const at of [1_001_600, 1_003_200, 1_004_800]) {
 				nowSpy.mockReturnValue(at);
 				expect(
-					await findBackupStream()(info, sweepFetch, 0, currentResolution),
+					await findBackupStream()(info, sweepFetch, currentResolution),
 				).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
 			}
 			nowSpy.mockReturnValue(1_006_400);
 			const promoted = await findBackupStream()(
 				info,
 				sweepFetch,
-				0,
 				currentResolution,
 			);
 			expect(promoted).toEqual({ type: "site", m3u8: sitePlaylist });
@@ -2607,7 +2566,10 @@ describe("_findBackupStream fresh-session probation", () => {
 
 	it("keeps the cooldown when the cooled-down type's probation session is replaced", () => {
 		const info = makeHoldInfo();
-		const cache = masterPlaylist("site");
+		const cache = {
+			m3u8: masterPlaylist("site"),
+			baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+		};
 		info.BackupEncodingsM3U8Cache = { site: cache };
 		const exempt = T<(info: unknown) => boolean>(
 			"_isBackupProbationCooldownExempt",
@@ -2642,7 +2604,10 @@ describe("_findBackupStream fresh-session probation", () => {
 			info.FailedBackupPlayerTypes.set("site", retryAt);
 			expect(exempt(info)).toBe(true);
 			info.BackupEncodingsM3U8Cache = {
-				site: masterPlaylist("site").replace("index.m3u8", "fresh.m3u8"),
+				site: {
+					m3u8: masterPlaylist("site").replace("index.m3u8", "fresh.m3u8"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
 			};
 			expect(exempt(info)).toBe(false);
 		} finally {
@@ -2659,7 +2624,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const result = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(result.type).toBe("site");
@@ -2681,7 +2645,7 @@ describe("_findBackupStream fresh-session probation", () => {
 		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		try {
 			const info = makeHoldInfo();
-			const result = await findBackupStream()(info, realFetch, 0, {
+			const result = await findBackupStream()(info, realFetch, {
 				Name: "360p",
 				Resolution: "640x360",
 				FrameRate: 30,
@@ -2703,7 +2667,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			const info = makeHoldInfo();
 			info.LastCleanBackupResolution = "640x360";
 			info.SustainedNativeResolutionStartedAt = 970_000;
-			const result = await findBackupStream()(info, realFetch, 0, {
+			const result = await findBackupStream()(info, realFetch, {
 				Name: "360p",
 				Resolution: "640x360",
 				FrameRate: 30,
@@ -2741,14 +2705,14 @@ describe("_findBackupStream fresh-session probation", () => {
 				Resolution: "640x360",
 				FrameRate: 30,
 			};
-			const first = await findBackupStream()(info, realFetch, 0, target360);
+			const first = await findBackupStream()(info, realFetch, target360);
 			expect(first).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
 			expect(tokenCalls).toEqual(["site"]);
 			expect(info._ForegroundQualityProbeAppliedAt).toBe(999_500);
 			expect(info._BackupProbation).toMatchObject({ type: "site" });
 
 			nowSpy.mockReturnValue(1_006_000);
-			const second = await findBackupStream()(info, realFetch, 0, target360);
+			const second = await findBackupStream()(info, realFetch, target360);
 			expect(second).toEqual({ type: "site", m3u8: sitePlaylist });
 			expect(tokenCalls).toEqual(["site"]);
 		} finally {
@@ -2777,7 +2741,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			});
 			const info = makeHoldInfo();
 			info.SustainedNativeResolutionStartedAt = 970_000;
-			const result = await findBackupStream()(info, realFetch, 0, {
+			const result = await findBackupStream()(info, realFetch, {
 				Name: "360p",
 				Resolution: "640x360",
 				FrameRate: 30,
@@ -2804,7 +2768,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const result = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(result.type).toBe("autoplay");
@@ -2825,7 +2788,7 @@ describe("_findBackupStream fresh-session probation", () => {
 			T<(info: Record<string, unknown>, pt: string, reason: string) => void>(
 				"_markBackupPlayerRetryCooldown",
 			)(info, "autoplay", "stalled");
-			await findBackupStream()(info, realFetch, 0, currentResolution);
+			await findBackupStream()(info, realFetch, currentResolution);
 			expect(tokenCalls).toContain("site");
 		} finally {
 			nowSpy.mockRestore();
@@ -2842,7 +2805,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const first = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(first.type).toBe("autoplay");
@@ -2857,7 +2819,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const second = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(second.type).toBe("autoplay");
@@ -2872,7 +2833,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const third = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(third).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -2886,7 +2846,6 @@ describe("_findBackupStream fresh-session probation", () => {
 			const fourth = await findBackupStream()(
 				info,
 				realFetch,
-				0,
 				currentResolution,
 			);
 			expect(fourth.type).toBe("site");
@@ -2915,7 +2874,10 @@ describe("_findBackupStream fresh-session probation", () => {
 				info.IsUsingBackupStream = true;
 				info.BackupEncodingsM3U8Cache = {
 					site: { m3u8: masterPlaylist("site"), baseUrl: sessionUrl },
-					autoplay: masterPlaylist("autoplay"),
+					autoplay: {
+						m3u8: masterPlaylist("autoplay"),
+						baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+					},
 				};
 				const metadata = {
 					playlistUrl: "https://cdn.example/site/index.m3u8",
@@ -2950,7 +2912,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const result = await findBackupStream()(
 					info,
 					realFetch,
-					0,
 					currentResolution,
 				);
 				expect(result.type).toBe("autoplay");
@@ -2974,7 +2935,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				(
 					info: Record<string, unknown>,
 					realFetch: (url: string) => Promise<Response>,
-					startIdx?: number,
 					currentResolution?: Record<string, unknown>,
 				) => Promise<{ type: string | null; m3u8: string | null }>
 			>("_searchBackupStream");
@@ -3007,7 +2967,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const seeded = await searchBackupStream()(
 					info,
 					realFetch,
-					0,
 					currentResolution,
 				);
 				expect(seeded).toEqual({ type: "autoplay", m3u8: bridgePlaylist });
@@ -3029,7 +2988,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const result = await searchBackupStream()(
 					info,
 					racingFetch,
-					0,
 					currentResolution,
 				);
 				expect(await concurrentRefresh).toBe(newerBridgePlaylist);
@@ -3076,7 +3034,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				(
 					info: Record<string, unknown>,
 					realFetch: (url: string) => Promise<Response>,
-					startIdx?: number,
 					currentResolution?: Record<string, unknown>,
 				) => Promise<{ type: string | null; m3u8: string | null }>
 			>("_searchBackupStream");
@@ -3140,7 +3097,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const pending = searchBackupStream()(
 					info,
 					realFetch,
-					0,
 					currentResolution,
 				);
 				await vi.advanceTimersByTimeAsync(7999);
@@ -3181,7 +3137,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const pending = searchBackupStream()(
 					info,
 					realFetch,
-					0,
 					currentResolution,
 				);
 				await vi.advanceTimersByTimeAsync(999);
@@ -3214,7 +3169,6 @@ describe("_findBackupStream fresh-session probation", () => {
 				const pending = searchBackupStream()(
 					info,
 					realFetch,
-					0,
 					currentResolution,
 				);
 				await Promise.resolve();
@@ -3299,11 +3253,14 @@ describe("_getPendingForegroundQualityProbeAt", () => {
 			LastCleanBackupResolution: "640x360",
 			LastCleanBackupAt: 999_000,
 			BackupEncodingsM3U8Cache: {
-				autoplay: [
-					"#EXTM3U",
-					"#EXT-X-STREAM-INF:RESOLUTION=640x360",
-					"https://cdn.example/360.m3u8",
-				].join("\n"),
+				autoplay: {
+					m3u8: [
+						"#EXTM3U",
+						"#EXT-X-STREAM-INF:RESOLUTION=640x360",
+						"https://cdn.example/360.m3u8",
+					].join("\n"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
 			},
 		});
 		Object.assign(state, {
@@ -3379,11 +3336,14 @@ describe("_startPendingBackupQualityProbe", () => {
 			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2,\nbridge.ts",
 			LastCleanBackupAt: 999000,
 			BackupEncodingsM3U8Cache: {
-				autoplay: [
-					"#EXTM3U",
-					"#EXT-X-STREAM-INF:RESOLUTION=640x360",
-					"https://cdn.example/360.m3u8",
-				].join("\n"),
+				autoplay: {
+					m3u8: [
+						"#EXTM3U",
+						"#EXT-X-STREAM-INF:RESOLUTION=640x360",
+						"https://cdn.example/360.m3u8",
+					].join("\n"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
 			},
 		});
 		Object.assign(state, {
@@ -3697,7 +3657,6 @@ describe("_getFallbackPromotionPolicy", () => {
 			(params: {
 				candidateHasAds: boolean;
 				candidateIsPlayable: boolean;
-				simulatedAdsDepthSatisfied: boolean;
 			}) => Record<string, unknown>
 		>("_getFallbackPromotionPolicy");
 
@@ -3705,7 +3664,6 @@ describe("_getFallbackPromotionPolicy", () => {
 		const r = fn()({
 			candidateHasAds: false,
 			candidateIsPlayable: false,
-			simulatedAdsDepthSatisfied: true,
 		});
 		expect(r.allowSelectedPromotion).toBe(false);
 		expect(r.reason).toBe("not-playable");
@@ -3715,27 +3673,15 @@ describe("_getFallbackPromotionPolicy", () => {
 		const r = fn()({
 			candidateHasAds: true,
 			candidateIsPlayable: true,
-			simulatedAdsDepthSatisfied: true,
 		});
 		expect(r.allowSelectedPromotion).toBe(false);
 		expect(r.reason).toBe("ad-marked");
-	});
-
-	it("denies when simulated ads depth not satisfied", () => {
-		const r = fn()({
-			candidateHasAds: false,
-			candidateIsPlayable: true,
-			simulatedAdsDepthSatisfied: false,
-		});
-		expect(r.allowSelectedPromotion).toBe(false);
-		expect(r.reason).toBe("simulated-ads-depth");
 	});
 
 	it("allows promotion for clean playable candidates", () => {
 		const r = fn()({
 			candidateHasAds: false,
 			candidateIsPlayable: true,
-			simulatedAdsDepthSatisfied: true,
 		});
 		expect(r.allowSelectedPromotion).toBe(true);
 		expect(r.reason).toBe("clean-playable");
@@ -3744,7 +3690,7 @@ describe("_getFallbackPromotionPolicy", () => {
 
 describe("_getOrderedBackupPlayerTypes (LQ fallback contract)", () => {
 	const fn = () =>
-		T<(info: Record<string, unknown>, startIdx?: number) => string[]>(
+		T<(info: Record<string, unknown>) => string[]>(
 			"_getOrderedBackupPlayerTypes",
 		);
 
@@ -3864,7 +3810,7 @@ describe("_getOrderedBackupPlayerTypes (LQ fallback contract)", () => {
 		expect(result).toContain("autoplay");
 	});
 
-	it("releases autoplay to source probes after the LQ dwell even inside the post-reload minimal request window", () => {
+	it("releases a pinned autoplay to source probes after the LQ dwell", () => {
 		const state = getState();
 		const previousTypes = state.BackupPlayerTypes;
 		const previousDisable = state.DisableAutoplayBackup;
@@ -3888,7 +3834,6 @@ describe("_getOrderedBackupPlayerTypes (LQ fallback contract)", () => {
 					VisibleAdStartedAt: Date.now() - 31000,
 					_LqHoldStartAt: Date.now() - 30000,
 				}),
-				state.BackupPlayerTypes.indexOf("autoplay"),
 			);
 			expect(result.slice(0, 3)).toEqual(["site", "embed", "popout"]);
 			expect(result).toContain("autoplay");
@@ -4336,7 +4281,6 @@ describe("_findBackupStream fallback policy", () => {
 			(
 				info: Record<string, unknown>,
 				realFetch: (url: string, options?: unknown) => Promise<Response>,
-				startIdx?: number,
 				currentResolution?: Record<string, unknown>,
 			) => Promise<{
 				type: string | null;
@@ -4436,7 +4380,6 @@ describe("_findBackupStream fallback policy", () => {
 						requestedVariants.push(href);
 						return new Response(cleanPlaylist, { status: 200 });
 					},
-					0,
 					target,
 				);
 
@@ -4503,7 +4446,6 @@ describe("_findBackupStream fallback policy", () => {
 					requestedVariants.push(href);
 					return new Response(cleanPlaylist, { status: 200 });
 				},
-				0,
 				target,
 			);
 
@@ -4588,7 +4530,6 @@ describe("_findBackupStream fallback policy", () => {
 						requestedVariants.push(href);
 						return new Response(cleanPlaylist, { status: 200 });
 					},
-					0,
 					target,
 				);
 
@@ -4665,7 +4606,6 @@ describe("_findBackupStream fallback policy", () => {
 					requestedVariants.push(href);
 					return new Response(cleanPlaylist, { status: 200 });
 				},
-				0,
 				target,
 			);
 
@@ -4740,7 +4680,6 @@ describe("_findBackupStream fallback policy", () => {
 						? new Response(avcMaster, { status: 200 })
 						: new Response(cleanPlaylist, { status: 200 });
 				},
-				0,
 				target,
 			);
 
@@ -4822,7 +4761,6 @@ describe("_findBackupStream fallback policy", () => {
 						}
 						return new Response(cleanPlaylist, { status: 200 });
 					},
-					0,
 					target,
 				);
 
@@ -4884,7 +4822,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(null, { status: 404 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -4947,7 +4884,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(null, { status: 404 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5009,7 +4945,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					throw new Error("autoplay should not be requested");
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5050,7 +4985,6 @@ describe("_findBackupStream fallback policy", () => {
 					String(url).includes("usher.ttvnw.net")
 						? new Response(masterPlaylist("autoplay"), { status: 200 })
 						: new Response(adPlaylist, { status: 200 }),
-				0,
 				currentResolution,
 			);
 
@@ -5102,7 +5036,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(cleanPlaylist, { status: 200 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5119,7 +5052,7 @@ describe("_findBackupStream fallback policy", () => {
 		}
 	});
 
-	it("does not let a minimal-request search bypass a disabled fallback", async () => {
+	it("does not use autoplay once the fallback is switched off during its token request", async () => {
 		const state = getState();
 		const previousTypes = state.BackupPlayerTypes;
 		const previousDisable = state.DisableAutoplayBackup;
@@ -5127,7 +5060,7 @@ describe("_findBackupStream fallback policy", () => {
 		const previousExtract = g._extractPlaybackAccessToken;
 		const tokenCalls: string[] = [];
 
-		state.BackupPlayerTypes = ["embed", "autoplay"];
+		state.BackupPlayerTypes = ["autoplay"];
 		state.DisableAutoplayBackup = false;
 		g._extractPlaybackAccessToken = () => ({
 			signature: "sig",
@@ -5146,7 +5079,6 @@ describe("_findBackupStream fallback policy", () => {
 					String(url).includes("usher.ttvnw.net")
 						? new Response(masterPlaylist("autoplay"), { status: 200 })
 						: new Response(cleanPlaylist, { status: 200 }),
-				1,
 				currentResolution,
 			);
 
@@ -5201,7 +5133,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(null, { status: 404 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5267,7 +5198,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(null, { status: 404 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5326,7 +5256,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(null, { status: 404 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5392,7 +5321,6 @@ describe("_findBackupStream fallback policy", () => {
 					}
 					return new Response(cleanPlaylist, { status: 200 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -5422,7 +5350,6 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 			(
 				info: Record<string, unknown>,
 				realFetch: (url: string, options?: unknown) => Promise<Response>,
-				startIdx?: number,
 				currentResolution?: Record<string, unknown>,
 			) => Promise<{
 				type: string | null;
@@ -5497,7 +5424,6 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 			const result = await findBackupStream()(
 				info,
 				async () => new Response(freshAutoplayPlaylist, { status: 200 }),
-				0,
 				currentResolution,
 			);
 
@@ -5527,7 +5453,6 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 			const result = await findBackupStream()(
 				info,
 				async () => new Response(freshAutoplayPlaylist, { status: 200 }),
-				0,
 				currentResolution,
 			);
 
@@ -5556,7 +5481,6 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 			const result = await findBackupStream()(
 				info,
 				async () => new Response(adMarkedPlaylist, { status: 200 }),
-				0,
 				currentResolution,
 			);
 
@@ -5583,7 +5507,6 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 			const result = await findBackupStream()(
 				info,
 				async () => new Response(adMarkedPlaylist, { status: 200 }),
-				0,
 				currentResolution,
 			);
 
@@ -5631,7 +5554,6 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 					}
 					return new Response(adMarkedPlaylist, { status: 200 });
 				},
-				0,
 				currentResolution,
 			);
 
@@ -6186,7 +6108,7 @@ describe("_processM3U8 ad-end reload decision (CSAI escape)", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			String(info.LastCleanBackupM3U8),
@@ -6401,18 +6323,13 @@ describe("_processM3U8 ad-end reload decision (CSAI escape)", () => {
 			const refreshed = makePlaylist(backupSequence++, 3);
 			info.LastCleanBackupM3U8 = refreshed;
 			info.LastCleanBackupAt = Date.now();
-			return rememberBackupPlaylistMetadata(
-				info,
-				refreshed,
-				"avc",
-				"avc1.64002a",
-				{
-					playlistUrl: "https://edge.example/verified-backup.m3u8",
-					sessionUrl: "https://usher.ttvnw.net/backup.m3u8?token=verified",
-					playerType: "embed",
-					resolution: "1920x1080",
-				},
-			);
+			rememberBackupPlaylistMetadata(info, refreshed, "avc", "avc1.64002a", {
+				playlistUrl: "https://edge.example/verified-backup.m3u8",
+				sessionUrl: "https://usher.ttvnw.net/backup.m3u8?token=verified",
+				playerType: "embed",
+				resolution: "1920x1080",
+			});
+			return refreshed;
 		});
 		g._canReloadNativePlayerAfterAd = nativeProbe;
 		g._getToken = tokenProbe;
@@ -6994,7 +6911,6 @@ describe("_processM3U8 triggered-reload consumption (context-scoped)", () => {
 		const info = makeInfo({
 			MediaKey: "live:chana",
 			ChannelName: "chana",
-			LastPlayerReload: 0,
 		});
 		getState().StreamInfosByUrl = { [URL_A]: info };
 		getState().HasTriggeredPlayerReload = false;
@@ -7027,7 +6943,7 @@ describe("_processM3U8 triggered-reload consumption (context-scoped)", () => {
 
 		expect(getState().HasTriggeredPlayerReload).toBe(true);
 		expect(getState().PendingTriggeredPlayerReloadMediaKey).toBe("live:chanb");
-		expect(info.LastPlayerReload).toBe(0);
+		expect(info._PendingNativeReloadConfirmation).toBeFalsy();
 	});
 
 	it("does not consume or confirm a matching reload from a clean backup URL", async () => {
@@ -7044,7 +6960,7 @@ describe("_processM3U8 triggered-reload consumption (context-scoped)", () => {
 		expect(getState().HasTriggeredPlayerReload).toBe(true);
 		expect(getState().PendingTriggeredPlayerReloadAt).toBe(1000);
 		expect(postMessage).not.toHaveBeenCalled();
-		expect(info.LastPlayerReload).toBe(0);
+		expect(info._PendingNativeReloadConfirmation).toBeFalsy();
 	});
 
 	it("consumes the pending reload for the matching stream", async () => {
@@ -7103,7 +7019,6 @@ describe("_processM3U8 triggered-reload consumption (context-scoped)", () => {
 				loaderEpoch: 4,
 			}),
 		);
-		expect(info.LastPlayerReload).toBeGreaterThan(0);
 		expect(info.NativeRecoveryAdPlaylistUrls).toEqual(new Set());
 		expect(info.NativeRecoveryAdMediaKey).toBe(null);
 		expect(info.NativeRecoveryAdStartedAt).toBe(0);
@@ -7175,7 +7090,7 @@ describe("_processM3U8 triggered-reload consumption (context-scoped)", () => {
 			);
 
 			expect(getState().HasTriggeredPlayerReload).toBe(false);
-			expect(info.LastPlayerReload).toBe(0);
+			expect(info._PendingNativeReloadConfirmation).toBeFalsy();
 			expect(info.NativeRecoveryLoaderEpoch).toBe(4);
 			expect(info.NativeRecoveryAdPlaylistUrls).toEqual(new Set([URL_A]));
 		} finally {
@@ -7307,11 +7222,10 @@ describe("_processM3U8 triggered-reload consumption (context-scoped)", () => {
 		info._IncompletePodLastMediaSequence = 300;
 		info._IncompletePodCandidateUrl = URL_A;
 
-		const epoch = T<
-			(info: Record<string, unknown>, advanceLoaderEpoch?: boolean) => number
-		>("_invalidateNativeRecoveryAfterPlayerReload")(info, true);
+		T<(info: Record<string, unknown>, advanceLoaderEpoch?: boolean) => void>(
+			"_invalidateNativeRecoveryAfterPlayerReload",
+		)(info, true);
 
-		expect(epoch).toBe(5);
 		expect(info.NativeRecoveryLoaderEpoch).toBe(5);
 		expect(info.NativeRecoveryAdPlaylistUrls).toEqual(new Set());
 		expect(info.NativeRecoveryAdMediaKey).toBe(null);
@@ -7746,11 +7660,14 @@ describe("_processM3U8 silent-hold stall rotation", () => {
 			LastCleanBackupPlayerType: "autoplay",
 			LastCleanBackupAt: now,
 			BackupEncodingsM3U8Cache: {
-				autoplay: [
-					"#EXTM3U",
-					"#EXT-X-STREAM-INF:RESOLUTION=640x360",
-					"https://cdn.example/autoplay-360.m3u8",
-				].join("\n"),
+				autoplay: {
+					m3u8: [
+						"#EXTM3U",
+						"#EXT-X-STREAM-INF:RESOLUTION=640x360",
+						"https://cdn.example/autoplay-360.m3u8",
+					].join("\n"),
+					baseUrl: "https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8",
+				},
 			},
 		});
 		const lowRequestedResolution = {
@@ -9601,18 +9518,24 @@ describe("_reportLiveStreamStatus", () => {
 			posted.push(message as Record<string, unknown>);
 		};
 		g._createPageScopedWorkerEvent = (value: unknown) => value;
-		const report = T<(info: Record<string, unknown>, text: string) => boolean>(
+		const report = T<(info: Record<string, unknown>, text: string) => void>(
 			"_reportLiveStreamStatus",
 		);
 		const info = makeInfo();
 		const ended = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:9\n#EXT-X-ENDLIST";
 		try {
-			expect(report(info, makePlaylist(1, 3))).toBe(true);
-			expect(report(info, makePlaylist(2, 3))).toBe(false);
-			expect(report(info, ended)).toBe(true);
-			expect(report(info, ended)).toBe(false);
-			expect(report(info, "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10")).toBe(false);
-			expect(report(info, makePlaylist(11, 3))).toBe(true);
+			const counts = [
+				makePlaylist(1, 3),
+				makePlaylist(2, 3),
+				ended,
+				ended,
+				"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10",
+				makePlaylist(11, 3),
+			].map((text) => {
+				report(info, text);
+				return posted.length;
+			});
+			expect(counts).toEqual([1, 1, 2, 2, 2, 3]);
 			expect(posted.map((message) => message.ended)).toEqual([
 				false,
 				true,
@@ -9622,12 +9545,9 @@ describe("_reportLiveStreamStatus", () => {
 				key: "LiveStreamStatus",
 				mediaKey: "live:testchannel",
 			});
-			expect(
-				report(makeInfo({ MediaType: "vod", MediaKey: "vod:1" }), ended),
-			).toBe(false);
-			expect(
-				report(info, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlive.m3u8"),
-			).toBe(false);
+			report(makeInfo({ MediaType: "vod", MediaKey: "vod:1" }), ended);
+			report(info, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlive.m3u8");
+			expect(posted).toHaveLength(3);
 		} finally {
 			g._postWorkerBridgeMessage = previousPost;
 			g._createPageScopedWorkerEvent = previousCreate;
@@ -9999,7 +9919,6 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 		try {
 			const info = makeInfo({
 				IsUsingBackupStream: false,
-				IsUsingFallbackStream: false,
 			});
 			activateExactAdCycle(info);
 			const results: boolean[] = [];
@@ -10023,7 +9942,6 @@ describe("_canReloadNativePlayerAfterAd (serialization and stale results)", () =
 			const info = makeInfo({
 				IsHoldingBackupAfterAd: true,
 				IsUsingBackupStream: false,
-				IsUsingFallbackStream: false,
 			});
 			activateExactAdCycle(info);
 			const results: boolean[] = [];
@@ -10302,7 +10220,6 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 			(
 				info: Record<string, unknown>,
 				realFetch: unknown,
-				startIdx?: number,
 				currentResolution?: unknown,
 				codecOverride?: string | null,
 			) => Promise<SearchResult>
@@ -10335,8 +10252,8 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 			Codecs: "hev1.1.6.L153.B0",
 		};
 
-		const p1 = fn()(info, null, 0, target, target.Codecs);
-		const p2 = fn()(info, null, 0, { ...target }, target.Codecs);
+		const p1 = fn()(info, null, target, target.Codecs);
+		const p2 = fn()(info, null, { ...target }, target.Codecs);
 		expect(searchCalls).toBe(1);
 
 		resolveSearch({ type: "embed", m3u8: "#BACKUP" });
@@ -10355,7 +10272,7 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		const info = makeInfo();
 		await Promise.all(
 			[30, 60, 60].map((FrameRate) =>
-				fn()(info, null, 0, { Resolution: "1280x720", FrameRate }),
+				fn()(info, null, { Resolution: "1280x720", FrameRate }),
 			),
 		);
 		expect(searchCalls).toBe(2);
@@ -10379,7 +10296,6 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		g._searchBackupStream = (
 			_info: unknown,
 			_realFetch: unknown,
-			_startIdx: unknown,
 			currentResolution: unknown,
 		) => {
 			searchCalls++;
@@ -10395,8 +10311,8 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		});
 
 		try {
-			const lowRequest = fn()(info, null, 0, low);
-			const highRequest = fn()(info, null, 0, high);
+			const lowRequest = fn()(info, null, low);
+			const highRequest = fn()(info, null, high);
 			expect(searchCalls).toBe(1);
 			expect(searchedResolution).toBe(high);
 			expect((info._BackupSearchPromises as Map<string, unknown>).size).toBe(1);
@@ -10413,7 +10329,7 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		}
 	});
 
-	it("does not coalesce searches with different start, codec, or target keys", async () => {
+	it("does not coalesce searches with different codec or target keys", async () => {
 		const resolvers: Array<(value: SearchResult) => void> = [];
 		g._searchBackupStream = () => {
 			searchCalls++;
@@ -10434,14 +10350,13 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		};
 
 		const pending = [
-			fn()(info, null, 0, target1440, "hev1.1.6.L153.B0"),
-			fn()(info, null, 2, target1440, "hev1.1.6.L153.B0"),
-			fn()(info, null, 0, target1440, "av01.0.13M.08"),
-			fn()(info, null, 0, target1080, "hev1.1.6.L153.B0"),
+			fn()(info, null, target1440, "hev1.1.6.L153.B0"),
+			fn()(info, null, target1440, "av01.0.13M.08"),
+			fn()(info, null, target1080, "hev1.1.6.L153.B0"),
 		];
 
-		expect(searchCalls).toBe(4);
-		expect((info._BackupSearchPromises as Map<string, unknown>).size).toBe(4);
+		expect(searchCalls).toBe(3);
+		expect((info._BackupSearchPromises as Map<string, unknown>).size).toBe(3);
 		for (const [index, resolve] of resolvers.entries()) {
 			resolve({ type: `type-${index}`, m3u8: `#BACKUP-${index}` });
 		}
@@ -10450,7 +10365,6 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 			"#BACKUP-0",
 			"#BACKUP-1",
 			"#BACKUP-2",
-			"#BACKUP-3",
 		]);
 		expect(info._BackupSearchPromise).toBe(null);
 		expect((info._BackupSearchPromises as Map<string, unknown>).size).toBe(0);
@@ -10482,11 +10396,10 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 			Codecs: "hev1.1.6.L153.B0,mp4a.40.2",
 		};
 
-		const avcSearch = fn()(info, null, 0, avcTarget, avcTarget.Codecs);
+		const avcSearch = fn()(info, null, avcTarget, avcTarget.Codecs);
 		const lateEnhancedSearch = fn()(
 			info,
 			null,
-			0,
 			hevcTarget,
 			hevcTarget.Codecs,
 		);
@@ -10541,11 +10454,10 @@ describe("_findBackupStream (in-flight coalescing)", () => {
 		};
 
 		try {
-			const avcSearch = fn()(info, null, 0, avcTarget, avcTarget.Codecs);
+			const avcSearch = fn()(info, null, avcTarget, avcTarget.Codecs);
 			const lateEnhancedSearch = fn()(
 				info,
 				null,
-				0,
 				hevcTarget,
 				hevcTarget.Codecs,
 			);
@@ -10758,7 +10670,6 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 		const first = await core(bridgeUrl, adLadenNative, fetchStub);
 		expect(first).toBe(cleanNative);
 		expect(findCalls.length).toBe(1);
-		expect(findCalls[0]?.[2]).toBe(0);
 		expect(Number(info._BackupSearchStartedAt)).toBeGreaterThan(0);
 
 		const second = await core(bridgeUrl, adLadenNative, fetchStub);
@@ -10766,12 +10677,11 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 		expect(findCalls.length).toBe(1);
 	});
 
-	it("starts the CSAI search like the request path after a reload and records the found backup", async () => {
+	it("records the backup found by the CSAI search", async () => {
 		const info = makeInfo({
 			LastCleanNativeM3U8: cleanNative,
 			LastCleanNativeUrl: bridgeUrl,
 			LastCleanNativePlaylistAt: Date.now(),
-			LastPlayerReload: Date.now(),
 		});
 		declareAvcPlaybackUrl(info, bridgeUrl);
 		g._getStreamInfoForPlaylist = () => info;
@@ -10787,28 +10697,17 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			T<(url: string, text: string, realFetch: unknown) => Promise<string>>(
 				"_processM3U8Core",
 			);
-		const state = getState();
-		const previousReloadTime = state.PlayerReloadMinimalRequestsTime;
-		const previousReloadIndex = state.PlayerReloadMinimalRequestsPlayerIndex;
-		state.PlayerReloadMinimalRequestsTime = 1500;
-		state.PlayerReloadMinimalRequestsPlayerIndex = 4;
-		try {
-			expect(await core(bridgeUrl, csaiOnlyAdNative, fetchStub)).toBe(
-				cleanNative,
-			);
-			expect(findCalls).toHaveLength(1);
-			expect(findCalls[0]?.[2]).toBe(4);
-			expect(findCalls[0]?.[3]).toBeTruthy();
-			expect(Number(info._LastBackupSearchCompletedAt) || 0).toBe(0);
-			finish({ type: "site", m3u8: makePlaylist(50, 3) });
-			await Promise.resolve();
-			await Promise.resolve();
-			expect(Number(info._BackupSearchStartedAt) || 0).toBe(0);
-			expect(Number(info._LastBackupSearchCompletedAt)).toBeGreaterThan(0);
-		} finally {
-			state.PlayerReloadMinimalRequestsTime = previousReloadTime;
-			state.PlayerReloadMinimalRequestsPlayerIndex = previousReloadIndex;
-		}
+		expect(await core(bridgeUrl, csaiOnlyAdNative, fetchStub)).toBe(
+			cleanNative,
+		);
+		expect(findCalls).toHaveLength(1);
+		expect(findCalls[0]?.[2]).toBeTruthy();
+		expect(Number(info._LastBackupSearchCompletedAt) || 0).toBe(0);
+		finish({ type: "site", m3u8: makePlaylist(50, 3) });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(Number(info._BackupSearchStartedAt) || 0).toBe(0);
+		expect(Number(info._LastBackupSearchCompletedAt)).toBeGreaterThan(0);
 	});
 
 	it("logs a failed CSAI backup search and lets the next request search again", async () => {
@@ -11241,6 +11140,9 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			const known = [
 				'#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="Amazon|2474283100495.0"',
 				'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="2"',
+				'#EXT-X-DATERANGE:ID="source-2",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="DCM|1"',
+				'#EXT-X-DATERANGE:ID="source-3",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="extremereachadserver|2"',
+				'#EXT-X-DATERANGE:ID="stitched-ad-2",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-TRACKING-START="https://ads.example/1"',
 				'#EXT-X-SESSION-DATA:DATA-ID="USER-IP",VALUE="203.0.113.7"',
 				"#EXT-X-TWITCH-LIVE-SEQUENCE:12",
 			];
@@ -11261,14 +11163,14 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 			expect(messages).toEqual([]);
 			const added = [
 				"#EXT-X-TWITCH-NEW:private-1",
-				'#EXT-X-DATERANGE:ID="x",CLASS="twitch-new-ad",X-TV-TWITCH-STREAM-SOURCE="DCM|private-2"',
+				'#EXT-X-DATERANGE:ID="x",CLASS="twitch-new-ad",X-TV-TWITCH-STREAM-SOURCE="NewServer|private-2"',
 				'#EXT-X-DATERANGE:ID="y",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-SKIP="private-3"',
 				'#EXT-X-SESSION-DATA:DATA-ID="com.amazon.ivs.new",VALUE="private-4"',
 			];
 			check(list(1, ["live"], [...known, ...added]));
 			check(list(2, ["live"], added));
 			expect(messages.map(({ text }) => text)).toEqual([
-				"[Trace] Twitch's playlist has something this version does not know: tag ext-x-twitch-new, marker class twitch-new-ad, stream source dcm, ad attribute x-tv-twitch-ad-skip, session data com.amazon.ivs.new",
+				"[Trace] Twitch's playlist has something this version does not know: tag ext-x-twitch-new, marker class twitch-new-ad, stream source newserver, ad attribute x-tv-twitch-ad-skip, session data com.amazon.ivs.new",
 			]);
 		});
 
@@ -11719,13 +11621,17 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 	});
 
 	it("keeps bridging on clean native while the pre-warmed search is still in flight", async () => {
+		const cycleStartedAt = Date.now() - 1000;
 		const info = makeInfo({
+			IsShowingAd: true,
+			VisibleAdStartedAt: cycleStartedAt,
 			LastCleanNativeM3U8: cleanNative,
 			LastCleanNativeUrl: bridgeUrl,
 			LastCleanNativePlaylistAt: Date.now(),
 			_BackupSearchStartedAt: Date.now() - 500,
 		});
 		declareAvcPlaybackUrl(info, bridgeUrl);
+		activateExactAdCycle(info, cycleStartedAt);
 		g._getStreamInfoForPlaylist = () => info;
 		const findCalls: unknown[][] = [];
 		g._findBackupStream = (...args: unknown[]) => {
@@ -11978,11 +11884,10 @@ describe("_processM3U8Core explicit ad metadata", () => {
 					text: string,
 					stripAll: boolean,
 					info: Record<string, unknown>,
-					skipAutoForceStrip: boolean,
 					preserveLiveSegments: boolean,
 				) => string
 			>("_stripAds");
-		const out = stripAds(explicitAdPlaylist, true, makeInfo(), false, true);
+		const out = stripAds(explicitAdPlaylist, true, makeInfo(), true);
 
 		expect(out).not.toContain("segment-900.ts");
 		expect(out).not.toContain("segment-901.ts");
@@ -12020,13 +11925,13 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 			) => Promise<string>
 		>("_holdRetiringCodecRequest");
 	const clearHandoff = () =>
-		T<(info: Record<string, unknown>, handoffId?: string | null) => boolean>(
+		T<(info: Record<string, unknown>, handoffId?: string | null) => void>(
 			"_clearCodecHandoffState",
 		);
 	const createHandoffId = () =>
 		T<(info: Record<string, unknown>) => string>("_createCodecHandoffId");
 	const markHandoffFailed = () =>
-		T<(info: Record<string, unknown>, handoffId: string) => boolean>(
+		T<(info: Record<string, unknown>, handoffId: string) => void>(
 			"_markCodecHandoffReloadFailed",
 		);
 	const isHandoffAdRecoveryActive = () =>
@@ -12182,7 +12087,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 					m3u8: string,
 					codecFamily: string,
 					codec: string,
-				) => string
+				) => void
 			>("_rememberBackupPlaylistMetadata")(
 				info,
 				cleanBackup,
@@ -12469,7 +12374,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			exactHevcBackup,
@@ -12522,7 +12427,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			mismatchedHevcBackup,
@@ -12781,7 +12686,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 					m3u8: string,
 					codecFamily: string,
 					codec: string,
-				) => string
+				) => void
 			>("_rememberBackupPlaylistMetadata")(
 				info,
 				cleanBackup,
@@ -13316,7 +13221,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			cleanBackup,
@@ -13399,7 +13304,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			exactHevcBackup,
@@ -13462,7 +13367,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		info._BackupSearchKey = "exact-hevc";
 		info._BackupSearchPromises = new Map([["exact-hevc", existingExactSearch]]);
 		const findBackup = vi.fn(async (...args: unknown[]) => {
-			expect(args[4]).toBe(avcSource.Codecs);
+			expect(args[3]).toBe(avcSource.Codecs);
 			info.LastCleanBackupM3U8 = cleanBackup;
 			info.LastCleanBackupPlayerType = "autoplay";
 			info.LastCleanBackupCodecFamily = "avc";
@@ -13474,7 +13379,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 					m3u8: string,
 					codecFamily: string,
 					codec: string,
-				) => string
+				) => void
 			>("_rememberBackupPlaylistMetadata")(
 				info,
 				cleanBackup,
@@ -13544,7 +13449,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			cleanBackup,
@@ -13593,7 +13498,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata")(
 			info,
 			cleanBackup,
@@ -13695,27 +13600,21 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		expect(info.IsUsingBackupStream).toBe(false);
 	});
 
-	it.each([
-		["a recent failed search", { _LastBackupSearchCompletedAt: Date.now() }],
-		["fallback mode", { IsUsingFallbackStream: true }],
-	])(
-		"never returns raw enhanced ad media after %s",
-		async (_label, overrides) => {
-			const info = makeEnhancedInfo({
-				IsShowingAd: true,
-				VisibleAdStartedAt: Date.now() - 1000,
-				...overrides,
-			});
-			g._getStreamInfoForPlaylist = () => info;
+	it("never returns raw enhanced ad media after a recent failed search", async () => {
+		const info = makeEnhancedInfo({
+			IsShowingAd: true,
+			VisibleAdStartedAt: Date.now() - 1000,
+			_LastBackupSearchCompletedAt: Date.now(),
+		});
+		g._getStreamInfoForPlaylist = () => info;
 
-			const out = await core()(bridgeUrl, mixedOpaqueAdNative, fetchStub);
+		const out = await core()(bridgeUrl, mixedOpaqueAdNative, fetchStub);
 
-			expect(out).not.toContain("stitched-ad-101.ts");
-			expect(out).not.toContain("content-102.ts");
-			expect(out).not.toContain("content-104.ts");
-			expect(out).toContain("native-live-103.ts");
-		},
-	);
+		expect(out).not.toContain("stitched-ad-101.ts");
+		expect(out).not.toContain("content-102.ts");
+		expect(out).not.toContain("content-104.ts");
+		expect(out).toContain("native-live-103.ts");
+	});
 
 	it("starts the clean backup search on an all-ad cold enhanced preroll and retires only through the real request signal", async () => {
 		const info = makeEnhancedInfo();
@@ -13852,12 +13751,12 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		info._CodecHandoffPendingId = handoffB;
 		info._CodecHandoffAcknowledgedId = handoffB;
 
-		expect(clearHandoff()(info, handoffA)).toBe(false);
+		clearHandoff()(info, handoffA);
 		expect(info.IsUsingModifiedM3U8).toBe(true);
 		expect(info.EnhancedDecoderCodecFamily).toBe("hevc");
 		expect(info._CodecHandoffPendingId).toBe(handoffB);
 
-		expect(clearHandoff()(info, handoffB)).toBe(true);
+		clearHandoff()(info, handoffB);
 		expect(info.IsUsingModifiedM3U8).toBe(false);
 		expect(info.EnhancedDecoderCodecFamily).toBe(null);
 		expect(info._CodecHandoffPendingId).toBe(null);
@@ -13880,7 +13779,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		);
 		info._CodecHandoffPendingId = failedHandoffId;
 
-		expect(clearHandoff()(info, failedHandoffId)).toBe(true);
+		clearHandoff()(info, failedHandoffId);
 		expect(info.EnhancedDecoderCodecFamily).toBe("av1");
 		expect(info._CodecHandoffPendingId).toBe(null);
 	});
@@ -14147,7 +14046,8 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 			handoffId,
 		);
 
-		expect(markHandoffFailed()(info, handoffId)).toBe(true);
+		markHandoffFailed()(info, handoffId);
+		expect(info._CodecHandoffFailedId).toBe(handoffId);
 		expect(info.IsUsingModifiedM3U8).toBe(false);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 
@@ -14173,7 +14073,8 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 		info._CodecHandoffAcknowledgedId = handoffId;
 		const controller = new AbortController();
 		activateAdContext(info);
-		expect(markHandoffFailed()(info, handoffId)).toBe(true);
+		markHandoffFailed()(info, handoffId);
+		expect(info._CodecHandoffFailedId).toBe(handoffId);
 		const pending = hold()(
 			info,
 			bridgeUrl,
@@ -14415,7 +14316,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 			info.LastCleanBackupCodecFamily = "hevc";
 			info.LastCleanBackupCodec = hevcSource.Codecs.toLowerCase();
 			info.LastCleanBackupAt = Date.now();
-			T<(...args: unknown[]) => string>("_rememberBackupPlaylistMetadata")(
+			T<(...args: unknown[]) => void>("_rememberBackupPlaylistMetadata")(
 				info,
 				cleanEnhanced,
 				"hevc",
@@ -14453,7 +14354,7 @@ describe("enhanced-codec handoff in _processM3U8", () => {
 				m3u8: string,
 				codecFamily: string,
 				codec: string,
-			) => string
+			) => void
 		>("_rememberBackupPlaylistMetadata");
 		const realCore = g._processM3U8Core;
 		const info = makeEnhancedInfo({
@@ -15818,7 +15719,7 @@ describe("served playlist summary for the log export", () => {
 				output: string,
 				metadata?: unknown,
 				url?: string,
-			) => boolean
+			) => void
 		>("_recordServedPlaylist");
 	const report = () =>
 		T<(info: unknown) => Record<string, unknown> | null>(
@@ -15849,7 +15750,7 @@ describe("served playlist summary for the log export", () => {
 			const info = catalogInfo({ _LastServedPlaylistKind: "hold" });
 			const hold =
 				'#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1.024,live\nseg.m4s';
-			expect(record()(info, hold)).toBe(true);
+			record()(info, hold);
 			expect(report()(info)).toEqual({
 				served: "hold",
 				source: "hold",
@@ -15858,15 +15759,13 @@ describe("served playlist summary for the log export", () => {
 				since: 500_000,
 			});
 			vi.setSystemTime(501_000);
-			expect(record()(info, hold)).toBe(false);
+			record()(info, hold);
 			expect(report()(info)?.since).toBe(500_000);
 			info._LastServedPlaylistKind = "backup";
-			expect(
-				record()(info, "#EXTM3U\n#EXTINF:2,live\nseg.ts", {
-					playerType: "site",
-					resolution: "1920x1080",
-				}),
-			).toBe(true);
+			record()(info, "#EXTM3U\n#EXTINF:2,live\nseg.ts", {
+				playerType: "site",
+				resolution: "1920x1080",
+			});
 			expect(report()(info)).toMatchObject({
 				served: "backup",
 				source: "site 1920x1080",
@@ -15892,7 +15791,7 @@ describe("served playlist summary for the log export", () => {
 			});
 			const url = "https://example.test/native.m3u8";
 			info.Urls = { [url]: info.ResolutionList[0] };
-			expect(record()(info, playlist, null, url)).toBe(false);
+			record()(info, playlist, null, url);
 			expect(report()(info)).toMatchObject({
 				resolution: "2560x1440",
 				codec: "hev1.1.6.l153.90",
@@ -15926,14 +15825,14 @@ describe("served playlist summary for the log export", () => {
 				},
 			],
 		});
-		expect(record()(mixed, "#EXTM3U\n#EXTINF:2,live\nseg.ts")).toBe(true);
+		record()(mixed, "#EXTM3U\n#EXTINF:2,live\nseg.ts");
 		expect(report()(mixed)?.catalog).toBe("HEVC + AVC: 1440p60, 1080p60");
 		const vod = catalogInfo({
 			MediaType: "vod",
 			MediaKey: "vod:1",
 			_LastServedPlaylistKind: "native",
 		});
-		expect(record()(vod, "#EXTM3U\n#EXTINF:2,\nseg.ts")).toBe(false);
+		record()(vod, "#EXTM3U\n#EXTINF:2,\nseg.ts");
 		expect(report()(vod)).toBeNull();
 	});
 });

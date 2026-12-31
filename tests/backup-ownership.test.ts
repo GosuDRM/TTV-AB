@@ -164,7 +164,7 @@ describe("backup session and fallback ownership through the processor", () => {
 			const rendition = url.includes("/720.m3u8") ? "720" : "360";
 			return new Response(media(`site-${rendition}`, "clean", sequence));
 		});
-		const result = await context._findBackupStream(info, fetch, 0, {
+		const result = await context._findBackupStream(info, fetch, {
 			Name: "720p60",
 			Resolution: "1280x720",
 			FrameRate: 60,
@@ -190,7 +190,6 @@ describe("backup session and fallback ownership through the processor", () => {
 			const checked = await context._findBackupStream(
 				info,
 				fetch,
-				0,
 				info.ResolutionList[0],
 			);
 			const height = quality === "auto" ? "720" : "360";

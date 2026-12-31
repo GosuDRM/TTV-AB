@@ -1254,7 +1254,6 @@ function _hookWorkerFetch() {
 					!info.IsShowingAd &&
 					!info.IsHoldingBackupAfterAd &&
 					!info.IsUsingBackupStream &&
-					!info.IsUsingFallbackStream &&
 					!info.IsUsingModifiedM3U8 &&
 					!_getActiveCodecHandoffIdForInfo(info) &&
 					(!info._PendingPostAdNativeMaster ||
@@ -1958,7 +1957,6 @@ function _hookWorkerFetch() {
 			_findBackupStream(
 				info,
 				realFetch,
-				0,
 				fallbackTargetResolution,
 				"avc",
 				validationDeadlineAt,
@@ -1989,15 +1987,8 @@ function _hookWorkerFetch() {
 			? info.BackupEncodingsM3U8Cache?.[fallbackType]
 			: null;
 		const cachedMaster =
-			typeof cacheEntry === "string"
-				? cacheEntry
-				: typeof cacheEntry?.m3u8 === "string"
-					? cacheEntry.m3u8
-					: null;
-		const cachedMasterUrl =
-			typeof cacheEntry === "object" && cacheEntry?.baseUrl
-				? cacheEntry.baseUrl
-				: info.UsherBaseUrl;
+			typeof cacheEntry?.m3u8 === "string" ? cacheEntry.m3u8 : null;
+		const cachedMasterUrl = cacheEntry?.baseUrl || info.UsherBaseUrl;
 		if (
 			!fallbackType ||
 			!validatedMedia ||
@@ -2229,7 +2220,6 @@ function _hookWorkerFetch() {
 			!info.IsShowingAd &&
 			!info.IsHoldingBackupAfterAd &&
 			!info.IsUsingBackupStream &&
-			!info.IsUsingFallbackStream &&
 			nextHeight > 0 &&
 			encodings.trimStart().startsWith("#EXTM3U")
 		) {
@@ -2399,8 +2389,7 @@ function _hookWorkerFetch() {
 			const shouldBlockCachedAdSegments = Boolean(
 				shouldBlockAdSegments &&
 					(__TTVAB_STATE__.CurrentAdMediaKey ||
-						__TTVAB_STATE__.CurrentAdChannel ||
-						__TTVAB_STATE__.SimulatedAdsDepth > 0),
+						__TTVAB_STATE__.CurrentAdChannel),
 			);
 			if (
 				shouldBlockAdSegments &&
@@ -2629,6 +2618,33 @@ function _hookWorkerFetch() {
 						{ headers: { "Content-Type": "application/vnd.apple.mpegurl" } },
 					);
 				};
+				const masterRequestedAt = Date.now();
+				const orSlowMasterCopy = async <T>(
+					answer: Promise<T>,
+					readCopy: (copy: Response) => T | Promise<T>,
+				): Promise<T> => {
+					if (!initialInfo?.EncodingsM3U8) return answer;
+					let timer: ReturnType<typeof setTimeout>;
+					const slow = await Promise.race([
+						answer.then(() => false),
+						new Promise<true>((resolve) => {
+							timer = setTimeout(
+								() => resolve(true),
+								masterRequestedAt +
+									_NATIVE_PLAYLIST_ANSWER_WAIT_MS -
+									Date.now(),
+							);
+						}),
+					]).finally(() => clearTimeout(timer));
+					const copy =
+						slow &&
+						goOnWithMasterCopy(
+							`Twitch has not sent the quality list for ${_NATIVE_PLAYLIST_ANSWER_WAIT_MS / 1000}s`,
+						);
+					if (!copy) return answer;
+					answer.catch(() => {});
+					return readCopy(copy);
+				};
 				let response: Response;
 				try {
 					const masterRequest = realFetch.apply(
@@ -2653,13 +2669,16 @@ function _hookWorkerFetch() {
 						);
 						prepared.catch(() => {});
 					}
-					response = await masterRequest.catch((error) => {
-						const copy = goOnWithMasterCopy(
-							`Twitch's quality list could not be loaded (${error?.message ?? String(error)})`,
-						);
-						if (!copy) throw error;
-						return copy;
-					});
+					response = await orSlowMasterCopy(
+						masterRequest.catch((error) => {
+							const copy = goOnWithMasterCopy(
+								`Twitch's quality list could not be loaded (${error?.message ?? String(error)})`,
+							);
+							if (!copy) throw error;
+							return copy;
+						}),
+						(copy) => copy,
+					);
 					if (response.status >= 500)
 						response =
 							goOnWithMasterCopy(
@@ -2757,13 +2776,16 @@ function _hookWorkerFetch() {
 						reportPreviewMasterRecoveryFailure("http-status", response.status);
 						return response;
 					}
-					encodings = await response.text().catch((error) => {
-						const copy = goOnWithMasterCopy(
-							`Twitch's quality list stopped loading (${error?.message ?? String(error)})`,
-						);
-						if (!copy) throw error;
-						return copy.text();
-					});
+					encodings = await orSlowMasterCopy(
+						response.text().catch((error) => {
+							const copy = goOnWithMasterCopy(
+								`Twitch's quality list stopped loading (${error?.message ?? String(error)})`,
+							);
+							if (!copy) throw error;
+							return copy.text();
+						}),
+						(copy) => copy.text(),
+					);
 					assertMasterRequestCurrent();
 					masterReadyAt = Date.now();
 				} finally {
@@ -6642,9 +6664,7 @@ function _installPageSideM3U8Override() {
 				throw _createCodecHandoffAbortError(fallbackRequestSignal);
 		};
 		const shouldBlockCachedAdSegments = Boolean(
-			__TTVAB_STATE__?.CurrentAdMediaKey ||
-				__TTVAB_STATE__?.CurrentAdChannel ||
-				__TTVAB_STATE__?.SimulatedAdsDepth > 0,
+			__TTVAB_STATE__?.CurrentAdMediaKey || __TTVAB_STATE__?.CurrentAdChannel,
 		);
 		if (!(__TTVAB_STATE__.AdSegmentCache instanceof Map)) {
 			__TTVAB_STATE__.AdSegmentCache = new Map();

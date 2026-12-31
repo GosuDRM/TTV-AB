@@ -98,8 +98,6 @@ interface TTVABRuntimeState extends TTVABPlaybackState {
 	AdSignifier: string;
 	BackupPlayerTypes: string[];
 	FallbackPlayerType: string;
-	PlayerReloadMinimalRequestsTime: number;
-	PlayerReloadMinimalRequestsPlayerIndex: number;
 	PlayerReloadDebounceMs: number;
 	AdCycleStaleMs: number;
 	AdEndGraceMs: number;
@@ -129,7 +127,6 @@ interface TTVABRuntimeState extends TTVABPlaybackState {
 	ShouldResumeAfterAdUntil: number;
 	StreamInfos: Record<string, TTVABStreamInfo>;
 	StreamInfosByUrl: Record<string, TTVABStreamInfo>;
-	SimulatedAdsDepth: number;
 	V2API: boolean;
 	AdSegmentCache: Map<string, number>;
 	SegmentCodecOwners: Map<string, TTVABSegmentCodecOwner>;

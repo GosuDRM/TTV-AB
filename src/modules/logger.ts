@@ -323,3 +323,12 @@ function _log(msg, type = "info") {
 		}
 	} catch {}
 }
+
+const _loggedFailures = new Set<string>();
+
+function _logFailureOnce(step: string, error) {
+	const text = `${step} failed: ${error?.message ?? String(error)}`;
+	if (_loggedFailures.has(text) || _loggedFailures.size >= 20) return;
+	_loggedFailures.add(text);
+	_log(text, "warning");
+}

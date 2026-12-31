@@ -893,7 +893,9 @@ function _recordAdDurations(textStr, info: TTVABStreamInfo) {
 				info.MeasuredAdIds.delete(first);
 			}
 		}
-	} catch {}
+	} catch (error) {
+		_logFailureOnce("Measuring the ads of a break", error);
+	}
 }
 
 const _SERVED_PLAYLIST_PLAYABLE_MS = 10000;
@@ -1554,7 +1556,10 @@ async function _notifyAdComplete(
 		} finally {
 			postProgress();
 		}
-	} catch {
-		_log("notifyAdComplete failed", "warning");
+	} catch (error) {
+		_log(
+			`notifyAdComplete failed: ${error?.message ?? String(error)}`,
+			"warning",
+		);
 	}
 }
