@@ -79,6 +79,10 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v56.0.3 - 2026-12-31
+
+- **Quality Changes After a Black Screen** - In Firefox, changing the quality during an ad break could stop the video with error #3000 for about 13 seconds. This happened on some channels when the screen had been black earlier in the break. The new quality now plays without the error.
+
 ### v56.0.2 - 2026-12-31
 
 - **Faster Return from Black Screens** - When ad-free video is ready again, the black video still left in the player now plays faster after a short black screen too. Before, this only happened after about eight seconds. The stream usually comes back 2 to 3 seconds sooner.
@@ -86,11 +90,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 ### v56.0.1 - 2026-12-30
 
 - **Shorter Black Screens** - When every source of a stream has ads, the channel's recording can fill in. It now starts a little earlier in the stream, usually 15 to 25 seconds back, instead of waiting for new video. The screen stays black for a few seconds instead of up to half a minute. You see that part of the stream again, and playback jumps to live after the break. This only works on channels with a public recording of the current stream.
-
-### v56.0.0 - 2026-12-30
-
-- **Message on the Blank Screen** - When every source of a stream has ads, the screen stays blank until they end. A short message in the middle now says so and, when Twitch provides the timing, how much ad time is left. It needs no setting, and the Ad Break Timer stays where it is. ([#142](https://github.com/GosuDRM/TTV-AB/issues/142))
-- **Earlier Details in the Log** - Generate Log now shows what each source contained while the screen is still blank. Before, this appeared only after the break.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
