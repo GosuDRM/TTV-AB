@@ -79,6 +79,18 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v57.0.0 - 2026-12-31
+
+- **Black Screen After a Player Restart** - Right after the extension restarted the player during a break, it looked only for a low-quality stream. If that one had ads, the screen could stay black although an ad-free stream in full quality was available. It now checks every source.
+- **Search That Stopped Too Early** - If no ad-free stream was ready at the start of a break, the extension could stop looking for one until the break was over. It now keeps looking, also when a stream ends and comes back during the break.
+- **Slow Quality Lists** - If Twitch did not send its list of qualities during a break, the video could stop. The extension now waits two seconds and then goes on without it.
+- **Repeated Freezes After a Break** - When the video froze soon after a break, the extension could keep pausing and resuming it without getting it to play. It now tries that once and then reloads the player.
+- **Repair of Frozen Video** - One unexpected error could switch off the repair of frozen video until you refreshed the page. It now stays on.
+- **Popup Language** - The language you choose is now used even if the browser blocks the popup's own storage.
+- **Smaller Extension** - The script that runs on Twitch pages is a quarter smaller, so every page has less to load.
+- **Ready Sooner After Installing** - In Chrome, all open Twitch tabs are now set up at the same time. Before, one tab that did not respond held up the others.
+- **Clearer Logs** - Generate Log now shows the reason when a search or a repair step fails, and says when it cannot find Twitch's player on a page. It no longer reports a player reload when the video was only paused and resumed.
+
 ### v56.0.3 - 2026-12-31
 
 - **Quality Changes After a Black Screen** - In Firefox, changing the quality during an ad break could stop the video with error #3000 for about 13 seconds. This happened on some channels when the screen had been black earlier in the break. The new quality now plays without the error.
@@ -86,10 +98,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 ### v56.0.2 - 2026-12-31
 
 - **Faster Return from Black Screens** - When ad-free video is ready again, the black video still left in the player now plays faster after a short black screen too. Before, this only happened after about eight seconds. The stream usually comes back 2 to 3 seconds sooner.
-
-### v56.0.1 - 2026-12-30
-
-- **Shorter Black Screens** - When every source of a stream has ads, the channel's recording can fill in. It now starts a little earlier in the stream, usually 15 to 25 seconds back, instead of waiting for new video. The screen stays black for a few seconds instead of up to half a minute. You see that part of the stream again, and playback jumps to live after the break. This only works on channels with a public recording of the current stream.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
