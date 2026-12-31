@@ -23750,6 +23750,79 @@ describe("served quality lists", () => {
 		},
 	);
 
+	it.each<[string, () => Promise<Response>]>([
+		["no answer", () => new Promise(() => {})],
+		["an unfinished answer", async () => new Response(new ReadableStream())],
+		["HTTP 503", async () => new Response("", { status: 503 })],
+		["a lost connection", () => Promise.reject(new TypeError("offline"))],
+	])(
+		"are taken from before the break when a player reloaded after it meets %s",
+		async (_name, fail) => {
+			vi.useFakeTimers();
+			T<(scope: object) => void>("_declareState")(g);
+			Object.assign(g.__TTVAB_STATE__ as object, {
+				PageMediaType: "live",
+				PageChannel: "testchannel",
+				PageMediaKey: "live:testchannel",
+			});
+			const harness = installWorkerMessageHarness({
+				preserveBlobSources: true,
+			});
+			try {
+				const upstream = vi.fn(async () => new Response(sent));
+				const runtime = startHarnessWorkerRuntime(harness.worker, upstream);
+				runtime.scope.Date = Date;
+				runtime.deliverBootstrap();
+				const ask = async (type = "site") => {
+					let answer = "waiting";
+					void (runtime.scope.fetch as typeof fetch)(live(type)).then(
+						async (response) => {
+							const text = await response.text();
+							answer = response.ok ? text : `HTTP ${response.status}`;
+						},
+						(error) => {
+							answer = error.message;
+						},
+					);
+					await vi.advanceTimersByTimeAsync(2100);
+					return answer;
+				};
+				const waits = () =>
+					(runtime.scope.postMessage as Mock).mock.calls.filter(([event]) =>
+						String(event.message?.value?.m).includes("the player waits for it"),
+					).length;
+				expect(await ask()).toBe(list(needed));
+				const info = (
+					runtime.scope.__TTVAB_STATE__ as {
+						StreamInfos: Record<string, Record<string, unknown>>;
+					}
+				).StreamInfos["live:testchannel"];
+				upstream.mockImplementation(fail);
+				const failed = await ask();
+				expect(failed).not.toBe(list(needed));
+				expect(waits()).toBe(Number(failed === "waiting"));
+				for (const kind of ["post-ad", "post-escape"]) {
+					Object.assign(info, {
+						LastAdEndReloadKind: kind,
+						LastAdEndReloadAt: Date.now(),
+					});
+					expect(await ask()).toBe(list(needed));
+				}
+				const noted = waits();
+				expect(await ask("picture-by-picture")).toBe(failed);
+				expect(waits()).toBe(noted);
+				Object.assign(info, {
+					LastAdEndReloadAt: Date.now() - 30000,
+				});
+				expect(await ask()).toBe(failed);
+			} finally {
+				harness.restore();
+				vi.clearAllTimers();
+				vi.useRealTimers();
+			}
+		},
+	);
+
 	it("carry only what the player needs from the page-side fallback", async () => {
 		const original = window.fetch;
 		const real = window.__TTVAB_REAL_FETCH__;

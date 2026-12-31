@@ -11142,6 +11142,8 @@ describe("backup search pre-warm during the clean-native bridge", () => {
 				'#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH="2"',
 				'#EXT-X-DATERANGE:ID="source-2",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="DCM|1"',
 				'#EXT-X-DATERANGE:ID="source-3",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="extremereachadserver|2"',
+				'#EXT-X-DATERANGE:ID="source-4",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="FT|3"',
+				'#EXT-X-DATERANGE:ID="source-5",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="innovidads|4"',
 				'#EXT-X-DATERANGE:ID="stitched-ad-2",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-TRACKING-START="https://ads.example/1"',
 				'#EXT-X-SESSION-DATA:DATA-ID="USER-IP",VALUE="203.0.113.7"',
 				"#EXT-X-TWITCH-LIVE-SEQUENCE:12",
