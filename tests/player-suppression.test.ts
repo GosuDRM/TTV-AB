@@ -68,12 +68,10 @@ beforeEach(() => {
 		suppressedMedia: Map<HTMLMediaElement, unknown>;
 		detachedMediaStates: WeakMap<HTMLMediaElement, unknown>;
 		activeMediaKey: string | null;
-		lastSuppressedCount: number;
 	};
 	state.suppressedMedia.clear();
 	state.detachedMediaStates = new WeakMap();
 	state.activeMediaKey = null;
-	state.lastSuppressedCount = 0;
 	for (const el of [...document.querySelectorAll("video, audio")]) {
 		el.remove();
 	}
@@ -84,7 +82,6 @@ function suppressionState() {
 		suppressedMedia: Map<HTMLMediaElement, unknown>;
 		detachedMediaStates: WeakMap<HTMLMediaElement, unknown>;
 		activeMediaKey: string | null;
-		lastSuppressedCount: number;
 	};
 }
 

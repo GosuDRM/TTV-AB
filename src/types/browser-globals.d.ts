@@ -70,7 +70,6 @@ interface Window {
 	__TTVAB_NATIVE_VISIBILITY__?: {
 		hidden?: TTVABVisibilityGetter;
 		webkitHidden?: TTVABVisibilityGetter;
-		mozHidden?: TTVABVisibilityGetter;
 		visibilityState?: TTVABVisibilityGetter;
 		hasFocus?: TTVABDocumentMethod;
 	};

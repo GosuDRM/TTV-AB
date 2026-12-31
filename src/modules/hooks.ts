@@ -6599,7 +6599,7 @@ function _ensurePageSideFallbackAdCycle(url, _codec = null, playlistText = "") {
 		_rememberPlayerPlaybackForAd(context.ChannelName, context.MediaKey);
 	}
 	if (typeof _ensurePlaybackMonitorsRunning === "function") {
-		_ensurePlaybackMonitorsRunning(true);
+		_ensurePlaybackMonitorsRunning();
 	}
 	_log(
 		isRecentContinuation
@@ -8281,7 +8281,7 @@ function _hookWorker() {
 								}
 							}
 							if (typeof _ensurePlaybackMonitorsRunning === "function") {
-								_ensurePlaybackMonitorsRunning(true);
+								_ensurePlaybackMonitorsRunning();
 							}
 							_log(
 								data.continued === true
