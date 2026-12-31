@@ -956,6 +956,7 @@ function _createEmptyAdHoldPlaylist(
 							previousHoldTime > 0 ? previousHoldTime + 1024 : 0,
 						)
 					: 0,
+			loadedSequences: new Set(),
 		};
 		if (info) info._EmptyAdHoldWindow = holdWindow;
 	}

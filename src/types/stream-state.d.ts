@@ -187,6 +187,7 @@ type TTVABEmptyAdHoldWindow = {
 	firstSequence: number;
 	discontinuity: number;
 	programDateTime: number;
+	loadedSequences: Set<number>;
 };
 
 type TTVABNativeTimelineAnchor = {

@@ -2302,10 +2302,23 @@ describe("blank video left over once real video is ready", () => {
 	let logs: string[];
 	const onRateChange = () => seen++;
 
-	const note = (served: string, from: object = worker, key = mediaKey) =>
-		T<(served: string, worker: object, mediaKey: string) => void>(
-			"_noteServedHoldTail",
-		)(served, from, key);
+	const note = (
+		served: string,
+		from: object = worker,
+		key = mediaKey,
+		blankMs = 0,
+	) =>
+		T<
+			(
+				serving: { served: string; blankMs?: number },
+				worker: object,
+				mediaKey: string,
+			) => void
+		>("_noteServedHoldTail")(
+			{ served, ...(blankMs ? { blankMs } : {}) },
+			from,
+			key,
+		);
 	const play = async (milliseconds: number) => {
 		for (let passed = 0; passed < milliseconds; passed += 10) {
 			if (!paused) now += rate / 100;
@@ -2428,6 +2441,30 @@ describe("blank video left over once real video is ready", () => {
 		},
 	);
 
+	it.each([
+		["at once when the blank video already plays", 13, 4, 12],
+		["only after video still loading when the hold began", 9, 4, 12],
+		["never before the end of what was already loaded", 9, 9, 10],
+	])(
+		"plays a short hold faster %s",
+		async (_label, position, blankSegments, blankFrom) => {
+			end = 10;
+			note("hold");
+			end = blankFrom + (blankFrom > 10 ? blankSegments * 1.024 : 4);
+			now = position;
+			const blankEnd = end;
+			note("backup", worker, mediaKey, blankSegments * 1024);
+			end = blankEnd + 5;
+			while (!rates.length && now < blankEnd) await play(10);
+			expect(rates).toEqual([4]);
+			expect(now).toBeGreaterThanOrEqual(blankFrom);
+			expect(now).toBeLessThan(Math.max(blankFrom, position) + 0.15);
+			while (rate === 4) await play(10);
+			expect(rates).toEqual([4, 1]);
+			expect(now).toBeLessThan(blankEnd);
+		},
+	);
+
 	it("keeps its own speed changes from Twitch's player and passes on all others", async () => {
 		await playHold();
 		note("native");
@@ -2490,7 +2527,7 @@ describe("blank video left over once real video is ready", () => {
 		"nothing buffered in time",
 		"almost nothing left",
 	])("plays on normally with %s", async (reason) => {
-		await playHold(reason === "too little of the hold played" ? 7 : 20);
+		await playHold(reason === "too little of the hold played" ? 3 : 20);
 		if (reason === "a new source since the hold") source = "blob:second";
 		if (reason === "almost nothing left") now = end - 0.7;
 		note(

@@ -8329,7 +8329,8 @@ function _clearHoldTail() {
 	_HoldTailState.startsAt = 0;
 }
 
-function _noteServedHoldTail(served, worker, mediaKey) {
+function _noteServedHoldTail(serving, worker, mediaKey) {
+	const { served, blankMs } = serving;
 	const safeMediaKey = _normalizeMediaKey(mediaKey);
 	if (
 		!safeMediaKey ||
@@ -8353,12 +8354,12 @@ function _noteServedHoldTail(served, worker, mediaKey) {
 		_HoldTailState.startsAt = Math.max(currentTime, bufferedEnd);
 		return;
 	}
-	if (
-		hold.videoRef?.deref() === video &&
-		hold.source === source &&
-		currentTime - hold.startsAt >= _HOLD_TAIL_SETTLED_SECONDS
-	)
-		_skipHoldTail(video, safeMediaKey, source, bufferedEnd);
+	if (hold.videoRef?.deref() !== video || hold.source !== source) return;
+	const blankFrom =
+		blankMs > 0
+			? Math.max(hold.startsAt, bufferedEnd - blankMs / 1000)
+			: hold.startsAt + _HOLD_TAIL_SETTLED_SECONDS;
+	_skipHoldTail(video, safeMediaKey, source, blankFrom, bufferedEnd);
 }
 
 function _getVideoAfterHold(video, endsAt) {
@@ -8374,7 +8375,7 @@ function _getVideoAfterHold(video, endsAt) {
 	return end - endsAt;
 }
 
-function _skipHoldTail(video, mediaKey, source, endsAt) {
+function _skipHoldTail(video, mediaKey, source, blankFrom, endsAt) {
 	const deadline = Date.now() + _HOLD_TAIL_DEADLINE_MS;
 	let startedAt = 0;
 	let previousRate = 0;
@@ -8425,6 +8426,7 @@ function _skipHoldTail(video, mediaKey, source, endsAt) {
 		}
 		if (
 			!previousRate &&
+			video.currentTime >= blankFrom &&
 			video.playbackRate > 0 &&
 			_getVideoAfterHold(video, endsAt) >= _HOLD_TAIL_READY_SECONDS
 		) {
