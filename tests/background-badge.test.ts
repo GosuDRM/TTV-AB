@@ -173,25 +173,34 @@ describe("open Twitch tabs on a fresh install", () => {
 		]);
 		await inject();
 		expect(query).toHaveBeenCalledExactlyOnceWith({ url: "*://*.twitch.tv/*" });
-		expect(injected).toEqual([
-			{
-				target: { tabId: 1 },
-				files: ["src/scripts/content.js"],
-				world: "MAIN",
-			},
-			{ target: { tabId: 1 }, files: ["src/scripts/bridge.js"] },
-			{
-				target: { tabId: 2 },
-				files: ["src/scripts/content.js"],
-				world: "MAIN",
-			},
-			{
-				target: { tabId: 4 },
-				files: ["src/scripts/content.js"],
-				world: "MAIN",
-			},
-			{ target: { tabId: 4 }, files: ["src/scripts/bridge.js"] },
-		]);
+		const page = (tabId: number) => ({
+			target: { tabId },
+			files: ["src/scripts/content.js"],
+			world: "MAIN",
+		});
+		const bridge = (tabId: number) => ({
+			target: { tabId },
+			files: ["src/scripts/bridge.js"],
+		});
+		const scriptsIn = (id: number) =>
+			injected.filter(({ target }) => target.tabId === id);
+		expect(scriptsIn(1)).toEqual([page(1), bridge(1)]);
+		expect(scriptsIn(2)).toEqual([page(2)]);
+		expect(scriptsIn(4)).toEqual([page(4), bridge(4)]);
+		expect(injected).toHaveLength(5);
+	});
+
+	it("does not let a tab that never answers hold up the others", async () => {
+		const { injected } = mockTabs([{ id: 7 }, { id: 8 }]);
+		const inTab = api().scripting?.executeScript;
+		api().scripting = {
+			executeScript: (details) =>
+				details.target.tabId === 7
+					? new Promise(() => {})
+					: Promise.resolve(inTab?.(details)),
+		};
+		void inject();
+		await vi.waitFor(() => expect(injected).toHaveLength(2));
 	});
 
 	it("leaves tabs alone where the browser has no scripting API", async () => {
@@ -1464,14 +1473,23 @@ describe("measured ad duration persistence", () => {
 		expect(stats().channels.somestreamer.ads).toBe(1);
 	});
 
-	it("uses only measured duration for time-based achievements", () => {
-		const measured = g.computeMeasuredTimeSaved as (
-			statsState: unknown,
-		) => number;
-		expect(measured({ adMillisecondsSaved: 600000 })).toBe(600000);
-		expect(measured({ adMillisecondsSaved: 0 })).toBe(0);
-		expect(measured({})).toBe(0);
-	});
+	it.each([
+		[3599999, []],
+		[3600000, ["time_1h"]],
+	])(
+		"uses only measured duration for time-based achievements (%s ms)",
+		(adMillisecondsSaved, expected) => {
+			const unlock = g.applyAchievementUnlocks as (
+				stats: unknown,
+				totalAdsBlocked: number,
+			) => string[];
+			const unlocked = unlock(
+				{ adMillisecondsSaved, adsTotal: 500, channels: {}, achievements: [] },
+				500,
+			);
+			expect(unlocked.filter((id) => id.startsWith("time_"))).toEqual(expected);
+		},
+	);
 
 	it("removes time achievements unlocked by the retired estimate", () => {
 		const normalize = g.normalizeStatsState as (statsState: unknown) => {

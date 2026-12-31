@@ -381,7 +381,6 @@ let initialStorageReadFastRetries = 0;
 let initialStorageReadInFlight = false;
 let initialStorageReadTimer = null;
 const MAX_MESSAGE_DELTA = 50;
-const LEGACY_PERSISTED_COUNTER_FLUSHES_KEY = "ttvab_pending_counter_flushes";
 const PERSISTED_COUNTER_FLUSH_KEY_PREFIX = "ttvab_pending_counter_flush:";
 const MAX_PERSISTED_COUNTER_FLUSHES = 256;
 const PERSISTED_COUNTER_FLUSH_TTL_MS = 3 * 24 * 60 * 60 * 1000;
@@ -403,7 +402,6 @@ let pendingAdMeasurements = new Map();
 let pendingAdTime = createChannelsMap();
 let flushTimeout = null;
 let flushDueAt = 0;
-let didMigrateLegacyPersistedCounterFlushes = false;
 const retryFlushEntries = new Map();
 const MAX_IN_FLIGHT_PERSIST_REQUESTS = 64;
 const inFlightPersistRequests = new Set<string | symbol>();
@@ -603,39 +601,6 @@ function getPersistedCounterFlushStorageKey(flushId) {
 		: null;
 }
 
-function migrateLegacyPersistedCounterFlushes() {
-	const storage = getFlushJournalStorage();
-	if (didMigrateLegacyPersistedCounterFlushes || !storage) {
-		return;
-	}
-	didMigrateLegacyPersistedCounterFlushes = true;
-
-	let legacyEntries = [];
-	try {
-		const rawValue = storage.getItem(LEGACY_PERSISTED_COUNTER_FLUSHES_KEY);
-		if (!rawValue) {
-			return;
-		}
-		const parsed = JSON.parse(rawValue);
-		if (Array.isArray(parsed)) {
-			legacyEntries = parsed;
-		}
-	} catch {}
-
-	for (const entry of legacyEntries) {
-		const safeEntry = normalizePersistedCounterFlushEntry(entry);
-		const storageKey = getPersistedCounterFlushStorageKey(safeEntry?.flushId);
-		if (!safeEntry || !storageKey) continue;
-		try {
-			storage.setItem(storageKey, JSON.stringify(safeEntry));
-		} catch {}
-	}
-
-	try {
-		storage.removeItem(LEGACY_PERSISTED_COUNTER_FLUSHES_KEY);
-	} catch {}
-}
-
 function hasPersistedCounterFlushes() {
 	const storage = getFlushJournalStorage();
 	if (!storage) return false;
@@ -654,8 +619,6 @@ function readPersistedCounterFlushes() {
 	if (!storage) {
 		return [];
 	}
-
-	migrateLegacyPersistedCounterFlushes();
 
 	const now = Date.now();
 	const minCreatedAt = now - PERSISTED_COUNTER_FLUSH_TTL_MS;

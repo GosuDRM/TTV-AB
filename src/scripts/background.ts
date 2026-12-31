@@ -429,15 +429,15 @@ function recordUnconfirmedFlush(
 		return normalizeUnconfirmedFlushMap(unconfirmedFlushes);
 	}
 
-	const nextUnconfirmedFlushes =
-		normalizeUnconfirmedFlushMap(unconfirmedFlushes);
 	const now = Date.now();
 	const createdAtValue = Number(createdAt);
 	const safeCreatedAt = Number.isFinite(createdAtValue)
 		? Math.min(Math.trunc(createdAtValue), now + 5 * 60 * 1000)
 		: now;
-	nextUnconfirmedFlushes[safeFlushId] = Math.max(now, safeCreatedAt);
-	return normalizeUnconfirmedFlushMap(nextUnconfirmedFlushes);
+	return normalizeUnconfirmedFlushMap({
+		...unconfirmedFlushes,
+		[safeFlushId]: Math.max(now, safeCreatedAt),
+	});
 }
 
 function storageLocalGet(keys): Promise<PlainObject> {
@@ -729,13 +729,9 @@ function pruneDailyStats(stats) {
 	}
 }
 
-function computeMeasuredTimeSaved(stats) {
-	return normalizeCount(stats?.adMillisecondsSaved);
-}
-
 function applyAchievementUnlocks(stats, totalAdsBlocked) {
 	const unlocked = stats.achievements;
-	const timeSaved = computeMeasuredTimeSaved(stats);
+	const timeSaved = normalizeCount(stats.adMillisecondsSaved);
 	const channelCount = countAdBlockedChannels(stats.channels);
 	const newUnlocks = [];
 
@@ -1565,20 +1561,22 @@ async function injectIntoOpenTwitchTabs() {
 	} catch {
 		return;
 	}
-	for (const tab of tabs) {
-		if (typeof tab.id !== "number" || tab.discarded) continue;
-		try {
-			await chrome.scripting.executeScript({
-				target: { tabId: tab.id },
-				files: ["src/scripts/content.js"],
-				world: "MAIN",
-			});
-			await chrome.scripting.executeScript({
-				target: { tabId: tab.id },
-				files: ["src/scripts/bridge.js"],
-			});
-		} catch {}
-	}
+	await Promise.all(
+		tabs.map(async (tab) => {
+			if (typeof tab.id !== "number" || tab.discarded) return;
+			try {
+				await chrome.scripting.executeScript({
+					target: { tabId: tab.id },
+					files: ["src/scripts/content.js"],
+					world: "MAIN",
+				});
+				await chrome.scripting.executeScript({
+					target: { tabId: tab.id },
+					files: ["src/scripts/bridge.js"],
+				});
+			} catch {}
+		}),
+	);
 }
 
 chrome.runtime.onInstalled.addListener((details) => {
