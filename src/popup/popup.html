@@ -3587,7 +3587,7 @@
                     aria-atomic="true">Active</span>
             </div>
         </div>
-        <div class="turbo-collapsible status-counters" id="statusCounters">
+        <div class="turbo-collapsible" id="statusCounters">
             <div class="turbo-collapsible-content">
                 <div class="counter-row">
                     <span class="counter-label" data-i18n="adBreaksBlocked">Ad Breaks Blocked</span>
@@ -3601,7 +3601,7 @@
         </div>
     </div>
 
-    <div class="turbo-collapsible turbo-stats-shell" id="turboStatsShell">
+    <div class="turbo-collapsible" id="turboStatsShell">
         <div class="turbo-collapsible-content">
             <button type="button" class="stats-toggle" id="statsToggle" aria-expanded="false" aria-controls="statsPanel"
                 aria-label="Statistics">
@@ -3632,8 +3632,8 @@
                 <div class="channel-tap-hint"><span class="hint-icon" aria-hidden="true">👇</span><span data-i18n="topChannelsTapHint">Click a channel for detailed stats</span></div>
                 <input type="search" class="channel-filter" id="channelFilterInput" autocomplete="off"
                     spellcheck="false" maxlength="25" hidden>
-                <div class="channel-list" id="channelList" role="list" aria-label="Top Channels">
-                    <div class="channel-item" role="listitem">
+                <div class="channel-list" id="channelList" role="group" aria-label="Top Channels">
+                    <div class="channel-item">
                         <span><span class="channel-rank">-</span><span class="channel-name">No data yet</span></span>
                         <span class="channel-count">-</span>
                     </div>
@@ -3650,35 +3650,35 @@
                     <span class="achievements-progress" id="achievementsProgress" aria-live="polite" aria-atomic="true">0/12</span>
                 </div>
                 <div class="achievements-grid" id="achievementsGrid">
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Ad Slayer - Blocked your first ad!"
                         aria-label="Ad Slayer - Blocked your first ad!">⚔️</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Blocker - Blocked 10 ads!" aria-label="Blocker - Blocked 10 ads!">🛡️</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Guardian - Blocked 100 ads!" aria-label="Guardian - Blocked 100 ads!">🔰</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Sentinel - Blocked 500 ads!" aria-label="Sentinel - Blocked 500 ads!">🏰</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Legend - Blocked 1000 ads!" aria-label="Legend - Blocked 1000 ads!">🏆</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Mythic - Blocked 5000 ads!" aria-label="Mythic - Blocked 5000 ads!">👑</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Hour Saver - Saved 1 hour from ads!"
                         aria-label="Hour Saver - Saved 1 hour from ads!">⏱️</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Time Master - Saved 10 hours from ads!"
                         aria-label="Time Master - Saved 10 hours from ads!">⏰</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Explorer - Blocked ads on 5 channels!"
                         aria-label="Explorer - Blocked ads on 5 channels!">📺</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Adventurer - Blocked ads on 20 channels!"
                         aria-label="Adventurer - Blocked ads on 20 channels!">🌍</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Diamond - Blocked 10,000 ads!"
                         aria-label="Diamond - Blocked 10,000 ads!">💎</button>
-                    <button type="button" class="achievement-badge" aria-pressed="false"
+                    <button type="button" class="achievement-badge" role="checkbox" aria-readonly="true" aria-checked="false"
                         title="Globetrotter - Blocked ads on 50 channels!"
                         aria-label="Globetrotter - Blocked ads on 50 channels!">🗺️</button>
                 </div>
@@ -3752,7 +3752,7 @@
     </button>
 
     <section class="side-panel supporters-panel" id="supportersPanel" aria-labelledby="supportersTitle" hidden>
-        <div class="side-panel-header">
+        <div>
             <div class="side-panel-title-row">
                 <h2 class="side-panel-title" id="supportersTitle"><svg class="panel-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg><span
                         data-i18n="supporters">Supporters</span></h2>
@@ -3773,7 +3773,7 @@
     </section>
 
     <section class="side-panel" id="allowedChannelsPanel" aria-labelledby="allowedChannelsTitle" hidden>
-        <div class="side-panel-header">
+        <div>
             <div class="side-panel-title-row">
                 <h2 class="side-panel-title" id="allowedChannelsTitle"><svg class="panel-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg><span
                         data-i18n="allowedChannels">Allowed Channels</span></h2>
@@ -3808,7 +3808,7 @@
         <form class="allowed-add" id="allowedAddForm" novalidate>
             <input type="text" class="allowed-input" id="allowedAddInput" autocomplete="off" spellcheck="false"
                 maxlength="200" aria-describedby="allowedAddError">
-            <button type="submit" class="allowed-button" id="allowedAddButton" data-i18n="allowedAdd">Add</button>
+            <button type="submit" class="allowed-button" data-i18n="allowedAdd">Add</button>
         </form>
         <p class="allowed-error" id="allowedAddError" aria-live="polite"></p>
         <input type="search" class="allowed-input allowed-filter" id="allowedFilterInput" autocomplete="off"
