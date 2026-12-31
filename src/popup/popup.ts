@@ -2201,6 +2201,9 @@ document.addEventListener("DOMContentLoaded", () => {
 	const isLogExportPage = _isLogExportPage();
 	document.documentElement.classList.toggle("log-export-page", isLogExportPage);
 	const THEME_KEY = "ttvab_theme";
+	const LANG_KEY = "ttvab_lang";
+	const LANGUAGE_STORAGE_KEY = "ttvLanguage";
+	let selectedLanguage = normalizeLanguage(getStoredLanguage()) || "auto";
 	const VALID_THEMES = ["default", "retro"];
 
 	function getStoredTheme() {
@@ -3244,8 +3247,6 @@ document.addEventListener("DOMContentLoaded", () => {
 		settleTurboLayout(turboLayoutGeneration);
 	});
 
-	const LANG_KEY = "ttvab_lang";
-	const LANGUAGE_STORAGE_KEY = "ttvLanguage";
 	const SHORT_TIME_UNIT_LANGUAGES = new Set(["de", "ja"]);
 	const unitFormatters = new Map<string, Intl.NumberFormat>();
 	const numberFormatters = new Map<string, Intl.NumberFormat>();
@@ -3259,13 +3260,16 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 	}
 
-	function setStoredLanguage(language) {
+	function cacheLanguage(language) {
 		try {
 			localStorage.setItem(LANG_KEY, language);
 		} catch (error) {
 			console.error("[TTV AB] Popup language write error:", error);
-			return false;
 		}
+	}
+
+	function setStoredLanguage(language) {
+		selectedLanguage = language;
 		try {
 			chrome.storage.local.set({ [LANGUAGE_STORAGE_KEY]: language }, () => {
 				if (chrome.runtime.lastError) {
@@ -3278,7 +3282,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		} catch (error) {
 			console.error("[TTV AB] Popup language sync error:", error);
 		}
-		return true;
+		cacheLanguage(language);
 	}
 
 	function normalizeLanguage(language) {
@@ -3345,19 +3349,15 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	function getLang() {
-		const saved = getStoredLanguage();
-		if (saved && saved !== "auto") {
-			return normalizeLanguage(saved) || "en";
-		}
-		return getAutoLanguageState().language;
+		return selectedLanguage === "auto"
+			? getAutoLanguageState().language
+			: selectedLanguage;
 	}
 
 	function getLocaleTag() {
-		const saved = getStoredLanguage();
-		if (saved && saved !== "auto") {
-			return normalizeLocaleTag(saved) || getLang().replace(/_/g, "-");
-		}
-		return getAutoLanguageState().localeTag;
+		return selectedLanguage === "auto"
+			? getAutoLanguageState().localeTag
+			: normalizeLocaleTag(selectedLanguage);
 	}
 
 	function formatDuration(parts) {
@@ -3883,13 +3883,12 @@ document.addEventListener("DOMContentLoaded", () => {
 			});
 	}
 
-	function hideLogDialog(invalidateExport = false) {
-		if (invalidateExport && logExportInProgress) {
-			logExportGeneration += 1;
-		}
+	function hideLogDialog() {
+		if (logExportInProgress) logExportGeneration += 1;
 		logDialogOverlay.hidden = true;
 		logDialogGenerate.disabled = logExportInProgress;
 		logDialogSkip.disabled = logExportInProgress;
+		reportBugLink.focus();
 	}
 
 	reportBugLink.addEventListener("click", (event) => {
@@ -3913,18 +3912,18 @@ document.addEventListener("DOMContentLoaded", () => {
 	logDialogRetry.addEventListener("click", prepareLogExport);
 
 	logDialogSkip.addEventListener("click", () => {
-		hideLogDialog(true);
+		hideLogDialog();
 		openIssuesPage();
 	});
 
 	logDialogClose.addEventListener("click", () => {
 		if (isLogExportPage) return;
-		hideLogDialog(true);
+		hideLogDialog();
 	});
 
 	logDialogOverlay.addEventListener("click", (event) => {
 		if (!isLogExportPage && event.target === logDialogOverlay) {
-			hideLogDialog(true);
+			hideLogDialog();
 		}
 	});
 
@@ -3945,7 +3944,7 @@ document.addEventListener("DOMContentLoaded", () => {
 					"Could not open the log export tab.",
 				);
 			} else {
-				hideLogDialog(true);
+				hideLogDialog();
 				window.close();
 			}
 			return;
@@ -4636,40 +4635,14 @@ document.addEventListener("DOMContentLoaded", () => {
 		window.open(channelUrl, "_blank", "noopener,noreferrer");
 	});
 
-	const savedLang = getStoredLanguage();
-	const normalizedSavedLang =
-		savedLang && savedLang !== "auto"
-			? normalizeLanguage(savedLang)
-			: savedLang;
-	const hasExplicitSavedLang =
-		typeof savedLang === "string" && savedLang.trim() !== "";
-	const hasValidSavedLang =
-		!hasExplicitSavedLang ||
-		normalizedSavedLang === "auto" ||
-		Boolean(normalizedSavedLang && TRANSLATIONS[normalizedSavedLang]);
-	const currentLang = hasValidSavedLang
-		? normalizedSavedLang || "auto"
-		: "auto";
-	if (!hasValidSavedLang) {
-		setStoredLanguage("auto");
-	} else if (
-		normalizedSavedLang &&
-		normalizedSavedLang !== savedLang &&
-		normalizedSavedLang !== "auto"
-	) {
-		setStoredLanguage(normalizedSavedLang);
-	}
-	langSelector.value = currentLang;
-	let selectedLanguage = currentLang;
+	langSelector.value = selectedLanguage;
 	applyTranslations(getLang());
 
 	function adoptSharedLanguage(value) {
-		const lang = value === "auto" ? "auto" : normalizeLanguage(value) || "auto";
+		const lang = normalizeLanguage(value) || "auto";
 		if (lang === selectedLanguage) return;
-		try {
-			localStorage.setItem(LANG_KEY, lang);
-		} catch {}
 		selectedLanguage = lang;
+		cacheLanguage(lang);
 		langSelector.value = lang;
 		unitFormatters.clear();
 		applyTranslations(getLang());
@@ -4735,12 +4708,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	langSelector.addEventListener("change", (e) => {
 		const nextSelector = e.currentTarget;
 		if (!(nextSelector instanceof HTMLSelectElement)) return;
-		const lang = nextSelector.value;
-		if (!setStoredLanguage(lang)) {
-			nextSelector.value = selectedLanguage;
-			return;
-		}
-		selectedLanguage = lang;
+		setStoredLanguage(nextSelector.value);
 		unitFormatters.clear();
 		applyTranslations(getLang());
 		loadStatistics();
@@ -5123,11 +5091,6 @@ document.addEventListener("DOMContentLoaded", () => {
 	function createChannelItem(rank, name, countText, channelKey = null) {
 		const item = document.createElement("div");
 		item.className = "channel-item";
-		item.setAttribute("role", "listitem");
-		item.setAttribute(
-			"aria-label",
-			`${[rank, name].filter(Boolean).join(" ")}${countText ? `: ${countText}` : ""}`,
-		);
 
 		const left = document.createElement("span");
 		const rankSpan = document.createElement("span");
@@ -5150,6 +5113,10 @@ document.addEventListener("DOMContentLoaded", () => {
 			item.classList.add("channel-item-clickable");
 			item.setAttribute("role", "button");
 			item.setAttribute("tabindex", "0");
+			item.setAttribute(
+				"aria-label",
+				`${[rank, name].filter(Boolean).join(" ")}${countText ? `: ${countText}` : ""}`,
+			);
 			item.addEventListener("click", () => {
 				openChannelModal(channelKey);
 			});
@@ -5293,7 +5260,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			const badgeLabel = `${achievementText.name} - ${achievementText.desc}`;
 			badge.title = badgeLabel;
 			badge.setAttribute("aria-label", badgeLabel);
-			badge.setAttribute("aria-pressed", String(isUnlocked));
+			badge.setAttribute("aria-checked", String(isUnlocked));
 			if (isUnlocked) {
 				badge.classList.add("unlocked");
 				unlockedCount++;
@@ -5754,7 +5721,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			if (modal.isOpen()) modal.close();
 		}
 		if (!logDialogOverlay.hidden) {
-			hideLogDialog(true);
+			hideLogDialog();
 		}
 		if (!channelModalOverlay.hidden) {
 			hideChannelModal();
@@ -5784,7 +5751,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		return Math.max(0, Number.parseFloat(trimmedValue) || 0);
 	}
 
-	function getTransitionTimeoutMs(element, propertyName, fallbackMs = 0) {
+	function getMaxHeightTransitionMs(element, fallbackMs) {
 		const computedStyle = window.getComputedStyle(element);
 		const transitionProperties = computedStyle.transitionProperty
 			.split(",")
@@ -5815,7 +5782,7 @@ document.addEventListener("DOMContentLoaded", () => {
 				transitionDelays[index % Math.max(transitionDelays.length, 1)] || 0;
 			const totalMs = duration + delay;
 			maxTimeoutMs = Math.max(maxTimeoutMs, totalMs);
-			if (property === propertyName || property === "all") {
+			if (property === "max-height" || property === "all") {
 				matchedTimeoutMs = Math.max(matchedTimeoutMs, totalMs);
 			}
 		}
@@ -5874,9 +5841,8 @@ document.addEventListener("DOMContentLoaded", () => {
 			}
 			finalizeCollapse();
 		};
-		const collapseFallbackDelayMs = getTransitionTimeoutMs(
+		const collapseFallbackDelayMs = getMaxHeightTransitionMs(
 			statsPanel,
-			"max-height",
 			window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
 				? 0
 				: 450,

@@ -546,6 +546,13 @@ describe("pop-ups inside embedded players", () => {
 		for (const id of ids) expect(document.getElementById(id)).not.toBeNull();
 	});
 
+	it("announces each of them to screen readers without taking the focus", () => {
+		showAll();
+		for (const id of ids)
+			expect(document.getElementById(id)?.getAttribute("role")).toBe("status");
+		expect(document.activeElement).toBe(document.body);
+	});
+
 	it("shows none of them inside a frame embedded in another page", () => {
 		vi.spyOn(window, "top", "get").mockReturnValue({} as Window);
 		showAll();

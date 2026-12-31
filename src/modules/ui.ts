@@ -1653,6 +1653,7 @@ function _attemptDonationReminder(uiFlags: UiFlags, attempt: number) {
 
 		const toast = document.createElement("div");
 		toast.id = "ttvab-reminder";
+		toast.setAttribute("role", "status");
 		toast.innerHTML = `
                 <style>
                     #ttvab-reminder{position:fixed;bottom:20px;right:20px;z-index:999999;width:320px;max-width:calc(100vw - 40px);padding:16px 18px 18px;border-radius:14px;border:1px solid transparent;background:linear-gradient(165deg,#170734 0%,#0d0220 55%,#130534 100%) padding-box,linear-gradient(120deg,#ff3db4 0%,#9146FF 45%,#2ff0e6 100%) border-box;color:#f1e9ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.5;box-shadow:0 14px 44px rgba(13,2,32,.65),0 0 26px rgba(145,70,255,.28);overflow:hidden;animation:ttvab-reminder-in .45s cubic-bezier(.21,1.02,.55,1)}
@@ -1787,6 +1788,7 @@ function _showWelcome() {
 			}
 			const toast = document.createElement("div");
 			toast.id = "ttvab-welcome";
+			toast.setAttribute("role", "status");
 			toast.innerHTML = `
                 <style>
                     #ttvab-welcome{position:fixed;top:20px;right:20px;z-index:999999;width:340px;max-width:calc(100vw - 40px);padding:16px 18px 18px;border-radius:14px;border:1px solid transparent;background:linear-gradient(165deg,#170734 0%,#0d0220 55%,#130534 100%) padding-box,linear-gradient(120deg,#ff3db4 0%,#9146FF 45%,#2ff0e6 100%) border-box;color:#f1e9ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.5;box-shadow:0 14px 44px rgba(13,2,32,.65),0 0 26px rgba(145,70,255,.28);overflow:hidden;animation:ttvab-welcome-in .45s cubic-bezier(.21,1.02,.55,1)}
@@ -1979,6 +1981,7 @@ function _showNextAchievement(uiFlags: UiFlags) {
 			_PAGE_ACHIEVEMENT_TEXT[language]?.[achievementId] || ach;
 		const toast = document.createElement("div");
 		toast.id = "ttvab-achievement";
+		toast.setAttribute("role", "status");
 		toast.lang = localeTag;
 		const icon = document.createElement("div");
 		icon.className = "ach-icon";

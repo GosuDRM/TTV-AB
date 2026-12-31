@@ -325,25 +325,45 @@ describe("popup language", () => {
 		);
 	});
 
-	it("keeps the current language when the choice cannot be saved", async () => {
-		mountPopup();
-		await settle();
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		const saved = localStorage;
-		vi.stubGlobal("localStorage", {
-			getItem: (key: string) => saved.getItem(key),
-			setItem: () => {
-				throw new Error("full");
-			},
+	describe("when the popup's own copy cannot be saved", () => {
+		beforeEach(() => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const saved = localStorage;
+			vi.stubGlobal("localStorage", {
+				getItem: (key: string) => saved.getItem(key),
+				setItem: () => {
+					throw new Error("full");
+				},
+			});
 		});
-		try {
+		afterEach(() => {
+			vi.unstubAllGlobals();
+		});
+
+		it("still uses a new choice and saves it for next time", async () => {
+			mountPopup();
+			await settle();
 			selector().value = "ja";
 			selector().dispatchEvent(new Event("change"));
-			expect(selector().value).toBe("en");
-			expect(document.documentElement.lang).toBe("en");
-		} finally {
-			vi.unstubAllGlobals();
-		}
+			await settle();
+			expect(selector().value).toBe("ja");
+			expect(document.documentElement.lang).toBe("ja");
+			expect(storageData.ttvLanguage).toBe("ja");
+
+			mountPopup();
+			await settle();
+			expect(selector().value).toBe("ja");
+			expect(document.documentElement.lang).toBe("ja");
+		});
+
+		it("still follows a change from another tab", async () => {
+			mountPopup();
+			await settle();
+			for (const listener of storageListeners)
+				listener({ ttvLanguage: { oldValue: "en", newValue: "ru" } }, "local");
+			expect(selector().value).toBe("ru");
+			expect(document.documentElement.lang).toBe("ru");
+		});
 	});
 
 	it("names the switches and the bug report link in the chosen language", async () => {
@@ -1067,6 +1087,49 @@ describe("popup statistics", () => {
 		);
 	});
 
+	it("marks only channels that can be opened as buttons with their own label", async () => {
+		mountPopup();
+		await settle();
+		const rows = () => [
+			...element("channelList").querySelectorAll(".channel-item"),
+		];
+		expect(element("channelList").getAttribute("role")).toBe("group");
+		expect(rows()).toHaveLength(1);
+		expect(rows()[0].hasAttribute("role")).toBe(false);
+		expect(rows()[0].hasAttribute("aria-label")).toBe(false);
+
+		updateStatistics(statsWithChannels(manyChannels(2)));
+		await settle();
+		expect(rows()).toHaveLength(2);
+		for (const row of rows()) {
+			expect(row.getAttribute("role")).toBe("button");
+			expect(row.getAttribute("aria-label")).toContain(
+				row.getAttribute("data-channel"),
+			);
+		}
+	});
+
+	it("tells screen readers which achievements are unlocked", async () => {
+		storageData = {
+			ttvAdsBlocked: 10,
+			ttvStats: { achievements: ["first_block"] },
+		};
+		mountPopup();
+		await settle();
+		const badges = [
+			...element("achievementsGrid").querySelectorAll(".achievement-badge"),
+		];
+		expect(badges).toHaveLength(12);
+		for (const badge of badges) {
+			expect(badge.getAttribute("role")).toBe("checkbox");
+			expect(badge.getAttribute("aria-readonly")).toBe("true");
+			expect(badge.hasAttribute("aria-pressed")).toBe(false);
+		}
+		expect(
+			badges.filter((badge) => badge.getAttribute("aria-checked") === "true"),
+		).toEqual([badges[0]]);
+	});
+
 	it("keeps the expanded list and its filter through statistics updates", async () => {
 		storageData = statsWithChannels(manyChannels(8));
 		mountPopup();
@@ -1498,6 +1561,26 @@ describe("bug report flow", () => {
 		);
 		expect(url.searchParams.get("template")).toBe("bug_report.yml");
 		expect(url.searchParams.get("version")).toBe("23.0.1");
+	});
+
+	it.each([
+		["the close button", () => element("logDialogClose").click()],
+		[
+			"Escape",
+			() =>
+				document.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+				),
+		],
+		["a click beside it", () => element("logDialogOverlay").click()],
+	])("returns to the link after %s closes the dialog", async (_name, close) => {
+		mountPopup();
+		await settle();
+		element("reportBugLink").click();
+		expect(document.activeElement).toBe(element("logDialogGenerate"));
+		close();
+		expect(element("logDialogOverlay").hidden).toBe(true);
+		expect(document.activeElement).toBe(element("reportBugLink"));
 	});
 
 	it("leaves the popup open and ready to retry after the export tab is refused", async () => {
