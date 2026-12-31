@@ -79,6 +79,12 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v57.0.1 - 2027-01-01
+
+- **No Video After a Break** - When the extension reloaded the player after a break and Twitch did not send its list of qualities, the video could stay away for half a minute or longer. After two seconds, the extension now goes on with the list it already had.
+- **Frozen Video After a Lost Connection** - Twitch's player can crash when the connection drops for a few seconds. The extension could mistake the stopped video for a pause and never repair it, or it took almost two minutes. The page now refreshes after about 40 seconds.
+- **Clearer Logs** - Generate Log now shows when the player is waiting for Twitch's list of qualities.
+
 ### v57.0.0 - 2026-12-31
 
 - **Black Screen After a Player Restart** - Right after the extension restarted the player during a break, it looked only for a low-quality stream. If that one had ads, the screen could stay black although an ad-free stream in full quality was available. It now checks every source.
@@ -94,10 +100,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 ### v56.0.3 - 2026-12-31
 
 - **Quality Changes After a Black Screen** - In Firefox, changing the quality during an ad break could stop the video with error #3000 for about 13 seconds. This happened on some channels when the screen had been black earlier in the break. The new quality now plays without the error.
-
-### v56.0.2 - 2026-12-31
-
-- **Faster Return from Black Screens** - When ad-free video is ready again, the black video still left in the player now plays faster after a short black screen too. Before, this only happened after about eight seconds. The stream usually comes back 2 to 3 seconds sooner.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

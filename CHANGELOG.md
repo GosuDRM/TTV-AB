@@ -2,6 +2,17 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [57.0.1] - 2027-01-01
+
+Fixed
+
+- **No Video After a Break** - When the extension reloaded the player after a break and Twitch did not send its list of qualities, the video could stay away for half a minute or longer. After two seconds, the extension now goes on with the list it already had.
+- **Frozen Video After a Lost Connection** - Twitch's player can crash when the connection drops for a few seconds. The extension could mistake the stopped video for a pause and never repair it, or it took almost two minutes. The page now refreshes after about 40 seconds.
+
+Changed
+
+- **Clearer Logs** - Generate Log now shows when the player is waiting for Twitch's list of qualities.
+
 ## [57.0.0] - 2026-12-31
 
 Fixed
