@@ -79,6 +79,7 @@ interface Window {
 interface Worker {
 	__TTVABIntentionallyTerminated?: boolean;
 	__TTVABCrashed?: boolean;
+	__TTVABCoreFailed?: boolean;
 	__TTVABCrashedAt?: number;
 	__TTVABCrashRevivable?: boolean;
 	__TTVABCrashPongAt?: number;

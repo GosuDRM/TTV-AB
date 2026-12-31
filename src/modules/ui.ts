@@ -1480,11 +1480,13 @@ function _showWorkerRecoveryNotice(mediaKey, reason = "crash") {
 	const isAutoRefreshBlocked = () => {
 		const active = document.activeElement;
 		return Boolean(
-			document.pictureInPictureElement ||
+			navigator.onLine === false ||
+				document.pictureInPictureElement ||
 				(typeof _getActivePictureInPicturePlaybackContext === "function" &&
 					_getActivePictureInPicturePlaybackContext()) ||
 				(typeof _hasUserPauseIntent === "function" &&
-					_hasUserPauseIntent(null, mediaKey)) ||
+					_hasUserPauseIntent(null, mediaKey) &&
+					(isUnhooked || !_clearStarvedPauseIntent(null, mediaKey))) ||
 				(isUnhooked &&
 					(document.fullscreenElement || _getPrimaryMediaElement()?.paused)) ||
 				(active instanceof HTMLElement &&

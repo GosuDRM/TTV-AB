@@ -2186,6 +2186,23 @@ function _wasRecentProgrammaticPlaybackAction(kind) {
 	return false;
 }
 
+function _clearStarvedPauseIntent(channel = null, mediaKey = null) {
+	if (
+		!_hasUserPauseIntent(channel, mediaKey) ||
+		_PlaybackIntentState.userPausedHadExplicitInteraction
+	)
+		return false;
+	const media = _getPrimaryMediaElement();
+	if (
+		!(media instanceof HTMLMediaElement) ||
+		!media.paused ||
+		_getContiguousBufferedEnd(media, media.currentTime) - media.currentTime >
+			_IN_AD_HOLE_EDGE_SECONDS
+	)
+		return false;
+	return _clearUserPauseIntent(channel, mediaKey);
+}
+
 function _clearUserPauseIntent(channel = null, mediaKey = null) {
 	if (!_PlaybackIntentState.userPausedMediaKey) return false;
 
