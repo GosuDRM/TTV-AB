@@ -1,8 +1,8 @@
 // TTV AB - Constants
 
 const _C = {
-	VERSION: "56.0.1",
-	INTERNAL_VERSION: 560001,
+	VERSION: "56.0.2",
+	INTERNAL_VERSION: 560002,
 	LOG_STYLES: {
 		prefix:
 			"background: linear-gradient(135deg, #9146FF, #772CE8); color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold;",
