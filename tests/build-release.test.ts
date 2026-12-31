@@ -139,10 +139,10 @@ function packagingFixture(
 		"hooks",
 		"player",
 		"ui",
-		"init",
 	]) {
 		write(`dist/src/modules/${module}.js`, "");
 	}
+	write("dist/src/modules/init.js", "function _init() {}");
 	if (failure === "module") write("dist/src/modules/unlisted.js", "");
 	if (failure === "source-content") write("src/scripts/content.js", "");
 	for (const file of [
