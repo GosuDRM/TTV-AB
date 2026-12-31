@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [56.0.2] - 2026-12-31
+
+Changed
+
+- **Faster Return from Black Screens** - When ad-free video is ready again, the black video still left in the player now plays faster after a short black screen too. Before, this only happened after about eight seconds. The stream usually comes back 2 to 3 seconds sooner.
+
 ## [56.0.1] - 2026-12-30
 
 Changed
