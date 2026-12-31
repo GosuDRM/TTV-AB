@@ -130,178 +130,21 @@ function _normalizeCount(value) {
 		: 0;
 }
 
-function _getPendingBridgeCounterDetail(message) {
-	if (!message || typeof message !== "object" || Array.isArray(message)) {
-		return null;
-	}
-
-	const type = typeof message.type === "string" ? message.type : null;
-	if (
-		type !== "ttvab-ad-blocked" &&
-		(type !== "ttvab-ad-seconds" ||
-			!Array.isArray(message.detail?.measurements))
-	) {
-		return null;
-	}
-
-	const detail = message.detail;
-	if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
-		return null;
-	}
-
-	return detail;
-}
-
-function _getPendingBridgeCounterIdentity(message) {
-	const detail = _getPendingBridgeCounterDetail(message);
-	if (!detail) return null;
-
-	const type = String(message.type);
-	const safeChannel = typeof detail.channel === "string" ? detail.channel : "";
-	const safeMediaKey =
-		typeof detail.mediaKey === "string" ? detail.mediaKey : "";
-	const safePageChannel =
-		typeof detail.pageChannel === "string" ? detail.pageChannel : "";
-	const safePageMediaKey =
-		typeof detail.pageMediaKey === "string" ? detail.pageMediaKey : "";
-	const safeCycleStartedAt =
-		type === "ttvab-ad-seconds"
-			? Math.max(0, Number(detail.cycleStartedAt) || 0)
-			: 0;
-
-	return [
-		type,
-		safeChannel,
-		safeMediaKey,
-		safePageChannel,
-		safePageMediaKey,
-		safeCycleStartedAt,
-		message.occurredAt,
-	].join("|");
-}
-
-function _mergePendingBridgeCounterMessages(target, incoming) {
-	const targetDetail = _getPendingBridgeCounterDetail(target);
-	const incomingDetail = _getPendingBridgeCounterDetail(incoming);
-	if (!targetDetail || !incomingDetail) return false;
-	if (target.type === "ttvab-ad-seconds") {
-		const measurements = [];
-		const seenIds = new Set();
-		for (const measurement of [
-			...targetDetail.measurements,
-			...incomingDetail.measurements,
-		]) {
-			const id = typeof measurement?.id === "string" ? measurement.id : null;
-			const startDateMilliseconds = Number.isSafeInteger(
-				measurement?.startDateMilliseconds,
-			)
-				? Math.max(0, measurement.startDateMilliseconds)
-				: 0;
-			const slot = measurement?.position;
-			const occurrence =
-				startDateMilliseconds ||
-				(typeof slot === "string" && /^\d{1,3}$/.test(slot)
-					? `slot:${Number(slot)}`
-					: 0);
-			const measurementIdentity = id ? `${id}\n${occurrence}` : null;
-			if (!measurementIdentity || seenIds.has(measurementIdentity)) continue;
-			seenIds.add(measurementIdentity);
-			measurements.push(measurement);
-			if (measurements.length > 50) return false;
-		}
-		const savedMilliseconds =
-			_normalizeCount(targetDetail.savedMilliseconds) +
-			_normalizeCount(incomingDetail.savedMilliseconds);
-		target.detail = {
-			...targetDetail,
-			...incomingDetail,
-			measurements,
-			...(savedMilliseconds ? { savedMilliseconds } : {}),
-		};
-		return true;
-	}
-
-	const mergedCount = Math.max(
-		_normalizeCount(targetDetail.count),
-		_normalizeCount(incomingDetail.count),
-	);
-	target.detail = {
-		...targetDetail,
-		...incomingDetail,
-		count: mergedCount,
-		delta: Math.min(
-			_normalizeCount(targetDetail.delta) +
-				_normalizeCount(incomingDetail.delta),
-			mergedCount,
-		),
-	};
-	return true;
-}
-
-function _coalescePendingBridgeCounterMessage(message) {
-	const identity = _getPendingBridgeCounterIdentity(message);
-	if (!identity) return false;
-
-	for (let i = _pendingBridgeMessages.length - 1; i >= 0; i--) {
-		if (
-			_getPendingBridgeCounterIdentity(_pendingBridgeMessages[i]) !== identity
-		) {
-			continue;
-		}
-		return _mergePendingBridgeCounterMessages(
-			_pendingBridgeMessages[i],
-			message,
-		);
-	}
-
-	return false;
-}
-
-function _dropOldestNonCounterPendingBridgeMessage() {
-	for (let i = 0; i < _pendingBridgeMessages.length; i++) {
-		if (_getPendingBridgeCounterIdentity(_pendingBridgeMessages[i])) continue;
-		_pendingBridgeMessages.splice(i, 1);
-		return true;
-	}
-	return false;
-}
-
-function _collapseOldestPendingCounterMessage() {
-	for (let i = 0; i < _pendingBridgeMessages.length; i++) {
-		const identity = _getPendingBridgeCounterIdentity(
-			_pendingBridgeMessages[i],
-		);
-		if (!identity) continue;
-
-		for (let j = _pendingBridgeMessages.length - 1; j > i; j--) {
-			if (
-				_getPendingBridgeCounterIdentity(_pendingBridgeMessages[j]) !== identity
-			) {
-				continue;
-			}
-			if (
-				_mergePendingBridgeCounterMessages(
-					_pendingBridgeMessages[j],
-					_pendingBridgeMessages[i],
-				)
-			) {
-				_pendingBridgeMessages.splice(i, 1);
-				return true;
-			}
-		}
-	}
-
-	return false;
+function _isCounterBridgeMessage(type) {
+	return type === "ttvab-ad-blocked" || type === "ttvab-ad-seconds";
 }
 
 function _trimPendingBridgeMessages() {
 	while (_pendingBridgeMessages.length > _MAX_PENDING_BRIDGE_MESSAGES) {
-		if (_dropOldestNonCounterPendingBridgeMessage()) continue;
-		if (_pendingBridgeMessages.length <= _MAX_PENDING_BRIDGE_COUNTER_MESSAGES) {
+		const index = _pendingBridgeMessages.findIndex(
+			({ type }) => !_isCounterBridgeMessage(type),
+		);
+		if (index >= 0) _pendingBridgeMessages.splice(index, 1);
+		else if (
+			_pendingBridgeMessages.length <= _MAX_PENDING_BRIDGE_COUNTER_MESSAGES
+		)
 			break;
-		}
-		if (_collapseOldestPendingCounterMessage()) continue;
-		_pendingBridgeMessages.shift();
+		else _pendingBridgeMessages.shift();
 	}
 }
 
@@ -405,18 +248,13 @@ function _sendBridgeMessage(type, detail = null) {
 	const message = {
 		type,
 		detail,
-		...(type === "ttvab-ad-blocked" || type === "ttvab-ad-seconds"
-			? { occurredAt: Date.now() }
-			: {}),
+		...(_isCounterBridgeMessage(type) ? { occurredAt: Date.now() } : {}),
 	};
 	if (_bridgePort) {
 		try {
 			_bridgePort.postMessage(message);
 			return true;
 		} catch {}
-	}
-	if (_coalescePendingBridgeCounterMessage(message)) {
-		return false;
 	}
 	_pendingBridgeMessages.push(message);
 	_trimPendingBridgeMessages();

@@ -17,126 +17,6 @@ beforeAll(() => {
 });
 
 describe("pending measured-duration bridge records", () => {
-	it("uses the ad cycle in the coalescing identity", () => {
-		const identity = g._getPendingBridgeCounterIdentity as (
-			message: unknown,
-		) => string | null;
-		const makeMessage = (cycleStartedAt: number) => ({
-			type: "ttvab-ad-seconds",
-			detail: {
-				mediaKey: "live:somestreamer",
-				cycleStartedAt,
-				measurements: [
-					{
-						id: "stitched-ad-first",
-						durationMilliseconds: 15000,
-						startDateMilliseconds: 1000,
-					},
-				],
-			},
-		});
-
-		expect(identity(makeMessage(1000))).not.toBe(identity(makeMessage(2000)));
-		expect(identity({ type: "ttvab-ad-seconds", detail: {} })).toBeNull();
-	});
-
-	it("keeps different undated slots when coalescing the same ad ID", () => {
-		const merge = g._mergePendingBridgeCounterMessages as (
-			target: unknown,
-			incoming: unknown,
-		) => boolean;
-		const batch = (...positions: string[]) => ({
-			type: "ttvab-ad-seconds",
-			detail: {
-				measurements: positions.map((position) => ({
-					id: "repeat",
-					position,
-					durationMilliseconds: 15200,
-				})),
-			},
-		});
-		const target = batch("0");
-		expect(merge(target, batch("0", "1"))).toBe(true);
-		expect(target).toEqual(batch("0", "1"));
-	});
-
-	it("coalesces duration records without duplicating a creative", () => {
-		const merge = g._mergePendingBridgeCounterMessages as (
-			target: Record<string, unknown>,
-			incoming: Record<string, unknown>,
-		) => boolean;
-		const target = {
-			type: "ttvab-ad-seconds",
-			detail: {
-				mediaKey: "live:somestreamer",
-				cycleStartedAt: 1000,
-				measurements: [
-					{
-						id: "stitched-ad-first",
-						durationMilliseconds: 15000,
-						startDateMilliseconds: 1000,
-					},
-				],
-			},
-		};
-		const incoming = {
-			type: "ttvab-ad-seconds",
-			detail: {
-				mediaKey: "live:somestreamer",
-				cycleStartedAt: 1000,
-				measurements: [
-					{
-						id: "stitched-ad-first",
-						durationMilliseconds: 15000,
-						startDateMilliseconds: 1000,
-					},
-					{
-						id: "stitched-ad-first",
-						durationMilliseconds: 15000,
-						startDateMilliseconds: 2000,
-					},
-					{ id: "stitched-ad-second", durationMilliseconds: 30000 },
-				],
-			},
-		};
-
-		expect(merge(target, incoming)).toBe(true);
-		expect((target.detail as { measurements: unknown[] }).measurements).toEqual(
-			[
-				{
-					id: "stitched-ad-first",
-					durationMilliseconds: 15000,
-					startDateMilliseconds: 1000,
-				},
-				{
-					id: "stitched-ad-first",
-					durationMilliseconds: 15000,
-					startDateMilliseconds: 2000,
-				},
-				{ id: "stitched-ad-second", durationMilliseconds: 30000 },
-			],
-		);
-	});
-
-	it("adds up saved time when coalescing records from the same moment", () => {
-		const merge = g._mergePendingBridgeCounterMessages as (
-			target: unknown,
-			incoming: unknown,
-		) => boolean;
-		const message = (savedMilliseconds?: number) => ({
-			type: "ttvab-ad-seconds",
-			detail: {
-				measurements: [],
-				...(savedMilliseconds && { savedMilliseconds }),
-			},
-		});
-		const target = message(2000);
-		expect(merge(target, message())).toBe(true);
-		expect(target).toEqual(message(2000));
-		expect(merge(target, message(1500))).toBe(true);
-		expect(target).toEqual(message(3500));
-	});
-
 	it("keeps every blocked ad when other messages fill the disconnected queue", () => {
 		const send = g._sendBridgeMessage as (
 			type: string,
@@ -169,6 +49,25 @@ describe("pending measured-duration bridge records", () => {
 				.map(({ detail }) => detail.channel),
 		).toEqual(channels);
 		expect(pending.at(-1)?.detail.index).toBe(99);
+	});
+
+	it("drops the oldest counts only when more than 256 are waiting", () => {
+		const send = g._sendBridgeMessage as (
+			type: string,
+			detail: Record<string, unknown>,
+		) => boolean;
+		g._bridgePort = null;
+		g._pendingBridgeMessages = [];
+		for (let index = 0; index < 260; index++)
+			send("ttvab-ad-seconds", { index, measurements: [] });
+		send("ttvab-log-checkpoint", {});
+		const pending = g._pendingBridgeMessages as Array<{
+			type: string;
+			detail: { index: number };
+		}>;
+		expect(pending).toHaveLength(256);
+		expect(pending[0].detail.index).toBe(4);
+		expect(pending.every(({ type }) => type === "ttvab-ad-seconds")).toBe(true);
 	});
 
 	it("keeps a second bounded chunk separate while the bridge is disconnected", () => {
