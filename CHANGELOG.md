@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [56.0.3] - 2026-12-31
+
+Fixed
+
+- **Quality Changes After a Black Screen** - In Firefox, changing the quality during an ad break could stop the video with error #3000 for about 13 seconds. This happened on some channels when the screen had been black earlier in the break. The new quality now plays without the error.
+
 ## [56.0.2] - 2026-12-31
 
 Changed
