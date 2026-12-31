@@ -2599,6 +2599,8 @@ function _hookWorkerFetch() {
 						) ||
 						!(
 							prepared ||
+							(initialInfo.LastAdEndReloadKind &&
+								Date.now() - initialInfo.LastAdEndReloadAt < 30000) ||
 							(initialInfo.ModifiedM3U8 &&
 								_getActiveCodecHandoffIdForInfo(initialInfo)) ||
 							((initialInfo.IsShowingAd ||
@@ -2619,11 +2621,11 @@ function _hookWorkerFetch() {
 					);
 				};
 				const masterRequestedAt = Date.now();
+				let notedMasterWait = false;
 				const orSlowMasterCopy = async <T>(
 					answer: Promise<T>,
 					readCopy: (copy: Response) => T | Promise<T>,
 				): Promise<T> => {
-					if (!initialInfo?.EncodingsM3U8) return answer;
 					let timer: ReturnType<typeof setTimeout>;
 					const slow = await Promise.race([
 						answer.then(() => false),
@@ -2636,12 +2638,19 @@ function _hookWorkerFetch() {
 							);
 						}),
 					]).finally(() => clearTimeout(timer));
-					const copy =
-						slow &&
-						goOnWithMasterCopy(
-							`Twitch has not sent the quality list for ${_NATIVE_PLAYLIST_ANSWER_WAIT_MS / 1000}s`,
-						);
-					if (!copy) return answer;
+					if (!slow) return answer;
+					const reason = `Twitch has not sent the quality list for ${_NATIVE_PLAYLIST_ANSWER_WAIT_MS / 1000}s`;
+					const copy = goOnWithMasterCopy(reason);
+					if (!copy) {
+						if (
+							!notedMasterWait &&
+							!requestSignal?.aborted &&
+							requestPlayerType !== "picture-by-picture"
+						)
+							_log(`[Trace] ${reason}; the player waits for it`, "warning");
+						notedMasterWait = true;
+						return answer;
+					}
 					answer.catch(() => {});
 					return readCopy(copy);
 				};
