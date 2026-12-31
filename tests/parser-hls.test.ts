@@ -616,6 +616,14 @@ describe("_stripAds (empty-playlist recovery)", () => {
 				init.readUInt32BE(0) + 8,
 			),
 		).toBe("moov");
+		const timescales: number[] = [];
+		for (
+			let box = init.indexOf("mdhd");
+			box >= 0;
+			box = init.indexOf("mdhd", box + 4)
+		)
+			timescales.push(init.readUInt32BE(box + 16));
+		expect(timescales).toEqual([48000, 1000000]);
 		const timing = async (sequence: number) => {
 			const response = await respond(
 				`https://www.twitch.tv/__ttvab_empty_hold_segment.m4s?seq=${sequence}&media=live%3Atestchannel`,
@@ -676,7 +684,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		const second = await timing(42);
 		expect([...first.keys()].sort()).toEqual([1, 2]);
 		expect(first.get(1)).toEqual({ start: 41 * 49152, duration: 49152 });
-		expect(first.get(2)).toEqual({ start: 41 * 92160, duration: 92160 });
+		expect(first.get(2)).toEqual({ start: 41 * 1024000, duration: 1024000 });
 		for (const track of [1, 2]) {
 			const previous = first.get(track);
 			expect(second.get(track)?.start).toBe(
