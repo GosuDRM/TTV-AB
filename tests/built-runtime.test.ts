@@ -186,6 +186,15 @@ describe("shipped content script and worker", () => {
 		expect(state.IsAdStrippingEnabled).toBe(true);
 	});
 
+	it("ships playlist processing once, inside the worker", () => {
+		const copies = (name: string) =>
+			content.split(`function ${name}(`).length - 1;
+		expect(copies("_processM3U8Core")).toBe(1);
+		expect(copies("_searchBackupStream")).toBe(1);
+		expect(copies("_applyPlaylistContinuity")).toBe(2);
+		expect(copies("_monitorPlayerBuffering")).toBe(1);
+	});
+
 	it("rejects malformed commands before mutating playback state or settling fetches", () => {
 		const { createWorker } = loadBuiltPage();
 		const { scope, listeners } = startBuiltWorker(

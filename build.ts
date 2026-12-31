@@ -3,6 +3,7 @@
 import ts from "typescript";
 import {
 	buildWorkerBundle,
+	collectPageSource,
 	embedWorkerBundle,
 	minifyJavaScript,
 } from "./tools/build-worker";
@@ -259,6 +260,13 @@ const SHARED_POPUP_HELPERS = [
 	"mergeChannelEntries",
 	"getChannelActivityAt",
 	"_matchesPlayerCheckpoint",
+	"normalizeChannelsMap",
+	"normalizeAchievementList",
+	"isPlainObject",
+	"normalizeCount",
+	"normalizeTimestamp",
+	"getDateKey",
+	"createDailyStatsMap",
 ];
 
 function findPopupHelperDrift(popupSource, backgroundSource) {
@@ -1539,18 +1547,14 @@ function build() {
 'use strict';
 `;
 
-		const FOOTER = `
-_init();
-})();`;
-
-		let content = HEADER;
+		let modules = "";
 		let moduleCount = 0;
 
 		for (const mod of MODULE_ORDER) {
 			const modPath = path.join(MODULES_DIR, mod);
 			if (fs.existsSync(modPath)) {
 				const modContent = fs.readFileSync(modPath, "utf8");
-				content += `${modContent}\n`;
+				modules += `${modContent}\n`;
 				moduleCount++;
 				console.log(`  OK ${mod}`);
 			} else {
@@ -1558,10 +1562,8 @@ _init();
 			}
 		}
 
-		content += FOOTER;
-
 		console.log("\nMinifying...");
-		content = `// TTV AB v${version} - Twitch Ad Blocker\n${minifyJavaScript(content)}`;
+		const content = `// TTV AB v${version} - Twitch Ad Blocker\n${minifyJavaScript(`${HEADER}${collectPageSource(modules, "_init")}\n})();`)}`;
 
 		fs.mkdirSync(path.dirname(OUTPUT_FILE), { recursive: true });
 		fs.writeFileSync(OUTPUT_FILE, content);

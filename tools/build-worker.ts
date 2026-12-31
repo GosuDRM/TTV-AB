@@ -13,9 +13,41 @@ export function minifyJavaScript(source: string) {
 	}).code;
 }
 
-function createWorkerProgram(source: string) {
-	const fileName = resolve("playback-worker.js").replace(/\\/g, "/");
-	const globalsName = resolve("playback-worker-globals.d.ts").replace(
+interface BundleTarget {
+	name: string;
+	lib: string;
+	globals: string[];
+	define: Record<string, string>;
+	overrides: Record<string, string>;
+	call: string;
+}
+
+const WORKER_TARGET: BundleTarget = {
+	name: "worker",
+	lib: "lib.webworker.d.ts",
+	globals: ["__TTVAB_STATE__", "_TTVAB_WORKER_SEED"],
+	define: { window: "undefined" },
+	overrides: {
+		_C: "const _C = _TTVAB_WORKER_SEED.constants;",
+		_S: "const _S = _TTVAB_WORKER_SEED.sharedState;",
+		_pageSideVariantCodecByUrl:
+			"const _pageSideVariantCodecByUrl = new Map(_TTVAB_WORKER_SEED.playbackCodecEntries);",
+	},
+	call: "(_TTVAB_WORKER_SEED)",
+};
+
+const PAGE_TARGET: BundleTarget = {
+	name: "page",
+	lib: "lib.dom.d.ts",
+	globals: ["__TTVAB_STATE__"],
+	define: {},
+	overrides: {},
+	call: "()",
+};
+
+function createBundleProgram(source: string, target: BundleTarget) {
+	const fileName = resolve(`ttvab-${target.name}.js`).replace(/\\/g, "/");
+	const globalsName = resolve(`ttvab-${target.name}-globals.d.ts`).replace(
 		/\\/g,
 		"/",
 	);
@@ -24,7 +56,7 @@ function createWorkerProgram(source: string) {
 		checkJs: true,
 		noEmit: true,
 		target: ts.ScriptTarget.ES2022,
-		lib: ["lib.es2022.d.ts", "lib.webworker.d.ts"],
+		lib: ["lib.es2022.d.ts", target.lib],
 		types: [],
 		skipLibCheck: true,
 	};
@@ -37,7 +69,7 @@ function createWorkerProgram(source: string) {
 		if (name === globalsName) {
 			return ts.createSourceFile(
 				name,
-				"declare const __TTVAB_STATE__: any; declare const _TTVAB_WORKER_SEED: any;",
+				target.globals.map((name) => `declare const ${name}: any;`).join("\n"),
 				languageVersion,
 				true,
 			);
@@ -48,27 +80,24 @@ function createWorkerProgram(source: string) {
 	return { program, sourceFile: program.getSourceFile(fileName) };
 }
 
-export function collectWorkerSource(source: string, entry: string) {
+function collectReachableSource(
+	source: string,
+	entry: string,
+	target: BundleTarget,
+) {
 	const prepared = transformSync(source, {
 		target: "es2022",
-		define: { window: "undefined" },
+		define: target.define,
 		minifySyntax: true,
 		legalComments: "none",
 	}).code;
-	const { program, sourceFile } = createWorkerProgram(prepared);
+	const { program, sourceFile } = createBundleProgram(prepared, target);
 	const checker = program.getTypeChecker();
 	const declarations = new Map<
 		ts.Symbol,
 		ts.FunctionDeclaration | ts.VariableDeclaration
 	>();
-	const overrides = new Map([
-		["_C", "const _C = _TTVAB_WORKER_SEED.constants;"],
-		["_S", "const _S = _TTVAB_WORKER_SEED.sharedState;"],
-		[
-			"_pageSideVariantCodecByUrl",
-			"const _pageSideVariantCodecByUrl = new Map(_TTVAB_WORKER_SEED.playbackCodecEntries);",
-		],
-	]);
+	const overrides = new Map(Object.entries(target.overrides));
 	for (const statement of sourceFile.statements) {
 		if (ts.isFunctionDeclaration(statement) && statement.name) {
 			declarations.set(checker.getSymbolAtLocation(statement.name), statement);
@@ -76,7 +105,7 @@ export function collectWorkerSource(source: string, entry: string) {
 			for (const declaration of statement.declarationList.declarations) {
 				if (!ts.isIdentifier(declaration.name)) {
 					throw new Error(
-						"Worker source requires named top-level declarations",
+						`The ${target.name} source requires named top-level declarations`,
 					);
 				}
 				declarations.set(
@@ -89,14 +118,14 @@ export function collectWorkerSource(source: string, entry: string) {
 			!ts.isStringLiteral(statement.expression)
 		) {
 			throw new Error(
-				`Modules may only declare functions and variables at the top level; the worker would lose: ${statement.getText(sourceFile).slice(0, 80)}`,
+				`Modules may only declare functions and variables at the top level; the ${target.name} would lose: ${statement.getText(sourceFile).slice(0, 80)}`,
 			);
 		}
 	}
 	const root = [...declarations].find(
 		([, node]) => node.name.getText(sourceFile) === entry,
 	)?.[0];
-	if (!root) throw new Error(`Worker entry is missing: ${entry}`);
+	if (!root) throw new Error(`The ${target.name} entry is missing: ${entry}`);
 	const included = new Set<ts.Symbol>();
 	const include = (symbol: ts.Symbol) => {
 		if (included.has(symbol)) return;
@@ -139,8 +168,8 @@ export function collectWorkerSource(source: string, entry: string) {
 			output.push(declaration.getText(sourceFile));
 		}
 	}
-	const workerSource = `${output.join("\n")}\n${entry}(_TTVAB_WORKER_SEED);`;
-	const checked = createWorkerProgram(workerSource);
+	const reachable = `${output.join("\n")}\n${entry}${target.call};`;
+	const checked = createBundleProgram(reachable, target);
 	const missing = checked.program
 		.getSemanticDiagnostics(checked.sourceFile)
 		.filter((diagnostic) =>
@@ -148,10 +177,18 @@ export function collectWorkerSource(source: string, entry: string) {
 		);
 	if (missing.length) {
 		throw new Error(
-			`Unresolved worker dependencies: ${missing.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")).join("; ")}`,
+			`Unresolved ${target.name} dependencies: ${missing.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")).join("; ")}`,
 		);
 	}
-	return workerSource;
+	return reachable;
+}
+
+export function collectWorkerSource(source: string, entry: string) {
+	return collectReachableSource(source, entry, WORKER_TARGET);
+}
+
+export function collectPageSource(source: string, entry: string) {
+	return collectReachableSource(source, entry, PAGE_TARGET);
 }
 
 export function buildWorkerBundle(modulesDir: string, moduleOrder: string[]) {
