@@ -14758,15 +14758,15 @@ describe("injected worker ad playlist validation", () => {
 		);
 
 		it("keeps waiting for a slow ad-free source while only the 360p has had ads", async () => {
-			const siteUrl = sourceUrl("site");
+			const sourceAddress = sourceUrl("channel_home_live");
 			const f = setup(async (url, options, wait) => {
 				if (
 					wait.control.ad &&
 					url.hostname === "usher.ttvnw.net" &&
-					url.searchParams.get("token") === "site"
+					url.searchParams.get("token") === "channel_home_live"
 				)
 					await delayed(3200, options?.signal);
-				if (url.href !== siteUrl) return sourceWithAds(url, wait);
+				if (url.href !== sourceAddress) return sourceWithAds(url, wait);
 				return new Response(
 					[
 						"#EXTM3U",
@@ -22793,7 +22793,7 @@ describe("ad break backup joining at the served end in the injected worker", () 
 				expect(f.logs("[Break] replacement ad pods ")).toEqual([
 					expect.stringMatching(
 						new RegExp(
-							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): site/signed-out @\\d+\\.\\ds midroll \\?/\\? 30\\.2s \\+0\\.0s \\[\\d+\\.\\ds old, ad (segments|markers only)\\](; .+)?$`,
+							`^\\[Break\\] replacement ad pods live:testchannel cycle ${cycleStartedAt} \\(ad/pod length, ad duration, pod start vs Twitch's stream\\): channel_home_live/signed-out @\\d+\\.\\ds midroll \\?/\\? 30\\.2s \\+0\\.0s \\[\\d+\\.\\ds old, ad (segments|markers only)\\](; .+)?$`,
 						),
 					),
 				]);

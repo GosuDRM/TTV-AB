@@ -736,7 +736,6 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 			expect(
 				f.context._takeRecordingBackupForHold(
 					f.info,
-					nativeUrl,
 					text,
 					f.fetch,
 					requestCodecs,
@@ -910,6 +909,198 @@ describe("recording that starts a little earlier instead of a blank screen", () 
 	});
 
 	it.each([
+		["two other streams had ads", ["autoplay", "site"], {}, 0],
+		["only one had ads", ["autoplay"], {}, 4],
+		["two had ads in a preroll", ["autoplay", "site"], {}, 4, "preroll"],
+		["three had ads in a preroll", ["autoplay", "site", "embed"], {}, 0, "preroll"],
+		[
+			"two had ads for a signed-in viewer",
+			["autoplay", "site"],
+			{ AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst" },
+			4,
+		],
+		[
+			"three had ads for a signed-in viewer",
+			["autoplay", "site", "embed"],
+			{ AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst" },
+			0,
+		],
+		[
+			"Low Quality Fallback is off",
+			["site", "embed", "popout"],
+			{ DisableAutoplayBackup: true },
+			4,
+		],
+	])(
+		"shows a short blank screen during a slow search when %s",
+		async (_label, types, settings, longer, rollType = "midroll") => {
+			const f = setup({ mayRepeat: true });
+			Object.assign(f.state, { DisableAutoplayBackup: false }, settings);
+			f.info._BackupSearchPromise = new Promise(() => {});
+			f.context._processM3U8Core = async (_url: string, text: string) =>
+				f.context._createEmptyAdHoldPlaylist(text, f.info);
+			await f.start();
+			f.context._processM3U8Core = async (_url: string, text: string) =>
+				f.context._createEmptyAdHoldPlaylist(text, f.info);
+			identifyRoll(f, rollType);
+			for (const type of types) f.context._noteSourceWithAds(f.info, type);
+			for (let i = 0; i < longer; i++)
+				expect(await f.poll(1000)).toContain(blank);
+			expect(urls(await f.poll(1000))).toEqual([98, 99]);
+		},
+	);
+
+	const identifyRoll = (f: ReturnType<typeof setup>, rollType = "midroll") => {
+		f.info.AdRollContext = {
+			rollType,
+			cycleStartedAt: f.info.VisibleAdStartedAt,
+			mediaKey: f.info.MediaKey,
+			pageGeneration: 0,
+		};
+	};
+
+	const searchWithAds = async (
+		f: ReturnType<typeof setup>,
+		types: string[],
+		served = "native",
+		rollType = "midroll",
+	) => {
+		const core = f.context._processM3U8Core;
+		f.context._processM3U8Core = async (_url: string, text: string) => text;
+		await f.context._processM3U8(
+			nativeUrl,
+			`${nativePlaylist(988_000, 6)}\n#EXT-X-TWITCH-PREFETCH:https://edge.example/next-1.ts\n#EXT-X-TWITCH-PREFETCH:https://edge.example/next-2.ts`,
+			f.fetch,
+		);
+		f.context._processM3U8Core = core;
+		f.state.DisableAutoplayBackup = false;
+		f.info.IsShowingAd = true;
+		f.info.VisibleAdStartedAt = f.context.Date.now();
+		f.info._LastServedPlaylistKind = served;
+		identifyRoll(f, rollType);
+		f.info._BackupSearchPromise = new Promise(() => {});
+		f.context._processM3U8Core = async (_url: string, text: string) => {
+			f.context._processM3U8Core = core;
+			return f.context._createEmptyAdHoldPlaylist(text, f.info);
+		};
+		for (const type of types) {
+			f.context._noteSourceWithAds(f.info, type);
+			f.context._prepareRecordingDuringSearch(f.info, f.fetch);
+		}
+		await f.flush();
+	};
+	const lookups = (f: ReturnType<typeof setup>) =>
+		f.requests.filter(({ body }) => body.includes("archiveVideo")).length;
+
+	it.each(["native", "backup"])(
+		"replaces the blank screen when it is ready in time after %s video",
+		async (served) => {
+			const f = setup({ mayRepeat: true });
+			await searchWithAds(f, ["autoplay", "site"], served);
+			expect(lookups(f)).toBe(1);
+			const watchedEnd = f.info._LivePlaylistTimeline.lastEndTime;
+			const first = await f.poll(1000);
+			expect(urls(first)).toEqual([98, 99]);
+			expect(sequence(first)).toBe(
+				Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(nativePlaylist(988_000, 6))?.[1]) +
+					8,
+			);
+			expect(first).toContain("#EXT-X-DISCONTINUITY");
+			expect(f.info._LivePlaylistTimeline.lastEndTime).toBe(watchedEnd);
+			expect(f.info.HevcReloadPendingAfterHold).toBe(true);
+			f.recording.segments = 101;
+			const second = await f.poll(2100);
+			expect(urls(second)).toEqual([98, 99, 100]);
+			expect(sequence(second)).toBe(sequence(first));
+			expect(lookups(f)).toBe(1);
+		},
+	);
+
+	it.each([
+		["a second stream with ads", ["autoplay"], "midroll"],
+		["a third stream with ads in a preroll", ["autoplay", "site"], "preroll"],
+	])("is looked up early but waits for %s", async (_label, types, rollType) => {
+		const f = setup({ mayRepeat: true });
+		await searchWithAds(f, types, "native", rollType);
+		expect(lookups(f)).toBe(1);
+		const ready = () =>
+			f.context._isRecordingReady(
+				f.info,
+				nativePlaylist(1_000_000, 4, "stitched-ad"),
+			);
+		expect(ready()).toBe(false);
+		f.context._noteSourceWithAds(f.info, "embed");
+		expect(ready()).toBe(true);
+	});
+
+	it("still shows the blank screen first when the recording is not ready in time", async () => {
+		const f = setup({ mayRepeat: true });
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		const { fetch } = f;
+		f.fetch = vi.fn(async (input: string, init?: RequestInit) => {
+			if (String(input).endsWith("/index-dvr.m3u8")) await held;
+			return fetch(input, init);
+		});
+		await searchWithAds(f, ["autoplay", "site"]);
+		expect(await f.poll(1000)).toContain(blank);
+		answer();
+		await f.flush();
+		expect(urls(await f.poll(1000))).toEqual([98, 99]);
+	});
+
+	it.each([
+		["only the 360p had ads in a preroll", ["autoplay"], () => {}, "preroll"],
+		["the 360p was not checked yet", ["site", "embed"], () => {}],
+		[
+			"a signed-in viewer has more streams to check",
+			["autoplay"],
+			(f: ReturnType<typeof setup>) => {
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+			},
+		],
+		[
+			"an ad-free stream plays",
+			["autoplay", "site"],
+			(f: ReturnType<typeof setup>) => {
+				f.info.LastCleanBackupAt = f.context.Date.now() + 1000;
+			},
+		],
+		[
+			"the decoder is not ready for it",
+			["autoplay", "site"],
+			(f: ReturnType<typeof setup>) => {
+				f.info.EnhancedDecoderCodecFamily = "hevc";
+			},
+		],
+	])("looks nothing up while %s", async (_label, types, change, rollType = "midroll") => {
+		const f = setup({ mayRepeat: true });
+		change(f);
+		await searchWithAds(f, types, "native", rollType);
+		expect(f.fetch).not.toHaveBeenCalled();
+	});
+
+	it("counts only the streams that had ads in the current break", async () => {
+		const f = setup({ mayRepeat: true });
+		f.state.DisableAutoplayBackup = false;
+		f.info._BackupSearchPromise = new Promise(() => {});
+		f.info.VisibleAdStartedAt = 1;
+		for (const type of ["autoplay", "site"])
+			f.context._noteSourceWithAds(f.info, type);
+		await f.start();
+		identifyRoll(f);
+		f.context._processM3U8Core = async (_url: string, text: string) =>
+			f.context._createEmptyAdHoldPlaylist(text, f.info);
+		expect(await f.poll(1000)).toContain(blank);
+		f.context._noteSourceWithAds(f.info, "embed");
+		expect(await f.poll(1000)).toContain(blank);
+		f.context._noteSourceWithAds(f.info, "site");
+		expect(urls(await f.poll(1000))).toEqual([98, 99]);
+	});
+
+	it.each([
 		[
 			"another stream is about to be ad-free",
 			(f: ReturnType<typeof setup>) => {
@@ -940,7 +1131,6 @@ describe("recording that starts a little earlier instead of a blank screen", () 
 		change(f);
 		const output = f.context._takeRecordingBackupForHold(
 			f.info,
-			nativeUrl,
 			nativePlaylist(1_000_000, 4, "stitched-ad"),
 			f.fetch,
 			codec,
@@ -1448,7 +1638,6 @@ describe("recording that continues the interrupted stream", () => {
 		f.info._LastServedPlaylistKind = "hold";
 		f.context._takeRecordingBackupForHold(
 			f.info,
-			nativeUrl,
 			nativePlaylist(1_020_000, 4, "stitched-ad"),
 			f.fetch,
 			codec,
@@ -1922,7 +2111,6 @@ describe("recording playlist handling", () => {
 		f.info._BackupSearchPromise = new Promise(() => {});
 		f.context._takeRecordingBackupForHold(
 			f.info,
-			nativeUrl,
 			text,
 			f.fetch,
 			codec,
@@ -1932,7 +2120,6 @@ describe("recording playlist handling", () => {
 		f.info._BackupSearchPromise = null;
 		f.context._takeRecordingBackupForHold(
 			f.info,
-			nativeUrl,
 			text,
 			f.fetch,
 			codec,

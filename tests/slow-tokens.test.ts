@@ -255,9 +255,9 @@ describe("replacement sources while Twitch answers token requests slowly", () =>
 		f.isOffline.value = false;
 		f.requests.length = 0;
 		f.info.FailedBackupPlayerTypes.clear();
-		expect((await f.search()).result.type).toBe("site");
+		expect((await f.search()).result.type).toBe("channel_home_live");
 		expect(f.requests[0]).toMatchObject({
-			type: "site",
+			type: "channel_home_live",
 			variant: "signed-out",
 		});
 	});
