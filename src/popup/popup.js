@@ -3034,6 +3034,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
     function hideLogDialog() {
+        cancelAnimatedClose(logDialogOverlay);
         if (logExportInProgress)
             logExportGeneration += 1;
         logDialogOverlay.hidden = true;
@@ -3041,8 +3042,10 @@ document.addEventListener("DOMContentLoaded", () => {
         logDialogSkip.disabled = logExportInProgress;
         reportBugLink.focus();
     }
+    const closeLogDialog = () => closeAnimated(logDialogOverlay, hideLogDialog);
     reportBugLink.addEventListener("click", (event) => {
         event.preventDefault();
+        cancelAnimatedClose(logDialogOverlay);
         logDialogOverlay.hidden = false;
         logDialogGenerate.disabled = logExportInProgress;
         logDialogSkip.disabled = logExportInProgress;
@@ -3065,11 +3068,11 @@ document.addEventListener("DOMContentLoaded", () => {
     logDialogClose.addEventListener("click", () => {
         if (isLogExportPage)
             return;
-        hideLogDialog();
+        closeLogDialog();
     });
     logDialogOverlay.addEventListener("click", (event) => {
         if (!isLogExportPage && event.target === logDialogOverlay) {
-            hideLogDialog();
+            closeLogDialog();
         }
     });
     logDialogGenerate.addEventListener("click", async () => {
@@ -4464,6 +4467,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         resetStatsText.textContent = String(getTranslations().resetStatsText ?? "");
         resetStatsConfirm.disabled = resetStatisticsInProgress;
+        cancelAnimatedClose(resetStatsOverlay);
         resetStatsOverlay.hidden = false;
         resetStatsCancel.focus();
     }
@@ -4474,6 +4478,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!statsResetButton.closest("[inert]"))
             statsResetButton.focus();
     }
+    function closeResetStatsDialog() {
+        if (resetStatisticsInProgress)
+            return;
+        closeAnimated(resetStatsOverlay, hideResetStatsDialog);
+    }
     function setResetStatisticsInProgress(inProgress) {
         resetStatisticsInProgress = inProgress;
         resetStatsConfirm.disabled = inProgress;
@@ -4483,7 +4492,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function finishResetStatistics(errorMessage) {
         setResetStatisticsInProgress(false);
         if (!errorMessage) {
-            hideResetStatsDialog();
+            closeResetStatsDialog();
             return;
         }
         console.error("[TTV AB] Statistics reset failed:", errorMessage);
@@ -4516,11 +4525,11 @@ document.addEventListener("DOMContentLoaded", () => {
     statsExportButton.addEventListener("click", exportStatistics);
     statsResetButton.addEventListener("click", openResetStatsDialog);
     resetStatsConfirm.addEventListener("click", resetStatistics);
-    resetStatsCancel.addEventListener("click", hideResetStatsDialog);
-    resetStatsClose.addEventListener("click", hideResetStatsDialog);
+    resetStatsCancel.addEventListener("click", closeResetStatsDialog);
+    resetStatsClose.addEventListener("click", closeResetStatsDialog);
     resetStatsOverlay.addEventListener("click", (event) => {
         if (event.target === resetStatsOverlay)
-            hideResetStatsDialog();
+            closeResetStatsDialog();
     });
     function setToggleRowOpacity(element, enabled) {
         const opacity = enabled ? "1" : "0.4";
@@ -4635,11 +4644,9 @@ document.addEventListener("DOMContentLoaded", () => {
             if (modal.isOpen())
                 modal.close();
         }
-        if (!logDialogOverlay.hidden) {
-            hideLogDialog();
-        }
+        closeLogDialog();
         closeChannelModal();
-        hideResetStatsDialog();
+        closeResetStatsDialog();
     });
     autoplayBackupToggle.addEventListener("change", () => {
         if (!autoplayBackupToggle.checked) {
