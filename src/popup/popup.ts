@@ -2502,6 +2502,9 @@ document.addEventListener("DOMContentLoaded", () => {
 	const supportersList = document.getElementById(
 		"supportersList",
 	) as HTMLOListElement | null;
+	const supporterAnimals = document.getElementById(
+		"supporterAnimals",
+	) as HTMLTemplateElement | null;
 	const supportersFooter = document.getElementById(
 		"supportersFooter",
 	) as HTMLElement | null;
@@ -2692,6 +2695,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		supportersTopMonogram,
 		supportersTopName,
 		supportersList,
+		supporterAnimals,
 		supportersFooter,
 	};
 	for (const [name, element] of Object.entries(requiredElements)) {
@@ -2928,11 +2932,21 @@ document.addEventListener("DOMContentLoaded", () => {
 		return [arrow];
 	}
 
+	const shuffledAnimals = [...supporterAnimals.content.children]
+		.map((animal) => ({ animal, order: Math.random() }))
+		.sort((a, b) => a.order - b.order)
+		.map(({ animal }) => animal);
+
+	function setSupporterAvatar(element: HTMLElement, index: number) {
+		const animal = shuffledAnimals[index % shuffledAnimals.length];
+		if (animal) element.replaceChildren(animal.cloneNode(true));
+	}
+
 	function renderSupporters() {
 		const [topSupporter, ...otherSupporters] = _SUPPORTERS;
 		supportersTop.hidden = !topSupporter;
 		if (topSupporter) {
-			setAllowedMonogram(supportersTopMonogram, topSupporter);
+			setSupporterAvatar(supportersTopMonogram, 0);
 			supportersTopName.replaceChildren(
 				topSupporter,
 				...createSupporterMove(topSupporter),
@@ -2948,7 +2962,7 @@ document.addEventListener("DOMContentLoaded", () => {
 				const monogram = document.createElement("span");
 				monogram.className = "side-panel-monogram";
 				monogram.setAttribute("aria-hidden", "true");
-				setAllowedMonogram(monogram, name);
+				setSupporterAvatar(monogram, index + 1);
 				const label = document.createElement("span");
 				label.className = "supporters-name";
 				label.textContent = name;

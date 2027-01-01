@@ -504,6 +504,38 @@ describe("popup side panels", () => {
 		);
 	});
 
+	it("gives every supporter an animal in a random order", async () => {
+		const readAnimals = async (order: () => number) => {
+			vi.spyOn(Math, "random").mockImplementation(order);
+			mountPopup();
+			await settle();
+			vi.restoreAllMocks();
+			element<HTMLButtonElement>("donateBtn").click();
+			return [
+				...element("supportersPanel").querySelectorAll(".side-panel-monogram"),
+			].map(
+				(avatar) =>
+					avatar.querySelector<SVGElement>("svg")?.dataset.animal || "",
+			);
+		};
+		let value = 0;
+		const first = await readAnimals(() => (value += 0.001));
+		const second = await readAnimals(() => (value -= 0.001));
+		const animals = [
+			...element<HTMLTemplateElement>("supporterAnimals").content.children,
+		].map((animal) => (animal as SVGElement).dataset.animal || "");
+		expect(new Set(animals).size).toBe(animals.length);
+		for (const shown of [first, second]) {
+			expect(shown).toHaveLength(loadAllowedChannelHelpers()._SUPPORTERS.length);
+			expect([...shown.slice(0, animals.length)].sort()).toEqual(
+				[...animals].sort(),
+			);
+			expect(shown.every((name) => animals.includes(name))).toBe(true);
+		}
+		expect(first.slice(0, animals.length)).toEqual(animals);
+		expect(second.slice(0, animals.length)).toEqual([...animals].reverse());
+	});
+
 	it("draws the text box focus ring inside its border so it never crowds the Add button", () => {
 		const html = readFileSync(
 			resolve(__dirname, "../src/popup/popup.html"),
