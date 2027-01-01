@@ -79,6 +79,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v58.0.1 - 2027-01-01
+
+- **Popup Width** - The main popup grew wider when you opened Allowed Channels or Supporters. It now always keeps the same size.
+- **Smoother Side Panels** - Allowed Channels and Supporters now fade in when you open them, as they already faded out. The fade is off if your system is set to reduce motion.
+
 ### v58.0.0 - 2027-01-01
 
 - **No Video After a Break** - When the extension reloaded the player after a break and Twitch did not send its list of qualities, the video could stay away for half a minute or longer. After two seconds, the extension now goes on with the list it already had.
@@ -97,10 +102,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Smaller Extension** - The script that runs on Twitch pages is a quarter smaller, so every page has less to load.
 - **Ready Sooner After Installing** - In Chrome, all open Twitch tabs are now set up at the same time. Before, one tab that did not respond held up the others.
 - **Clearer Logs** - Generate Log now shows the reason when a search or a repair step fails, and says when it cannot find Twitch's player on a page. It no longer reports a player reload when the video was only paused and resumed.
-
-### v56.0.3 - 2026-12-31
-
-- **Quality Changes After a Black Screen** - In Firefox, changing the quality during an ad break could stop the video with error #3000 for about 13 seconds. This happened on some channels when the screen had been black earlier in the break. The new quality now plays without the error.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
