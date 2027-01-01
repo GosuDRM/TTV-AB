@@ -79,7 +79,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
-### v58.0.1 - 2027-01-01
+### v59.0.0 - 2027-01-01
 
 - **Popup Width** - The main popup grew wider when you opened Allowed Channels or Supporters. It now always keeps the same size.
 - **Smoother Side Panels** - Allowed Channels and Supporters now fade in when you open them, as they already faded out. The fade is off if your system is set to reduce motion.
