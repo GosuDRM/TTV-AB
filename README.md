@@ -83,6 +83,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 - **Popup Width** - The main popup grew wider when you opened Allowed Channels or Supporters. It now always keeps the same size.
 - **Smoother Side Panels** - Allowed Channels and Supporters now fade in when you open them, as they already faded out. The fade is off if your system is set to reduce motion.
+- **Crown Animation** - The crown in the Supporters panel now drops into place, sways gently and shines every few seconds. It stays still if your system is set to reduce motion.
 
 ### v58.0.0 - 2027-01-01
 
