@@ -1417,6 +1417,13 @@
             }
         }
 
+        .channel-modal .side-panel-close {
+            position: absolute;
+            z-index: 3;
+            top: 8px;
+            right: 8px;
+        }
+
         .channel-modal-header {
             position: relative;
             display: flex;
@@ -1796,13 +1803,17 @@
             font-weight: 700;
             letter-spacing: 0.02em;
             cursor: pointer;
-            box-shadow: 0 4px 16px rgba(145, 70, 255, 0.4);
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            box-shadow: 0 2px 8px rgba(10, 2, 26, 0.45);
+            transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.2s ease;
         }
 
         .channel-modal-visit:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 6px 20px rgba(145, 70, 255, 0.55);
+            filter: brightness(1.18);
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35), 0 0 12px rgba(169, 112, 255, 0.55);
+        }
+
+        .channel-modal-visit:active {
+            transform: scale(0.97);
         }
 
         .channel-modal-visit:focus-visible {
@@ -2427,7 +2438,7 @@
         }
 
         html[data-theme="retro"] .channel-modal-visit:hover {
-            box-shadow: 0 6px 20px rgba(255, 61, 180, 0.45);
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4), 0 0 12px rgba(255, 61, 180, 0.6);
         }
 
         html[data-theme="retro"] .channel-filter,
@@ -3489,13 +3500,14 @@
             color: var(--r-cyan);
         }
 
-        .side-panel.is-closing {
+        .side-panel.is-closing,
+        .channel-modal-overlay.is-closing {
             opacity: 0;
             pointer-events: none;
             transition: opacity 0.2s ease;
         }
 
-        .side-panel.is-closing .side-panel-close {
+        .is-closing .side-panel-close {
             background: #ff5f8f;
             color: #fff;
             animation: side-panel-close-spin 0.2s ease-in forwards;
@@ -3507,7 +3519,7 @@
             box-shadow: 0 0 14px rgba(255, 61, 180, 0.8);
         }
 
-        html[data-theme="retro"] .side-panel.is-closing .side-panel-close {
+        html[data-theme="retro"] .is-closing .side-panel-close {
             background: var(--r-magenta);
             color: #0d0220;
         }
@@ -3528,7 +3540,8 @@
             .allowed-entry,
             .allowed-entry-chevron,
             .side-panel-close,
-            .side-panel.is-closing {
+            .side-panel.is-closing,
+            .channel-modal-overlay.is-closing {
                 transition: none;
             }
 
@@ -3537,7 +3550,7 @@
             .supporters-crown circle,
             .supporters-crown-shine,
             .supporters-crown-glint,
-            .side-panel.is-closing .side-panel-close {
+            .is-closing .side-panel-close {
                 animation: none;
             }
         }
@@ -3954,7 +3967,7 @@
 
     <div class="channel-modal-overlay" id="channelModalOverlay" hidden>
         <div class="channel-modal" role="dialog" aria-modal="true" aria-labelledby="channelModalName">
-            <button type="button" class="log-dialog-close" id="channelModalClose" aria-label="Close">×</button>
+            <button type="button" class="side-panel-close" id="channelModalClose" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
             <div class="channel-modal-header">
                 <div class="channel-modal-monogram" aria-hidden="true">
                     <span id="channelModalMonogram">?</span>

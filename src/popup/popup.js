@@ -2287,29 +2287,29 @@ document.addEventListener("DOMContentLoaded", () => {
         catch { }
         supportersFooter.textContent = getAllowedText("supportersFooter").replace("{version}", version);
     }
-    const sidePanelCloseTimers = new Map();
-    function cancelSidePanelClose(panel) {
-        const timer = sidePanelCloseTimers.get(panel);
+    const animatedCloseTimers = new Map();
+    function cancelAnimatedClose(panel) {
+        const timer = animatedCloseTimers.get(panel);
         if (timer)
             clearTimeout(timer);
-        sidePanelCloseTimers.delete(panel);
+        animatedCloseTimers.delete(panel);
         panel.classList.remove("is-closing");
     }
-    function closeSidePanelAnimated(panel, close) {
-        if (panel.hidden || sidePanelCloseTimers.has(panel))
+    function closeAnimated(panel, close) {
+        if (panel.hidden || animatedCloseTimers.has(panel))
             return;
         if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true) {
             close();
             return;
         }
         panel.classList.add("is-closing");
-        sidePanelCloseTimers.set(panel, setTimeout(() => {
-            cancelSidePanelClose(panel);
+        animatedCloseTimers.set(panel, setTimeout(() => {
+            cancelAnimatedClose(panel);
             close();
         }, 200));
     }
     function setSupportersPanelOpen(open, restoreFocus = true) {
-        cancelSidePanelClose(supportersPanel);
+        cancelAnimatedClose(supportersPanel);
         if (open)
             setAllowedPanelOpen(false, false);
         supportersPanel.hidden = !open;
@@ -2324,7 +2324,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
     function setAllowedPanelOpen(open, restoreFocus = true) {
-        cancelSidePanelClose(allowedChannelsPanel);
+        cancelAnimatedClose(allowedChannelsPanel);
         if (open)
             setSupportersPanelOpen(false, false);
         allowedChannelsPanel.hidden = !open;
@@ -2342,8 +2342,8 @@ document.addEventListener("DOMContentLoaded", () => {
             allowedAddInput.focus();
         }
     }
-    const closeSupportersPanel = () => closeSidePanelAnimated(supportersPanel, () => setSupportersPanelOpen(false));
-    const closeAllowedPanel = () => closeSidePanelAnimated(allowedChannelsPanel, () => setAllowedPanelOpen(false));
+    const closeSupportersPanel = () => closeAnimated(supportersPanel, () => setSupportersPanelOpen(false));
+    const closeAllowedPanel = () => closeAnimated(allowedChannelsPanel, () => setAllowedPanelOpen(false));
     donateButton.addEventListener("click", () => {
         if (donateButton.getAttribute("aria-expanded") === "true") {
             closeSupportersPanel();
@@ -3630,6 +3630,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!safeChannel)
             return;
         stopChannelLiveStatus();
+        cancelAnimatedClose(channelModalOverlay);
         openChannelModalName = safeChannel;
         channelModalOverlay.hidden = false;
         fillChannelModal(safeChannel);
@@ -3639,6 +3640,7 @@ document.addEventListener("DOMContentLoaded", () => {
         channelModalClose.focus();
     }
     function hideChannelModal() {
+        cancelAnimatedClose(channelModalOverlay);
         const opener = channelList.querySelector(`[data-channel="${openChannelModalName}"]`) || statsToggle;
         openChannelModalName = null;
         channelModalOverlay.hidden = true;
@@ -3652,12 +3654,11 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         fillChannelModal(openChannelModalName, false);
     }
-    channelModalClose.addEventListener("click", () => {
-        hideChannelModal();
-    });
+    const closeChannelModal = () => closeAnimated(channelModalOverlay, hideChannelModal);
+    channelModalClose.addEventListener("click", closeChannelModal);
     channelModalOverlay.addEventListener("click", (event) => {
         if (event.target === channelModalOverlay) {
-            hideChannelModal();
+            closeChannelModal();
         }
     });
     channelModalVisit.addEventListener("click", () => {
@@ -4596,9 +4597,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!logDialogOverlay.hidden) {
             hideLogDialog();
         }
-        if (!channelModalOverlay.hidden) {
-            hideChannelModal();
-        }
+        closeChannelModal();
         hideResetStatsDialog();
     });
     autoplayBackupToggle.addEventListener("change", () => {
