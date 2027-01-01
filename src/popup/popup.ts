@@ -2469,11 +2469,23 @@ document.addEventListener("DOMContentLoaded", () => {
 	const channelModalStatusTime = document.getElementById(
 		"channelModalStatusTime",
 	) as HTMLElement | null;
+	const channelModalPlan = document.getElementById(
+		"channelModalPlan",
+	) as HTMLElement | null;
 	const channelModalNext = document.getElementById(
 		"channelModalNext",
 	) as HTMLElement | null;
 	const channelModalNextLabel = document.getElementById(
 		"channelModalNextLabel",
+	) as HTMLElement | null;
+	const channelModalNextIn = document.getElementById(
+		"channelModalNextIn",
+	) as HTMLElement | null;
+	const channelModalDaysLabel = document.getElementById(
+		"channelModalDaysLabel",
+	) as HTMLElement | null;
+	const channelModalDays = document.getElementById(
+		"channelModalDays",
 	) as HTMLElement | null;
 	const channelModalNextValue = document.getElementById(
 		"channelModalNextValue",
@@ -2676,9 +2688,13 @@ document.addEventListener("DOMContentLoaded", () => {
 		channelModalLast,
 		channelModalPulse,
 		channelModalStatusTime,
+		channelModalPlan,
 		channelModalNext,
 		channelModalNextLabel,
 		channelModalNextValue,
+		channelModalNextIn,
+		channelModalDaysLabel,
+		channelModalDays,
 		statsExportButton,
 		statsResetButton,
 		resetStatsOverlay,
@@ -2772,8 +2788,36 @@ document.addEventListener("DOMContentLoaded", () => {
 		for (const character of channel) {
 			hue = (hue * 31 + character.charCodeAt(0)) % 360;
 		}
+		element.dataset.channel = channel;
 		element.textContent = channel.replace(/_/g, "").charAt(0) || "?";
 		element.style.background = `hsl(${hue} 50% 42%)`;
+	}
+
+	function showAllowedAvatars() {
+		if (allowedChannelsPanel.hidden) return;
+		const monograms = [
+			...allowedChannelsPanel.querySelectorAll<HTMLElement>(
+				".side-panel-monogram[data-channel]",
+			),
+		];
+		const channels = monograms.map(({ dataset }) => String(dataset.channel));
+		requestChannelAvatars(channels);
+		for (const [index, channel] of channels.entries()) {
+			const monogram = monograms[index];
+			void getChannelAvatarUrl(channel).then((url) => {
+				if (!url || monogram.dataset.channel !== channel) return;
+				const image = document.createElement("img");
+				const show = () => {
+					if (monogram.dataset.channel === channel) {
+						monogram.replaceChildren(image);
+					}
+				};
+				image.alt = "";
+				image.onload = show;
+				image.src = url;
+				if (image.complete && image.naturalWidth > 0) show();
+			});
+		}
 	}
 
 	function setAllowedError(key: string | null, channel = "") {
@@ -2858,6 +2902,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			items.push(item);
 		}
 		allowedChannelList.replaceChildren(...items);
+		showAllowedAvatars();
 	}
 
 	function refreshAllowedStatus() {
@@ -3054,6 +3099,7 @@ document.addEventListener("DOMContentLoaded", () => {
 			if (restoreFocus) allowedChannelsButton.focus();
 			return;
 		}
+		showAllowedAvatars();
 		if (allowedTab?.channel && !allowedNowToggle.disabled) {
 			allowedNowToggle.focus();
 		} else {
@@ -4157,7 +4203,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
 	const AVATAR_CACHE_KEY = "ttvChannelAvatars";
 	const AVATAR_TTL_MS = 24 * 60 * 60 * 1000;
-	const AVATAR_CACHE_MAX_ENTRIES = 100;
+	const AVATAR_CACHE_MAX_ENTRIES = 600;
+	const AVATAR_REQUEST_MAX_CHANNELS = 100;
 	const AVATAR_FETCH_TIMEOUT_MS = 4000;
 	const TWITCH_GQL_URL = "https://gql.twitch.tv/gql";
 	const TWITCH_PUBLIC_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
@@ -4171,7 +4218,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	const CHANNEL_LIVE_STATUS_REFRESH_MS = 60 * 1000;
 	const MIN_FITTED_VALUE_FONT_PX = 10;
 	const MIN_FITTED_LABEL_FONT_PX = 7;
-	const avatarMemoryCache = new Map<string, string | null>();
+	const avatarLookups = new Map<string, Promise<string | null>>();
 
 	function sanitizeAvatarUrl(value): string | null {
 		return typeof value === "string" && value.startsWith(AVATAR_CDN_PREFIX)
@@ -4222,15 +4269,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
 	let avatarCacheUpdate: Promise<void> = Promise.resolve();
 
-	function storeChannelAvatar(channelName, url) {
+	function storeChannelAvatars(urls: Map<string, string>) {
 		avatarCacheUpdate = avatarCacheUpdate.then(async () => {
 			const cache = await readAvatarCache();
-			cache[channelName] = { url, fetchedAt: Date.now() };
+			for (const [channel, url] of urls) {
+				cache[channel] = { url, fetchedAt: Date.now() };
+			}
 			await writeAvatarCache(cache);
 		});
 	}
 
-	function fetchAvatarFromTwitch(channelName): Promise<string | null> {
+	function fetchAvatarsFromTwitch(
+		channels: string[],
+	): Promise<Map<string, string>> {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(
 			() => controller.abort(),
@@ -4245,40 +4296,69 @@ document.addEventListener("DOMContentLoaded", () => {
 			},
 			body: JSON.stringify({
 				query:
-					"query($login: String!) { user(login: $login) { profileImageURL(width: 150) } }",
-				variables: { login: channelName },
+					"query($logins: [String!]!) { users(logins: $logins) { login profileImageURL(width: 150) } }",
+				variables: { logins: channels },
 			}),
 		})
 			.then((response) => (response.ok ? response.json() : null))
 			.then((payload) => {
-				const data = payload as PlainObject | null;
-				const user = (data?.data as PlainObject | undefined)?.user as
+				const data = (payload as PlainObject | null)?.data as
 					| PlainObject
 					| undefined;
-				return sanitizeAvatarUrl(user?.profileImageURL);
+				const urls = new Map<string, string>();
+				for (const user of Array.isArray(data?.users) ? data.users : []) {
+					const url = sanitizeAvatarUrl(user?.profileImageURL);
+					if (url && channels.includes(user.login)) urls.set(user.login, url);
+				}
+				return urls;
 			})
-			.catch(() => null)
+			.catch(() => new Map<string, string>())
 			.finally(() => clearTimeout(timeoutId));
 	}
 
-	async function getChannelAvatarUrl(channelName): Promise<string | null> {
-		if (avatarMemoryCache.has(channelName)) {
-			return avatarMemoryCache.get(channelName) ?? null;
-		}
+	async function findChannelAvatars(
+		channels: string[],
+	): Promise<Map<string, string>> {
 		const cache = await readAvatarCache();
-		const cached = isPlainObject(cache[channelName])
-			? (cache[channelName] as PlainObject)
-			: null;
-		const cachedUrl = sanitizeAvatarUrl(cached?.url);
-		const cachedAt = normalizeCount(cached?.fetchedAt);
-		if (cachedUrl && Date.now() - cachedAt < AVATAR_TTL_MS) {
-			avatarMemoryCache.set(channelName, cachedUrl);
-			return cachedUrl;
+		const found = new Map<string, string>();
+		const missing: string[] = [];
+		for (const channel of channels) {
+			const cached = isPlainObject(cache[channel]) ? cache[channel] : null;
+			const url = sanitizeAvatarUrl(cached?.url);
+			if (
+				url &&
+				Date.now() - normalizeCount(cached?.fetchedAt) < AVATAR_TTL_MS
+			) {
+				found.set(channel, url);
+			} else {
+				missing.push(channel);
+			}
 		}
-		const fetchedUrl = await fetchAvatarFromTwitch(channelName);
-		avatarMemoryCache.set(channelName, fetchedUrl);
-		if (fetchedUrl) storeChannelAvatar(channelName, fetchedUrl);
-		return fetchedUrl;
+		if (!missing.length) return found;
+		const fetched = await fetchAvatarsFromTwitch(missing);
+		if (fetched.size) storeChannelAvatars(fetched);
+		return new Map([...found, ...fetched]);
+	}
+
+	function requestChannelAvatars(channels: string[]) {
+		const unknown = [...new Set(channels)].filter(
+			(channel) => !avatarLookups.has(channel),
+		);
+		while (unknown.length) {
+			const batch = unknown.splice(0, AVATAR_REQUEST_MAX_CHANNELS);
+			const lookup = findChannelAvatars(batch);
+			for (const channel of batch) {
+				avatarLookups.set(
+					channel,
+					lookup.then((urls) => urls.get(channel) ?? null),
+				);
+			}
+		}
+	}
+
+	function getChannelAvatarUrl(channelName: string): Promise<string | null> {
+		requestChannelAvatars([channelName]);
+		return avatarLookups.get(channelName) ?? Promise.resolve(null);
 	}
 
 	function applyChannelAvatar(channelName) {
@@ -4306,7 +4386,12 @@ document.addEventListener("DOMContentLoaded", () => {
 		lastLiveAt: number;
 		nextStreamAt: number;
 		nextStreamScheduled: boolean;
+		streamedDays: StreamedDay[];
 	};
+
+	type StreamedDay = { at: number; streamed: boolean };
+
+	type Broadcast = { start: number; end: number };
 
 	function readTwitchTimestamp(value) {
 		return normalizeTimestamp(Date.parse(String(value ?? "")));
@@ -4352,7 +4437,8 @@ document.addEventListener("DOMContentLoaded", () => {
 					? schedule.nextSegment
 					: null;
 				const videos = isPlainObject(user.videos) ? user.videos : null;
-				const streamStarts = (Array.isArray(videos?.edges) ? videos.edges : [])
+				const now = Date.now();
+				const broadcasts = (Array.isArray(videos?.edges) ? videos.edges : [])
 					.map((edge) =>
 						isPlainObject(edge) && isPlainObject(edge.node) ? edge.node : null,
 					)
@@ -4361,23 +4447,56 @@ document.addEventListener("DOMContentLoaded", () => {
 							node &&
 							Number(node.lengthSeconds) >= STREAM_PREDICTION_MIN_SECONDS,
 					)
-					.map((node) => readTwitchTimestamp(node.createdAt))
-					.filter((start) => start > 0);
-				const now = Date.now();
+					.map((node): Broadcast => {
+						const start = readTwitchTimestamp(node.createdAt);
+						return { start, end: start + Number(node.lengthSeconds) * 1000 };
+					})
+					.filter(({ start }) => start > 0);
+				const liveSince = readTwitchTimestamp(stream?.createdAt);
 				const scheduledAt = Date.parse(String(nextSegment?.startAt ?? ""));
 				const hasSchedule = Number.isFinite(scheduledAt) && scheduledAt > now;
 				return {
 					isLive: stream !== null,
-					liveSince: readTwitchTimestamp(stream?.createdAt),
+					liveSince,
 					lastLiveAt: readTwitchTimestamp(lastBroadcast?.startedAt),
 					nextStreamAt: hasSchedule
 						? scheduledAt
-						: predictNextStreamAt(streamStarts, now),
+						: predictNextStreamAt(
+								broadcasts.map(({ start }) => start),
+								now,
+							),
 					nextStreamScheduled: hasSchedule,
+					streamedDays:
+						broadcasts.length > 0
+							? getStreamedDays(
+									liveSince > 0
+										? [...broadcasts, { start: liveSince, end: now }]
+										: broadcasts,
+									now,
+								)
+							: [],
 				};
 			})
 			.catch(() => null)
 			.finally(() => clearTimeout(timeoutId));
+	}
+
+	function getStreamedDays(
+		broadcasts: Broadcast[],
+		now: number,
+	): StreamedDay[] {
+		return Array.from({ length: 7 }, (_, index) => {
+			const day = new Date(now);
+			day.setHours(0, 0, 0, 0);
+			day.setDate(day.getDate() - 6 + index);
+			const at = day.getTime();
+			day.setDate(day.getDate() + 1);
+			const until = day.getTime();
+			return {
+				at,
+				streamed: broadcasts.some(({ start, end }) => start < until && end > at),
+			};
+		});
 	}
 
 	function predictNextStreamAt(streamStarts: number[], now: number) {
@@ -4457,14 +4576,14 @@ document.addEventListener("DOMContentLoaded", () => {
 			}).format(date);
 			const when = `${day.charAt(0).toLocaleUpperCase(localeTag)}${day.slice(1)} ${approximate ? "~" : ""}${time}`;
 			const remainingSeconds = Math.floor((timestamp - now) / 1000);
-			if (remainingSeconds <= 0) return when;
+			if (remainingSeconds <= 0) return { when, countdown: "" };
 			const countdown = formatTemplate(
 				String(getTranslations().channelModalNextIn ?? "in {time}"),
 				{ time: formatCountdown(remainingSeconds) },
 			);
-			return `${when} · ${countdown}`;
+			return { when, countdown };
 		} catch {
-			return date.toLocaleString();
+			return { when: date.toLocaleString(), countdown: "" };
 		}
 	}
 
@@ -4475,6 +4594,29 @@ document.addEventListener("DOMContentLoaded", () => {
 		} else if (state === "offline") {
 			channelModalPulse.classList.add("is-offline");
 		}
+	}
+
+	function renderStreamedDays(status: ChannelLiveStatus | null) {
+		const days = status?.streamedDays ?? [];
+		channelModalDays.hidden = days.length === 0;
+		channelModalDaysLabel.hidden = channelModalDays.hidden || !status?.isLive;
+		const formatter = new Intl.DateTimeFormat(getLocaleTag(), {
+			weekday: "short",
+		});
+		channelModalDays.replaceChildren(
+			...days.map(({ at, streamed }) => {
+				const day = document.createElement("span");
+				day.textContent = formatter.format(at);
+				day.classList.toggle("is-streamed", streamed);
+				return day;
+			}),
+		);
+		const streamedNames = days
+			.filter(({ streamed }) => streamed)
+			.map(({ at }) => formatter.format(at));
+		const summary = `${String(getTranslations().last7Days ?? "")}: ${streamedNames.join(", ") || "—"}`;
+		channelModalDays.title = summary;
+		channelModalDays.setAttribute("aria-label", summary);
 	}
 
 	function renderChannelLiveStatus() {
@@ -4491,7 +4633,10 @@ document.addEventListener("DOMContentLoaded", () => {
 		}
 		channelModalStatusTime.hidden = statusTime === "";
 		channelModalStatusTime.textContent = statusTime;
+		renderStreamedDays(status);
 		channelModalNext.hidden = !status || status.isLive;
+		channelModalPlan.hidden =
+			(!status || status.isLive) && !status?.streamedDays.length;
 		if (!status || status.isLive) return;
 		const t = getTranslations();
 		channelModalNextLabel.textContent = String(
@@ -4499,14 +4644,20 @@ document.addEventListener("DOMContentLoaded", () => {
 				? (t.channelModalNextScheduled ?? "Next scheduled stream")
 				: (t.channelModalNext ?? "Likely next stream"),
 		);
-		channelModalNextValue.textContent =
+		const { when, countdown } =
 			status.nextStreamAt > 0
 				? formatNextStream(
 						status.nextStreamAt,
 						!status.nextStreamScheduled,
 						now,
 					)
-				: String(t.channelModalNoSchedule ?? "No regular schedule");
+				: {
+						when: String(t.channelModalNoSchedule ?? "No regular schedule"),
+						countdown: "",
+					};
+		channelModalNextValue.textContent = when;
+		channelModalNextIn.textContent = countdown;
+		channelModalNextIn.hidden = countdown === "";
 	}
 
 	function refreshChannelLiveStatus() {
@@ -4562,14 +4713,6 @@ document.addEventListener("DOMContentLoaded", () => {
 		channelModalName.textContent = channelName;
 		shrinkTextToFit(channelModalName, MIN_FITTED_VALUE_FONT_PX);
 		channelModalName.title = channelName;
-		shrinkTextsToFit(
-			Array.from(
-				channelModalOverlay.querySelectorAll<HTMLElement>(
-					".channel-modal-tile-label",
-				),
-			),
-			MIN_FITTED_LABEL_FONT_PX,
-		);
 		channelModalRank.textContent = formatTemplate(
 			String(t.channelModalRank ?? "#{rank} of {total}"),
 			{
@@ -4589,7 +4732,15 @@ document.addEventListener("DOMContentLoaded", () => {
 			element.textContent = formatter(normalizeCount(value));
 		}
 		shrinkTextsToFit(
-			tileValues.map(([element]) => element),
+			Array.from(
+				channelModalOverlay.querySelectorAll<HTMLElement>(
+					".channel-modal-tile-label",
+				),
+			),
+			MIN_FITTED_LABEL_FONT_PX,
+		);
+		shrinkTextsToFit(
+			[channelModalWatch, channelModalSaved],
 			MIN_FITTED_VALUE_FONT_PX,
 		);
 		for (const [element, value, formatter] of tileValues) {
@@ -4604,14 +4755,14 @@ document.addEventListener("DOMContentLoaded", () => {
 			style: "percent",
 			maximumFractionDigits: 0,
 		}).format(sharePercent / 100);
-		const shareWidth = `${Math.max(sharePercent, entry.ads > 0 ? 2 : 0)}%`;
+		const shareLength = `${Math.max(sharePercent, entry.ads > 0 ? 2 : 0)} 100`;
 		if (animate) {
-			channelModalShareBar.style.width = "0%";
+			channelModalShareBar.style.strokeDasharray = "0 100";
 			requestAnimationFrame(() => {
-				channelModalShareBar.style.width = shareWidth;
+				channelModalShareBar.style.strokeDasharray = shareLength;
 			});
 		} else {
-			channelModalShareBar.style.width = shareWidth;
+			channelModalShareBar.style.strokeDasharray = shareLength;
 		}
 
 		channelModalSince.textContent = formatChannelDate(entry.firstSeen);

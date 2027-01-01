@@ -511,16 +511,15 @@ describe("popup statistics", () => {
 		const monitor = html.match(
 			/<div class="channel-modal-pulse" id="channelModalPulse"[\s\S]*?<\/span>/,
 		)?.[0];
-		expect(monitor).toMatch(/<polyline class="pulse-trace pulse-beat"/);
+		expect(monitor).toMatch(/<path class="pulse-trace pulse-beat"/);
 		expect(monitor).toMatch(/<line class="pulse-trace pulse-flat"/);
-		expect(monitor).toMatch(/<circle class="pulse-flat-dot"/);
 		expect(monitor).toMatch(
 			/<\/div>\s*<span class="channel-modal-offline" data-i18n="channelOffline">Offline<\/span>$/,
 		);
 		const rule = (selector: string) =>
 			html.match(
 				new RegExp(
-					`${selector.replace(/[.+]/g, (c) => `\\${c}`)}\\s*\\{([^}]*)\\}`,
+					`${selector.replace(/[.+()]/g, (c) => `\\${c}`)}\\s*\\{([^}]*)\\}`,
 				),
 			)?.[1] || "";
 		expect(rule(".channel-modal-pulse.is-offline .pulse-beat")).toMatch(
@@ -529,13 +528,15 @@ describe("popup statistics", () => {
 		expect(rule(".channel-modal-pulse.is-offline .pulse-flat")).toMatch(
 			/display:\s*inline;/,
 		);
-		expect(rule(".channel-modal-pulse.is-offline .pulse-flat-dot")).toMatch(
-			/display:\s*inline;/,
-		);
 		expect(rule(".channel-modal-pulse.is-offline .pulse-wave")).toMatch(
 			/animation:\s*none;/,
 		);
 		expect(rule(".channel-modal-live")).toMatch(/display:\s*none;/);
+		for (const state of ["live", "offline"]) {
+			expect(
+				rule(`.channel-modal:has(.channel-modal-pulse.is-${state})`),
+			).toMatch(/--channel-state:\s*#/);
+		}
 		expect(rule(".channel-modal-pulse.is-live ~ .channel-modal-live")).toMatch(
 			/display:\s*flex;/,
 		);
@@ -576,7 +577,6 @@ describe("popup statistics", () => {
 			".channel-modal",
 			".channel-modal-monogram",
 			".channel-modal-rank",
-			".channel-modal-share-bar",
 			".channel-modal-visit",
 		]) {
 			expect(retro).toContain(`html[data-theme="retro"] ${selector} {`);
@@ -759,12 +759,12 @@ describe("popup statistics", () => {
 		vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
 
 		element("channelList").querySelector<HTMLElement>(".channel-item")?.click();
-		expect(element("channelModalShareBar").style.width).toBe("0%");
+		expect(element("channelModalShareBar").style.strokeDasharray).toBe("0 100");
 		updateStatistics(statsWithChannels({ somestreamer: { ads: 5 } }));
 		await settle();
 
 		expect(element("channelModalBreaks").textContent).toBe("5");
-		expect(element("channelModalShareBar").style.width).toBe("50%");
+		expect(element("channelModalShareBar").style.strokeDasharray).toBe("50 100");
 	});
 
 	it("keeps keyboard focus and chart bars across statistic updates", async () => {
@@ -1012,7 +1012,9 @@ describe("popup statistics", () => {
 		const label = (id: string) =>
 			element(id).parentElement?.querySelector("[data-i18n]")?.textContent;
 		expect(label("adsBlockedCount")).toBe("Ad Breaks Blocked");
-		expect(label("channelModalAds")).toBe("Ads Blocked");
+		expect(
+			element("channelModalAds").nextElementSibling?.textContent,
+		).toContain("Ads Blocked");
 	});
 
 	it("keeps the reset dialog open until the background answers", async () => {
@@ -1359,13 +1361,14 @@ describe("popup statistics", () => {
 			secondstreamer: { ads: 4 },
 		});
 		vi.spyOn(window, "fetch").mockImplementation(async (_url, init) => {
-			const login = JSON.parse(String(init?.body)).variables.login;
+			const { logins = [] } = JSON.parse(String(init?.body)).variables;
 			return new Response(
 				JSON.stringify({
 					data: {
-						user: {
+						users: logins.map((login: string) => ({
+							login,
 							profileImageURL: `https://static-cdn.jtvnw.net/${login}.png`,
-						},
+						})),
 					},
 				}),
 			);
@@ -1442,6 +1445,78 @@ describe("popup statistics", () => {
 		return statusRequests;
 	}
 
+	function nextStreamText() {
+		const countdown = element("channelModalNextIn");
+		const when = element("channelModalNextValue").textContent;
+		expect(countdown.hidden).toBe(countdown.textContent === "");
+		return countdown.hidden ? when : `${when} · ${countdown.textContent}`;
+	}
+
+	function streamedDays() {
+		return [...element("channelModalDays").children]
+			.filter((day) => day.classList.contains("is-streamed"))
+			.map((day) => day.textContent);
+	}
+
+	it("marks the days of the last week with a stream", async () => {
+		try {
+			await openPredictedChannel(new Date(2026, 11, 17, 10, 0), broadcastsAt(
+				new Date(2026, 11, 16, 22, 0),
+				new Date(2026, 11, 14, 9, 0),
+				[new Date(2026, 11, 13, 9, 0), 300],
+				[new Date(2026, 11, 10, 20, 0), 3600],
+			));
+			const weekday = (day: number) =>
+				new Intl.DateTimeFormat("en", { weekday: "short" }).format(
+					new Date(2026, 11, day),
+				);
+			expect(element("channelModalPlan").hidden).toBe(false);
+			expect(element("channelModalDaysLabel").hidden).toBe(true);
+			expect(
+				[...element("channelModalDays").children].map((day) => day.textContent),
+			).toEqual([11, 12, 13, 14, 15, 16, 17].map(weekday));
+			expect(streamedDays()).toEqual([14, 16, 17].map(weekday));
+			expect(element("channelModalDays").getAttribute("aria-label")).toBe(
+				`Last 7 Days: ${[14, 16, 17].map(weekday).join(", ")}`,
+			);
+
+			element("channelModalClose").click();
+			mockChannelStatus({ stream: null, lastBroadcast: null });
+			await openChannel("somestreamer");
+			expect(element("channelModalDays").hidden).toBe(true);
+			expect(element("channelModalPlan").hidden).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the week of a live channel and counts the running stream", async () => {
+		try {
+			const user = {
+				stream: {
+					id: "1",
+					createdAt: new Date(2026, 11, 17, 7, 0).toISOString(),
+				},
+				lastBroadcast: null,
+			};
+			await openStatusChannel(new Date(2026, 11, 17, 10, 0), {
+				...user,
+				videos: broadcastsAt(new Date(2026, 11, 15, 9, 0)),
+			});
+			expect(element("channelModalNext").hidden).toBe(true);
+			expect(element("channelModalPlan").hidden).toBe(false);
+			expect(element("channelModalDaysLabel").hidden).toBe(false);
+			expect(streamedDays()).toHaveLength(2);
+
+			element("channelModalClose").click();
+			mockChannelStatus(user);
+			await openChannel("somestreamer");
+			expect(element("channelModalPlan").hidden).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	function openPredictedChannel(now: Date, videos: unknown) {
 		return openStatusChannel(now, {
 			stream: null,
@@ -1460,7 +1535,7 @@ describe("popup statistics", () => {
 			expect(element("channelModalNextLabel").textContent).toBe(
 				"Likely next stream",
 			);
-			expect(element("channelModalNextValue").textContent).toBe(
+			expect(nextStreamText()).toBe(
 				`Today ~${localTime(20, 15)} · in 10h 15m`,
 			);
 
@@ -1482,7 +1557,7 @@ describe("popup statistics", () => {
 					new Date(2026, 11, 14, 17, 0),
 				),
 			);
-			expect(element("channelModalNextValue").textContent).toBe(
+			expect(nextStreamText()).toBe(
 				`Tomorrow ~${localTime(16, 30)} · in 24h 30m`,
 			);
 		} finally {
@@ -1510,7 +1585,7 @@ describe("popup statistics", () => {
 				element("channelModalPulse").classList.contains("is-offline"),
 			).toBe(true);
 			expect(element("channelModalNext").hidden).toBe(false);
-			expect(element("channelModalNextValue").textContent).toBe(
+			expect(nextStreamText()).toBe(
 				"No regular schedule",
 			);
 		} finally {
@@ -1535,7 +1610,7 @@ describe("popup statistics", () => {
 			expect(element("channelModalNextLabel").textContent).toBe(
 				"Next scheduled stream",
 			);
-			expect(element("channelModalNextValue").textContent).toBe(
+			expect(nextStreamText()).toBe(
 				`${weekday} ${localTime(19, 0)} · in 3d 9h`,
 			);
 			element("channelModalClose").click();
@@ -1569,7 +1644,7 @@ describe("popup statistics", () => {
 				["setInterval", "clearInterval"],
 			);
 			expect(statusRequests).toEqual(["somestreamer"]);
-			expect(element("channelModalNextValue").textContent).toBe(
+			expect(nextStreamText()).toBe(
 				`Today ~${localTime(20, 15)} · in 10h 15m`,
 			);
 
@@ -1655,10 +1730,8 @@ describe("popup statistics", () => {
 		await settle();
 		await openChannel("somestreamer");
 
-		const values = ["channelModalAds", "channelModalWatch"].map(element);
-		expect(values[1].textContent).toBe("236h 47m");
-		expect(values[1].style.fontSize).toBe("12.5px");
-		expect(values[0].style.fontSize).toBe("12.5px");
+		expect(element("channelModalWatch").textContent).toBe("236h 47m");
+		expect(element("channelModalWatch").style.fontSize).toBe("12.5px");
 		expect(element("channelModalSaved").style.fontSize).toBe("12.5px");
 		const labels = Array.from(
 			document.querySelectorAll<HTMLElement>(".channel-modal-tile-label"),

@@ -643,6 +643,151 @@ describe("popup side panels", () => {
 		expect(document.activeElement).toBe(button);
 	});
 
+	describe("channel images", () => {
+		const imageUrl = (login: string) =>
+			`https://static-cdn.jtvnw.net/${login}.png`;
+		let requestedLogins: string[][];
+
+		beforeEach(() => {
+			requestedLogins = [];
+			vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+				if (url !== "https://gql.twitch.tv/gql") {
+					return new Response("{}", { status: 503 });
+				}
+				const { logins } = JSON.parse(String(init?.body)).variables;
+				requestedLogins.push(logins);
+				return new Response(
+					JSON.stringify({
+						data: {
+							users: logins.map((login: string) =>
+								login === "renamed"
+									? null
+									: {
+											login,
+											profileImageURL:
+												login === "foreign"
+													? "https://example.com/foreign.png"
+													: imageUrl(login),
+										},
+							),
+						},
+					}),
+				);
+			});
+		});
+
+		const markImagesLoaded = () => {
+			vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(
+				true,
+			);
+			vi.spyOn(
+				HTMLImageElement.prototype,
+				"naturalWidth",
+				"get",
+			).mockReturnValue(150);
+		};
+		const openPanel = async () => {
+			mountPopup();
+			await settle();
+			expect(requestedLogins).toEqual([]);
+			element("allowedChannelsButton").click();
+			await settle();
+		};
+		const listedImages = () =>
+			[
+				...element("allowedChannelList").querySelectorAll(
+					".side-panel-monogram",
+				),
+			].map(
+				(monogram) =>
+					monogram.querySelector("img")?.getAttribute("src") ||
+					monogram.textContent,
+			);
+
+		it("asks for all of them at once, only while the panel is open", async () => {
+			markImagesLoaded();
+			storageData.ttvAdsAllowedChannels = [
+				"another",
+				"foreign",
+				"renamed",
+				"supportme",
+			];
+			await openPanel();
+
+			expect(requestedLogins).toEqual([
+				["supportme", "another", "foreign", "renamed"],
+			]);
+			expect(
+				element("allowedNowMonogram").querySelector("img")?.getAttribute("src"),
+			).toBe(imageUrl("supportme"));
+			expect(listedImages()).toEqual([
+				imageUrl("another"),
+				"f",
+				"r",
+				imageUrl("supportme"),
+			]);
+
+			const channels = ["another", "newcomer", "supportme"];
+			storageData.ttvAdsAllowedChannels = channels;
+			emitStorageChange({ ttvAdsAllowedChannels: { newValue: channels } });
+			await settle();
+			expect(requestedLogins.slice(1)).toEqual([["newcomer"]]);
+			expect(listedImages()).toEqual(channels.map(imageUrl));
+		});
+
+		it("splits a long list into requests Twitch accepts", async () => {
+			storageData.ttvAdsAllowedChannels = Array.from(
+				{ length: 230 },
+				(_, index) => `channel${index}`,
+			);
+			await openPanel();
+			expect(requestedLogins.map(({ length }) => length)).toEqual([
+				100, 100, 31,
+			]);
+			expect(Object.keys(storageData.ttvChannelAvatars as object)).toHaveLength(
+				231,
+			);
+		});
+
+		it("asks for a known image again only after a day", async () => {
+			markImagesLoaded();
+			const hour = 60 * 60 * 1000;
+			storageData.ttvAdsAllowedChannels = ["fresh", "older"];
+			storageData.ttvChannelAvatars = {
+				fresh: { url: imageUrl("saved"), fetchedAt: Date.now() - 23 * hour },
+				older: { url: imageUrl("saved"), fetchedAt: Date.now() - 25 * hour },
+			};
+			await openPanel();
+			expect(requestedLogins).toEqual([["supportme", "older"]]);
+			expect(listedImages()).toEqual([imageUrl("saved"), imageUrl("older")]);
+		});
+
+		it("keeps the letter until the image of the channel shown has loaded", async () => {
+			const images: HTMLImageElement[] = [];
+			const createElement = document.createElement.bind(document);
+			vi.spyOn(document, "createElement").mockImplementation(
+				(name: string, options?: ElementCreationOptions) => {
+					const created = createElement(name, options);
+					if (created instanceof HTMLImageElement) images.push(created);
+					return created;
+				},
+			);
+			await openPanel();
+			const monogram = element("allowedNowMonogram");
+			expect(images.map(({ src }) => src)).toEqual([imageUrl("supportme")]);
+			expect(monogram.textContent).toBe("s");
+
+			monogram.dataset.channel = "another";
+			images[0].dispatchEvent(new Event("load"));
+			expect(monogram.textContent).toBe("s");
+
+			monogram.dataset.channel = "supportme";
+			images[0].dispatchEvent(new Event("load"));
+			expect(monogram.firstElementChild).toBe(images[0]);
+			expect(monogram.textContent).toBe("");
+		});
+	});
+
 	it("ignores the initial allowed list after onChanged", async () => {
 		const loc = chrome.storage.local;
 		const get = loc.get;

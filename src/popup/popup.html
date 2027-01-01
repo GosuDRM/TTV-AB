@@ -1001,11 +1001,17 @@
             opacity: 1;
         }
 
-        .stats-content {
+        .stats-content,
+        .channel-modal {
             --stats-card: #1f2140;
             --stats-line: rgba(145, 70, 255, 0.24);
             --stats-accent: #bf94ff;
             --stats-dim: #9a93b3;
+            --stats-from: #772CE8;
+            --stats-to: #b380ff;
+        }
+
+        .stats-content {
             --stats-share: rgba(145, 70, 255, 0.26);
             --stats-radius: 9px;
             background: rgba(255, 255, 255, 0.03);
@@ -1439,7 +1445,7 @@
             width: 0;
             height: 100%;
             border-radius: inherit;
-            background: linear-gradient(90deg, #772CE8, #b380ff);
+            background: linear-gradient(90deg, var(--stats-from), var(--stats-to));
             transition: width 0.3s ease;
         }
 
@@ -1547,10 +1553,11 @@
         }
 
         .channel-modal {
+            --channel-state: #6b7280;
             position: relative;
+            overflow: hidden;
             width: 100%;
             max-width: 252px;
-            padding: 16px;
             border-radius: 12px;
             border: 1px solid rgba(145, 70, 255, 0.35);
             background: linear-gradient(135deg, #1f1f3a 0%, #16213e 100%);
@@ -1578,30 +1585,40 @@
             right: 8px;
         }
 
+        .channel-modal:has(.channel-modal-pulse.is-live) {
+            --channel-state: #35f06a;
+        }
+
+        .channel-modal:has(.channel-modal-pulse.is-offline) {
+            --channel-state: #ff4d57;
+        }
+
         .channel-modal-header {
             position: relative;
             display: flex;
             align-items: center;
             gap: 10px;
-            margin-bottom: 10px;
-            padding-right: 26px;
+            padding: 14px 14px 24px 12px;
+            background: radial-gradient(120% 140% at 0 0, var(--channel-glow, rgba(145, 70, 255, 0.4)), transparent 65%);
         }
 
         .channel-modal-monogram {
             position: relative;
             overflow: hidden;
             flex-shrink: 0;
-            width: 34px;
-            height: 34px;
+            width: 44px;
+            height: 44px;
+            margin: 5px;
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 9px;
+            border-radius: 50%;
             background: linear-gradient(135deg, #9146FF 0%, #772CE8 100%);
             color: #fff;
-            font-size: 16px;
+            font-size: 20px;
             font-weight: 800;
-            box-shadow: 0 0 14px rgba(145, 70, 255, 0.5);
+            box-shadow: 0 0 0 2px #17132e, 0 0 0 5px var(--channel-state), 0 0 16px 3px var(--channel-state);
+            transition: box-shadow 0.45s ease;
         }
 
         .channel-modal-avatar {
@@ -1610,7 +1627,6 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            border-radius: 9px;
         }
 
         .channel-modal-avatar[hidden] {
@@ -1623,9 +1639,10 @@
         }
 
         .channel-modal-name {
-            font-size: 14px;
-            font-weight: 700;
-            line-height: 18px;
+            margin-right: 26px;
+            font-size: 16px;
+            font-weight: 800;
+            line-height: 20px;
             color: #fff;
             white-space: nowrap;
             overflow: hidden;
@@ -1645,47 +1662,38 @@
         }
 
         .channel-modal-status {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) 84px;
+            display: flex;
             align-items: center;
-            column-gap: 8px;
-            row-gap: 4px;
-            margin-bottom: 10px;
+            gap: 4px;
+            height: 12px;
+            margin-top: 6px;
+            line-height: 12px;
+            white-space: nowrap;
         }
 
         .channel-modal-pulse {
-            grid-column: 2;
-            grid-row: 1 / span 2;
-            width: 84px;
-            height: 30px;
+            position: absolute;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            height: 24px;
             overflow: hidden;
             pointer-events: none;
-            color: #6b7280;
-            -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
-            mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+            color: var(--channel-state);
             transition: color 0.45s ease;
-        }
-
-        .channel-modal-pulse.is-live {
-            color: #35f06a;
-        }
-
-        .channel-modal-pulse.is-offline {
-            color: #ff4d57;
         }
 
         .channel-modal-pulse svg {
             display: block;
             width: 200%;
             height: 100%;
-            animation: channel-pulse-scroll 1.5s linear infinite;
+            animation: channel-pulse-scroll 4.5s linear infinite;
         }
 
         .channel-modal-pulse .pulse-trace {
             fill: none;
             stroke: currentColor;
-            stroke-width: 2;
-            stroke-linecap: round;
+            stroke-width: 1.6;
             stroke-linejoin: round;
             filter: drop-shadow(0 0 3px currentColor);
         }
@@ -1707,26 +1715,11 @@
         }
 
         .channel-modal-pulse .pulse-flat,
-        .channel-modal-pulse .pulse-flat-dot {
-            display: none;
-        }
-
-        .channel-modal-pulse .pulse-flat-dot {
-            fill: currentColor;
-            filter: drop-shadow(0 0 4px currentColor);
-        }
-
         .channel-modal-pulse.is-offline .pulse-beat {
             display: none;
         }
 
         .channel-modal-pulse.is-offline .pulse-flat {
-            display: inline;
-            stroke-width: 1.5;
-            opacity: 0.85;
-        }
-
-        .channel-modal-pulse.is-offline .pulse-flat-dot {
             display: inline;
         }
 
@@ -1736,30 +1729,13 @@
 
         .channel-modal-offline,
         .channel-modal-live {
-            grid-column: 1;
-            grid-row: 1;
+            flex: none;
             display: none;
-            align-items: center;
-            gap: 5px;
-            min-width: 0;
-            color: #ff7a82;
+            color: #ff8d94;
             font-size: 10px;
             font-weight: 700;
-            letter-spacing: 0.08em;
-            line-height: 1.1;
+            letter-spacing: 0.05em;
             text-transform: uppercase;
-            white-space: nowrap;
-        }
-
-        .channel-modal-offline::before,
-        .channel-modal-live::before {
-            content: "";
-            width: 5px;
-            height: 5px;
-            flex: none;
-            border-radius: 50%;
-            background: #ff4d57;
-            box-shadow: 0 0 6px #ff4d57;
         }
 
         .channel-modal-pulse.is-offline + .channel-modal-offline {
@@ -1770,65 +1746,67 @@
             color: #7dffa6;
         }
 
-        .channel-modal-live::before {
-            background: #35f06a;
-            box-shadow: 0 0 6px #35f06a;
-        }
-
         .channel-modal-pulse.is-live ~ .channel-modal-live {
             display: flex;
         }
 
         .channel-modal-status-time {
-            grid-column: 1;
-            grid-row: 2;
             min-width: 0;
-            padding-left: 10px;
-            color: rgba(255, 255, 255, 0.6);
+            color: rgba(255, 255, 255, 0.65);
             font-size: 10px;
             font-weight: 600;
-            line-height: 1.1;
-            white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        .channel-modal-status-time::before {
+            content: "· ";
         }
 
         .channel-modal-status-time[hidden] {
             display: none;
         }
 
+        .channel-modal-body {
+            display: grid;
+            gap: 7px;
+            padding: 8px 12px 12px;
+        }
+
+        .channel-modal-card {
+            min-width: 0;
+            padding: 8px 10px;
+            border: 1px solid var(--stats-line);
+            border-radius: 9px;
+            background: var(--stats-card);
+            animation: channel-tile-in 0.35s ease 0.05s backwards;
+        }
+
+        .channel-modal-card[hidden],
+        .channel-modal-next[hidden],
+        .channel-modal-next-in[hidden],
+        .channel-modal-days[hidden],
+        .channel-modal-days-label[hidden] {
+            display: none;
+        }
+
         .channel-modal-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 6px;
-            margin-bottom: 10px;
+            gap: 7px;
         }
 
-        .channel-modal-tile {
+        .channel-modal-grid .channel-modal-card {
             display: flex;
             flex-direction: column;
-            min-width: 0;
-            padding: 8px 7px;
-            border-radius: 9px;
-            border: 1px solid rgba(145, 70, 255, 0.22);
-            background: rgba(145, 70, 255, 0.08);
-            opacity: 0;
-            animation: channel-tile-in 0.35s ease forwards;
-        }
-
-        .channel-modal-tile:nth-child(1) {
-            animation-delay: 0.05s;
-        }
-
-        .channel-modal-tile:nth-child(2) {
             animation-delay: 0.12s;
         }
 
-        .channel-modal-tile:nth-child(3) {
+        .channel-modal-dates {
             animation-delay: 0.19s;
         }
 
-        .channel-modal-tile:nth-child(4) {
+        .channel-modal-plan {
             animation-delay: 0.26s;
         }
 
@@ -1844,19 +1822,24 @@
             }
         }
 
+        .channel-modal-tile-label,
+        .channel-modal-date-label,
+        .channel-modal-days-label {
+            font-size: 10px;
+            line-height: 1.2;
+            color: var(--stats-dim);
+            text-wrap: balance;
+        }
+
         .channel-modal-tile-label {
             display: flex;
-            gap: 3px;
-            font-size: 9px;
-            text-transform: uppercase;
-            line-height: 1.25;
-            color: #888;
-            margin-bottom: 3px;
-            text-wrap: balance;
+            align-items: center;
+            gap: 4px;
         }
 
         .channel-modal-tile-value {
             margin-top: auto;
+            padding-top: 2px;
             font-size: 14px;
             font-weight: 700;
             line-height: 18px;
@@ -1866,87 +1849,200 @@
             text-overflow: ellipsis;
         }
 
-        .channel-modal-share {
-            margin-bottom: 10px;
-        }
-
-        .channel-modal-share-row {
+        .channel-modal-hero {
             display: flex;
-            justify-content: space-between;
-            align-items: baseline;
-            margin-bottom: 4px;
+            align-items: center;
+            gap: 12px;
         }
 
-        .channel-modal-share-label {
-            font-size: 9px;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            line-height: 1.25;
-            color: #888;
-            text-wrap: balance;
+        .channel-modal-ring {
+            position: relative;
+            flex: none;
+            width: 62px;
+            height: 62px;
+        }
+
+        .channel-modal-ring svg {
+            display: block;
+            transform: rotate(-90deg);
+        }
+
+        .channel-modal-ring circle {
+            fill: none;
+            stroke: rgba(255, 255, 255, 0.08);
+            stroke-width: 7;
+        }
+
+        .channel-modal-ring .channel-modal-share-bar {
+            stroke: url("#channelModalRingColors");
+            stroke-dasharray: 0 100;
+            stroke-linecap: round;
+            transition: stroke-dasharray 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .channel-modal-ring stop {
+            stop-color: var(--stats-to);
+        }
+
+        .channel-modal-ring stop:last-child {
+            stop-color: var(--stats-from);
         }
 
         .channel-modal-share-pct {
-            font-size: 11px;
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            font-size: 14px;
             font-weight: 700;
-            color: #bf94ff;
+            color: #fff;
         }
 
-        .channel-modal-share-track {
-            height: 5px;
-            border-radius: 999px;
-            background: rgba(145, 70, 255, 0.15);
-            overflow: hidden;
-        }
-
-        .channel-modal-share-bar {
-            height: 100%;
-            width: 0%;
-            border-radius: 999px;
-            background: linear-gradient(90deg, #772CE8, #9146FF);
-            transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
-        }
-
-        .channel-modal-dates {
-            display: flex;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 12px;
-        }
-
-        .channel-modal-date {
+        .channel-modal-counts {
             flex: 1;
             min-width: 0;
-            display: flex;
-            flex-direction: column;
-            justify-content: flex-end;
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: center;
+            gap: 5px 7px;
         }
 
-        .channel-modal-date-label {
-            font-size: 9px;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            line-height: 1.25;
-            color: #888;
-            margin-bottom: 2px;
+        .channel-modal-share-label {
+            grid-column: 1 / -1;
+            font-size: 10px;
+            line-height: 1.2;
+            color: var(--stats-accent);
             text-wrap: balance;
         }
 
+        .channel-modal-count {
+            font-size: 17px;
+            font-weight: 700;
+            line-height: 20px;
+            color: #fff;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .channel-modal-dates {
+            position: relative;
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            padding-top: 23px;
+        }
+
+        .channel-modal-dates::before {
+            content: "";
+            position: absolute;
+            top: 13px;
+            right: 14px;
+            left: 14px;
+            height: 2px;
+            background: linear-gradient(90deg, var(--stats-from), var(--stats-to));
+        }
+
+        .channel-modal-date {
+            position: relative;
+            min-width: min-content;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .channel-modal-date:last-child {
+            text-align: right;
+        }
+
+        .channel-modal-date::before {
+            content: "";
+            position: absolute;
+            top: -14px;
+            left: 0;
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: var(--stats-from);
+            box-shadow: 0 0 0 2px var(--stats-card);
+        }
+
+        .channel-modal-date:last-child::before {
+            right: 0;
+            left: auto;
+            background: var(--stats-to);
+            box-shadow: 0 0 0 2px var(--stats-card), 0 0 8px var(--stats-to);
+        }
+
         .channel-modal-date-value {
+            margin-top: auto;
+            padding-top: 1px;
             font-size: 11px;
-            font-weight: 600;
-            color: #ddd;
+            font-weight: 700;
+            line-height: 15px;
             white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            color: #e6e0f5;
         }
 
         .channel-modal-next {
-            margin: -4px 0 12px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 4px 6px;
+        }
+
+        .channel-modal-next .channel-modal-date-value {
+            font-size: 12px;
+            color: #fff;
+        }
+
+        .channel-modal-next-in {
+            flex: none;
+            padding: 2px 8px;
+            border: 1px solid var(--stats-line);
+            border-radius: 999px;
+            background: rgba(145, 70, 255, 0.14);
+            color: var(--stats-accent);
+            font-size: 10px;
+            font-weight: 700;
+        }
+
+        .channel-modal-days {
+            display: flex;
+            gap: 4px;
+            margin-top: 7px;
+        }
+
+        .channel-modal-days span {
+            flex: 1;
+            min-width: 0;
+            text-align: center;
+            font-size: 9px;
+            line-height: 11px;
+            color: var(--stats-dim);
+        }
+
+        .channel-modal-days span::before {
+            content: "";
+            display: block;
+            height: 6px;
+            margin-bottom: 3px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.09);
+        }
+
+        .channel-modal-days .is-streamed::before {
+            background: linear-gradient(90deg, var(--stats-from), var(--stats-to));
+        }
+
+        .channel-modal-days span:last-child {
+            color: var(--stats-accent);
+            font-weight: 700;
         }
 
         .channel-modal-visit {
-            display: block;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
             width: 100%;
             padding: 9px 12px;
             border-radius: 9px;
@@ -1959,6 +2055,21 @@
             cursor: pointer;
             box-shadow: 0 2px 8px rgba(10, 2, 26, 0.45);
             transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.2s ease;
+        }
+
+        .channel-modal-visit svg {
+            width: 10px;
+            height: 10px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            transition: translate 0.2s ease;
+        }
+
+        .channel-modal-visit:hover svg {
+            translate: 1px -1px;
         }
 
         .channel-modal-visit:hover {
@@ -1995,17 +2106,18 @@
         @media (prefers-reduced-motion: reduce) {
 
             .channel-modal,
-            .channel-modal-tile {
+            .channel-modal-grid .channel-modal-card,
+            .channel-modal-card {
                 animation: none;
-                opacity: 1;
             }
 
-            .channel-modal-share-bar {
+            .channel-modal-ring .channel-modal-share-bar {
                 transition: none;
             }
 
             .channel-item-clickable,
-            .channel-modal-visit {
+            .channel-modal-visit,
+            .channel-modal-visit svg {
                 transition: none;
             }
         }
@@ -2480,11 +2592,17 @@
             color: var(--r-cyan);
         }
 
-        html[data-theme="retro"] .stats-content {
+        html[data-theme="retro"] .stats-content,
+        html[data-theme="retro"] .channel-modal {
             --stats-card: #17092f;
             --stats-line: rgba(145, 70, 255, 0.45);
             --stats-accent: var(--r-cyan);
             --stats-dim: #a596cf;
+            --stats-from: var(--r-magenta);
+            --stats-to: var(--r-cyan);
+        }
+
+        html[data-theme="retro"] .stats-content {
             --stats-share: rgba(47, 240, 230, 0.2);
             --stats-radius: 0px;
             background: rgba(13, 2, 32, 0.4);
@@ -2527,6 +2645,7 @@
         }
 
         html[data-theme="retro"] .channel-modal {
+            --channel-glow: rgba(255, 61, 180, 0.36);
             border-color: rgba(145, 70, 255, 0.45);
             background: linear-gradient(165deg, #1d0d3d 0%, #140530 60%, #1a0a38 100%);
             box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 22px rgba(145, 70, 255, 0.25);
@@ -2540,24 +2659,6 @@
             border-color: rgba(47, 240, 230, 0.35);
             background: rgba(47, 240, 230, 0.08);
             color: #7df3ec;
-        }
-
-        html[data-theme="retro"] .channel-modal-tile-label,
-        html[data-theme="retro"] .channel-modal-share-label,
-        html[data-theme="retro"] .channel-modal-date-label {
-            color: #9d8cc9;
-        }
-
-        html[data-theme="retro"] .channel-modal-share-pct {
-            color: #7df3ec;
-        }
-
-        html[data-theme="retro"] .channel-modal-share-bar {
-            background: linear-gradient(90deg, var(--r-magenta), #9146FF, var(--r-cyan));
-        }
-
-        html[data-theme="retro"] .channel-modal-date-value {
-            color: #d9ccff;
         }
 
         html[data-theme="retro"] .channel-modal-visit {
@@ -2607,10 +2708,6 @@
 
         html[data-theme="retro"] .achievement-badge.is-next {
             border: 2px solid var(--r-magenta);
-        }
-
-        html[data-theme="retro"] .next-achievement-bar {
-            background: linear-gradient(90deg, var(--r-magenta), var(--r-cyan));
         }
 
         html[data-theme="retro"] .report-bug {
@@ -3054,6 +3151,7 @@
             width: 32px;
             height: 32px;
             flex: none;
+            overflow: hidden;
             display: grid;
             place-items: center;
             border-radius: 50%;
@@ -3061,6 +3159,13 @@
             font-weight: 700;
             color: #fff;
             text-transform: uppercase;
+        }
+
+        .side-panel-monogram img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
         }
 
         .allowed-list .side-panel-monogram {
@@ -3421,10 +3526,6 @@
 
         .supporters-list {
             list-style: none;
-        }
-
-        .supporters-panel .side-panel-monogram {
-            overflow: hidden;
         }
 
         .supporters-panel .side-panel-monogram svg {
@@ -4115,67 +4216,75 @@
                 <div class="channel-modal-titles">
                     <div class="channel-modal-name" id="channelModalName">channel</div>
                     <span class="channel-modal-rank" id="channelModalRank">#1</span>
+                    <div class="channel-modal-status">
+                        <div class="channel-modal-pulse" id="channelModalPulse" aria-hidden="true">
+                            <svg class="pulse-wave" viewBox="0 0 504 24" preserveAspectRatio="none">
+                                <path class="pulse-trace pulse-beat"
+                                    d="M0 14h12l4-3 4 3h8l2 2 3-12 3 18 3-8 6-5 6 5h33h12l4-3 4 3h8l2 2 3-12 3 18 3-8 6-5 6 5h33h12l4-3 4 3h8l2 2 3-12 3 18 3-8 6-5 6 5h33h12l4-3 4 3h8l2 2 3-12 3 18 3-8 6-5 6 5h33h12l4-3 4 3h8l2 2 3-12 3 18 3-8 6-5 6 5h33h12l4-3 4 3h8l2 2 3-12 3 18 3-8 6-5 6 5h33" />
+                                <line class="pulse-trace pulse-flat" x1="0" y1="14" x2="504" y2="14" />
+                            </svg>
+                        </div>
+                        <span class="channel-modal-offline" data-i18n="channelOffline">Offline</span>
+                        <span class="channel-modal-live" data-i18n="channelLive">Live</span>
+                        <span class="channel-modal-status-time" id="channelModalStatusTime" hidden></span>
+                    </div>
                 </div>
             </div>
-            <div class="channel-modal-status">
-                <div class="channel-modal-pulse" id="channelModalPulse" aria-hidden="true">
-                    <svg class="pulse-wave" viewBox="0 0 168 30" preserveAspectRatio="none">
-                        <polyline class="pulse-trace pulse-beat"
-                            points="0,15 12,15 16,12 20,15 28,15 30,18 33,3 36,24 39,15 45,10 51,15 84,15 96,15 100,12 104,15 112,15 114,18 117,3 120,24 123,15 129,10 135,15 168,15" />
-                        <line class="pulse-trace pulse-flat" x1="26" y1="15" x2="66" y2="15" />
-                        <circle class="pulse-flat-dot" cx="69" cy="15" r="2.6" />
-                    </svg>
+            <div class="channel-modal-body">
+                <div class="channel-modal-card channel-modal-hero">
+                    <div class="channel-modal-ring">
+                        <svg viewBox="0 0 39 39" aria-hidden="true">
+                            <linearGradient id="channelModalRingColors">
+                                <stop offset="0" />
+                                <stop offset="1" />
+                            </linearGradient>
+                            <circle cx="19.5" cy="19.5" r="15.9" />
+                            <circle class="channel-modal-share-bar" id="channelModalShareBar" cx="19.5" cy="19.5" r="15.9" pathLength="100" />
+                        </svg>
+                        <span class="channel-modal-share-pct" id="channelModalSharePct">0%</span>
+                    </div>
+                    <div class="channel-modal-counts">
+                        <div class="channel-modal-share-label" data-i18n="channelModalShare">Share of all blocks</div>
+                        <span class="channel-modal-count" id="channelModalAds">0</span>
+                        <div class="channel-modal-tile-label">🛡️ <span data-i18n="adsBlocked">Ads Blocked</span></div>
+                        <span class="channel-modal-count" id="channelModalBreaks">0</span>
+                        <div class="channel-modal-tile-label">📦 <span data-i18n="channelModalBreaks">Ad breaks survived</span></div>
+                    </div>
                 </div>
-                <span class="channel-modal-offline" data-i18n="channelOffline">Offline</span>
-                <span class="channel-modal-live" data-i18n="channelLive">Live</span>
-                <span class="channel-modal-status-time" id="channelModalStatusTime" hidden></span>
+                <div class="channel-modal-grid">
+                    <div class="channel-modal-card">
+                        <div class="channel-modal-tile-label">📺 <span data-i18n="channelModalWatch">Watch time</span></div>
+                        <div class="channel-modal-tile-value" id="channelModalWatch">0s</div>
+                    </div>
+                    <div class="channel-modal-card">
+                        <div class="channel-modal-tile-label">⏱️ <span data-i18n="timeSaved">Time Saved</span></div>
+                        <div class="channel-modal-tile-value" id="channelModalSaved">0s</div>
+                    </div>
+                </div>
+                <div class="channel-modal-card channel-modal-dates">
+                    <div class="channel-modal-date">
+                        <div class="channel-modal-date-label" data-i18n="channelModalSince">Blocking since</div>
+                        <div class="channel-modal-date-value" id="channelModalSince">—</div>
+                    </div>
+                    <div class="channel-modal-date">
+                        <div class="channel-modal-date-label" data-i18n="channelModalLast">Last ad blocked</div>
+                        <div class="channel-modal-date-value" id="channelModalLast">—</div>
+                    </div>
+                </div>
+                <div class="channel-modal-card channel-modal-plan" id="channelModalPlan" hidden>
+                    <div class="channel-modal-next" id="channelModalNext" hidden>
+                        <div>
+                            <div class="channel-modal-date-label" id="channelModalNextLabel">Likely next stream</div>
+                            <div class="channel-modal-date-value" id="channelModalNextValue"></div>
+                        </div>
+                        <span class="channel-modal-next-in" id="channelModalNextIn" hidden></span>
+                    </div>
+                    <div class="channel-modal-days-label" id="channelModalDaysLabel" data-i18n="last7Days" hidden>Last 7 Days</div>
+                    <div class="channel-modal-days" id="channelModalDays" role="img" hidden></div>
+                </div>
+                <button type="button" class="channel-modal-visit" id="channelModalVisit"><span
+                        data-i18n="channelModalVisit">Visit channel</span><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5h5.5V7M8.5 1.5l-7 7"/></svg></button>
             </div>
-            <div class="channel-modal-grid">
-                <div class="channel-modal-tile">
-                    <div class="channel-modal-tile-label">🛡️ <span data-i18n="adsBlocked">Ads Blocked</span></div>
-                    <div class="channel-modal-tile-value" id="channelModalAds">0</div>
-                </div>
-                <div class="channel-modal-tile">
-                    <div class="channel-modal-tile-label">📺 <span data-i18n="channelModalWatch">Watch
-                            time</span></div>
-                    <div class="channel-modal-tile-value" id="channelModalWatch">0s</div>
-                </div>
-                <div class="channel-modal-tile">
-                    <div class="channel-modal-tile-label">⏱️ <span data-i18n="timeSaved">Time Saved</span></div>
-                    <div class="channel-modal-tile-value" id="channelModalSaved">0s</div>
-                </div>
-                <div class="channel-modal-tile">
-                    <div class="channel-modal-tile-label">📦 <span data-i18n="channelModalBreaks">Ad breaks
-                            survived</span></div>
-                    <div class="channel-modal-tile-value" id="channelModalBreaks">0</div>
-                </div>
-            </div>
-            <div class="channel-modal-share">
-                <div class="channel-modal-share-row">
-                    <span class="channel-modal-share-label" data-i18n="channelModalShare">Share of all
-                        blocks</span>
-                    <span class="channel-modal-share-pct" id="channelModalSharePct">0%</span>
-                </div>
-                <div class="channel-modal-share-track">
-                    <div class="channel-modal-share-bar" id="channelModalShareBar"></div>
-                </div>
-            </div>
-            <div class="channel-modal-dates">
-                <div class="channel-modal-date">
-                    <div class="channel-modal-date-label" data-i18n="channelModalSince">Blocking since</div>
-                    <div class="channel-modal-date-value" id="channelModalSince">—</div>
-                </div>
-                <div class="channel-modal-date">
-                    <div class="channel-modal-date-label" data-i18n="channelModalLast">Last ad blocked</div>
-                    <div class="channel-modal-date-value" id="channelModalLast">—</div>
-                </div>
-            </div>
-            <div class="channel-modal-next" id="channelModalNext" hidden>
-                <div class="channel-modal-date-label" id="channelModalNextLabel">Likely next stream</div>
-                <div class="channel-modal-date-value" id="channelModalNextValue"></div>
-            </div>
-            <button type="button" class="channel-modal-visit" id="channelModalVisit"
-                data-i18n="channelModalVisit">Visit channel</button>
         </div>
     </div>
 
