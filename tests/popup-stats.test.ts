@@ -1687,11 +1687,7 @@ describe("popup statistics", () => {
 		await settle();
 	}
 
-	it("shrinks crowded tile text to one shared size that fits", async () => {
-		storageData = statsWithChannels({
-			somestreamer: { ads: 6, measuredAds: 23, watchSeconds: 852420 },
-		});
-		mockChannelStatus({ stream: null });
+	function measureTextByLength() {
 		const baseSize = (element: Element) =>
 			element.classList.contains("channel-modal-tile-label") ? 9 : 14;
 		const fontSize = (element: Element) =>
@@ -1726,6 +1722,14 @@ describe("popup statistics", () => {
 				(element.textContent || "").length * fontSize(element) * 0.8;
 			return [{ left: 0, right: width }] as unknown as DOMRectList;
 		});
+	}
+
+	it("shrinks crowded tile text to one shared size that fits", async () => {
+		storageData = statsWithChannels({
+			somestreamer: { ads: 6, measuredAds: 23, watchSeconds: 852420 },
+		});
+		mockChannelStatus({ stream: null });
+		measureTextByLength();
 		mountPopup();
 		await settle();
 		await openChannel("somestreamer");
@@ -1740,6 +1744,48 @@ describe("popup statistics", () => {
 			new Set(["7px"]),
 		);
 		expect(element("channelModalName").style.fontSize).toBe("10px");
+	});
+
+	it("wraps a duration between its units when it is too long even at the smallest size", async () => {
+		localStorage.setItem("ttvab_lang", "de");
+		const day = 24 * 60 * 60 * 1000;
+		storageData = {
+			...statsWithChannels({
+				longsaved: { ads: 6, watchSeconds: 7200, adMilliseconds: 1.5 * day },
+				shortsaved: { ads: 5, watchSeconds: 60, adMilliseconds: 5000 },
+			}),
+			ttvLanguage: "de",
+		};
+		mockChannelStatus({ stream: null });
+		measureTextByLength();
+		mountPopup();
+		await settle();
+		const values = ["channelModalWatch", "channelModalSaved"].map((id) =>
+			element(id),
+		);
+
+		await openChannel("longsaved");
+		expect(values[1].textContent).toBe(
+			"1\u00a0Tg. 12\u00a0Std. 0\u00a0Min. 0\u00a0Sek.",
+		);
+		for (const value of values) {
+			expect(value.classList.contains("is-wrapped")).toBe(true);
+			expect(value.style.fontSize).toBe("");
+		}
+		const html = readFileSync(
+			resolve(__dirname, "../src/popup/popup.html"),
+			"utf8",
+		);
+		expect(html).toMatch(
+			/\.channel-modal-tile-value\.is-wrapped\s*\{[^}]*white-space:\s*normal;/,
+		);
+
+		element("channelModalClose").click();
+		await openChannel("shortsaved");
+		expect(values[1].textContent).toBe("5\u00a0Sek.");
+		for (const value of values) {
+			expect(value.classList.contains("is-wrapped")).toBe(false);
+		}
 	});
 
 	it("shows when an offline channel was last live", async () => {

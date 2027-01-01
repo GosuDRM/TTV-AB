@@ -3223,16 +3223,18 @@ document.addEventListener("DOMContentLoaded", () => {
         };
         requestAnimationFrame(step);
     }
-    function shrinkTextToFit(element, minimumSize) {
-        element.style.fontSize = "";
+    function textOverflows(element) {
         const box = element.getBoundingClientRect();
         if (box.width <= 0)
-            return;
+            return false;
         const range = document.createRange();
         range.selectNodeContents(element);
-        const overflows = () => Array.from(range.getClientRects()).some((line) => line.right > box.right || line.left < box.left);
+        return Array.from(range.getClientRects()).some((line) => line.right > box.right || line.left < box.left);
+    }
+    function shrinkTextToFit(element, minimumSize) {
+        element.style.fontSize = "";
         let size = Number.parseFloat(getComputedStyle(element).fontSize);
-        while (size > minimumSize && overflows()) {
+        while (size > minimumSize && textOverflows(element)) {
             size -= 0.5;
             element.style.fontSize = `${size}px`;
         }
@@ -3248,6 +3250,18 @@ document.addEventListener("DOMContentLoaded", () => {
         for (const element of elements)
             element.style.fontSize = `${size}px`;
     }
+    function fitTileValues(elements) {
+        for (const element of elements)
+            element.classList.remove("is-wrapped");
+        shrinkTextsToFit(elements, MIN_FITTED_VALUE_FONT_PX);
+        if (!elements.some(textOverflows))
+            return;
+        for (const element of elements) {
+            element.style.fontSize = "";
+            element.classList.add("is-wrapped");
+        }
+    }
+    const keepUnitsWithNumbers = (duration) => duration.replace(/(\d) (?=\D)/g, "$1\u00a0");
     function formatChannelDate(timestamp) {
         const safeTimestamp = normalizeTimestamp(timestamp);
         if (safeTimestamp <= 0)
@@ -3718,15 +3732,23 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const tileValues = [
             [channelModalAds, entry.measuredAds, formatNumber],
-            [channelModalWatch, entry.watchSeconds, formatWatchTime],
-            [channelModalSaved, entry.adMilliseconds, formatTimeSaved],
+            [
+                channelModalWatch,
+                entry.watchSeconds,
+                (value) => keepUnitsWithNumbers(formatWatchTime(value)),
+            ],
+            [
+                channelModalSaved,
+                entry.adMilliseconds,
+                (value) => keepUnitsWithNumbers(formatTimeSaved(value)),
+            ],
             [channelModalBreaks, entry.ads, formatNumber],
         ];
         for (const [element, value, formatter] of tileValues) {
             element.textContent = formatter(normalizeCount(value));
         }
         shrinkTextsToFit(Array.from(channelModalOverlay.querySelectorAll(".channel-modal-tile-label")), MIN_FITTED_LABEL_FONT_PX);
-        shrinkTextsToFit([channelModalWatch, channelModalSaved], MIN_FITTED_VALUE_FONT_PX);
+        fitTileValues([channelModalWatch, channelModalSaved]);
         for (const [element, value, formatter] of tileValues) {
             animateStatValue(element, value, formatter, animate);
         }
