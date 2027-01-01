@@ -12,6 +12,11 @@
             box-sizing: border-box;
         }
 
+        @font-face {
+            font-family: "Permanent Marker";
+            src: url("../../assets/fonts/PermanentMarker.woff2") format("woff2");
+        }
+
         html {
             --popup-width: 280px;
             width: var(--popup-width);
@@ -207,11 +212,13 @@
         }
 
         .title {
-            font-size: 18px;
-            font-weight: 600;
+            font-family: "Permanent Marker", 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 24px;
+            font-weight: 400;
+            line-height: 24px;
             position: relative;
             color: #fff;
-            letter-spacing: 2px;
+            letter-spacing: 1px;
         }
 
         .title::before,
@@ -2168,8 +2175,8 @@
             gap: 12px;
             margin-bottom: 30px;
             color: #fff;
-            font-size: 18px;
-            font-weight: 700;
+            font-family: "Permanent Marker", 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 26px;
             letter-spacing: 1px;
         }
 
@@ -2272,10 +2279,6 @@
         }
 
         html[data-theme="retro"] .title {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            font-size: 18px;
-            letter-spacing: 0;
-            line-height: 1.15;
             color: #fff;
             text-shadow: 0 0 2px #fff, 0 0 9px var(--r-magenta), 0 0 16px var(--r-magenta), 2px 2px 0 rgba(47, 240, 230, 0.45);
             animation: retro-glow-pulse 2.8s ease-in-out infinite, retro-chromatic 1.7s infinite;
