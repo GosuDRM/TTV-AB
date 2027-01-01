@@ -14,8 +14,9 @@ Changed
 - **Crown Animation** - The crown in the Supporters panel now drops into place, sways gently and shines every few seconds. It stays still if your system is set to reduce motion.
 - **Animal Avatars** - The Supporters panel now shows animal faces instead of letters, assigned at random each time you open the popup.
 - **Channel Details** - The close button now looks and moves like the one in the side panels, and Visit channel lights up clearly when you point at it.
+- **Close Buttons** - The reset statistics and debug log windows now have the same close button, and they fade out too.
 - **Statistics Panel** - Each part now has its own card. The chart shows numbers, weekdays and the average, the top channels get medals and bars that compare them, and a bar shows how close the next achievement is.
-- **New Lettering** - The name at the top of the popup now uses a hand-drawn marker font, which comes with the extension.
+- **New Font** - The TTV AB name in the popup and on the debug log page now uses a hand-drawn marker font.
 
 ## [58.0.0] - 2027-01-01
 
