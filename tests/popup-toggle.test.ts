@@ -686,20 +686,12 @@ describe("popup toggle authority", () => {
 			resolve(__dirname, "../src/popup/popup.html"),
 			"utf8",
 		);
-		const narrowRules = html.match(
-			/@media \(max-width: 319px\) \{([\s\S]*?)@media \(max-height: 620px\)/,
-		)?.[1];
 		const compactRules = html.match(
 			/@media \(max-height: 620px\) \{([\s\S]*?)@media \(prefers-reduced-motion: reduce\)/,
 		)?.[1];
 
-		expect(narrowRules).toBeDefined();
-		expect(narrowRules).toMatch(
-			/\.footer\s*\{[\s\S]*?flex-wrap:\s*nowrap;[\s\S]*?gap:\s*6px;/,
-		);
-		expect(narrowRules).toMatch(
-			/\.footer\s*>\s*span\s*\{[\s\S]*?white-space:\s*nowrap;/,
-		);
+		expect(html).toMatch(/\n {8}\.footer\s*\{[^}]*gap:\s*6px;/);
+		expect(html).toMatch(/\.footer\s*>\s*span\s*\{[^}]*white-space:\s*nowrap;/);
 		expect(compactRules).toBeDefined();
 		expect(compactRules).toMatch(
 			/\.description-text\s*\{[\s\S]*?max-height:\s*2\.6em;[\s\S]*?overflow:\s*hidden;/,

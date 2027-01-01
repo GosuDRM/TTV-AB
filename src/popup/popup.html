@@ -13,16 +13,23 @@
         }
 
         html {
-            width: 320px;
-            max-width: min(320px, 100vw);
+            --popup-width: 280px;
+            width: var(--popup-width);
+            max-width: var(--popup-width);
             overflow-x: hidden;
             background: #1a1a2e;
             transition: background 0.4s ease;
         }
 
+        @supports (-moz-appearance: none) {
+            html {
+                --popup-width: 300px;
+            }
+        }
+
         body {
             width: 100%;
-            padding: clamp(14px, 5vw, 20px);
+            padding: 14px;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
             color: #fff;
@@ -47,7 +54,7 @@
         .header {
             display: flex;
             align-items: flex-start;
-            gap: 12px;
+            gap: 9px;
             margin-bottom: 20px;
         }
 
@@ -465,7 +472,7 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 12px;
+            gap: 8px;
             overflow: hidden;
             margin-bottom: 12px;
             padding: 4px 12px;
@@ -491,7 +498,7 @@
             min-width: 0;
             display: flex;
             align-items: center;
-            gap: 10px;
+            gap: 8px;
         }
 
         .turbo-icon {
@@ -681,7 +688,7 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 10px 14px;
+            padding: 10px 12px;
         }
 
         .toggle-row + .toggle-row {
@@ -1301,13 +1308,21 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 6px;
             font-size: 10px;
             color: #555;
             padding-top: 12px;
             border-top: 1px solid rgba(255, 255, 255, 0.05);
         }
 
+        .footer > span {
+            white-space: nowrap;
+            font-size: 9px;
+        }
+
         .lang-selector {
+            width: 122px;
+            max-width: 48%;
             background: rgba(30, 30, 50, 0.8);
             color: #aaa;
             border: 1px solid rgba(145, 70, 255, 0.3);
@@ -2634,49 +2649,6 @@
             }
         }
 
-        @media (max-width: 319px) {
-            html:not(.log-export-page) {
-                width: 100vw;
-                min-width: 280px;
-            }
-
-            body {
-                padding: 14px;
-            }
-
-            .header {
-                gap: 9px;
-            }
-
-            .turbo-card {
-                gap: 8px;
-            }
-
-            .turbo-card-copy {
-                gap: 8px;
-            }
-
-            .toggle-row {
-                padding-inline: 12px;
-            }
-
-            .footer {
-                flex-wrap: nowrap;
-                gap: 6px;
-            }
-
-            .footer > span {
-                white-space: nowrap;
-                font-size: 9px;
-            }
-
-            .lang-selector {
-                width: 122px;
-                min-width: 0;
-                max-width: 48%;
-            }
-        }
-
         @media (max-height: 620px) {
             body {
                 padding-block: 12px;
@@ -2731,15 +2703,14 @@
         }
 
         html.allowed-panel-open {
-            width: 620px;
+            width: calc(var(--popup-width) + 300px);
             max-width: none;
         }
 
         html.allowed-panel-open body {
-            width: 320px;
+            width: var(--popup-width);
             min-height: 460px;
             margin-left: 300px;
-            padding: 16px;
         }
 
         .allowed-entry {
@@ -2835,6 +2806,7 @@
             background: #15152b;
             border-right: 1px solid rgba(145, 70, 255, 0.45);
             z-index: 50;
+            animation: side-panel-open 0.25s ease-out;
         }
 
         .side-panel[hidden] {
@@ -3143,15 +3115,14 @@
         }
 
         html.supporters-panel-open {
-            width: 620px;
+            width: calc(var(--popup-width) + 300px);
             max-width: none;
         }
 
         html.supporters-panel-open body {
-            width: 320px;
+            width: var(--popup-width);
             min-height: 460px;
             margin-right: 300px;
-            padding: 16px;
         }
 
         .supporters-panel {
@@ -3431,6 +3402,12 @@
             color: #0d0220;
         }
 
+        @keyframes side-panel-open {
+            from {
+                opacity: 0;
+            }
+        }
+
         @keyframes side-panel-close-spin {
             to {
                 transform: rotate(90deg) scale(0.75);
@@ -3445,6 +3422,7 @@
                 transition: none;
             }
 
+            .side-panel,
             .side-panel.is-closing .side-panel-close {
                 animation: none;
             }

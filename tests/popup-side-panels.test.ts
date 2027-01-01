@@ -432,7 +432,7 @@ describe("popup side panels", () => {
 		}
 	});
 
-	it("sizes the popup the way Firefox measures it: panel width on the body, closed popup capped at 320px", () => {
+	it("keeps the main popup the same size with a side panel open", () => {
 		const html = readFileSync(
 			resolve(__dirname, "../src/popup/popup.html"),
 			"utf8",
@@ -444,19 +444,42 @@ describe("popup side panels", () => {
 			const rule = html.match(
 				new RegExp(`html\\.${openClass} body\\s*\\{([^}]*)\\}`),
 			)?.[1];
-			expect(rule, openClass).toMatch(/width:\s*320px;/);
+			expect(rule, openClass).toMatch(/width:\s*var\(--popup-width\);/);
+			expect(rule, openClass).not.toContain("padding");
 			expect(rule, openClass).toMatch(new RegExp(`margin-${side}:\\s*300px;`));
 		}
 		expect(html).toMatch(/\.supporters-panel\s*\{[^}]*right:\s*0;/);
 		expect(html).toMatch(
-			/html\s*\{\s*width:\s*320px;\s*max-width:\s*min\(320px,\s*100vw\);/,
+			/html\s*\{\s*--popup-width:\s*280px;\s*width:\s*var\(--popup-width\);\s*max-width:\s*var\(--popup-width\);/,
 		);
+		expect(html).toMatch(
+			/@supports \(-moz-appearance: none\) \{\s*html\s*\{\s*--popup-width:\s*300px;/,
+		);
+		expect(html).not.toMatch(/@media \((?:min|max)-width|\b\d+vw\b/);
 		for (const openClass of ["allowed-panel-open", "supporters-panel-open"]) {
 			expect(
 				html.match(new RegExp(`html\\.${openClass}\\s*\\{([^}]*)\\}`))?.[1],
 				openClass,
-			).toMatch(/width:\s*620px;\s*max-width:\s*none;/);
+			).toMatch(
+				/width:\s*calc\(var\(--popup-width\) \+ 300px\);\s*max-width:\s*none;/,
+			);
 		}
+	});
+
+	it("fades the side panels in when they open, except with reduced motion", () => {
+		const html = readFileSync(
+			resolve(__dirname, "../src/popup/popup.html"),
+			"utf8",
+		);
+		expect(html).toMatch(
+			/\.side-panel\s*\{[^}]*animation:\s*side-panel-open 0\.25s ease-out;/,
+		);
+		expect(html).toMatch(
+			/@keyframes side-panel-open\s*\{\s*from\s*\{\s*opacity:\s*0;/,
+		);
+		expect(html).toMatch(
+			/@media \(prefers-reduced-motion: reduce\) \{[^@]*\.side-panel,[^{}]*\{\s*animation:\s*none;/,
+		);
 	});
 
 	it("draws the text box focus ring inside its border so it never crowds the Add button", () => {
