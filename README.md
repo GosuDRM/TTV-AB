@@ -79,6 +79,12 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v60.0.0 - 2027-01-02
+
+- **Black Screen at the Start of Breaks** - When every source of a stream has ads, the channel's recording now usually takes over right away, without a black screen first. This only works on channels with a public recording.
+- **Opening a Stream During Ads** - If you open or reload a stream while every source has ads, the video now starts after about three seconds instead of nine. This also needs a public recording.
+- **Full Quality Sooner** - When a break in the middle of a stream starts on the 360p backup, full quality can now return after about 10 seconds instead of 12. If you watch without signing in, this now also works in many breaks that used to stay at 360p for much longer.
+
 ### v59.0.1 - 2027-01-01
 
 - **What's New in the Popup** - The button beside "Report a bug." shows the changes of every version without leaving the popup. A click on the version number opens the same list. It is loaded from GitHub when you open it.
@@ -95,13 +101,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Close Buttons** - The channel details, reset statistics and debug log windows now have the same animated close button as the side panels, and the last two fade out too.
 - **Statistics Panel** - Each part now has its own card. The chart shows numbers, weekdays and the average, the top channels get medals and bars that compare them, and a bar shows how close the next achievement is.
 - **New Font** - The TTV AB name in the popup and on the debug log page now uses a hand-drawn marker font.
-
-### v58.0.0 - 2027-01-01
-
-- **No Video After a Break** - When the extension reloaded the player after a break and Twitch did not send its list of qualities, the video could stay away for half a minute or longer. After two seconds, the extension now goes on with the list it already had.
-- **Frozen Video After a Lost Connection** - Twitch's player can crash when the connection drops for a few seconds. The extension could mistake the stopped video for a pause and never repair it, or it took almost two minutes. The page now refreshes after about 40 seconds.
-- **Black Screen When Opening a Stream During Ads** - In Chrome, a stream opened, reloaded or changed during an ad break could stay black for a few seconds longer although its video had already loaded. The video now starts about two seconds sooner.
-- **Clearer Logs** - Generate Log now shows when the player is waiting for Twitch's list of qualities.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 

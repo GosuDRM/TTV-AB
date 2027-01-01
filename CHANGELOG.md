@@ -2,6 +2,14 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [60.0.0] - 2027-01-02
+
+Fixed
+
+- **Black Screen at the Start of Breaks** - When every source of a stream has ads, the channel's recording now usually takes over right away, without a black screen first. This only works on channels with a public recording.
+- **Opening a Stream During Ads** - If you open or reload a stream while every source has ads, the video now starts after about three seconds instead of nine. This also needs a public recording.
+- **Full Quality Sooner** - When a break in the middle of a stream starts on the 360p backup, full quality can now return after about 10 seconds instead of 12. If you watch without signing in, this now also works in many breaks that used to stay at 360p for much longer.
+
 ## [59.0.1] - 2027-01-01
 
 Added
