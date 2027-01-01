@@ -995,15 +995,37 @@
         }
 
         .stats-content {
+            --stats-card: #1f2140;
+            --stats-line: rgba(145, 70, 255, 0.24);
+            --stats-accent: #bf94ff;
+            --stats-dim: #9a93b3;
+            --stats-share: rgba(145, 70, 255, 0.26);
+            --stats-radius: 9px;
             background: rgba(255, 255, 255, 0.03);
             border-radius: 10px;
-            padding: 14px;
+            padding: 10px;
             margin-top: 12px;
             border: 1px solid rgba(255, 255, 255, 0.06);
         }
 
         .stats-section {
-            margin-bottom: 14px;
+            margin-bottom: 8px;
+        }
+
+        .stats-card {
+            padding: 10px;
+            border: 1px solid var(--stats-line);
+            border-radius: var(--stats-radius);
+            background: var(--stats-card);
+        }
+
+        .stats-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 2px 6px;
+            margin-bottom: 8px;
         }
 
         .stats-section:last-child {
@@ -1013,113 +1035,166 @@
         .stats-section-title {
             font-size: 11px;
             font-weight: 600;
-            color: #888;
-            margin-bottom: 4px;
+            color: #b3adc6;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .stats-desc {
-            font-size: 10px;
-            color: #555;
-            margin-bottom: 8px;
-        }
-
-        .channel-tap-hint {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            margin-bottom: 8px;
-            padding: 5px 8px;
-            border-radius: 7px;
-            border: 1px solid rgba(47, 240, 230, 0.3);
-            background: linear-gradient(120deg, rgba(255, 61, 180, 0.08), rgba(47, 240, 230, 0.08));
-            font-size: 10px;
-            font-weight: 600;
-            color: #7df3ec;
-            animation: channel-hint-glow 2.6s ease-in-out infinite;
-        }
-
-        .channel-tap-hint .hint-icon {
-            flex-shrink: 0;
-            animation: channel-hint-tap 2.6s ease-in-out infinite;
-        }
-
-        @keyframes channel-hint-glow {
-
-            0%,
-            100% {
-                box-shadow: 0 0 0 rgba(47, 240, 230, 0);
-                border-color: rgba(47, 240, 230, 0.3);
-            }
-
-            50% {
-                box-shadow: 0 0 10px rgba(47, 240, 230, 0.25);
-                border-color: rgba(47, 240, 230, 0.55);
-            }
-        }
-
-        @keyframes channel-hint-tap {
-
-            0%,
-            100% {
-                transform: translateY(0);
-            }
-
-            50% {
-                transform: translateY(2px);
-            }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-
-            .channel-tap-hint,
-            .channel-tap-hint .hint-icon {
-                animation: none;
-            }
+            letter-spacing: 0.3px;
+            white-space: nowrap;
         }
 
         /* Weekly Chart */
         .chart-container {
+            position: relative;
+            isolation: isolate;
             display: flex;
             align-items: flex-end;
-            gap: 4px;
-            height: 40px;
-            padding: 8px 0;
+            gap: 6px;
+            height: 58px;
+            margin-top: 20px;
+        }
+
+        .chart-container.has-average::after {
+            content: "";
+            position: absolute;
+            right: 0;
+            bottom: var(--chart-average);
+            left: 0;
+            border-top: 1px dashed var(--stats-accent);
+            opacity: 0.6;
+            pointer-events: none;
         }
 
         .chart-bar {
             flex: 1;
-            background: linear-gradient(to top, #772CE8, #9146FF);
-            border-radius: 3px 3px 0 0;
+            min-width: 0;
+            background: linear-gradient(to top, rgba(119, 44, 232, 0.6), rgba(145, 70, 255, 0.75));
+            border-radius: 4px 4px 0 0;
             min-height: 4px;
             transition: height 0.3s ease;
             position: relative;
+        }
+
+        .chart-bar:last-child {
+            background: linear-gradient(to top, #8a3ffc, #b380ff);
+            box-shadow: 0 4px 10px -2px rgba(169, 112, 255, 0.6);
         }
 
         .chart-bar:hover {
             background: linear-gradient(to top, #9146FF, #b380ff);
         }
 
-        .chart-avg {
+        .chart-bar[data-value]::before {
+            content: attr(data-value);
+            position: absolute;
+            z-index: 1;
+            bottom: calc(100% + 1px);
+            left: 50%;
+            padding: 0 2px;
+            transform: translateX(-50%);
+            background: var(--stats-card);
+            color: #d5cdea;
+            font-size: 9px;
+            font-weight: 600;
+            line-height: 11px;
+            white-space: nowrap;
+        }
+
+        .chart-bar:last-child::before,
+        .chart-days span:last-child {
+            color: var(--stats-accent);
+            font-weight: 700;
+        }
+
+        .chart-days {
+            display: flex;
+            gap: 6px;
+            margin-top: 4px;
+        }
+
+        .chart-days span {
+            flex: 1;
+            min-width: 0;
             text-align: center;
+            font-size: 9px;
+            color: var(--stats-dim);
+        }
+
+        .chart-avg,
+        .channel-total {
+            flex: none;
+            margin-left: auto;
             font-size: 10px;
-            color: #666;
-            margin-top: 6px;
+            color: var(--stats-dim);
+        }
+
+        .channel-total[hidden] {
+            display: none;
+        }
+
+        .stats-panel.expanded .chart-bar {
+            animation: stats-grow-height 0.5s ease-out;
+        }
+
+        .stats-panel.expanded .next-achievement-bar {
+            animation: stats-grow-width 0.6s ease-out;
+        }
+
+        @keyframes stats-grow-height {
+            from {
+                height: 0;
+            }
+        }
+
+        @keyframes stats-grow-width {
+            from {
+                width: 0;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+
+            .stats-panel.expanded .chart-bar,
+            .stats-panel.expanded .next-achievement-bar {
+                animation: none;
+            }
         }
 
         /* Top Channels */
         .channel-list {
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 4px;
         }
 
         .channel-item {
+            position: relative;
+            flex: none;
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
+            overflow: hidden;
+            padding: 5px 7px;
+            background: rgba(255, 255, 255, 0.03);
             font-size: 11px;
+        }
+
+        .channel-item::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            width: var(--channel-share, 0);
+            background: linear-gradient(90deg, var(--stats-share), transparent 130%);
+        }
+
+        .channel-item > span {
+            position: relative;
+        }
+
+        .channel-item > span:first-child {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
         }
 
         .channel-list.is-expanded {
@@ -1202,39 +1277,72 @@
         }
 
         .channel-name {
-            color: #aaa;
+            color: #e0d9f0;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-            max-width: 180px;
         }
 
         .channel-rank {
-            display: inline-block;
-            min-width: var(--channel-rank-width, 0);
-            color: #666;
-            margin-right: 6px;
+            flex: none;
+            min-width: max(16px, calc(var(--channel-rank-width, 0px) + 3px));
+            padding: 0 3px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.07);
+            color: var(--stats-dim);
+            font-size: 9px;
+            font-weight: 700;
             font-variant-numeric: tabular-nums;
-            text-align: right;
+            line-height: 16px;
+            text-align: center;
+        }
+
+        .channel-item .channel-rank[data-rank="1"] {
+            background: linear-gradient(135deg, #ffe08a, #e0a12a);
+            color: #3a2600;
+        }
+
+        .channel-item .channel-rank[data-rank="2"] {
+            background: linear-gradient(135deg, #eef2f8, #a9b4c6);
+            color: #232a36;
+        }
+
+        .channel-item .channel-rank[data-rank="3"] {
+            background: linear-gradient(135deg, #f0b88a, #b46a35);
+            color: #331800;
         }
 
         .channel-count {
-            color: #9146FF;
+            flex: none;
+            color: var(--stats-accent);
             font-weight: 600;
             font-variant-numeric: tabular-nums;
         }
 
-        /* Achievements */
-        .achievements-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 8px;
+        .channel-item-clickable .channel-count::after {
+            content: "";
+            display: inline-block;
+            width: 4px;
+            height: 4px;
+            margin: 0 1px 1px 7px;
+            border-top: 1.5px solid currentColor;
+            border-right: 1.5px solid currentColor;
+            opacity: 0.55;
+            transform: rotate(45deg);
+            transition: opacity 0.18s ease, translate 0.18s ease;
         }
 
+        .channel-item-clickable:hover .channel-count::after {
+            opacity: 1;
+            translate: 2px 0;
+        }
+
+        /* Achievements */
         .achievements-progress {
+            flex: none;
             font-size: 10px;
-            color: #666;
+            font-weight: 700;
+            color: var(--stats-accent);
         }
 
         .achievements-grid {
@@ -1244,16 +1352,16 @@
         }
 
         .achievement-badge {
-            width: 28px;
-            height: 28px;
+            width: 100%;
+            height: 30px;
             display: flex;
             align-items: center;
             justify-content: center;
             border-radius: 6px;
             font-size: 14px;
             background: rgba(255, 255, 255, 0.05);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            opacity: 0.3;
+            border: 1px dashed rgba(255, 255, 255, 0.2);
+            opacity: 0.45;
             filter: grayscale(1);
             transition: all 0.3s ease;
             cursor: default;
@@ -1274,8 +1382,14 @@
             opacity: 1;
             filter: grayscale(0);
             background: rgba(145, 70, 255, 0.15);
-            border-color: rgba(145, 70, 255, 0.4);
+            border: 1px solid rgba(145, 70, 255, 0.4);
             box-shadow: 0 0 8px rgba(145, 70, 255, 0.3);
+        }
+
+        .achievement-badge.is-next {
+            opacity: 0.9;
+            filter: none;
+            border: 1px solid #a970ff;
         }
 
         .achievement-badge.unlocked:hover,
@@ -1283,15 +1397,47 @@
             transform: scale(1.15);
         }
 
-        .next-achievement {
+        .next-achievement-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+            margin-top: 9px;
             font-size: 10px;
-            color: #666;
-            margin-top: 8px;
-            text-align: center;
+            color: #cfc6e6;
+        }
+
+        .next-achievement {
+            min-width: 0;
+        }
+
+        .next-achievement-count {
+            flex: none;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .next-achievement-track {
+            height: 6px;
+            margin-top: 5px;
+            overflow: hidden;
+            border-radius: var(--stats-radius);
+            background: rgba(255, 255, 255, 0.08);
+        }
+
+        .next-achievement-track[hidden] {
+            display: none;
+        }
+
+        .next-achievement-bar {
+            width: 0;
+            height: 100%;
+            border-radius: inherit;
+            background: linear-gradient(90deg, #772CE8, #b380ff);
+            transition: width 0.3s ease;
         }
 
         .next-achievement-name {
-            color: #9146FF;
+            color: var(--stats-accent);
         }
 
         .time-saved-row {
@@ -2360,6 +2506,12 @@
         }
 
         html[data-theme="retro"] .stats-content {
+            --stats-card: #17092f;
+            --stats-line: rgba(145, 70, 255, 0.45);
+            --stats-accent: var(--r-cyan);
+            --stats-dim: #a596cf;
+            --stats-share: rgba(47, 240, 230, 0.2);
+            --stats-radius: 0px;
             background: rgba(13, 2, 32, 0.4);
             border: 2px solid rgba(255, 61, 180, 0.3);
             border-radius: 0;
@@ -2373,30 +2525,30 @@
             color: var(--r-cyan);
         }
 
-        html[data-theme="retro"] .stats-desc,
-        html[data-theme="retro"] .chart-avg,
         html[data-theme="retro"] .channel-name,
         html[data-theme="retro"] .channel-item,
-        html[data-theme="retro"] .channel-count,
-        html[data-theme="retro"] .channel-rank,
-        html[data-theme="retro"] .achievements-progress,
-        html[data-theme="retro"] .next-achievement {
+        html[data-theme="retro"] .channel-count {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             font-size: 12px;
         }
 
         html[data-theme="retro"] .chart-bar {
             border-radius: 0;
+            background: linear-gradient(to top, rgba(255, 61, 180, 0.6), rgba(47, 240, 230, 0.6));
+        }
+
+        html[data-theme="retro"] .chart-bar:last-child {
             background: linear-gradient(to top, var(--r-magenta), var(--r-cyan));
+            box-shadow: 0 4px 10px -2px rgba(47, 240, 230, 0.6);
         }
 
         html[data-theme="retro"] .chart-bar:hover {
             background: linear-gradient(to top, var(--r-cyan), #fff);
         }
 
-        html[data-theme="retro"] .channel-count,
+        html[data-theme="retro"] .channel-item,
         html[data-theme="retro"] .channel-rank {
-            color: var(--r-cyan);
+            border-radius: 0;
         }
 
         html[data-theme="retro"] .channel-modal {
@@ -2468,22 +2620,22 @@
 
         html[data-theme="retro"] .achievement-badge {
             border-radius: 0;
-            border: 2px solid rgba(183, 166, 230, 0.2);
+            border: 2px dashed rgba(183, 166, 230, 0.3);
             background: rgba(255, 255, 255, 0.03);
         }
 
         html[data-theme="retro"] .achievement-badge.unlocked {
-            border-color: var(--r-cyan);
+            border: 2px solid var(--r-cyan);
             background: rgba(47, 240, 230, 0.1);
             box-shadow: 0 0 8px rgba(47, 240, 230, 0.4);
         }
 
-        html[data-theme="retro"] .achievements-progress {
-            color: var(--r-magenta);
+        html[data-theme="retro"] .achievement-badge.is-next {
+            border: 2px solid var(--r-magenta);
         }
 
-        html[data-theme="retro"] .next-achievement-name {
-            color: var(--r-cyan);
+        html[data-theme="retro"] .next-achievement-bar {
+            background: linear-gradient(90deg, var(--r-magenta), var(--r-cyan));
         }
 
         html[data-theme="retro"] .report-bug {
@@ -3717,8 +3869,11 @@
             <div class="stats-panel" id="statsPanel" hidden aria-hidden="true">
                 <div class="stats-content">
             <!-- Weekly Chart -->
-            <div class="stats-section">
-                <div class="stats-section-title">📈 <span data-i18n="last7Days">Last 7 Days</span></div>
+            <div class="stats-section stats-card">
+                <div class="stats-header">
+                    <div class="stats-section-title">📈 <span data-i18n="last7Days">Last 7 Days</span></div>
+                    <span class="chart-avg" id="chartAvg">avg: 0/day</span>
+                </div>
                 <div class="chart-container" id="weeklyChart">
                     <div class="chart-bar" style="height: 0%;"></div>
                     <div class="chart-bar" style="height: 0%;"></div>
@@ -3728,13 +3883,14 @@
                     <div class="chart-bar" style="height: 0%;"></div>
                     <div class="chart-bar" style="height: 0%;"></div>
                 </div>
-                <div class="chart-avg" id="chartAvg">avg: 0/day</div>
+                <div class="chart-days" id="chartDays" aria-hidden="true"></div>
             </div>
             <!-- Top Channels -->
-            <div class="stats-section">
-                <div class="stats-section-title">🏠 <span data-i18n="topChannels">Top Channels</span></div>
-                <div class="stats-desc" data-i18n="topChannelsDesc">Channels where you've blocked the most ads</div>
-                <div class="channel-tap-hint"><span class="hint-icon" aria-hidden="true">👇</span><span data-i18n="topChannelsTapHint">Click a channel for detailed stats</span></div>
+            <div class="stats-section stats-card">
+                <div class="stats-header">
+                    <div class="stats-section-title">🏠 <span data-i18n="topChannels">Top Channels</span></div>
+                    <span class="channel-total" id="channelTotal" hidden></span>
+                </div>
                 <input type="search" class="channel-filter" id="channelFilterInput" autocomplete="off"
                     spellcheck="false" maxlength="25" hidden>
                 <div class="channel-list" id="channelList" role="group" aria-label="Top Channels">
@@ -3748,9 +3904,9 @@
             </div>
 
             <!-- Achievements -->
-            <div class="stats-section">
-                <div class="achievements-header">
-                    <div class="stats-section-title" id="achievementsTitle" style="margin-bottom: 0;">🏆 Achievements
+            <div class="stats-section stats-card">
+                <div class="stats-header">
+                    <div class="stats-section-title" id="achievementsTitle">🏆 Achievements
                     </div>
                     <span class="achievements-progress" id="achievementsProgress" aria-live="polite" aria-atomic="true">0/12</span>
                 </div>
@@ -3787,7 +3943,13 @@
                         title="Globetrotter - Blocked ads on 50 channels!"
                         aria-label="Globetrotter - Blocked ads on 50 channels!">🗺️</button>
                 </div>
-                <div class="next-achievement" id="nextAchievement" aria-live="polite" aria-atomic="true">Next: <span class="next-achievement-name">⚔️ Ad Slayer</span></div>
+                <div class="next-achievement-row">
+                    <div class="next-achievement" id="nextAchievement" aria-live="polite" aria-atomic="true">Next: <span class="next-achievement-name">⚔️ Ad Slayer</span></div>
+                    <span class="next-achievement-count" id="nextAchievementCount"></span>
+                </div>
+                <div class="next-achievement-track" id="nextAchievementTrack" aria-hidden="true">
+                    <div class="next-achievement-bar" id="nextAchievementBar"></div>
+                </div>
             </div>
             <div class="stats-section stats-actions">
                 <button type="button" class="log-dialog-btn" id="statsExportButton" data-i18n="exportStats"

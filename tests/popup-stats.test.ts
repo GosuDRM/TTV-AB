@@ -1107,7 +1107,7 @@ describe("popup statistics", () => {
 		]);
 		expect(
 			element("channelList").querySelector(".channel-rank")?.textContent,
-		).toBe("10.");
+		).toBe("10");
 
 		filter.value = "nobody";
 		filter.dispatchEvent(new Event("input"));
@@ -1154,6 +1154,120 @@ describe("popup statistics", () => {
 			);
 		}
 	});
+
+	it("labels the chart with numbers, weekdays and the average", async () => {
+		const now = Date.now();
+		storageData = {
+			ttvStats: {
+				daily: {
+					[dateKey(now)]: { ads: 1500 },
+					[dateKey(now - 6 * DAY_MS)]: { ads: 6000 },
+				},
+			},
+		};
+		mountPopup();
+		await settle();
+		const chart = element("weeklyChart");
+		const values = () =>
+			[...chart.querySelectorAll<HTMLElement>(".chart-bar")].map(
+				(bar) => bar.dataset.value,
+			);
+		const none = Array.from({ length: 5 }, () => undefined);
+		expect(values()).toEqual(["6,000", ...none, "1,500"]);
+		const weekday = new Intl.DateTimeFormat("en", { weekday: "short" });
+		expect(
+			[...element("chartDays").children].map((label) => label.textContent),
+		).toEqual(
+			Array.from({ length: 7 }, (_, index) =>
+				weekday.format(new Date(now - (6 - index) * DAY_MS)),
+			),
+		);
+		expect(chart.classList.contains("has-average")).toBe(true);
+		expect(
+			Number.parseFloat(chart.style.getPropertyValue("--chart-average")),
+		).toBeCloseTo(100 / 6, 1);
+
+		updateStatistics({ ttvStats: { daily: {} } });
+		await settle();
+		expect(values()).toEqual([undefined, ...none, undefined]);
+		expect(element("chartDays").children).toHaveLength(7);
+		expect(chart.classList.contains("has-average")).toBe(false);
+	});
+
+	it("compares channels with the top one and keeps their places while filtering", async () => {
+		storageData = statsWithChannels(manyChannels(8));
+		mountPopup();
+		await settle();
+		const rows = () =>
+			[
+				...element("channelList").querySelectorAll<HTMLElement>(
+					".channel-item",
+				),
+			].map((row) => [
+				row.querySelector<HTMLElement>(".channel-rank")?.dataset.rank,
+				row.style.getPropertyValue("--channel-share"),
+			]);
+		expect(element("channelTotal").hidden).toBe(false);
+		expect(element("channelTotal").textContent).toBe("8 channels");
+		expect(rows().slice(0, 3)).toEqual([
+			["1", "100%"],
+			["2", "87.5%"],
+			["3", "75%"],
+		]);
+
+		element("channelMoreButton").click();
+		const filter = element<HTMLInputElement>("channelFilterInput");
+		filter.value = "streamer05";
+		filter.dispatchEvent(new Event("input"));
+		await settle();
+		expect(rows()).toEqual([["5", "50%"]]);
+
+		updateStatistics(statsWithChannels(manyChannels(1)));
+		await settle();
+		expect(element("channelTotal").hidden).toBe(true);
+	});
+
+	it.each([
+		[
+			"block_500",
+			{ ttvAdsBlocked: 333, ttvStats: {} },
+			["first_block", "block_10", "block_100"],
+			"333 / 500",
+			66.6,
+		],
+		[
+			"time_1h",
+			{ ttvAdsBlocked: 5000, ttvStats: { adMillisecondsSaved: 2700000 } },
+			[
+				"first_block",
+				"block_10",
+				"block_100",
+				"block_500",
+				"block_1000",
+				"block_5000",
+			],
+			"45m 0s / 1h",
+			75,
+		],
+	])(
+		"shows how far %s is",
+		async (_id, data, achievements, count, width) => {
+			storageData = { ...data, ttvStats: { ...data.ttvStats, achievements } };
+			mountPopup();
+			await settle();
+			const badges = [
+				...element("achievementsGrid").querySelectorAll(".achievement-badge"),
+			];
+			expect(
+				badges.filter((badge) => badge.classList.contains("is-next")),
+			).toEqual([badges[achievements.length]]);
+			expect(element("nextAchievementCount").textContent).toBe(count);
+			expect(
+				Number.parseFloat(element("nextAchievementBar").style.width),
+			).toBeCloseTo(width, 5);
+			expect(element("nextAchievementTrack").hidden).toBe(false);
+		},
+	);
 
 	it("tells screen readers which achievements are unlocked", async () => {
 		storageData = {

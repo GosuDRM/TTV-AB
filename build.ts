@@ -427,12 +427,12 @@ function syncPopupHtmlFallbacks() {
 	).join("\n");
 	const eol = popupHtmlSource.includes("\r\n") ? "\r\n" : "\n";
 	const expectedChartSection =
-		`            <div class="stats-section">\n                <div class="stats-section-title">📈 <span data-i18n="last7Days">${chartTitle}</span></div>\n                <div class="chart-container" id="weeklyChart">\n${chartBars}\n                </div>\n                <div class="chart-avg" id="chartAvg">${chartAverage}</div>\n            </div>`.replaceAll(
+		`            <div class="stats-section stats-card">\n                <div class="stats-header">\n                    <div class="stats-section-title">📈 <span data-i18n="last7Days">${chartTitle}</span></div>\n                    <span class="chart-avg" id="chartAvg">${chartAverage}</span>\n                </div>\n                <div class="chart-container" id="weeklyChart">\n${chartBars}\n                </div>\n                <div class="chart-days" id="chartDays" aria-hidden="true"></div>\n            </div>`.replaceAll(
 			"\n",
 			eol,
 		);
 	const chartSectionPattern =
-		/ {12}<div class="stats-section">\r?\n {16}<div class="stats-section-title">📈 <span data-i18n="last7Days">[\s\S]*?<\/div>\r?\n {16}<div class="chart-avg" id="chartAvg">[\s\S]*?<\/div>\r?\n {12}<\/div>/;
+		/ {12}<div class="stats-section stats-card">\r?\n {16}<div class="stats-header">\r?\n {20}<div class="stats-section-title">📈 <span data-i18n="last7Days">[\s\S]*?<div class="chart-days" id="chartDays"[^>]*><\/div>\r?\n {12}<\/div>/;
 	if (!chartSectionPattern.test(popupHtmlSource)) {
 		throw new Error(
 			"Popup weekly chart fallback markup changed; update syncPopupHtmlFallbacks",
