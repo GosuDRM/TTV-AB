@@ -34,6 +34,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	window.sessionStorage.clear();
+	T<() => void>("_clearRecordedUserPauseIntent")();
 });
 
 describe("refresh recovery for a player created before interception", () => {
