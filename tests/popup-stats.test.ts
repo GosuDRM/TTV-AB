@@ -956,6 +956,45 @@ describe("popup statistics", () => {
 		}
 	});
 
+	it.each([
+		["statsResetButton", "resetStats"],
+		["reportBugLink", "logDialog"],
+	])("fades the window opened by %s out and keeps a reopened one", async (opener, name) => {
+		mountPopup();
+		await settle();
+		window.matchMedia = ((query: string) => ({
+			matches: false,
+			media: query,
+			addEventListener() {},
+			removeEventListener() {},
+		})) as unknown as typeof window.matchMedia;
+		const overlay = element(`${name}Overlay`);
+		expect(element(`${name}Close`).className).toBe(
+			element("supportersClose").className,
+		);
+		vi.useFakeTimers();
+		try {
+			element(opener).click();
+			element(`${name}Close`).click();
+			expect(overlay.classList.contains("is-closing")).toBe(true);
+			vi.advanceTimersByTime(199);
+			expect(overlay.hidden).toBe(false);
+			vi.advanceTimersByTime(1);
+			expect(overlay.hidden).toBe(true);
+			expect(overlay.classList.contains("is-closing")).toBe(false);
+
+			element(opener).click();
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+			expect(overlay.classList.contains("is-closing")).toBe(true);
+			element(opener).click();
+			vi.advanceTimersByTime(500);
+			expect(overlay.hidden).toBe(false);
+			expect(overlay.classList.contains("is-closing")).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("lists every channel the background keeps", async () => {
 		const channels: Record<string, unknown> = {};
 		for (let i = 0; i < 300; i++) channels[`channel${i}`] = { ads: 1 };
