@@ -62,12 +62,12 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-side ad requests on VODs and pause ads on live streams, and removes the marker that starts Twitch's corner-shrinking ads on live streams.
 
 <p align="center">
-  <img src="assets/pipeline.svg" alt="Animated ad-blocking pipeline: the Twitch player worker passes clean playlists through unchanged, rejects ad-marked media, keeps a verified clean backup live, and restores native playback only after repeated clean checks." width="860">
+  <img src="assets/pipeline.svg" alt="Animated diagram of an ad break: TTV AB checks every Twitch playlist before the player gets it. When it finds ads, it looks for an ad-free source and plays that, with the channel recording or a blank screen until one is ready. The live stream returns after three clean checks." width="860">
 </p>
 
 - Checks alternative Twitch sources one at a time, using a fresh clean native playlist or a compatible silent hold while searching
 - Plays only verified, playable, ad-free backups, refreshes them during the break, and rotates stalled sources
-- Continues each switch between sources, including the return to native, from the point the live stream reached, so playback does not jump back
+- Continues each switch between sources, including the return to native, from the point the live stream reached. Only a channel recording can repeat up to 30 seconds, so the screen doesn't stay blank
 - Returns to native playback after repeated clean checks for the same stream and break, then restores quality and audio settings
 - Keeps recovery tied to the current player across background tabs and Picture-in-Picture, respecting explicit pauses
 
