@@ -1828,12 +1828,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const statsPanel = document.getElementById("statsPanel");
     const weeklyChart = document.getElementById("weeklyChart");
     const chartAvg = document.getElementById("chartAvg");
+    const chartDays = document.getElementById("chartDays");
+    const channelTotal = document.getElementById("channelTotal");
     const channelFilterInput = document.getElementById("channelFilterInput");
     const channelMoreButton = document.getElementById("channelMoreButton");
     const channelList = document.getElementById("channelList");
     const achievementsGrid = document.getElementById("achievementsGrid");
     const achievementsProgress = document.getElementById("achievementsProgress");
     const nextAchievement = document.getElementById("nextAchievement");
+    const nextAchievementCount = document.getElementById("nextAchievementCount");
+    const nextAchievementTrack = document.getElementById("nextAchievementTrack");
+    const nextAchievementBar = document.getElementById("nextAchievementBar");
     const langSelector = document.getElementById("langSelector");
     const langAutoOption = document.getElementById("langAutoOption");
     const descriptionText = document.getElementById("descriptionText");
@@ -1947,12 +1952,17 @@ document.addEventListener("DOMContentLoaded", () => {
         statsPanel,
         weeklyChart,
         chartAvg,
+        chartDays,
+        channelTotal,
         channelList,
         channelFilterInput,
         channelMoreButton,
         achievementsGrid,
         achievementsProgress,
         nextAchievement,
+        nextAchievementCount,
+        nextAchievementTrack,
+        nextAchievementBar,
         langSelector,
         langAutoOption,
         descriptionText,
@@ -4051,6 +4061,9 @@ document.addEventListener("DOMContentLoaded", () => {
             : null;
         if (!existingBars)
             weeklyChart.replaceChildren();
+        chartDays.replaceChildren();
+        weeklyChart.classList.toggle("has-average", avg > 0);
+        weeklyChart.style.setProperty("--chart-average", `${Math.min((avg / max) * 100, 100)}%`);
         for (const [index, dayKey] of days.entries()) {
             const value = values[index];
             const entry = entries[index];
@@ -4066,11 +4079,18 @@ document.addEventListener("DOMContentLoaded", () => {
             const bar = existingBars?.[index] ?? document.createElement("div");
             bar.className = "chart-bar";
             bar.style.height = `${height}%`;
+            if (value > 0)
+                bar.dataset.value = formatNumber(value);
+            else
+                delete bar.dataset.value;
             bar.title = [dayName, ...details].join("\n");
             bar.setAttribute("role", "img");
             bar.setAttribute("aria-label", `${dayName}: ${details.join(", ")}`);
             if (!existingBars)
                 weeklyChart.append(bar);
+            const dayLabel = document.createElement("span");
+            dayLabel.textContent = dayName;
+            chartDays.append(dayLabel);
         }
         chartAvg.textContent = formatTemplate(String(t.avgPerDay ?? ""), {
             avg: formatNumber(avg),
@@ -4083,6 +4103,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const rankSpan = document.createElement("span");
         rankSpan.className = "channel-rank";
         rankSpan.textContent = rank;
+        rankSpan.dataset.rank = rank;
         const nameSpan = document.createElement("span");
         nameSpan.className = "channel-name";
         nameSpan.textContent = name;
@@ -4095,6 +4116,7 @@ document.addEventListener("DOMContentLoaded", () => {
         item.append(left, count);
         if (channelKey) {
             item.dataset.channel = channelKey;
+            item.title = String(getTranslations().topChannelsTapHint ?? "");
             item.classList.add("channel-item-clickable");
             item.setAttribute("role", "button");
             item.setAttribute("tabindex", "0");
@@ -4119,6 +4141,10 @@ document.addEventListener("DOMContentLoaded", () => {
             channelListExpanded = false;
             channelFilterInput.value = "";
         }
+        channelTotal.hidden = entries.length < 2;
+        channelTotal.textContent = formatTemplate(String(t.channelsTotal ?? ""), {
+            count: formatNumber(entries.length),
+        });
         channelMoreButton.hidden = !canExpand;
         channelMoreButton.setAttribute("aria-expanded", String(channelListExpanded));
         channelMoreButton.textContent = formatTemplate(String(channelListExpanded
@@ -4161,8 +4187,12 @@ document.addEventListener("DOMContentLoaded", () => {
         if (shown.length === 0) {
             channelList.append(createChannelItem("", String(t.allowedNoMatch ?? ""), ""));
         }
+        const topCount = normalizeCount(entries[0][1].ads);
         for (const [index, entry] of shown) {
-            channelList.append(createChannelItem(`${index + 1}.`, entry[0], formatNumber(normalizeCount(entry[1].ads)), entry[0]));
+            const count = normalizeCount(entry[1].ads);
+            const item = createChannelItem(String(index + 1), entry[0], formatNumber(count), entry[0]);
+            item.style.setProperty("--channel-share", `${(count / topCount) * 100}%`);
+            channelList.append(item);
         }
         channelList.scrollTop = scrollTop;
         restoreFocus();
@@ -4192,6 +4222,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const t = getTranslations();
         let unlockedCount = 0;
         let nextAch = null;
+        let nextAchValue = 0;
         ACHIEVEMENTS.forEach((ach, i) => {
             const badge = badges[i];
             if (!badge)
@@ -4202,6 +4233,7 @@ document.addEventListener("DOMContentLoaded", () => {
             badge.title = badgeLabel;
             badge.setAttribute("aria-label", badgeLabel);
             badge.setAttribute("aria-checked", String(isUnlocked));
+            badge.classList.remove("is-next");
             if (isUnlocked) {
                 badge.classList.add("unlocked");
                 unlockedCount++;
@@ -4223,16 +4255,25 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                     if (value < ach.threshold) {
                         nextAch = ach;
+                        nextAchValue = value;
                     }
                 }
             }
         });
         achievementsProgress.textContent = `${unlockedCount}/${ACHIEVEMENTS.length}`;
+        nextAchievementTrack.hidden = !nextAch;
+        nextAchievementCount.textContent = "";
         nextAchievement.textContent = "";
         const nextAchievementName = document.createElement("span");
         nextAchievementName.className = "next-achievement-name";
         if (nextAch) {
             const achievementText = getAchievementTranslation(nextAch.id);
+            badges[ACHIEVEMENTS.indexOf(nextAch)]?.classList.add("is-next");
+            nextAchievementBar.style.width = `${(nextAchValue / nextAch.threshold) * 100}%`;
+            nextAchievementCount.textContent =
+                nextAch.type === "time"
+                    ? `${formatTimeSaved(nextAchValue)} / ${formatDuration([[nextAch.threshold / 3600000, "hour"]])}`
+                    : `${formatNumber(nextAchValue)} / ${formatNumber(nextAch.threshold)}`;
             nextAchievement.append(`${String(t.next ?? "")}: `);
             nextAchievementName.textContent = `${nextAch.icon} ${achievementText.name}`;
             nextAchievement.append(nextAchievementName);
