@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [58.0.1] - 2027-01-01
+
+Fixed
+
+- **Popup Width** - The main popup grew wider when you opened Allowed Channels or Supporters. It now always keeps the same size. ([#143](https://github.com/GosuDRM/TTV-AB/issues/143))
+
+Changed
+
+- **Smoother Side Panels** - Allowed Channels and Supporters now fade in when you open them, as they already faded out. The fade is off if your system is set to reduce motion.
+
 ## [58.0.0] - 2027-01-01
 
 Fixed
