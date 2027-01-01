@@ -2297,13 +2297,205 @@
             display: none;
         }
 
+        .popup-links {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(max-content, 1fr));
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .whats-new,
         .report-bug {
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 6px;
-            margin-top: 12px;
-            padding: 8px 12px;
+            padding: 8px 6px;
+        }
+
+        .whats-new {
+            background: rgba(145, 70, 255, 0.12);
+            border: 1px solid rgba(145, 70, 255, 0.35);
+            border-radius: 8px;
+            color: #d9ccff;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .whats-new:hover {
+            background: rgba(145, 70, 255, 0.24);
+            border-color: rgba(145, 70, 255, 0.65);
+            color: #fff;
+        }
+
+        .whats-new:focus-visible,
+        .changelog-list:focus-visible,
+        .changelog-foot button:focus-visible {
+            outline: 2px solid rgba(191, 148, 255, 0.9);
+            outline-offset: 2px;
+        }
+
+        .changelog-overlay {
+            padding: 20px 14px;
+        }
+
+        .changelog {
+            --changelog-accent: #bf94ff;
+            --changelog-background: #160a33;
+            --changelog-muted: #a79cc4;
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            max-width: calc(var(--popup-width) - 28px);
+            height: 100%;
+            overflow: hidden;
+            border: 1px solid rgba(145, 70, 255, 0.45);
+            border-radius: 12px;
+            background: var(--changelog-background);
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+            text-align: left;
+        }
+
+        .changelog-head,
+        .changelog-foot {
+            display: flex;
+            flex: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .changelog-head {
+            padding: 11px 12px 10px 14px;
+            border-bottom: 1px solid rgba(145, 70, 255, 0.25);
+        }
+
+        .changelog-title {
+            color: #fff;
+            font-size: 14px;
+            font-weight: 700;
+        }
+
+        .changelog-status {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            padding: 20px;
+            color: var(--changelog-muted);
+            font-size: 12px;
+            line-height: 1.45;
+            text-align: center;
+        }
+
+        .changelog-status .log-dialog-btn {
+            width: auto;
+        }
+
+        .changelog-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 0 14px 6px;
+            overscroll-behavior: contain;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(145, 70, 255, 0.5) transparent;
+        }
+
+        .changelog-status[hidden],
+        .changelog-list[hidden] {
+            display: none;
+        }
+
+        .changelog-list:focus-visible {
+            outline-offset: -2px;
+        }
+
+        .changelog-release + .changelog-release {
+            margin-top: 6px;
+            border-top: 1px solid rgba(145, 70, 255, 0.22);
+        }
+
+        .changelog-version {
+            position: sticky;
+            top: 0;
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            padding: 11px 0 7px;
+            background: var(--changelog-background);
+            color: var(--changelog-muted);
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .changelog-version h3 {
+            margin: 0;
+            color: #fff;
+            font-size: 15px;
+            font-weight: 700;
+        }
+
+        .changelog-installed {
+            margin-left: auto;
+            color: var(--changelog-accent);
+            font-size: 10px;
+            font-weight: 600;
+        }
+
+        .changelog-section {
+            margin: 4px 0 5px;
+            color: var(--changelog-accent);
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        .changelog-entry {
+            margin: 0 0 9px;
+            color: var(--changelog-muted);
+            font-size: 11.5px;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+        }
+
+        .changelog-entry strong {
+            display: block;
+            margin-bottom: 1px;
+            color: #f3eeff;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .changelog-foot {
+            padding: 4px 8px;
+            border-top: 1px solid rgba(145, 70, 255, 0.25);
+        }
+
+        .changelog-foot button {
+            padding: 5px 6px;
+            border: 0;
+            border-radius: 4px;
+            background: none;
+            color: var(--changelog-accent);
+            font: inherit;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .changelog-foot button:hover {
+            color: #fff;
+        }
+
+        #changelogGithub {
+            margin-left: auto;
+        }
+
+        .report-bug {
             background: rgba(244, 67, 54, 0.08);
             border: 1px solid rgba(244, 67, 54, 0.25);
             border-radius: 8px;
@@ -2735,6 +2927,32 @@
             color: #fff;
         }
 
+        html[data-theme="retro"] .whats-new {
+            border-radius: 0;
+            border: 2px solid var(--r-cyan);
+            background: var(--r-panel);
+            box-shadow: 0 0 12px rgba(47, 240, 230, 0.2);
+            color: var(--r-cyan);
+            line-height: 1.1;
+        }
+
+        html[data-theme="retro"] .whats-new:hover {
+            background: rgba(47, 240, 230, 0.16);
+            color: #fff;
+        }
+
+        html[data-theme="retro"] .changelog {
+            --changelog-accent: var(--r-cyan);
+            --changelog-background: #12042b;
+            --changelog-muted: var(--r-muted);
+            border: 2px solid rgba(255, 61, 180, 0.6);
+            border-radius: 0;
+        }
+
+        html[data-theme="retro"] .changelog-list {
+            scrollbar-color: var(--r-magenta) transparent;
+        }
+
         html[data-theme="retro"] .footer {
             border-top: 1px solid rgba(255, 61, 180, 0.2);
         }
@@ -2935,7 +3153,7 @@
                 padding-block: 3px;
             }
 
-            .report-bug {
+            .popup-links {
                 margin-top: 8px;
             }
 
@@ -3876,7 +4094,7 @@
         <div class="header-content">
             <div class="title" data-text="TTV AB">TTV AB</div>
             <div class="version-row">
-				<div class="version" role="link" tabindex="0" id="versionText" aria-label="Version 59.0.0">v59.0.0</div>
+				<div class="version" role="button" aria-haspopup="dialog" tabindex="0" id="versionText" aria-label="Version 59.0.0">v59.0.0</div>
                 <span class="stable-badge" id="stableBadge" data-i18n="stable">Stable</span>
                 <button type="button" class="stable-badge update-badge" id="updateBadge" data-i18n="updateAvailable"
                     aria-haspopup="dialog" aria-controls="updateTooltip" aria-expanded="false" hidden>Update available</button>
@@ -4205,13 +4423,24 @@
         <span data-i18n="changesInstantly">Changes take effect instantly</span>
     </div>
 
-    <a class="report-bug" id="reportBugLink" href="https://github.com/GosuDRM/TTV-AB/issues/new" target="_blank"
-        rel="noopener noreferrer" title="Report a bug." aria-label="Report a bug.">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-            <path d="M20 8h-2.81a5.985 5.985 0 0 0-1.82-1.96L17.5.61 15.59 3l-2.17 2.17a6.002 6.002 0 0 0-2.83 0L8.41 3 7.5.61l1.62 1.63A5.985 5.985 0 0 0 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81a5.99 5.99 0 0 0 10.38 0H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z"/>
-        </svg>
-        <span id="reportBugText" data-i18n="reportBugLabel">Report a bug.</span>
-    </a>
+    <div class="popup-links">
+        <button type="button" class="whats-new" id="whatsNewButton" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 7v5l3 2"/>
+                <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/>
+                <path d="M3 4.5v4h4"/>
+            </svg>
+            <span data-i18n="whatsNew">What's new</span>
+        </button>
+        <a class="report-bug" id="reportBugLink" href="https://github.com/GosuDRM/TTV-AB/issues/new" target="_blank"
+            rel="noopener noreferrer" title="Report a bug." aria-label="Report a bug.">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M20 8h-2.81a5.985 5.985 0 0 0-1.82-1.96L17.5.61 15.59 3l-2.17 2.17a6.002 6.002 0 0 0-2.83 0L8.41 3 7.5.61l1.62 1.63A5.985 5.985 0 0 0 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81a5.99 5.99 0 0 0 10.38 0H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z"/>
+            </svg>
+            <span id="reportBugText" data-i18n="reportBugLabel">Report a bug.</span>
+        </a>
+    </div>
 
     <div class="channel-modal-overlay" id="channelModalOverlay" hidden>
         <div class="channel-modal" role="dialog" aria-modal="true" aria-labelledby="channelModalName">
@@ -4292,6 +4521,25 @@
                 </div>
                 <button type="button" class="channel-modal-visit" id="channelModalVisit"><span
                         data-i18n="channelModalVisit">Visit channel</span><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5h5.5V7M8.5 1.5l-7 7"/></svg></button>
+            </div>
+        </div>
+    </div>
+
+    <div class="log-dialog-overlay changelog-overlay" id="changelogOverlay" hidden>
+        <div class="changelog" role="dialog" aria-modal="true" aria-labelledby="changelogTitle">
+            <div class="changelog-head">
+                <div class="changelog-title" id="changelogTitle" data-i18n="whatsNew">What's new</div>
+                <button type="button" class="side-panel-close" id="changelogClose" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+            </div>
+            <div class="changelog-status" id="changelogStatus">
+                <span id="changelogStatusText" role="status"></span>
+                <button type="button" class="log-dialog-btn" id="changelogRetry" hidden data-i18n="logExportRetry">Try again</button>
+            </div>
+            <div class="changelog-list" id="changelogList" lang="en" tabindex="0" role="region"
+                aria-labelledby="changelogTitle" hidden></div>
+            <div class="changelog-foot">
+                <button type="button" id="changelogOlder" hidden data-i18n="changelogOlder">Show older</button>
+                <button type="button" id="changelogGithub" data-i18n="changelogGithub">Open on GitHub</button>
             </div>
         </div>
     </div>

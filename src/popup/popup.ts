@@ -1965,6 +1965,64 @@ async function _checkStoreRelease(
 	return null;
 }
 
+const _CHANGELOG_URL =
+	"https://raw.githubusercontent.com/GosuDRM/TTV-AB/main/CHANGELOG.md";
+const _CHANGELOG_TIMEOUT_MS = 15000;
+const _CHANGELOG_PAGE_SIZE = 5;
+
+type ChangelogLine = { isEntry: boolean; title: string; text: string };
+type ChangelogRelease = {
+	version: string;
+	date: string;
+	lines: ChangelogLine[];
+};
+
+function _parseChangelog(source: string): ChangelogRelease[] {
+	const releases: ChangelogRelease[] = [];
+	const plain = (text = "") =>
+		text
+			.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+			.replace(/\*\*|`/g, "")
+			.trim();
+	for (const line of source.split(/\r?\n/)) {
+		const heading = line.match(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?/);
+		if (heading) {
+			releases.push({ version: heading[1], date: heading[2] ?? "", lines: [] });
+			continue;
+		}
+		const release = releases[releases.length - 1];
+		if (!release || !line.trim()) continue;
+		const entry = line.match(/^\s*[-*] (?:\*\*(.+?)\*\* - )?(.+)$/);
+		release.lines.push(
+			entry
+				? { isEntry: true, title: plain(entry[1]), text: plain(entry[2]) }
+				: {
+						isEntry: false,
+						title: plain(line.replace(/^#+\s*/, "")),
+						text: "",
+					},
+		);
+	}
+	return releases;
+}
+
+async function _fetchChangelog(): Promise<ChangelogRelease[]> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), _CHANGELOG_TIMEOUT_MS);
+	try {
+		const response = await fetch(_CHANGELOG_URL, {
+			credentials: "omit",
+			signal: controller.signal,
+		});
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const releases = _parseChangelog(await response.text());
+		if (releases.length === 0) throw new Error("No releases found");
+		return releases;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 const _ALLOWED_CHANNELS_MAX = 500;
 const _ALLOWED_CHANNEL_RESERVED_ROUTES = new Set([
 	"activate",
@@ -2394,6 +2452,33 @@ document.addEventListener("DOMContentLoaded", () => {
 	const reportBugText = document.getElementById(
 		"reportBugText",
 	) as HTMLElement | null;
+	const whatsNewButton = document.getElementById(
+		"whatsNewButton",
+	) as HTMLButtonElement | null;
+	const changelogOverlay = document.getElementById(
+		"changelogOverlay",
+	) as HTMLDivElement | null;
+	const changelogClose = document.getElementById(
+		"changelogClose",
+	) as HTMLButtonElement | null;
+	const changelogStatus = document.getElementById(
+		"changelogStatus",
+	) as HTMLElement | null;
+	const changelogStatusText = document.getElementById(
+		"changelogStatusText",
+	) as HTMLElement | null;
+	const changelogRetry = document.getElementById(
+		"changelogRetry",
+	) as HTMLButtonElement | null;
+	const changelogList = document.getElementById(
+		"changelogList",
+	) as HTMLElement | null;
+	const changelogOlder = document.getElementById(
+		"changelogOlder",
+	) as HTMLButtonElement | null;
+	const changelogGithub = document.getElementById(
+		"changelogGithub",
+	) as HTMLButtonElement | null;
 	const logDialogOverlay = document.getElementById(
 		"logDialogOverlay",
 	) as HTMLDivElement | null;
@@ -2663,6 +2748,15 @@ document.addEventListener("DOMContentLoaded", () => {
 		authorLink,
 		reportBugLink,
 		reportBugText,
+		whatsNewButton,
+		changelogOverlay,
+		changelogClose,
+		changelogStatus,
+		changelogStatusText,
+		changelogRetry,
+		changelogList,
+		changelogOlder,
+		changelogGithub,
 		logDialogOverlay,
 		logDialog,
 		logDialogTitle,
@@ -3985,14 +4079,132 @@ document.addEventListener("DOMContentLoaded", () => {
 		(logExportInProgress ? logDialogClose : logDialogGenerate).focus();
 	});
 
-	versionText.addEventListener("click", () => {
-		openChangelogPage();
-	});
+	let changelogReleases: ChangelogRelease[] = [];
+	let changelogLoading = false;
+	let changelogOpener: HTMLElement = whatsNewButton;
+
+	function createChangelogRelease({ version, date, lines }: ChangelogRelease) {
+		const release = document.createElement("section");
+		release.className = "changelog-release";
+		const header = document.createElement("div");
+		header.className = "changelog-version";
+		header.lang = document.documentElement.lang;
+		const name = document.createElement("h3");
+		name.textContent = version;
+		header.append(name);
+		if (date) {
+			const time = document.createElement("time");
+			time.dateTime = date;
+			time.textContent = formatDate(new Date(`${date}T00:00`));
+			header.append(time);
+		}
+		if (version === chrome.runtime.getManifest?.()?.version) {
+			const installed = document.createElement("span");
+			installed.className = "changelog-installed";
+			installed.textContent = String(
+				getTranslations().changelogInstalled ?? "Installed",
+			);
+			header.append(installed);
+		}
+		release.append(
+			header,
+			...lines.map(({ isEntry, title, text }) => {
+				const line = document.createElement(isEntry ? "p" : "h4");
+				line.className = isEntry ? "changelog-entry" : "changelog-section";
+				if (!isEntry) {
+					line.textContent = title;
+					return line;
+				}
+				if (title) {
+					const label = document.createElement("strong");
+					label.textContent = title;
+					line.append(label);
+				}
+				line.append(text);
+				return line;
+			}),
+		);
+		return release;
+	}
+
+	function showMoreChangelog() {
+		const shown = changelogList.childElementCount;
+		changelogList.append(
+			...changelogReleases
+				.slice(shown, shown + _CHANGELOG_PAGE_SIZE)
+				.map(createChangelogRelease),
+		);
+		changelogOlder.hidden =
+			changelogList.childElementCount >= changelogReleases.length;
+	}
+
+	function renderChangelog() {
+		const t = getTranslations();
+		const isReady = changelogReleases.length > 0;
+		changelogStatus.hidden = isReady;
+		changelogStatusText.textContent = String(
+			(changelogLoading ? t.changelogLoading : t.changelogFailed) ?? "",
+		);
+		changelogRetry.hidden = changelogLoading;
+		changelogList.hidden = !isReady;
+		changelogList.replaceChildren();
+		showMoreChangelog();
+	}
+
+	async function loadChangelog() {
+		const isNeeded = !changelogLoading && changelogReleases.length === 0;
+		changelogLoading ||= isNeeded;
+		renderChangelog();
+		if (!isNeeded) return;
+		try {
+			changelogReleases = await _fetchChangelog();
+		} catch (error) {
+			console.warn("[TTV AB] Changelog could not be loaded:", error);
+		}
+		changelogLoading = false;
+		renderChangelog();
+	}
+
+	function openChangelog(opener: HTMLElement) {
+		changelogOpener = opener;
+		cancelAnimatedClose(changelogOverlay);
+		changelogOverlay.hidden = false;
+		changelogClose.focus();
+		void loadChangelog();
+	}
+
+	const closeChangelog = () =>
+		closeAnimated(changelogOverlay, () => {
+			changelogOverlay.hidden = true;
+			changelogOpener.focus();
+		});
+
+	whatsNewButton.addEventListener("click", () => openChangelog(whatsNewButton));
+
+	versionText.addEventListener("click", () => openChangelog(versionText));
 
 	versionText.addEventListener("keydown", (event) => {
 		if (event.key !== "Enter" && event.key !== " ") return;
 		event.preventDefault();
-		openChangelogPage();
+		openChangelog(versionText);
+	});
+
+	changelogRetry.addEventListener("click", () => {
+		changelogClose.focus();
+		void loadChangelog();
+	});
+
+	changelogOlder.addEventListener("click", () => {
+		showMoreChangelog();
+		if (changelogOlder.hidden) changelogList.focus();
+	});
+
+	changelogGithub.addEventListener("click", openChangelogPage);
+
+	changelogClose.addEventListener("click", closeChangelog);
+
+	changelogOverlay.addEventListener("click", (event) => {
+		if (event.target === changelogOverlay) closeChangelog();
 	});
 
 	logDialogRetry.addEventListener("click", prepareLogExport);
@@ -4165,18 +4377,21 @@ document.addEventListener("DOMContentLoaded", () => {
 	const keepUnitsWithNumbers = (duration: string) =>
 		duration.replace(/(\d) (?=\D)/g, "$1\u00a0");
 
-	function formatChannelDate(timestamp) {
-		const safeTimestamp = normalizeTimestamp(timestamp);
-		if (safeTimestamp <= 0) return "—";
+	function formatDate(date: Date) {
 		try {
 			return new Intl.DateTimeFormat(getLocaleTag(), {
 				month: "short",
 				day: "numeric",
 				year: "numeric",
-			}).format(new Date(safeTimestamp));
+			}).format(date);
 		} catch {
-			return new Date(safeTimestamp).toLocaleDateString();
+			return date.toLocaleDateString();
 		}
+	}
+
+	function formatChannelDate(timestamp) {
+		const safeTimestamp = normalizeTimestamp(timestamp);
+		return safeTimestamp > 0 ? formatDate(new Date(safeTimestamp)) : "—";
 	}
 
 	function formatRelativeTime(timestamp) {
@@ -5811,6 +6026,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	for (const overlay of [
+		changelogOverlay,
 		resetStatsOverlay,
 		logDialogOverlay,
 		channelModalOverlay,
@@ -5970,6 +6186,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		for (const modal of infoModals) {
 			if (modal.isOpen()) modal.close();
 		}
+		closeChangelog();
 		closeLogDialog();
 		closeChannelModal();
 		closeResetStatsDialog();
