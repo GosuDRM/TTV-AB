@@ -2296,6 +2296,7 @@ describe("blank video left over once real video is ready", () => {
 	let source: string;
 	let hidden: boolean;
 	let now: number;
+	let ready: number;
 	let seen: number;
 	let logs: string[];
 	const onRateChange = () => seen++;
@@ -2345,6 +2346,7 @@ describe("blank video left over once real video is ready", () => {
 		end = 10;
 		gap = null;
 		now = 9;
+		ready = 4;
 		rate = 1;
 		rates = [];
 		paused = false;
@@ -2353,7 +2355,8 @@ describe("blank video left over once real video is ready", () => {
 		seen = 0;
 		logs = [];
 		for (const [name, get, set] of [
-			["currentTime", () => now],
+			["currentTime", () => now, (value: number) => (now = value)],
+			["readyState", () => ready],
 			["paused", () => paused],
 			["ended", () => false],
 			["seeking", () => false],
@@ -2506,6 +2509,51 @@ describe("blank video left over once real video is ready", () => {
 		await play(3000);
 		expect(rates).toEqual([4, 1]);
 	});
+
+	it.each([
+		["skips to the real video", {}, 3.16],
+		["waits while the player can still play", { ready: 3 }, 2.6],
+		["waits until enough real video is loaded", { end: 6 }, 2.6],
+		["waits at a longer hole", { holeEnd: 3.5 }, 2.6],
+		["waits after a new source", { source: "blob:second" }, 2.6],
+		["waits while earlier real video still plays", { blankMs: 400 }, 2.6],
+	])(
+		"%s when the player stops before a hole at its end",
+		async (_label, change, position) => {
+			const { holeEnd, blankMs } = {
+				holeEnd: 3.11,
+				blankMs: 3072,
+				...change,
+			} as { holeEnd: number; blankMs: number };
+			const check = T<(player: object) => void>("_checkInAdPlayheadFreeze");
+			const player = { getHTMLVideoElement: () => video };
+			T<() => void>("_resetInAdFreezeState")();
+			now = 0;
+			end = 0;
+			note("hold");
+			now = 1.2;
+			end = 3.07;
+			note("backup", worker, mediaKey, blankMs);
+			now = 2.6;
+			ready = 2;
+			gap = [3.07, holeEnd];
+			end = 33.1;
+			if ("ready" in change) ready = change.ready as number;
+			if ("end" in change) end = change.end as number;
+			if ("source" in change) source = change.source as string;
+			check(player);
+			await vi.advanceTimersByTimeAsync(400);
+			check(player);
+			expect(now).toBe(2.6);
+			await vi.advanceTimersByTimeAsync(200);
+			check(player);
+			expect(now).toBeCloseTo(position, 5);
+			await vi.advanceTimersByTimeAsync(1000);
+			check(player);
+			expect(now).toBeCloseTo(position, 5);
+			T<() => void>("_resetInAdFreezeState")();
+		},
+	);
 
 	it("leaves a speed set by someone else alone", async () => {
 		await playHold();
