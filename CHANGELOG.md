@@ -2,7 +2,7 @@
 
 All notable changes to TTV AB will be documented in this file.
 
-## [57.0.1] - 2027-01-01
+## [58.0.0] - 2027-01-01
 
 Fixed
 
