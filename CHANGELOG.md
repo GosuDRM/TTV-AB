@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [59.0.1] - 2027-01-01
+
+Added
+
+- **What's New in the Popup** - The button beside "Report a bug." shows the changes of every version without leaving the popup. A click on the version number opens the same list. It is loaded from GitHub when you open it.
+
+Changed
+
+- **Older Changes Easier to Read** - Every entry since the first release now has a title and the same layout.
+
 ## [59.0.0] - 2027-01-01
 
 Fixed
