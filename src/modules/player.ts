@@ -8136,9 +8136,11 @@ function _checkInAdPlayheadFreeze(player, channel = null, mediaKey = null) {
 		now - _InAdFreezeState.playingSince >= _IN_AD_FREEZE_DETECT_MS &&
 		now - _InAdFreezeState.lastActionAt >= _IN_AD_FREEZE_ACTION_REPEAT_MS;
 	const atBufferedHole =
-		frozenMs >= _IN_AD_HOLE_SKIP_MS &&
 		Number(video.readyState) < 3 &&
-		bufferedSeconds <= _IN_AD_HOLE_EDGE_SECONDS;
+		(_isInBlankVideoBeforeHole(video, currentTime, contiguousEnd)
+			? frozenMs >= _HOLD_TAIL_STUCK_MS
+			: frozenMs >= _IN_AD_HOLE_SKIP_MS &&
+				bufferedSeconds <= _IN_AD_HOLE_EDGE_SECONDS);
 	if (
 		_InAdFreezeState.pausedAfterDraining &&
 		_InAdFreezeState.refilledAt > 0 &&
@@ -8222,12 +8224,14 @@ const _HOLD_TAIL_END_SECONDS = 0.25;
 const _HOLD_TAIL_SETTLED_SECONDS = 8;
 const _HOLD_TAIL_GAP_SECONDS = 0.3;
 const _HOLD_TAIL_DEADLINE_MS = 6000;
+const _HOLD_TAIL_STUCK_MS = 500;
 
 const _HoldTailState = {
 	mediaKey: null as string | null,
 	videoRef: null as WeakRef<HTMLVideoElement> | null,
 	source: "",
 	startsAt: 0,
+	endsAt: 0,
 	stop: null as (() => void) | null,
 };
 
@@ -8237,6 +8241,7 @@ function _clearHoldTail() {
 	_HoldTailState.videoRef = null;
 	_HoldTailState.source = "";
 	_HoldTailState.startsAt = 0;
+	_HoldTailState.endsAt = 0;
 }
 
 function _noteServedHoldTail(serving, worker, mediaKey) {
@@ -8269,6 +8274,10 @@ function _noteServedHoldTail(serving, worker, mediaKey) {
 		blankMs > 0
 			? Math.max(hold.startsAt, bufferedEnd - blankMs / 1000)
 			: hold.startsAt + _HOLD_TAIL_SETTLED_SECONDS;
+	_HoldTailState.videoRef = hold.videoRef;
+	_HoldTailState.source = source;
+	_HoldTailState.startsAt = blankFrom;
+	_HoldTailState.endsAt = bufferedEnd;
 	_skipHoldTail(video, safeMediaKey, source, blankFrom, bufferedEnd);
 }
 
@@ -8283,6 +8292,18 @@ function _getVideoAfterHold(video, endsAt) {
 		}
 	} catch {}
 	return end - endsAt;
+}
+
+function _isInBlankVideoBeforeHole(video, currentTime, contiguousEnd) {
+	const { videoRef, source, startsAt, endsAt } = _HoldTailState;
+	return (
+		endsAt > 0 &&
+		videoRef?.deref() === video &&
+		source === String(video.currentSrc || video.src || "") &&
+		currentTime >= startsAt &&
+		Math.abs(contiguousEnd - endsAt) <= 0.1 &&
+		_getVideoAfterHold(video, endsAt) >= _HOLD_TAIL_READY_SECONDS
+	);
 }
 
 function _skipHoldTail(video, mediaKey, source, blankFrom, endsAt) {
