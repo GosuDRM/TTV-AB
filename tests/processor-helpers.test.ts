@@ -36,6 +36,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	g._log = () => {};
+	(g._PictureByPicturePlayerMasters as Map<string, unknown>).clear();
 	g._S = {
 		workers: [],
 		conflicts: [],
