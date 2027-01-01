@@ -2980,20 +2980,20 @@ document.addEventListener("DOMContentLoaded", () => {
 		);
 	}
 
-	const sidePanelCloseTimers = new Map<
+	const animatedCloseTimers = new Map<
 		HTMLElement,
 		ReturnType<typeof setTimeout>
 	>();
 
-	function cancelSidePanelClose(panel: HTMLElement) {
-		const timer = sidePanelCloseTimers.get(panel);
+	function cancelAnimatedClose(panel: HTMLElement) {
+		const timer = animatedCloseTimers.get(panel);
 		if (timer) clearTimeout(timer);
-		sidePanelCloseTimers.delete(panel);
+		animatedCloseTimers.delete(panel);
 		panel.classList.remove("is-closing");
 	}
 
-	function closeSidePanelAnimated(panel: HTMLElement, close: () => void) {
-		if (panel.hidden || sidePanelCloseTimers.has(panel)) return;
+	function closeAnimated(panel: HTMLElement, close: () => void) {
+		if (panel.hidden || animatedCloseTimers.has(panel)) return;
 		if (
 			window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
 		) {
@@ -3001,17 +3001,17 @@ document.addEventListener("DOMContentLoaded", () => {
 			return;
 		}
 		panel.classList.add("is-closing");
-		sidePanelCloseTimers.set(
+		animatedCloseTimers.set(
 			panel,
 			setTimeout(() => {
-				cancelSidePanelClose(panel);
+				cancelAnimatedClose(panel);
 				close();
 			}, 200),
 		);
 	}
 
 	function setSupportersPanelOpen(open: boolean, restoreFocus = true) {
-		cancelSidePanelClose(supportersPanel);
+		cancelAnimatedClose(supportersPanel);
 		if (open) setAllowedPanelOpen(false, false);
 		supportersPanel.hidden = !open;
 		document.documentElement.classList.toggle("supporters-panel-open", open);
@@ -3025,7 +3025,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	function setAllowedPanelOpen(open: boolean, restoreFocus = true) {
-		cancelSidePanelClose(allowedChannelsPanel);
+		cancelAnimatedClose(allowedChannelsPanel);
 		if (open) setSupportersPanelOpen(false, false);
 		allowedChannelsPanel.hidden = !open;
 		document.documentElement.classList.toggle("allowed-panel-open", open);
@@ -3042,11 +3042,11 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	const closeSupportersPanel = () =>
-		closeSidePanelAnimated(supportersPanel, () =>
+		closeAnimated(supportersPanel, () =>
 			setSupportersPanelOpen(false),
 		);
 	const closeAllowedPanel = () =>
-		closeSidePanelAnimated(allowedChannelsPanel, () =>
+		closeAnimated(allowedChannelsPanel, () =>
 			setAllowedPanelOpen(false),
 		);
 
@@ -4599,6 +4599,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		const safeChannel = normalizeChannelName(channelName);
 		if (!safeChannel) return;
 		stopChannelLiveStatus();
+		cancelAnimatedClose(channelModalOverlay);
 		openChannelModalName = safeChannel;
 		channelModalOverlay.hidden = false;
 		fillChannelModal(safeChannel);
@@ -4612,6 +4613,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	}
 
 	function hideChannelModal() {
+		cancelAnimatedClose(channelModalOverlay);
 		const opener =
 			channelList.querySelector<HTMLElement>(
 				`[data-channel="${openChannelModalName}"]`,
@@ -4628,13 +4630,14 @@ document.addEventListener("DOMContentLoaded", () => {
 		fillChannelModal(openChannelModalName, false);
 	}
 
-	channelModalClose.addEventListener("click", () => {
-		hideChannelModal();
-	});
+	const closeChannelModal = () =>
+		closeAnimated(channelModalOverlay, hideChannelModal);
+
+	channelModalClose.addEventListener("click", closeChannelModal);
 
 	channelModalOverlay.addEventListener("click", (event) => {
 		if (event.target === channelModalOverlay) {
-			hideChannelModal();
+			closeChannelModal();
 		}
 	});
 
@@ -5739,9 +5742,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		if (!logDialogOverlay.hidden) {
 			hideLogDialog();
 		}
-		if (!channelModalOverlay.hidden) {
-			hideChannelModal();
-		}
+		closeChannelModal();
 		hideResetStatsDialog();
 	});
 

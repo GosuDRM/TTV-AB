@@ -910,6 +910,52 @@ describe("popup statistics", () => {
 		);
 	});
 
+	it("fades the channel details out like the side panels and keeps a reopened one", async () => {
+		storageData = statsWithChannels({
+			firststreamer: { ads: 6 },
+			secondstreamer: { ads: 4 },
+		});
+		mountPopup();
+		await settle();
+		window.matchMedia = ((query: string) => ({
+			matches: false,
+			media: query,
+			addEventListener() {},
+			removeEventListener() {},
+		})) as unknown as typeof window.matchMedia;
+		element("statsToggle").click();
+		const overlay = element("channelModalOverlay");
+		const open = (name: string) =>
+			element("channelList")
+				.querySelector<HTMLElement>(`[data-channel="${name}"]`)
+				?.click();
+		expect(element("channelModalClose").className).toBe(
+			element("supportersClose").className,
+		);
+		vi.useFakeTimers();
+		try {
+			open("firststreamer");
+			element("channelModalClose").click();
+			expect(overlay.classList.contains("is-closing")).toBe(true);
+			vi.advanceTimersByTime(199);
+			expect(overlay.hidden).toBe(false);
+			vi.advanceTimersByTime(1);
+			expect(overlay.hidden).toBe(true);
+			expect(overlay.classList.contains("is-closing")).toBe(false);
+
+			open("firststreamer");
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+			expect(overlay.classList.contains("is-closing")).toBe(true);
+			open("secondstreamer");
+			vi.advanceTimersByTime(500);
+			expect(overlay.hidden).toBe(false);
+			expect(overlay.classList.contains("is-closing")).toBe(false);
+			expect(element("channelModalName").textContent).toBe("secondstreamer");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("lists every channel the background keeps", async () => {
 		const channels: Record<string, unknown> = {};
 		for (let i = 0; i < 300; i++) channels[`channel${i}`] = { ads: 1 };
