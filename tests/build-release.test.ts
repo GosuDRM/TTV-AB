@@ -116,6 +116,8 @@ function packagingFixture(
 	write("dist/manifest.json", JSON.stringify(manifest(firefox)));
 	write("dist/LICENSE");
 	write("dist/PRIVACY.md");
+	write("dist/assets/fonts/LICENSE.txt");
+	write("dist/assets/fonts/PermanentMarker.woff2");
 	write("dist/assets/icons/icon16.png");
 	write("dist/_locales/en/messages.json", "{}");
 	write("dist/src/scripts/background.js", "");
@@ -249,6 +251,8 @@ describe("build packaging contract", () => {
 			"LICENSE",
 			"PRIVACY.md",
 			"_locales/en/messages.json",
+			"assets/fonts/LICENSE.txt",
+			"assets/fonts/PermanentMarker.woff2",
 			"assets/icons/icon16.png",
 			"manifest.json",
 			"src/popup/popup.html",
@@ -375,6 +379,8 @@ describe("build packaging contract", () => {
 			"PRIVACY.md",
 			"README.md",
 			"CHANGELOG.md",
+			"assets/fonts/LICENSE.txt",
+			"assets/fonts/PermanentMarker.woff2",
 			"assets/icons/icon16.png",
 			"assets/popup2.png",
 			"assets/pipeline.svg",
@@ -392,6 +398,8 @@ describe("build packaging contract", () => {
 			"LICENSE",
 			"PRIVACY.md",
 			"_locales/en/messages.json",
+			"assets/fonts/LICENSE.txt",
+			"assets/fonts/PermanentMarker.woff2",
 			"assets/icons/icon16.png",
 			"manifest.json",
 		]);

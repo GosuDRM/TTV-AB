@@ -28,7 +28,13 @@ type TranslationLocale = Record<string, unknown> & {
 	>;
 };
 const RUNTIME_TSCONFIGS = ["tsconfig.modules.json", "tsconfig.runtime.json"];
-const DIST_STATIC_FILES = ["manifest.json", "LICENSE", "PRIVACY.md"];
+const DIST_STATIC_FILES = [
+	"manifest.json",
+	"LICENSE",
+	"PRIVACY.md",
+	"assets/fonts/LICENSE.txt",
+	"assets/fonts/PermanentMarker.woff2",
+];
 const DIST_STATIC_DIRECTORIES = ["assets/icons", "_locales"];
 const PACKAGED_RUNTIME_FILES = [
 	"src/scripts/content.js",
