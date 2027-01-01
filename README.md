@@ -86,6 +86,7 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Crown Animation** - The crown in the Supporters panel now drops into place, sways gently and shines every few seconds. It stays still if your system is set to reduce motion.
 - **Animal Avatars** - The Supporters panel now shows animal faces instead of letters, assigned at random each time you open the popup.
 - **Channel Details** - The close button now looks and moves like the one in the side panels, and Visit channel lights up clearly when you point at it.
+- **Statistics Panel** - Each part now has its own card. The chart shows numbers, weekdays and the average, the top channels get medals and bars that compare them, and a bar shows how close the next achievement is.
 
 ### v58.0.0 - 2027-01-01
 
