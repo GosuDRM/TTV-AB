@@ -1912,6 +1912,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const supportersTopMonogram = document.getElementById("supportersTopMonogram");
     const supportersTopName = document.getElementById("supportersTopName");
     const supportersList = document.getElementById("supportersList");
+    const supporterAnimals = document.getElementById("supporterAnimals");
     const supportersFooter = document.getElementById("supportersFooter");
     const allowedChannelsButton = document.getElementById("allowedChannelsButton");
     const allowedChannelsSubtitle = document.getElementById("allowedChannelsSubtitle");
@@ -2053,6 +2054,7 @@ document.addEventListener("DOMContentLoaded", () => {
         supportersTopMonogram,
         supportersTopName,
         supportersList,
+        supporterAnimals,
         supportersFooter,
     };
     for (const [name, element] of Object.entries(requiredElements)) {
@@ -2245,11 +2247,20 @@ document.addEventListener("DOMContentLoaded", () => {
         arrow.setAttribute("aria-label", arrow.title);
         return [arrow];
     }
+    const shuffledAnimals = [...supporterAnimals.content.children]
+        .map((animal) => ({ animal, order: Math.random() }))
+        .sort((a, b) => a.order - b.order)
+        .map(({ animal }) => animal);
+    function setSupporterAvatar(element, index) {
+        const animal = shuffledAnimals[index % shuffledAnimals.length];
+        if (animal)
+            element.replaceChildren(animal.cloneNode(true));
+    }
     function renderSupporters() {
         const [topSupporter, ...otherSupporters] = _SUPPORTERS;
         supportersTop.hidden = !topSupporter;
         if (topSupporter) {
-            setAllowedMonogram(supportersTopMonogram, topSupporter);
+            setSupporterAvatar(supportersTopMonogram, 0);
             supportersTopName.replaceChildren(topSupporter, ...createSupporterMove(topSupporter));
         }
         supportersList.replaceChildren(...otherSupporters.map((name, index) => {
@@ -2262,7 +2273,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const monogram = document.createElement("span");
             monogram.className = "side-panel-monogram";
             monogram.setAttribute("aria-hidden", "true");
-            setAllowedMonogram(monogram, name);
+            setSupporterAvatar(monogram, index + 1);
             const label = document.createElement("span");
             label.className = "supporters-name";
             label.textContent = name;
