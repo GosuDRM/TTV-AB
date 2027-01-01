@@ -12,6 +12,7 @@ Changed
 
 - **Smoother Side Panels** - Allowed Channels and Supporters now fade in when you open them, as they already faded out. The fade is off if your system is set to reduce motion.
 - **Crown Animation** - The crown in the Supporters panel now drops into place, sways gently and shines every few seconds. It stays still if your system is set to reduce motion.
+- **Animal Avatars** - The Supporters panel now shows animal faces instead of letters, assigned at random each time you open the popup.
 
 ## [58.0.0] - 2027-01-01
 
