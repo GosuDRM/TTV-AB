@@ -79,6 +79,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v59.0.1 - 2027-01-01
+
+- **What's New in the Popup** - The button beside "Report a bug." shows the changes of every version without leaving the popup. A click on the version number opens the same list. It is loaded from GitHub when you open it.
+- **Older Changes Easier to Read** - Every entry since the first release now has a title and the same layout.
+
 ### v59.0.0 - 2027-01-01
 
 - **Popup Width** - The main popup grew wider when you opened Allowed Channels or Supporters. It now always keeps the same size.
@@ -97,18 +102,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 - **Frozen Video After a Lost Connection** - Twitch's player can crash when the connection drops for a few seconds. The extension could mistake the stopped video for a pause and never repair it, or it took almost two minutes. The page now refreshes after about 40 seconds.
 - **Black Screen When Opening a Stream During Ads** - In Chrome, a stream opened, reloaded or changed during an ad break could stay black for a few seconds longer although its video had already loaded. The video now starts about two seconds sooner.
 - **Clearer Logs** - Generate Log now shows when the player is waiting for Twitch's list of qualities.
-
-### v57.0.0 - 2026-12-31
-
-- **Black Screen After a Player Restart** - Right after the extension restarted the player during a break, it looked only for a low-quality stream. If that one had ads, the screen could stay black although an ad-free stream in full quality was available. It now checks every source.
-- **Search That Stopped Too Early** - If no ad-free stream was ready at the start of a break, the extension could stop looking for one until the break was over. It now keeps looking, also when a stream ends and comes back during the break.
-- **Slow Quality Lists** - If Twitch did not send its list of qualities during a break, the video could stop. The extension now waits two seconds and then goes on without it.
-- **Repeated Freezes After a Break** - When the video froze soon after a break, the extension could keep pausing and resuming it without getting it to play. It now tries that once and then reloads the player.
-- **Repair of Frozen Video** - One unexpected error could switch off the repair of frozen video until you refreshed the page. It now stays on.
-- **Popup Language** - The language you choose is now used even if the browser blocks the popup's own storage.
-- **Smaller Extension** - The script that runs on Twitch pages is a quarter smaller, so every page has less to load.
-- **Ready Sooner After Installing** - In Chrome, all open Twitch tabs are now set up at the same time. Before, one tab that did not respond held up the others.
-- **Clearer Logs** - Generate Log now shows the reason when a search or a repair step fails, and says when it cannot find Twitch's player on a page. It no longer reports a player reload when the video was only paused and resumed.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
