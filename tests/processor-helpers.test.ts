@@ -3905,8 +3905,8 @@ describe("_shouldTryAutoplayFirst (LQ fallback)", () => {
 	});
 
 	it.each([
-		[1000, true],
-		[2500, false],
+		[900, true],
+		[1100, false],
 	])(
 		"holds LQ (autoplay) first only until HQ probation can finish by the dwell end, %s ms in",
 		(elapsedMs, holdsAutoplay) => {
@@ -3945,13 +3945,13 @@ describe("_shouldHoldAutoplayBackupDuringAd", () => {
 
 	it("keeps autoplay as the only in-ad candidate until HQ probation can finish by the dwell end", () => {
 		getState().DisableAutoplayBackup = false;
-		const startedAt = Date.now() - 1000;
+		const startedAt = Date.now() - 900;
 		const info = makeInfo({
 			IsShowingAd: true,
 			ActiveBackupPlayerType: "autoplay",
 			LastCleanBackupPlayerType: "autoplay",
 			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: startedAt + 1000,
+			LastCleanBackupAt: startedAt + 900,
 			VisibleAdStartedAt: startedAt,
 			_LqHoldStartAt: startedAt,
 		});

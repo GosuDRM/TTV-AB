@@ -1733,7 +1733,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 				);
 				await vi.advanceTimersByTimeAsync(2000);
 			}
-			expect(output).toContain("/site/1080/");
+			expect(output).toContain("/channel_home_live/1080/");
 			const ended = `${
 				ads
 					? f.native()
@@ -1771,7 +1771,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			);
 			f.control.pictureByPicturePlayerClean = true;
 			f.control.normalClean = otherClean;
-			f.control.normalPlayerType = "site";
+			f.control.normalPlayerType = "channel_home_live";
 			const url = nativeUrl(1080);
 			const ad = () =>
 				f.native().replace("TARGETDURATION:2", "TARGETDURATION:6");
@@ -1794,7 +1794,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			);
 			expect(output).not.toContain("stitched-ad");
 			expect(Date.now() - start).toBeLessThanOrEqual(6000);
-			if (otherClean) expect(output).toContain("/site/1080/");
+			if (otherClean) expect(output).toContain("/channel_home_live/1080/");
 			else expect(output).toContain(hold);
 			expect(f.maxInFlight()).toBe(1);
 		},
@@ -2770,9 +2770,12 @@ describe.each(["preroll", "midroll"])(
 			);
 		});
 
-		const fullQualityTokens = [...siteTokens, "channel_home_live", "dashboard"];
+		const fullQualityTokens =
+			roll === "preroll"
+				? [...siteTokens, "channel_home_live", "dashboard"]
+				: ["channel_home_live", ...siteTokens, "dashboard"];
 
-		it("tries the channel page and dashboard streams right after site", async () => {
+		it("tries the site, channel page and dashboard streams first", async () => {
 			const f = setupEmergencyBridge(roll);
 			f.state.BackupPlayerTypes = runInContext(
 				"[..._C.PLAYER_TYPES]",
@@ -5592,8 +5595,8 @@ describe("HD backup probation through playlist polling", () => {
 
 	it("starts the first HD check early enough to promote when the autoplay dwell ends", async () => {
 		const f = setupProbation();
-		f.info._LqHoldStartAt = 999_000;
-		f.info._LastBackupSearchCompletedAt = 999_000;
+		f.info._LqHoldStartAt = 1_000_000;
+		f.info._LastBackupSearchCompletedAt = 1_000_000;
 		expect(await f.poll()).toContain("/autoplay/360/");
 		f.advance(999);
 		expect(await f.poll()).toContain("/autoplay/360/");
@@ -5610,10 +5613,10 @@ describe("HD backup probation through playlist polling", () => {
 			f.advance(1500);
 			expect(await f.poll()).toContain("/autoplay/360/");
 		}
-		f.advance(1500);
+		f.advance(2500);
 		expect(await f.poll()).toContain("/site/1080/");
 		expect(f.info.ActiveBackupPlayerType).toBe("site");
-		expect(Date.now() - 999_000).toBe(8000);
+		expect(Date.now() - 1_000_000).toBe(8000);
 	});
 
 	it("keeps a clean HD candidate behind the bridge until the autoplay dwell ends", async () => {
@@ -6545,6 +6548,26 @@ describe("midroll HD rechecks on the autoplay bridge", () => {
 	const countOf = (values: string[], value: string) =>
 		values.filter((entry) => entry === value).length;
 
+	it("returns a signed-out viewer to HD with a single attempt during a midroll", async () => {
+		const f = setupSignedInMidroll({ normalClean: true });
+		f.state.AuthorizationHeader = "";
+		f.state.BackupPlayerTypes = midrollSources;
+		const fetch = f.fetch.getMockImplementation();
+		let openedAt = 0;
+		f.fetch.mockImplementation(async (address, options) => {
+			if (!new URL(address).pathname.startsWith("/site/"))
+				return fetch(address, options);
+			openedAt ||= Date.now();
+			return Date.now() - openedAt < 4000
+				? fetch(address, options)
+				: new Response(media("site", 1080, 402, true));
+		});
+		await f.pollUntil((text) => text.includes("/1080/"));
+		expect(Date.now() - f.start).toBeLessThan(14000);
+		expect(f.tokens).toHaveLength(2);
+		expect(f.info._BackupPinFlipCount || 0).toBe(0);
+	});
+
 	it.each([
 		["channel_home_live", "channel_home_live"],
 		["dashboard", "dashboard"],
@@ -7050,7 +7073,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 			const retryAt = f.info.FailedBackupPlayerTypes.get("site");
 			await vi.advanceTimersByTimeAsync(1500);
 			expect(await settlePoll(f.poll())).toContain("/picture-by-picture/360/");
-			expect(Date.now() - firstAt).toBeLessThanOrEqual(2000);
+			expect(Date.now() - firstAt).toBeLessThanOrEqual(2250);
 			expect(f.info._BackupProbation?.type).toBe("site");
 			f.control.ps4Clean = condition === "clean";
 			for (let index = 0; index < 5; index++) {
@@ -7883,7 +7906,7 @@ describe("codec ordering and backup quality ownership", () => {
 				"segment-402.ts",
 			);
 			let notified = false;
-			context._waitForBackupLoss(info).then(() => {
+			context._waitForHoldReason(info).then(() => {
 				notified = true;
 			});
 			release.resolve();

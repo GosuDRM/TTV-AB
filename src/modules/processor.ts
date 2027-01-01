@@ -406,22 +406,27 @@ function _getBackupPlayerRetryCooldownMs(reason = "ad-marked") {
 	}
 }
 
-const _BackupLossNotices = new WeakMap<
+const _HoldWaitNotices = new WeakMap<
 	object,
 	{ promise: Promise<void>; notify: () => void }
 >();
 
-function _waitForBackupLoss(info: TTVABStreamInfo) {
-	let notice = _BackupLossNotices.get(info);
+function _waitForHoldReason(info: TTVABStreamInfo) {
+	let notice = _HoldWaitNotices.get(info);
 	if (!notice) {
 		let notify = () => {};
 		const promise = new Promise<void>((resolve) => {
 			notify = resolve;
 		});
 		notice = { promise, notify };
-		_BackupLossNotices.set(info, notice);
+		_HoldWaitNotices.set(info, notice);
 	}
 	return notice.promise;
+}
+
+function _endHoldWait(info: TTVABStreamInfo) {
+	_HoldWaitNotices.get(info)?.notify();
+	_HoldWaitNotices.delete(info);
 }
 
 function _noteBackupLoss(
@@ -443,8 +448,7 @@ function _noteBackupLoss(
 			`[Trace] Lost the replacement being played, ${_describeBackupSource(info.BackupPlaylistMetadata?.get(info.LastCleanBackupM3U8)) || info.LastCleanBackupPlayerType}: ${reason}`,
 			"info",
 		);
-	_BackupLossNotices.get(info)?.notify();
-	_BackupLossNotices.delete(info);
+	_endHoldWait(info);
 }
 
 function _describeRefreshError(error) {
@@ -1771,6 +1775,8 @@ function _isAutoplayBackupAvailableForSearch(
 	);
 }
 
+const _SIGNED_OUT_MIDROLL_LEAD_PLAYER_TYPE = "channel_home_live";
+
 function _getOrderedBackupPlayerTypes(info: TTVABStreamInfo) {
 	const liveAdEmergency =
 		__TTVAB_STATE__?.DisableAutoplayBackup === true &&
@@ -1818,6 +1824,12 @@ function _getOrderedBackupPlayerTypes(info: TTVABStreamInfo) {
 		shouldHoldAutoplayBackup
 	) {
 		pushUnique(activePlayerType);
+	}
+	if (
+		_getIdentifiedLiveAdRollType(info) === "midroll" &&
+		!_hasSignedInViewerAuthorization()
+	) {
+		pushUnique(_SIGNED_OUT_MIDROLL_LEAD_PLAYER_TYPE);
 	}
 	for (const playerType of configuredPlayerTypes) {
 		pushUnique(playerType);
@@ -2209,6 +2221,7 @@ function _isBackupProbationCurrent(
 }
 
 const _BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS = 6000;
+const _BACKUP_BRIDGE_PROBE_LEAD_MS = 1000;
 const _BACKUP_CANDIDATE_ATTEMPT_BUDGET_MS = 8000;
 const _BACKUP_TOKEN_PATIENCE_MS = 1000;
 const _BACKUP_TOKEN_LOOKAHEAD_LIMIT = 3;
@@ -6636,6 +6649,13 @@ function _noteSourceWithAds(
 ) {
 	info.LoggedBackupAdsByType ??= new Set();
 	info.LoggedBackupAdsByType.add(playerType);
+	_countSourceWithAds(info, playerType);
+}
+
+function _countSourceWithAds(
+	info: Partial<TTVABStreamInfo>,
+	playerType: string,
+) {
 	const cycleStartedAt = Math.max(0, Number(info.VisibleAdStartedAt) || 0);
 	let sources = _SourcesWithAds.get(info);
 	if (sources?.cycleStartedAt !== cycleStartedAt) {
@@ -6672,6 +6692,25 @@ function _haveAllSourcesAds(info: Partial<TTVABStreamInfo>) {
 		Number(info.VisibleAdStartedAt) > 0 &&
 		_SourcesWithAds.has(info) &&
 		_getSourcesNotSeenWithAds(info).length === 0
+	);
+}
+
+function _getAdSourcesBeforeRecording(info: TTVABStreamInfo) {
+	return _getIdentifiedLiveAdRollType(info) === "midroll" &&
+		!_hasSignedInViewerAuthorization()
+		? 2
+		: 3;
+}
+
+function _haveSeveralSourcesAds(
+	info: TTVABStreamInfo,
+	minimum = _getAdSourcesBeforeRecording(info),
+) {
+	const sources = _SourcesWithAds.get(info);
+	return (
+		__TTVAB_STATE__?.DisableAutoplayBackup !== true &&
+		sources?.cycleStartedAt === Number(info.VisibleAdStartedAt) &&
+		sources.types.size >= minimum
 	);
 }
 
@@ -10133,7 +10172,8 @@ function _shouldDeferAdStartHold(
 ) {
 	return (
 		requestAdContext?.awaitAdStartBackup === true &&
-		_getAdStartBackupWaitDeadline(info, text) - Date.now() > 250
+		_getAdStartBackupWaitDeadline(info, text) - Date.now() > 250 &&
+		!_isRecordingReady(info, text)
 	);
 }
 
@@ -10454,7 +10494,7 @@ async function _processM3U8(
 				? " (no compatible hold for mapped media)"
 				: "";
 		_log(
-			`[Continuity] ad-start backup wait ${stopped ? (requestSignal?.aborted ? "cancelled by the player" : "stopped; failing the request") : servedKind === "hold" ? "gave up; serving the silent hold" : servedKind === "backup" ? "served the live backup" : "served native media"} after ${((Date.now() - adStartWaitStartedAt) / 1000).toFixed(1)}s for ${_normalizeMediaKey(info?.MediaKey) || "unknown media"}${reason}`,
+			`[Continuity] ad-start backup wait ${stopped ? (requestSignal?.aborted ? "cancelled by the player" : "stopped; failing the request") : servedKind === "hold" ? "gave up; serving the silent hold" : servedKind === "backup" ? (info.ActiveBackupPlayerType === _RECORDING_BACKUP_TYPE ? "served the channel's recording" : "served the live backup") : "served native media"} after ${((Date.now() - adStartWaitStartedAt) / 1000).toFixed(1)}s for ${_normalizeMediaKey(info?.MediaKey) || "unknown media"}${reason}`,
 			stopped || servedKind === "hold" ? "warning" : "info",
 		);
 	};
@@ -10547,9 +10587,18 @@ async function _processM3U8(
 							Math.min(retryDelay, adStartDeadlineAt - now),
 							requestSignal,
 						);
-						await (watchedBackupSearchSettled
-							? delay
-							: Promise.race([delay, watchedBackupSearchDone]));
+						let isWaiting = true;
+						const waitForRecording = async () => {
+							while (isWaiting && !_isRecordingReady(info, playlist))
+								await _waitForHoldReason(info);
+						};
+						await Promise.race([
+							delay,
+							waitForRecording(),
+							...(watchedBackupSearchSettled ? [] : [watchedBackupSearchDone]),
+						]).finally(() => {
+							isWaiting = false;
+						});
 						if (adStartWaitLostOwnership(info)) {
 							logAdStartWait(true);
 							throw error;
@@ -11104,6 +11153,10 @@ async function _processM3U8Attempt(
 				).then((output) => _removeClientSideAdSlotMarkers(initialInfo, output))
 			: null;
 	};
+	if (initialInfo && _RequestedNativeUrls.get(initialInfo) !== url) {
+		_RequestedNativeUrls.set(initialInfo, url);
+		_prepareRecordingDuringSearch(initialInfo, realFetch);
+	}
 	const coreResult = _awaitWithRequestSignal(
 		_processM3U8Core(url, text, realFetch, requestAdContext, requestSignal),
 		requestSignal,
@@ -11180,6 +11233,7 @@ async function _processM3U8Attempt(
 		)
 	)
 		throw _createCodecHandoffAbortError(requestSignal);
+	let replacesHold = false;
 	if (
 		!requestAdContext.backupMetadata &&
 		!responseHasEnhancedDecoderOwner &&
@@ -11194,10 +11248,16 @@ async function _processM3U8Attempt(
 		) &&
 		typeof result === "string" &&
 		result.includes("https://www.twitch.tv/__ttvab_empty_hold_segment.")
-	)
-		result =
-			_takeRecordingBackupForHold(info, url, text, realFetch, requestCodecs) ||
-			result;
+	) {
+		const recording = _takeRecordingBackupForHold(
+			info,
+			text,
+			realFetch,
+			requestCodecs,
+		);
+		replacesHold = Boolean(recording);
+		result = recording || result;
+	}
 
 	const resultBackupMetadata =
 		requestAdContext.backupMetadata ||
@@ -11519,7 +11579,7 @@ async function _processM3U8Attempt(
 			result,
 			resultBackupMetadata,
 			requestAdContext,
-			canContinueEmptyHold || canStartEmptyHold ? text : null,
+			canContinueEmptyHold || canStartEmptyHold || replacesHold ? text : null,
 		);
 		if (resultBackupMetadata?.playerType === _RECORDING_BACKUP_TYPE)
 			_scheduleRecordingChecks(
@@ -11528,6 +11588,18 @@ async function _processM3U8Attempt(
 				realFetch,
 				requestSignal,
 				requestAdContext.holdCheckTarget,
+			);
+		else if (
+			resultBackupMetadata?.playerType === "autoplay" &&
+			requestCodecFamily === "avc" &&
+			!responseHasEnhancedDecoderOwner &&
+			_isBackupQualityProbeDue(info)
+		)
+			_startPendingBackupQualityProbe(
+				info,
+				realFetch,
+				_resolveAdBackupTargetResolution(info, url),
+				requestCodecs,
 			);
 		if (
 			returnedCachedNative &&
@@ -12766,9 +12838,10 @@ async function _processM3U8Core(
 			await _awaitM3U8RequestContext(
 				Promise.race([
 					searchEnd,
-					Number.isFinite(holdDelayMs)
-						? _waitForAbortableDelay(holdDelayMs, requestSignal)
-						: _waitForBackupLoss(info),
+					_waitForHoldReason(info),
+					...(Number.isFinite(holdDelayMs)
+						? [_waitForAbortableDelay(holdDelayMs, requestSignal)]
+						: []),
 				]),
 				info,
 				requestAdContext,
@@ -13563,11 +13636,13 @@ async function _processM3U8Core(
 		const isSearching = () =>
 			info._BackupSearchPromise || info._BackupSearchPromises?.size;
 		const getHoldDelayMs = () =>
-			!canHoldDuringAd()
-				? Number.POSITIVE_INFINITY
-				: info._LastServedPlaylistKind === "backup"
-					? _getLostBackupHoldDelayMs(info)
-					: 0;
+			canUseAvcHold() && _isRecordingReady(info, text)
+				? 0
+				: !canHoldDuringAd()
+					? Number.POSITIVE_INFINITY
+					: info._LastServedPlaylistKind === "backup"
+						? _getLostBackupHoldDelayMs(info)
+						: 0;
 		const holdDuringAd = () => {
 			const isRechecking = [
 				...(info._BackupSearchPromises?.values() || []),
@@ -13646,7 +13721,10 @@ async function _processM3U8Core(
 			return _stripAds(text, false, info);
 		}
 		if (isHoldWaitingForBackup()) return holdDuringAd();
-		const waitsForSearch = isPlayingBackup() || mayHoldDuringAd();
+		const waitsForSearch =
+			isPlayingBackup() ||
+			mayHoldDuringAd() ||
+			(!info._LastServedPlaylistKind && canUseAvcHold());
 		const backupSearch =
 			(waitsForSearch &&
 				info._LastServedPlaylistKind === "backup" &&
@@ -14259,7 +14337,9 @@ function _getResolvedLqHqHoldMinMs() {
 function _getLqHqProbeDelayMs() {
 	return Math.max(
 		0,
-		_getResolvedLqHqHoldMinMs() - _BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS,
+		_getResolvedLqHqHoldMinMs() -
+			_BACKUP_BRIDGE_PROMOTION_CLEAN_SPAN_MS -
+			_BACKUP_BRIDGE_PROBE_LEAD_MS,
 	);
 }
 
@@ -14503,7 +14583,7 @@ async function _refreshHeldAutoplayBackupPlaylist(
 		}
 		if (!result.playable) return fail("no segments");
 		if (result.hasAds) {
-			_noteBackupLoss(info, selectionSequence);
+			_noteBackupAds(info, "autoplay", selectionSequence, realFetch);
 			return fail("ad-marked");
 		}
 		const committed = _commitBackupPlaylist(
@@ -15780,10 +15860,27 @@ function _isPreparingRecordingDuringHold(info: TTVABStreamInfo) {
 	);
 }
 
+const _RequestedNativeUrls = new WeakMap<object, string>();
+
+function _getTargetRecordingVariant(
+	info: TTVABStreamInfo,
+	record: TTVABRecordingBackup,
+) {
+	if (record.joined) return record.variant;
+	const url = _RequestedNativeUrls.get(info) || info.LastCleanNativeUrl;
+	return _selectRecordingVariant(
+		record.variants,
+		_capBackupResolution(
+			info,
+			_resolveAdBackupTargetResolution(info, url) ||
+				_getDirectPlaybackResolutionForUrl(info, url),
+		),
+	);
+}
+
 function _prepareRecordingBackup(
 	info: TTVABStreamInfo,
 	record: TTVABRecordingBackup,
-	url: string,
 	realFetch,
 ) {
 	if (
@@ -15793,31 +15890,24 @@ function _prepareRecordingBackup(
 		Date.now() < record.retryAt
 	)
 		return;
+	const current = _captureRecordingContext(info, record);
 	if (record.state !== "ready") {
-		const current = _captureRecordingContext(info, record);
 		_startRecordingBackupLookup(info, record, realFetch);
 		void record.lookup?.then(() => {
 			if (
 				current() &&
 				record.state === "ready" &&
-				info._LastServedPlaylistKind === "hold" &&
+				(info._LastServedPlaylistKind === "hold" ||
+					_mayPrepareRecording(info)) &&
 				(_mayRepeatWithRecording(info) ||
+					_mayPrepareRecording(info) ||
 					(!info._BackupSearchPromise && !info._BackupSearchPromises?.size))
 			)
-				_prepareRecordingBackup(info, record, url, realFetch);
+				_prepareRecordingBackup(info, record, realFetch);
 		});
 		return;
 	}
-	const variant = record.joined
-		? record.variant
-		: _selectRecordingVariant(
-				record.variants,
-				_capBackupResolution(
-					info,
-					_resolveAdBackupTargetResolution(info, url) ||
-						_getDirectPlaybackResolutionForUrl(info, url),
-				),
-			);
+	const variant = _getTargetRecordingVariant(info, record);
 	if (!variant) return;
 	if (record.variant?.url !== variant.url) {
 		record.variant = variant;
@@ -15830,20 +15920,54 @@ function _prepareRecordingBackup(
 		record.advancedAt = 0;
 		record.rangeRequests = true;
 	}
-	void _pollRecordingBackupPlaylist(info, record, realFetch)?.then(() =>
-		_prepareRecordingStart(info, record, realFetch),
+	void _pollRecordingBackupPlaylist(info, record, realFetch)?.then(() => {
+		_prepareRecordingStart(info, record, realFetch);
+		if (
+			current() &&
+			_getTargetRecordingVariant(info, record)?.url !== variant.url
+		)
+			_prepareRecordingBackup(info, record, realFetch);
+		_endHoldWait(info);
+	});
+}
+
+function _mayPrepareRecording(info: TTVABStreamInfo) {
+	return (
+		info._LastServedPlaylistKind !== "hold" &&
+		_haveSeveralSourcesAds(info, _getAdSourcesBeforeRecording(info) - 1) &&
+		_SourcesWithAds.get(info).types.has("autoplay") &&
+		!info._AdReentryStartedAt &&
+		(Number(info._BackupSelection?.lostAt) > 0 ||
+			!(Number(info.LastCleanBackupAt) >= info.VisibleAdStartedAt)) &&
+		(info._LivePlaylistTimeline
+			? _mayRepeatWithRecording(info)
+			: info.IsShowingAd && !info.IsHoldingBackupAfterAd)
 	);
 }
 
-function _takeRecordingBackupForHold(
-	info: TTVABStreamInfo,
-	url,
-	text,
-	realFetch,
-	requestCodecs,
-) {
+function _mayStartRecordingWithoutHold(info: TTVABStreamInfo) {
+	return _mayPrepareRecording(info) && _haveSeveralSourcesAds(info);
+}
+
+function _isRecordingReady(info: TTVABStreamInfo, text: string) {
+	const record = info._RecordingBackup;
+	if (
+		record?.state !== "ready" ||
+		record.joined ||
+		record.cycleStartedAt !== Number(info.VisibleAdStartedAt) ||
+		record.failedCycleStartedAt === record.cycleStartedAt ||
+		!_mayStartRecordingWithoutHold(info) ||
+		_getTargetRecordingVariant(info, record)?.url !== record.variant?.url
+	)
+		return false;
+	const window = _getRecordingBackupWindow(info, record, text, true).text;
+	return Boolean(
+		window && window.includes("#EXT-X-MAP:") === text.includes("#EXT-X-MAP:"),
+	);
+}
+
+function _openRecordingForBreak(info: TTVABStreamInfo) {
 	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
-	const mapped = (playlist) => /(?:^|\n)\s*#EXT-X-MAP:/.test(playlist);
 	if (
 		info?.MediaType !== "live" ||
 		info._ReportedLiveStreamEnded ||
@@ -15856,9 +15980,7 @@ function _takeRecordingBackupForHold(
 			_normalizeMediaKey(info.MediaKey) ||
 		_normalizeMediaKey(__TTVAB_STATE__.CurrentAdMediaKey) !==
 			_normalizeMediaKey(info.MediaKey) ||
-		_getVideoCodecFamily(requestCodecs) !== "avc" ||
-		!_isAvcDecoderConfirmed(info) ||
-		(mapped(text) && !_canHoldMappedLiveMedia(info))
+		!_isAvcDecoderConfirmed(info)
 	)
 		return null;
 	const record = _getRecordingBackup(info);
@@ -15885,11 +16007,49 @@ function _takeRecordingBackupForHold(
 		record.servedLive = null;
 		_cancelRecordingStart(record);
 	}
-	if (
-		record.failedCycleStartedAt === cycleStartedAt ||
+	return record.failedCycleStartedAt === cycleStartedAt ||
 		_isBackupPlayerRetryCoolingDown(info, _RECORDING_BACKUP_TYPE)
+		? null
+		: record;
+}
+
+function _prepareRecordingDuringSearch(info: TTVABStreamInfo, realFetch) {
+	const record =
+		_mayPrepareRecording(info) && _canHoldMappedLiveMedia(info)
+			? _openRecordingForBreak(info)
+			: null;
+	if (!record) return;
+	_prepareRecordingBackup(info, record, realFetch);
+	if (record.parsed && _mayStartRecordingWithoutHold(info)) _endHoldWait(info);
+}
+
+function _noteBackupAds(
+	info: TTVABStreamInfo,
+	playerType: string,
+	refreshSequence: number,
+	realFetch,
+) {
+	_noteBackupLoss(info, refreshSequence);
+	if (!info._BackupSelection?.lostAt) return;
+	_countSourceWithAds(info, playerType);
+	_prepareRecordingDuringSearch(info, realFetch);
+}
+
+function _takeRecordingBackupForHold(
+	info: TTVABStreamInfo,
+	text,
+	realFetch,
+	requestCodecs,
+) {
+	const mapped = (playlist) => /(?:^|\n)\s*#EXT-X-MAP:/.test(playlist);
+	if (
+		_getVideoCodecFamily(requestCodecs) !== "avc" ||
+		(mapped(text) && !_canHoldMappedLiveMedia(info))
 	)
 		return null;
+	const record = _openRecordingForBreak(info);
+	if (!record) return null;
+	const cycleStartedAt = record.cycleStartedAt;
 	_noteServedLiveSegments(info, record);
 	const mayRepeat = _mayRepeatWithRecording(info);
 	const search =
@@ -15914,19 +16074,20 @@ function _takeRecordingBackupForHold(
 				info._BackupSearchPromises?.size
 			)
 				return;
-			_prepareRecordingBackup(info, record, url, realFetch);
+			_prepareRecordingBackup(info, record, realFetch);
 		};
 		void search.then(prepare, () => prepare(null));
 	} else if (!search) {
 		record.hasSearched = true;
 	}
 	if (!search || mayRepeat)
-		_prepareRecordingBackup(info, record, url, realFetch);
+		_prepareRecordingBackup(info, record, realFetch);
 	const variant = record.variant;
 	if (
 		!variant ||
 		record.state !== "ready" ||
-		info._LastServedPlaylistKind !== "hold"
+		(info._LastServedPlaylistKind !== "hold" &&
+			!_mayStartRecordingWithoutHold(info))
 	)
 		return null;
 	const window = _getRecordingBackupWindow(
@@ -15936,6 +16097,7 @@ function _takeRecordingBackupForHold(
 		mayRepeat &&
 			!_isConfirmingHeldSession(info) &&
 			(record.hasSearched ||
+				_haveSeveralSourcesAds(info) ||
 				Date.now() - record.holdStartedAt >= _RECORDING_SEARCH_WAIT_MS),
 	);
 	if (!window.text) {
@@ -16414,7 +16576,7 @@ async function _refreshActiveBackupMediaPlaylist(
 			return null;
 		}
 		if (result.hasAds) {
-			_noteBackupLoss(info, selectionSequence);
+			_noteBackupAds(info, pt, selectionSequence, realFetch);
 			return null;
 		}
 		return _commitBackupPlaylist(
@@ -18773,6 +18935,7 @@ async function _searchBackupStream(
 											}
 										}
 										_noteSourceWithAds(info, pt);
+										_prepareRecordingDuringSearch(info, realFetch);
 										if (isMidrollLeadSession && pt === "site")
 											_noteRequestedBackupTokenVariant(
 												info,

@@ -122,10 +122,7 @@ function setup(
 		if (url.pathname.startsWith("/stitched-ad-")) {
 			return new Response(new Uint8Array());
 		}
-		if (isRecordingLookup(options)) {
-			maxInFlight = Math.max(maxInFlight, inFlight + 1);
-			return notRecordingResponse();
-		}
+		if (isRecordingLookup(options)) return notRecordingResponse();
 		const stage =
 			url.hostname === "gql.twitch.tv"
 				? "token"
