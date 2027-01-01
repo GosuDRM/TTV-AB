@@ -8,6 +8,7 @@ Fixed
 
 - **No Video After a Break** - When the extension reloaded the player after a break and Twitch did not send its list of qualities, the video could stay away for half a minute or longer. After two seconds, the extension now goes on with the list it already had.
 - **Frozen Video After a Lost Connection** - Twitch's player can crash when the connection drops for a few seconds. The extension could mistake the stopped video for a pause and never repair it, or it took almost two minutes. The page now refreshes after about 40 seconds.
+- **Black Screen When Opening a Stream During Ads** - In Chrome, a stream opened, reloaded or changed during an ad break could stay black for a few seconds longer although its video had already loaded. The video now starts about two seconds sooner.
 
 Changed
 
