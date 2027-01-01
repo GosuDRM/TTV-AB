@@ -15,6 +15,7 @@ Changed
 - **Animal Avatars** - The Supporters panel now shows animal faces instead of letters, assigned at random each time you open the popup.
 - **Channel Details** - The close button now looks and moves like the one in the side panels, and Visit channel lights up clearly when you point at it.
 - **Statistics Panel** - Each part now has its own card. The chart shows numbers, weekdays and the average, the top channels get medals and bars that compare them, and a bar shows how close the next achievement is.
+- **New Lettering** - The name at the top of the popup now uses a hand-drawn marker font, which comes with the extension.
 
 ## [58.0.0] - 2027-01-01
 
