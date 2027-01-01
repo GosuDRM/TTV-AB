@@ -482,6 +482,28 @@ describe("popup side panels", () => {
 		);
 	});
 
+	it("animates the crown when the supporters open, except with reduced motion", () => {
+		const html = readFileSync(
+			resolve(__dirname, "../src/popup/popup.html"),
+			"utf8",
+		);
+		const crown = html.match(/\.supporters-crown\s*\{([^}]*)\}/)?.[1];
+		for (const name of ["supporters-crown-drop", "supporters-crown-sway"]) {
+			expect(crown).toMatch(new RegExp(`animation:[^;]*${name}`));
+			expect(html).toContain(`@keyframes ${name} {`);
+		}
+		for (const part of ["supporters-crown-shine", "supporters-crown-glint"]) {
+			expect(html).toMatch(
+				new RegExp(`\\.${part}\\s*\\{[^}]*animation:\\s*${part} [^;]*infinite;`),
+			);
+			expect(html).toContain(`@keyframes ${part} {`);
+			expect(html).toContain(`class="${part}"`);
+		}
+		expect(html).toMatch(
+			/@media \(prefers-reduced-motion: reduce\) \{[^@]*\.supporters-crown,\s*\.supporters-crown circle,\s*\.supporters-crown-shine,\s*\.supporters-crown-glint,[^{}]*\{\s*animation:\s*none;/,
+		);
+	});
+
 	it("draws the text box focus ring inside its border so it never crowds the Add button", () => {
 		const html = readFileSync(
 			resolve(__dirname, "../src/popup/popup.html"),

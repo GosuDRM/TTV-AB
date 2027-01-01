@@ -3158,7 +3158,109 @@
             width: 34px;
             height: 24px;
             transform: translateX(-50%);
+            transform-origin: 50% 100%;
+            overflow: visible;
             filter: drop-shadow(0 0 6px rgba(255, 210, 87, 0.7));
+            animation: supporters-crown-drop 0.7s ease-out 0.2s backwards, supporters-crown-sway 3.6s ease-in-out 0.9s infinite;
+        }
+
+        .supporters-crown circle {
+            animation: supporters-crown-twinkle 2.4s ease-in-out 0.9s infinite;
+        }
+
+        .supporters-crown circle:nth-of-type(2) {
+            animation-delay: 1.7s;
+        }
+
+        .supporters-crown circle:nth-of-type(3) {
+            animation-delay: 2.5s;
+        }
+
+        .supporters-crown-shine {
+            animation: supporters-crown-shine 3.6s ease-in-out 1s infinite;
+        }
+
+        .supporters-crown-glint {
+            opacity: 0;
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: supporters-crown-glint 3.6s ease-out 1s infinite;
+        }
+
+        @keyframes supporters-crown-shine {
+            0% {
+                transform: translateX(0) skewX(-18deg);
+            }
+
+            24%,
+            100% {
+                transform: translateX(56px) skewX(-18deg);
+            }
+        }
+
+        @keyframes supporters-crown-glint {
+            0%,
+            15%,
+            36%,
+            100% {
+                opacity: 0;
+                transform: scale(0.2) rotate(-30deg);
+            }
+
+            23% {
+                opacity: 1;
+                transform: scale(1) rotate(0deg);
+            }
+        }
+
+        @keyframes supporters-crown-drop {
+            0% {
+                opacity: 0;
+                transform: translate(-50%, -24px) rotate(-16deg);
+            }
+
+            55% {
+                opacity: 1;
+                transform: translate(-50%, 2px) rotate(5deg) scale(1.08, 0.9);
+            }
+
+            78% {
+                transform: translate(-50%, -4px) rotate(-2deg);
+            }
+
+            100% {
+                transform: translateX(-50%);
+            }
+        }
+
+        @keyframes supporters-crown-sway {
+            0%,
+            50%,
+            100% {
+                transform: translateX(-50%);
+            }
+
+            25% {
+                transform: translate(-50%, -1.5px) rotate(-5deg);
+            }
+
+            75% {
+                transform: translate(-50%, -1.5px) rotate(5deg);
+            }
+        }
+
+        @keyframes supporters-crown-twinkle {
+            0%,
+            40%,
+            100% {
+                fill: #ffe9a8;
+                r: 2px;
+            }
+
+            20% {
+                fill: #fff;
+                r: 2.7px;
+            }
         }
 
         .supporters-top .side-panel-monogram {
@@ -3423,6 +3525,10 @@
             }
 
             .side-panel,
+            .supporters-crown,
+            .supporters-crown circle,
+            .supporters-crown-shine,
+            .supporters-crown-glint,
             .side-panel.is-closing .side-panel-close {
                 animation: none;
             }
@@ -3739,7 +3845,7 @@
             <p class="side-panel-desc" data-i18n="supportersDesc">People who keep TTV AB free. Thank you!</p>
         </div>
         <div class="supporters-top" id="supportersTop">
-            <svg class="supporters-crown" viewBox="0 0 34 24" aria-hidden="true"><path d="M2 20 4 6l8 7 5-11 5 11 8-7 2 14z" fill="#ffd257" stroke="#b7861a" stroke-width="1.2" stroke-linejoin="round"/><rect x="2" y="20" width="30" height="3" rx="1" fill="#e0a92a"/><circle cx="4" cy="6" r="2" fill="#ffe9a8"/><circle cx="17" cy="2.6" r="2" fill="#ffe9a8"/><circle cx="30" cy="6" r="2" fill="#ffe9a8"/></svg>
+            <svg class="supporters-crown" viewBox="0 0 34 24" aria-hidden="true"><path d="M2 20 4 6l8 7 5-11 5 11 8-7 2 14z" fill="#ffd257" stroke="#b7861a" stroke-width="1.2" stroke-linejoin="round"/><rect x="2" y="20" width="30" height="3" rx="1" fill="#e0a92a"/><circle cx="4" cy="6" r="2" fill="#ffe9a8"/><circle cx="17" cy="2.6" r="2" fill="#ffe9a8"/><circle cx="30" cy="6" r="2" fill="#ffe9a8"/><clipPath id="supportersCrownShape"><path d="M2 20 4 6l8 7 5-11 5 11 8-7 2 14v3H2z"/></clipPath><linearGradient id="supportersCrownLight"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><g clip-path="url(#supportersCrownShape)"><rect class="supporters-crown-shine" x="-14" y="0" width="10" height="24" fill="url(#supportersCrownLight)"/></g><path class="supporters-crown-glint" d="M30-1q.7 6.3 7 7-6.3.7-7 7-.7-6.3-7-7 6.3-.7 7-7z" fill="#fff"/></svg>
             <span class="side-panel-monogram" id="supportersTopMonogram" aria-hidden="true"></span>
             <span class="supporters-top-name" id="supportersTopName"></span>
             <span class="supporters-top-label" data-i18n="supportersTop">Top supporter</span>
