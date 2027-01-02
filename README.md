@@ -12,16 +12,14 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 ## 📥 Install
 
-> **⚠️ Supported browsers: Firefox 142 or newer and Chromium-based desktop browsers built on Chromium 111 or newer only.** TTV AB can't run on WebKit-based browsers like Orion, or on anything on iOS/iPadOS (every iOS browser is WebKit under the hood). The ad-blocker can't load there and the player goes to a black screen, so please use Firefox or a Chromium-based browser on a computer.
+- **Firefox:** [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/ttv-ab-twitch-ad-blocker/)
+- **Chrome, Edge, Brave, and other Chromium browsers:** [Chrome Web Store](https://chromewebstore.google.com/detail/ttv-ab-lightweight-powerf/mlifbfmeoafhcccmppaolojdglcbkdkg)
 
-| Store | Link | Status |
-|-------|------|--------|
-| Firefox Add-ons | [TTV AB - Lightweight Twitch.tv Ad Blocker](https://addons.mozilla.org/en-GB/firefox/addon/ttv-ab-twitch-ad-blocker/) | Stable |
-| Chrome Web Store | [TTV AB - Lightweight, powerful ad blocker](https://chromewebstore.google.com/detail/ttv-ab-lightweight-powerf/mlifbfmeoafhcccmppaolojdglcbkdkg) | Stable |
+You need a computer with Firefox 142 or newer, or a browser based on Chromium 111 or newer. TTV AB doesn't work on iPhone or iPad, or in WebKit browsers like Safari and Orion. The player stays black there.
 
 <p align="center">
-  <img src="assets/popup2.png" alt="Retro Theme" width="300">
-  <img src="assets/popup3.png" alt="Channel Stats Card" width="300">
+  <img src="assets/popup2.png" alt="TTV AB popup in the Retro theme" width="300">
+  <img src="assets/popup3.png" alt="Channel details in the popup" width="300">
 </p>
 
 ## ✨ Features
