@@ -50,12 +50,14 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 ## 🚀 Usage
 
-1. Install the extension from your browser's add-on store
-2. Navigate to [twitch.tv](https://twitch.tv) and open any live stream or VOD
-3. Ads are blocked automatically, no configuration needed
-4. Click the extension icon to view stats or toggle Ad Blocking, Ad Spoofing, Low Quality Fallback, and Ad Break Timer
-5. Open **Allowed Channels** in the popup to whitelist channels you want to support
-6. Change language via the dropdown in the popup footer
+Install TTV AB and open a live stream or VOD on [twitch.tv](https://twitch.tv). Ads are blocked with nothing to set up. If Twitch was already open, refresh the tab.
+
+Click the extension icon to:
+
+- Turn ad blocking and its options on or off
+- See your statistics
+- Let ads play on live channels you want to support (**Allowed Channels**)
+- Change the theme or language
 
 ## ⚙️ How It Works
 
