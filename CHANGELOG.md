@@ -2,6 +2,18 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [62.0.0] - 2027-01-02
+
+Fixed
+
+- **Stop Before the Replay** - When every source of a stream has ads and the channel's recording can't be used, the video could stand still for a few seconds before the replay began. The replay now starts as soon as nothing else can play.
+- **Missing Replay** - On some channels the screen could stay black for a whole ad break although the stream from before the ads could have been replayed. The replay now works there too.
+- **Ads Right After a Break** - When new ads began just after the stream had come back, the video could stop for several seconds and then stay black. The replay or the channel's recording now takes over after a much shorter stop.
+
+Changed
+
+- **Full Quality Sooner** - When an ad break starts on the 360p backup, full quality can now return after about 8 seconds instead of 10.
+
 ## [61.0.2] - 2027-01-02
 
 Fixed

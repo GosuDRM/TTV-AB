@@ -70,6 +70,13 @@ Three options in the popup change how this works:
 
 ## 🔔 What's New
 
+### v62.0.0 - 2027-01-02
+
+- **Stop Before the Replay** - When every source of a stream has ads and the channel's recording can't be used, the video could stand still for a few seconds before the replay began. The replay now starts as soon as nothing else can play.
+- **Missing Replay** - On some channels the screen could stay black for a whole ad break although the stream from before the ads could have been replayed. The replay now works there too.
+- **Ads Right After a Break** - When new ads began just after the stream had come back, the video could stop for several seconds and then stay black. The replay or the channel's recording now takes over after a much shorter stop.
+- **Full Quality Sooner** - When an ad break starts on the 360p backup, full quality can now return after about 8 seconds instead of 10.
+
 ### v61.0.2 - 2027-01-02
 
 - **Full Quality Right After a Break** - When the player had to restart after an ad break, the stream often came back in 360p for a few seconds if your quality is set to Auto. It now starts in the quality you had before. If your connection was too slow during the break, it still starts lower.
@@ -80,11 +87,6 @@ Three options in the popup change how this works:
 - **Long Language Names** - If the chosen language doesn't fit into the popup's language menu, its name now slowly scrolls so you can read all of it. It stays still if your system is set to reduce motion.
 - **Emojis in What's New** - Added, Changed and Fixed now each have an emoji, so you can find your way through the list faster.
 - **Better Translations** - All 11 translations were read through again. Many texts sound more natural now, and some features have clearer names.
-
-### v61.0.0 - 2027-01-02
-
-- **Replay Instead of a Black Screen** - When every source of a stream has ads and the channel's recording can't be used, the last part of the stream from before the ads now plays again until the live stream can return. The screen used to stay black, in long breaks for a minute or more. A label on the video says that it is a replay and, when Twitch provides it, how long the ads still take. If you just opened the stream there is little or nothing to replay, and streams in HEVC or AV1 don't have it.
-- **Ready for Subtitles** - Twitch is preparing subtitles for its player. Live streams that have them keep playing normally before, during and after ad breaks.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
