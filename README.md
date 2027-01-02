@@ -110,9 +110,8 @@ To try a build, load `dist/` [in Chrome](https://developer.chrome.com/docs/exten
 
 ## 💬 Support
 
-- Found a bug? [Open an issue](https://github.com/GosuDRM/TTV-AB/issues)
-- For playback repeats or gaps, use **Generate Log** in the affected tab after the issue occurs. `[Continuity]` entries record accepted transitions, rejected windows, and timestamp gaps or overlaps, with numbered sources instead of signed URLs. Repeated matching events are summarized at most once every five seconds. These playlist timestamps do not prove what was played or whether audio stayed in sync; include when you noticed the issue.
-- Want to contribute? Pull requests are welcome
+- **Found a bug?** Keep the Twitch tab open, click **Report a bug** in the popup, and choose **Generate log file**. Attach the file to your [issue](https://github.com/GosuDRM/TTV-AB/issues) and say what you saw and when. The file can contain channel names, so check it before you share it.
+- **Want to contribute?** Pull requests are welcome.
 - If TTV AB saves you from ads, consider supporting development:
 
 [![Donate](https://img.shields.io/badge/Donate-Ko--fi-FF5E5B.svg)](https://ko-fi.com/gosudrm)
