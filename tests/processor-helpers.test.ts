@@ -90,7 +90,7 @@ beforeEach(() => {
 		PinnedBackupStallPollMs: 1500,
 		BackupSearchForceRefreshAt: 0,
 		SilentBackupHoldMaxMs: 120000,
-		LqHqHoldMinMs: 8000,
+		LqHqHoldMinMs: 6000,
 		ClientVersion: null,
 		ClientSession: null,
 		ClientIntegrityHeader: null,
@@ -3907,137 +3907,14 @@ describe("_shouldTryAutoplayFirst (LQ fallback)", () => {
 		getState().DisableAutoplayBackup = true;
 	});
 
-	it.each([
-		[900, true],
-		[1100, false],
-	])(
-		"holds LQ (autoplay) first only until HQ probation can finish by the dwell end, %s ms in",
-		(elapsedMs, holdsAutoplay) => {
-			getState().DisableAutoplayBackup = false;
-			const info = makeInfo({
-				ActiveBackupPlayerType: "autoplay",
-				LastCleanBackupM3U8: "#EXTM3U8",
-				LastCleanBackupAt: 1000,
-				VisibleAdStartedAt: 500,
-				_LqHoldStartAt: Date.now() - elapsedMs,
-			});
-			expect(fn()(info)).toBe(holdsAutoplay);
-			getState().DisableAutoplayBackup = true;
-		},
-	);
-
-	it("allows the LQ→HQ swap after the dwell window elapses", () => {
+	it("looks for HQ first as soon as the autoplay bridge plays", () => {
 		getState().DisableAutoplayBackup = false;
 		const info = makeInfo({
 			ActiveBackupPlayerType: "autoplay",
 			LastCleanBackupM3U8: "#EXTM3U8",
 			LastCleanBackupAt: 1000,
 			VisibleAdStartedAt: 500,
-			_LqHoldStartAt: Date.now() - 30000,
-		});
-		expect(fn()(info)).toBe(false);
-		getState().DisableAutoplayBackup = true;
-	});
-});
-
-describe("_shouldHoldAutoplayBackupDuringAd", () => {
-	const fn = () =>
-		T<(info: Record<string, unknown>) => boolean>(
-			"_shouldHoldAutoplayBackupDuringAd",
-		);
-
-	it("keeps autoplay as the only in-ad candidate until HQ probation can finish by the dwell end", () => {
-		getState().DisableAutoplayBackup = false;
-		const startedAt = Date.now() - 900;
-		const info = makeInfo({
-			IsShowingAd: true,
-			ActiveBackupPlayerType: "autoplay",
-			LastCleanBackupPlayerType: "autoplay",
-			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: startedAt + 900,
-			VisibleAdStartedAt: startedAt,
-			_LqHoldStartAt: startedAt,
-		});
-		expect(fn()(info)).toBe(true);
-		getState().DisableAutoplayBackup = true;
-	});
-
-	it("releases autoplay hold when pinned-stall recovery is cooling it down", () => {
-		getState().DisableAutoplayBackup = false;
-		const startedAt = Date.now() - 2000;
-		const info = makeInfo({
-			IsShowingAd: true,
-			ActiveBackupPlayerType: "autoplay",
-			LastCleanBackupPlayerType: "autoplay",
-			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: startedAt + 1000,
-			VisibleAdStartedAt: startedAt,
-			_LqHoldStartAt: startedAt,
-		});
-		(info.FailedBackupPlayerTypes as Map<string, number>).set(
-			"autoplay",
-			Date.now() + 10000,
-		);
-		expect(fn()(info)).toBe(false);
-		getState().DisableAutoplayBackup = true;
-	});
-
-	it("does not hold stale autoplay from a prior ad cycle", () => {
-		getState().DisableAutoplayBackup = false;
-		const info = makeInfo({
-			IsShowingAd: true,
-			ActiveBackupPlayerType: "autoplay",
-			LastCleanBackupPlayerType: "autoplay",
-			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: 1000,
-			VisibleAdStartedAt: 5000,
-		});
-		expect(fn()(info)).toBe(false);
-		getState().DisableAutoplayBackup = true;
-	});
-
-	it("does not hold autoplay when LQ fallback is disabled", () => {
-		getState().DisableAutoplayBackup = true;
-		const startedAt = Date.now() - 2000;
-		const info = makeInfo({
-			IsShowingAd: true,
-			ActiveBackupPlayerType: "autoplay",
-			LastCleanBackupPlayerType: "autoplay",
-			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: startedAt + 1000,
-			VisibleAdStartedAt: startedAt,
-			_LqHoldStartAt: startedAt,
-		});
-		expect(fn()(info)).toBe(false);
-	});
-
-	it("does not turn the preview emergency source into a normal LQ dwell", () => {
-		getState().DisableAutoplayBackup = true;
-		getState().AllowPreviewEmergencyAutoplayBackup = true;
-		const startedAt = Date.now() - 2000;
-		const info = makeInfo({
-			IsShowingAd: true,
-			ActiveBackupPlayerType: "autoplay",
-			LastCleanBackupPlayerType: "autoplay",
-			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: startedAt + 1000,
-			VisibleAdStartedAt: startedAt,
-			_LqHoldStartAt: startedAt,
-		});
-		expect(fn()(info)).toBe(false);
-	});
-
-	it("releases autoplay after the LQ dwell window elapses", () => {
-		getState().DisableAutoplayBackup = false;
-		const startedAt = Date.now() - 30000;
-		const info = makeInfo({
-			IsShowingAd: true,
-			ActiveBackupPlayerType: "autoplay",
-			LastCleanBackupPlayerType: "autoplay",
-			LastCleanBackupM3U8: "#EXTM3U\n#EXTINF:2.000,live\nseg.ts",
-			LastCleanBackupAt: startedAt + 1000,
-			VisibleAdStartedAt: startedAt,
-			_LqHoldStartAt: startedAt,
+			_LqHoldStartAt: Date.now(),
 		});
 		expect(fn()(info)).toBe(false);
 		getState().DisableAutoplayBackup = true;

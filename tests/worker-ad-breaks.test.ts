@@ -1426,6 +1426,9 @@ describe("injected worker ad playlist validation", () => {
 				]);
 				expect(tokens).toHaveLength(13);
 				expect(tokens).toContain("picture-by-picture");
+				const lowTokens = tokens.filter((type) =>
+					/^(autoplay|picture-by-picture)$/.test(type),
+				).length;
 				await workerFetch(reloadedUrl);
 				const start = Date.now();
 				const pending = workerFetch(mediaUrl).then(async (response) => ({
@@ -1446,7 +1449,11 @@ describe("injected worker ad playlist validation", () => {
 					expect(info.HevcReloadPendingAfterHold).toBe(true);
 				expect(info._LastServedPlaylistKind).toBe("backup");
 				expect(info.ActiveBackupResolution).toBe(resolution);
-				expect(tokens).toHaveLength(interval === 19100 ? 13 : 20);
+				if (interval === 19100)
+					expect(
+						tokens.filter((type) => /^(autoplay|picture-by-picture)$/.test(type)),
+					).toHaveLength(lowTokens);
+				else expect(tokens).toHaveLength(20);
 				const messages = (runtime.scope.postMessage as Mock).mock.calls.map(
 					([v]) => v.message.key,
 				);
@@ -1797,19 +1804,17 @@ describe("injected worker ad playlist validation", () => {
 				)["live:testchannel"];
 				expect(output).toContain("/autoplay/segment-");
 				expect(output).not.toContain("stitched-ad");
-				expect(tokens).toEqual(
-					disabled
-						? [
-								"site",
-								...siteVariants,
-								"embed",
-								"popout",
-								"mobile_web",
-								"mobile_feed",
-								"autoplay",
-							]
-						: ["autoplay"],
-				);
+				if (disabled)
+					expect(tokens).toEqual([
+						"site",
+						...siteVariants,
+						"embed",
+						"popout",
+						"mobile_web",
+						"mobile_feed",
+						"autoplay",
+					]);
+				else expect(tokens[0]).toBe("autoplay");
 				expect(info.HevcReloadPendingAfterHold).toBe(true);
 				await vi.advanceTimersByTimeAsync(15000);
 				normalClean = true;
@@ -2143,7 +2148,9 @@ describe("injected worker ad playlist validation", () => {
 			/stitched-ad/.test(text)
 				? "ad"
 				: text.includes("__ttvab_empty_hold")
-					? "hold"
+					? text.includes("&replay=")
+						? "replay"
+						: "hold"
 					: /backup-\d+\.ts/.test(text)
 						? "backup"
 						: /native-\d+\.ts/.test(text)
@@ -2225,10 +2232,22 @@ describe("injected worker ad playlist validation", () => {
 			);
 		};
 
-		it.each([400, 700, 1000])(
-			"starts the silent hold before the player runs dry once the first sources have ads too (%s ms per source)",
-			async (sourceDelay) => {
+		const isRecordingLookup = (options?: RequestInit) =>
+			String(options?.body).includes("archiveVideo");
+
+		it.each(
+			[400, 700, 1000].flatMap((sourceDelay) =>
+				[false, true].map((isRecordingKnown) => ({
+					sourceDelay,
+					isRecordingKnown,
+				})),
+			),
+		)(
+			"goes on before the player runs dry once the first sources have ads too ($sourceDelay ms per source, no recording known=$isRecordingKnown)",
+			async ({ sourceDelay, isRecordingKnown }) => {
 				const f = setup(async (url, options, wait) => {
+					if (!isRecordingKnown && isRecordingLookup(options))
+						return blocked(options?.signal);
 					if (wait.control.ad && url.hostname === "usher.ttvnw.net")
 						await delayed(sourceDelay, options?.signal);
 					return sourceWithAds(url, wait);
@@ -2237,8 +2256,13 @@ describe("injected worker ad playlist validation", () => {
 				try {
 					await startBreak(f);
 					const first = await timePoll(f, 3500);
-					expect(first.served).toBe("hold");
-					expect(first.elapsed).toBeGreaterThanOrEqual(2400);
+					if (isRecordingKnown) {
+						expect(first.served).toBe("replay");
+						expect(first.elapsed).toBeLessThan(2 * sourceDelay + 200);
+					} else {
+						expect(first.served).toBe("hold");
+						expect(first.elapsed).toBeGreaterThanOrEqual(2400);
+					}
 				} finally {
 					f.harness.restore();
 					vi.clearAllTimers();
@@ -2253,7 +2277,8 @@ describe("injected worker ad playlist validation", () => {
 			"starts the silent hold before the player runs dry when the 360p gets ads before it was played, with Low Quality Fallback %s",
 			async (_label, disableFallback) => {
 				let lowPolls = 0;
-				const f = setup((url, _options, wait) => {
+				const f = setup((url, options, wait) => {
+					if (isRecordingLookup(options)) return blocked(options?.signal);
 					if (
 						wait.control.ad &&
 						url.hostname === "usher.ttvnw.net" &&
