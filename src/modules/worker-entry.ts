@@ -328,6 +328,42 @@ const _HeldVisibleCommands = new Map<
 	{ data: unknown; info: TTVABStreamInfo; cycleStartedAt: number }
 >();
 
+const _RETURN_LOAD_WAIT_MS = 5000;
+
+function _startAtReturnQuality(data: unknown) {
+	const command = data as { id?: unknown; funcName?: unknown } | null;
+	if (command?.funcName !== "load") return;
+	const now = Date.now();
+	const info = (
+		Object.values(__TTVAB_STATE__.StreamInfos) as TTVABStreamInfo[]
+	).find(({ _PendingPostAdNativeMaster: session }) =>
+		Boolean(
+			session &&
+				!session.consumed &&
+				now >= session.reloadAt &&
+				now - session.reloadAt < _RETURN_LOAD_WAIT_MS &&
+				now < session.expiresAt,
+		),
+	);
+	const session = info?._PendingPostAdNativeMaster;
+	if (!session || _hasSlowBackupDownloads(info, session.cycleStartedAt)) return;
+	const variant = info.Urls?.[session.playlistUrl];
+	if (!(variant?.Bandwidth > 0)) return;
+	_log(
+		`[Recovery] The rebuilt player starts at ${variant.Resolution}`,
+		"info",
+	);
+	self.dispatchEvent(
+		new MessageEvent("message", {
+			data: {
+				id: command.id,
+				funcName: "setAutoInitialBitrate",
+				args: [variant.Bandwidth * 1.5],
+			},
+		}),
+	);
+}
+
 function _keepRecordingBufferOnReturn(e: MessageEvent<unknown>) {
 	const streamInfos = Object.values(
 		__TTVAB_STATE__.StreamInfos,
@@ -386,6 +422,7 @@ function _startPlaybackWorker(seed: TTVABWorkerSeed) {
 	const handleCommand = (e: MessageEvent<unknown>) => {
 		const message = _getWorkerBridgeMessage(e.data);
 		if (!message) {
+			_startAtReturnQuality(e.data);
 			_keepRecordingBufferOnReturn(e);
 			return;
 		}

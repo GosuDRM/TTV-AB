@@ -1105,7 +1105,7 @@ describe("worker mixed-codec master selection", () => {
 				].join("\n");
 			};
 			const variant = (url: string, height: number) =>
-				`#EXT-X-STREAM-INF:RESOLUTION=${height === 720 ? 1280 : 640}x${height},FRAME-RATE=30,CODECS="${codec}"\n${url}`;
+				`#EXT-X-STREAM-INF:BANDWIDTH=${height * 5000},RESOLUTION=${height === 720 ? 1280 : 640}x${height},FRAME-RATE=30,CODECS="${codec}"\n${url}`;
 			const files: (string | null)[][] = [];
 			const fetch = vi.fn(
 				async (input: RequestInfo | URL, options?: RequestInit) => {
@@ -1140,6 +1140,12 @@ describe("worker mixed-codec master selection", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, fetch);
 				runtime.scope.Date = Date;
+				const commands: unknown[] = [];
+				Object.assign(runtime.scope, {
+					MessageEvent,
+					dispatchEvent: (event: MessageEvent) => commands.push(event.data),
+				});
+				const load = { id: 7, funcName: "load", args: [masterUrl, ""] };
 				runtime.deliverBootstrap();
 				const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
 				const state = runtime.scope.__TTVAB_STATE__ as CycleState;
@@ -1197,6 +1203,8 @@ describe("worker mixed-codec master selection", () => {
 					reason: "post-ad-native-restore",
 					preserveNativeSession: true,
 				};
+				runtime.deliver(load);
+				expect(commands).toEqual([]);
 				for (const message of [
 					{
 						key: "PreparePostAdNativeReload",
@@ -1209,6 +1217,10 @@ describe("worker mixed-codec master selection", () => {
 							"_createWorkerBridgeMessage",
 						)(message),
 					);
+				runtime.deliver(load);
+				expect(commands).toEqual([
+					{ id: 7, funcName: "setAutoInitialBitrate", args: [5400000] },
+				]);
 				const settle = async (request: Promise<Response>) => {
 					let settled = false;
 					const answer = request
@@ -1235,6 +1247,8 @@ describe("worker mixed-codec master selection", () => {
 				} else {
 					expect(segments(started)[0]).toBe(`360p-${servedLive + 1}`);
 				}
+				runtime.deliver(load);
+				expect(commands).toHaveLength(1);
 			} finally {
 				harness.restore();
 			}

@@ -3,7 +3,15 @@ import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const source = ["constants", "state", "parser", "api", "processor", "hooks"]
+const source = [
+	"constants",
+	"state",
+	"parser",
+	"api",
+	"processor",
+	"hooks",
+	"worker-entry",
+]
 	.map((name) =>
 		readFileSync(resolve(__dirname, `../dist/src/modules/${name}.js`), "utf8"),
 	)
@@ -297,6 +305,40 @@ describe("a replacement on a connection that gets slower", () => {
 		f.info.VisibleAdStartedAt = Date.now();
 		expect(f.context._getBackupQualityCap(f.info)).toBeNull();
 	});
+
+	it.each([
+		[50, [9e6]],
+		[2.5, []],
+	])(
+		"lets the rebuilt player start at full quality only if downloads kept up (%s Mbps)",
+		async (mbps, bitrates) => {
+			const f = setup();
+			await f.play(12);
+			f.player.mbps = mbps;
+			await f.play(20);
+			const commands: unknown[] = [];
+			Object.assign(f.context, {
+				MessageEvent,
+				dispatchEvent: (event: MessageEvent) => commands.push(event.data),
+			});
+			f.info.Urls[nativeUrl].Bandwidth = 6e6;
+			f.info._PendingPostAdNativeMaster = {
+				playlistUrl: nativeUrl,
+				cycleStartedAt: f.info.VisibleAdStartedAt,
+				reloadAt: Date.now(),
+				expiresAt: Date.now() + 30000,
+				consumed: false,
+			};
+			f.context._startAtReturnQuality({ id: 7, funcName: "load" });
+			expect(commands).toEqual(
+				bitrates.map((bitrate) => ({
+					id: 7,
+					funcName: "setAutoInitialBitrate",
+					args: [bitrate],
+				})),
+			);
+		},
+	);
 
 	it("keeps full quality after one late segment that was caught up", async () => {
 		const f = setup();
