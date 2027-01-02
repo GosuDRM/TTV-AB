@@ -863,7 +863,11 @@ const _REPLAY_FAILURE_LIMIT = 3;
 
 const _WatchedStreams = new WeakMap<
 	object,
-	{ sourceUrl: string; segments: TTVABWatchedSegment[] }
+	{
+		sourceUrl: string;
+		segments: TTVABWatchedSegment[];
+		earlier: TTVABWatchedSegment[];
+	}
 >();
 
 const _ReplayUrls = new Map<string, string>();
@@ -878,6 +882,10 @@ function _getReplayKey(url: string) {
 
 function _getReplayedUrl(url: string) {
 	return _ReplayUrls.get(_getReplayKey(url)) || null;
+}
+
+function _sumSegmentDurations(segments: TTVABWatchedSegment[]) {
+	return segments.reduce((sum, { durationMs }) => sum + durationMs, 0);
 }
 
 function _rememberWatchedSegments(
@@ -939,14 +947,24 @@ function _rememberWatchedSegments(
 			(segment) =>
 				segment.sequence === newest?.sequence && segment.url === newest.url,
 		);
+	const isFresh = (segment: TTVABWatchedSegment) =>
+		now - segment.seenAt < _REPLAY_MAX_AGE_MS;
+	const known = (watched?.segments || []).filter(isFresh);
+	const earlier = (watched?.earlier || []).filter(isFresh);
 	_WatchedStreams.set(info, {
 		sourceUrl,
 		segments: [
-			...(isContinued ? watched.segments : []),
+			...(isContinued ? known : []),
 			...listed.filter(
-				(segment) => !isContinued || segment.sequence > newest.sequence,
+				(segment) =>
+					isFresh(segment) &&
+					(!isContinued || segment.sequence > newest.sequence),
 			),
-		].filter((segment) => now - segment.seenAt < _REPLAY_MAX_AGE_MS),
+		],
+		earlier:
+			isContinued || _sumSegmentDurations(earlier) > _sumSegmentDurations(known)
+				? earlier
+				: known,
 	});
 }
 
@@ -963,19 +981,22 @@ function _selectReplaySegments(
 			now +
 			_REPLAY_RETURN_MS,
 	);
-	const segments = _WatchedStreams.get(info)?.segments || [];
-	let start = segments.length;
-	let totalMs = 0;
-	while (
-		start > 0 &&
-		totalMs < neededMs &&
-		Boolean(segments[start - 1].map) === mapped &&
-		now - segments[start - 1].seenAt < _REPLAY_MAX_AGE_MS
-	) {
-		start--;
-		totalMs += segments[start].durationMs;
+	const watched = _WatchedStreams.get(info);
+	for (const segments of watched ? [watched.segments, watched.earlier] : []) {
+		let start = segments.length;
+		let totalMs = 0;
+		while (
+			start > 0 &&
+			totalMs < neededMs &&
+			Boolean(segments[start - 1].map) === mapped &&
+			now - segments[start - 1].seenAt < _REPLAY_MAX_AGE_MS
+		) {
+			start--;
+			totalMs += segments[start].durationMs;
+		}
+		if (totalMs >= _REPLAY_SHORTEST_MS) return segments.slice(start);
 	}
-	return totalMs >= _REPLAY_SHORTEST_MS ? segments.slice(start) : [];
+	return [];
 }
 
 function _takeNextReplaySegment(
@@ -1004,7 +1025,7 @@ function _takeNextReplaySegment(
 		}
 		if (!replay)
 			_log(
-				`[Recovery] No ad-free source and no usable recording; replaying ${Math.round(segments.reduce((sum, segment) => sum + segment.durationMs, 0) / 1000)}s from before the ads`,
+				`[Recovery] No ad-free source and no usable recording; replaying ${Math.round(_sumSegmentDurations(segments) / 1000)}s from before the ads`,
 				"info",
 			);
 		holdWindow.replay = { segments, next: 0, failures: 0, ended: false };

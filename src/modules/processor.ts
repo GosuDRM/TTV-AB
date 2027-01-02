@@ -16004,13 +16004,16 @@ function _prepareRecordingBackup(
 }
 
 function _mayPrepareRecording(info: TTVABStreamInfo) {
+	const adsSince = Math.max(
+		info.VisibleAdStartedAt,
+		Number(info._AdReentryStartedAt) || 0,
+	);
 	return (
 		info._LastServedPlaylistKind !== "hold" &&
 		_haveSeveralSourcesAds(info, _getAdSourcesBeforeRecording(info) - 1) &&
 		_SourcesWithAds.get(info).types.has("autoplay") &&
-		!info._AdReentryStartedAt &&
 		(Number(info._BackupSelection?.lostAt) > 0 ||
-			!(Number(info.LastCleanBackupAt) >= info.VisibleAdStartedAt)) &&
+			!(Number(info.LastCleanBackupAt) >= adsSince)) &&
 		(info._LivePlaylistTimeline
 			? _mayRepeatWithRecording(info)
 			: info.IsShowingAd && !info.IsHoldingBackupAfterAd)
@@ -16018,7 +16021,12 @@ function _mayPrepareRecording(info: TTVABStreamInfo) {
 }
 
 function _mayStartRecordingWithoutHold(info: TTVABStreamInfo) {
-	return _mayPrepareRecording(info) && _haveSeveralSourcesAds(info);
+	return (
+		_mayPrepareRecording(info) &&
+		_haveSeveralSourcesAds(info) &&
+		(!info._AdReentryStartedAt ||
+			info._LastBackupSearchCompletedAt >= info._AdReentryStartedAt)
+	);
 }
 
 function _isRecordingReady(info: TTVABStreamInfo, text: string) {
@@ -16089,7 +16097,7 @@ function _openRecordingForBreak(info: TTVABStreamInfo) {
 		record.servedLive = null;
 		_cancelRecordingStart(record);
 	}
-	if (record.joined && info._LastServedPlaylistKind === "hold") {
+	if (record.joined && info._LastServedPlaylistKind !== "backup") {
 		record.joined = false;
 		record.servedLive = null;
 		_cancelRecordingStart(record);

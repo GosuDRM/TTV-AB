@@ -357,6 +357,14 @@ function recordingPlaylist(now: number) {
 	].join("\n");
 }
 
+const endBreakBefore = ({ context }: ReturnType<typeof setup>) =>
+	Object.assign(context.__TTVAB_STATE__, {
+		LastAdEndedAt: startedAt - 1000,
+		LastAdEndedMediaKey: "live:testchannel",
+		LastAdEndedChannel: "testchannel",
+		LastAdEndedCycleStartedAt: startedAt - 30000,
+	});
+
 const firstFreeAt = (
 	sessions: Session[],
 	{ segmentMs = 2000, liveDelayMs = 1000, adMs = 15200, stuck }: Options,
@@ -559,6 +567,30 @@ describe("channel recording while every source has ads", () => {
 		}
 	});
 
+	it.each([
+		["new", {}],
+		[
+			"already used in that break",
+			{ cycleStartedAt: startedAt - 30000, joined: true, firstSequence: 1 },
+		],
+	])("follows one fruitless search when ads come right after the return, with a recording %s", async (_, recording) => {
+		for (let seed = 1; seed <= 4; seed++) {
+			vi.setSystemTime(startedAt - 1500);
+			const f = setup({ seed, lookupMs: 500, segmentMs: 5000 });
+			await f.poll();
+			vi.setSystemTime(startedAt);
+			endBreakBefore(f);
+			Object.assign(f.context._getRecordingBackup(f.info), recording);
+			const outputs = await watch(f, 9000);
+			expect(f.info._AdReentryStartedAt).toBe(startedAt);
+			expect(kinds(outputs)).toEqual(["recording"]);
+			const { at } = outputs.find(({ kind }) => kind === "recording");
+			expect(at).toBeGreaterThan(1500);
+			expect(at).toBeLessThan(3500);
+			vi.clearAllTimers();
+		}
+	});
+
 	it("starts right away in the quality the player asked for last", async () => {
 		for (const startsLowForMs of [-1000, 500, 2500])
 			for (let seed = 1; seed <= 4; seed++) {
@@ -676,6 +708,7 @@ describe("replay while no source and no recording can play", () => {
 		f: ReturnType<typeof setup>,
 		watchedMs: number,
 		limitMs: number,
+		beforeAds = () => {},
 	) => {
 		vi.setSystemTime(startedAt - watchedMs);
 		while (Date.now() < startedAt - 2000) {
@@ -683,6 +716,7 @@ describe("replay while no source and no recording can play", () => {
 			await vi.advanceTimersByTimeAsync(1900);
 		}
 		vi.setSystemTime(startedAt);
+		beforeAds();
 		const listed = new Map<number, { at: number; part: string; seconds: number }>();
 		const breaks = new Set<number>();
 		const serving: (string | undefined)[] = [];
@@ -926,6 +960,68 @@ describe("replay while no source and no recording can play", () => {
 		expect(replayedUrl(f, readHold(output).slots[0].url)).toBe(
 			"https://media.example/native/1080/part-4.mp4",
 		);
+	});
+
+	it.each([
+		["the same quality", nativeUrl],
+		["another quality", lowNativeUrl],
+	])("goes back to before the last ads while little of %s followed them", (_, url) => {
+		const f = setup();
+		const parts = (output: string) =>
+			readHold(output).slots.map(({ url: slot }) => replayedUrl(f, slot));
+		const before = parts(remember(f));
+		const watchAfterAds = (count: number) =>
+			f.context._rememberWatchedSegments(
+				f.info,
+				url,
+				[
+					"#EXTM3U",
+					"#EXT-X-MEDIA-SEQUENCE:60",
+					'#EXT-X-MAP:URI="init-1.mp4"',
+					...Array.from(
+						{ length: count },
+						(_, index) => `#EXTINF:2.000,live\nlater-${index}.mp4`,
+					),
+				].join("\n"),
+				codecs,
+			);
+		const replay = () => {
+			f.info._EmptyAdHoldWindow = null;
+			return parts(
+				f.context._createEmptyAdHoldPlaylist(
+					'#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI="init-1.mp4"',
+					f.info,
+				) as string,
+			);
+		};
+		watchAfterAds(3);
+		expect(before[0]).toContain("part-");
+		expect(replay()).toEqual(before);
+		watchAfterAds(4);
+		expect(replay()).toEqual(before);
+		watchAfterAds(12);
+		expect(replay()[0]).toContain("later-0.mp4");
+		vi.setSystemTime(startedAt + 180000);
+		watchAfterAds(3);
+		vi.setSystemTime(startedAt + 196000);
+		expect(replay()[0]).toBeNull();
+	});
+
+	it.each([
+		["not looked for yet", {}],
+		["known to be missing", { state: "unavailable", retryAt: startedAt + 500000 }],
+	])("starts after one fruitless search when ads follow right after the return, with a recording %s", async (_, recording) => {
+		for (let seed = 1; seed <= 4; seed++) {
+			const f = setup({ seed, adMs: 60200, mainAdMs: 45200, segmentMs: 5000 });
+			const { slots, serving } = await play(f, 90000, 12000, () => {
+				endBreakBefore(f);
+				Object.assign(f.context._getRecordingBackup(f.info), recording);
+			});
+			expect(f.info._AdReentryStartedAt).toBe(startedAt);
+			expect(serving).not.toContain("blank");
+			expect(slots[0].at).toBeLessThan(3500);
+			vi.clearAllTimers();
+		}
 	});
 
 	it("leaves the player that loads its lists on the page alone", () => {
