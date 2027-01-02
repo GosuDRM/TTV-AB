@@ -560,19 +560,19 @@ const _PAGE_TEXT = {
 		unhooked:
 			"Actualiza esta pestaña para empezar a bloquear anuncios en el reproductor actual. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
 		unhookedAutoRefresh:
-			"Esta transmisión ya se estaba reproduciendo cuando se inició TTV AB. Esta pestaña se actualizará en {seconds} s para empezar a bloquear anuncios. El chat se volverá a conectar.",
+			"Este directo ya se estaba reproduciendo cuando se inició TTV AB. Esta pestaña se actualizará en {seconds} s para empezar a bloquear anuncios. El chat se volverá a conectar.",
 		postAd:
-			"La reproducción no se recuperó después de los anuncios. Actualiza esta pestaña para reiniciar la transmisión. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
+			"La reproducción no se reanudó después de los anuncios. Actualiza esta pestaña para reiniciar el directo. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
 		crash:
 			"TTV AB no pudo reiniciar el proceso del reproductor de Twitch. Si la reproducción sigue atascada, actualiza esta pestaña. El chat se volverá a conectar y se cerrará el modo imagen en imagen.",
 		crashAutoRefresh:
 			"El reproductor de Twitch se detuvo y TTV AB no pudo reiniciarlo. Esta pestaña se actualizará en {seconds} s para restaurar la reproducción. El chat se volverá a conectar.",
 		refresh: "Actualizar pestaña",
-		dismiss: "Descartar",
+		dismiss: "Cerrar",
 		welcomePill: "Activo",
 		adBreak: "Pausa publicitaria",
 		adTimeLeft: "Quedan ≈{time}",
-		adNoticeTitle: "Ahora todas las fuentes tienen anuncios",
+		adNoticeTitle: "Ahora mismo todas las fuentes tienen anuncios",
 		adNoticeBody: "El directo volverá cuando terminen",
 		adReplay: "Repetición hasta que terminen los anuncios",
 		checkingStream: "Comprobando directo",
@@ -604,11 +604,11 @@ const _PAGE_TEXT = {
 		refresh: "Actualiser l’onglet",
 		dismiss: "Ignorer",
 		welcomePill: "Actif",
-		adBreak: "Coupure pub",
-		adTimeLeft: "≈{time} restantes",
+		adBreak: "Pause pub",
+		adTimeLeft: "Encore ≈{time}",
 		adNoticeTitle: "Toutes les sources ont des pubs en ce moment",
-		adNoticeBody: "Le direct reprendra dès qu'elles seront finies",
-		adReplay: "Rediffusion jusqu'à la fin des pubs",
+		adNoticeBody: "Le direct reprendra dès qu’elles seront terminées",
+		adReplay: "Rediffusion jusqu’à la fin des pubs",
 		checkingStream: "Vérification du direct",
 		returningToStream: "Retour au direct",
 		welcomeTitle: "Tout est prêt",
@@ -630,11 +630,11 @@ const _PAGE_TEXT = {
 		unhookedAutoRefresh:
 			"Dieser Stream lief bereits, als TTV AB gestartet wurde. Dieser Tab wird in {seconds} s neu geladen, um Werbung zu blockieren. Der Chat verbindet sich neu.",
 		postAd:
-			"Die Wiedergabe hat sich nach der Werbung nicht erholt. Lade diesen Tab neu, um den Stream neu zu starten. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
+			"Die Wiedergabe ging nach der Werbung nicht weiter. Lade diesen Tab neu, um den Stream neu zu starten. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
 		crash:
 			"TTV AB konnte den Player-Prozess von Twitch nicht neu starten. Wenn die Wiedergabe hängen bleibt, lade diesen Tab neu. Der Chat verbindet sich neu und Bild-in-Bild wird geschlossen.",
 		crashAutoRefresh:
-			"Der Twitch-Player wurde angehalten und TTV AB konnte ihn nicht neu starten. Dieser Tab wird in {seconds} s neu geladen, um die Wiedergabe wiederherzustellen. Der Chat verbindet sich neu.",
+			"Der Twitch-Player ist stehen geblieben und TTV AB konnte ihn nicht neu starten. Dieser Tab wird in {seconds} s neu geladen, um die Wiedergabe wiederherzustellen. Der Chat verbindet sich neu.",
 		refresh: "Tab neu laden",
 		dismiss: "Schließen",
 		welcomePill: "Aktiv",
@@ -662,9 +662,9 @@ const _PAGE_TEXT = {
 		unhooked:
 			"Atualize esta aba para começar a bloquear anúncios no player atual. O chat vai reconectar e o picture-in-picture será fechado.",
 		unhookedAutoRefresh:
-			"Esta transmissão já estava em reprodução quando o TTV AB foi iniciado. Esta aba será atualizada em {seconds} s para começar a bloquear anúncios. O chat será reconectado.",
+			"Esta transmissão já estava sendo reproduzida quando o TTV AB foi iniciado. Esta aba será atualizada em {seconds} s para começar a bloquear anúncios. O chat será reconectado.",
 		postAd:
-			"A reprodução não se recuperou depois dos anúncios. Atualize esta aba para reiniciar a transmissão. O chat vai reconectar e o picture-in-picture será fechado.",
+			"A reprodução não voltou depois dos anúncios. Atualize esta aba para reiniciar a transmissão. O chat vai reconectar e o picture-in-picture será fechado.",
 		crash:
 			"O TTV AB não conseguiu reiniciar o processo do player da Twitch. Se a reprodução continuar travada, atualize esta aba. O chat vai reconectar e o picture-in-picture será fechado.",
 		crashAutoRefresh:
@@ -716,7 +716,7 @@ const _PAGE_TEXT = {
 		welcomeTitle: "È tutto pronto",
 		welcomeBody:
 			"Le pubblicità nelle dirette e nei VOD di Twitch ora vengono bloccate automaticamente, senza dover configurare nulla.",
-		pinTitle: "Fissala per un accesso rapido",
+		pinTitle: "Fissalo per un accesso rapido",
 		pinBody:
 			"Fai clic sul menu 🧩 della barra degli strumenti, trova TTV AB e premi la puntina.",
 		donationPill: "💜 Gratis",
@@ -730,13 +730,13 @@ const _PAGE_TEXT = {
 		unhooked:
 			"このタブを再読み込みすると、現在のプレイヤーで広告ブロックが始まります。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
 		unhookedAutoRefresh:
-			"TTV ABの起動時に、この配信はすでに再生中でした。広告ブロックを始めるため、{seconds}秒後にこのタブを再読み込みします。チャットは再接続されます。",
+			"TTV AB の起動時に、この配信はすでに再生中でした。広告ブロックを始めるため、{seconds}秒後にこのタブを再読み込みします。チャットは再接続されます。",
 		postAd:
-			"広告の後に再生が回復しませんでした。このタブを再読み込みして配信を再開してください。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
+			"広告の後に再生が再開されませんでした。このタブを再読み込みして配信を再開してください。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
 		crash:
 			"TTV AB は Twitch のプレイヤー処理を再起動できませんでした。再生が止まったままの場合は、このタブを再読み込みしてください。チャットは再接続され、ピクチャー・イン・ピクチャーは閉じます。",
 		crashAutoRefresh:
-			"Twitchのプレーヤーが停止し、TTV ABは再起動できませんでした。再生を復旧するため、{seconds}秒後にこのタブを再読み込みします。チャットは再接続されます。",
+			"Twitch のプレイヤーが停止し、TTV AB は再起動できませんでした。再生を復旧するため、{seconds}秒後にこのタブを再読み込みします。チャットは再接続されます。",
 		refresh: "タブを再読み込み",
 		dismiss: "閉じる",
 		welcomePill: "有効",
@@ -744,7 +744,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "残り約{time}",
 		adNoticeTitle: "現在、すべての配信元で広告が流れています",
 		adNoticeBody: "広告が終わると配信に戻ります",
-		adReplay: "広告が終わるまでリプレイを再生しています",
+		adReplay: "広告が終わるまでリプレイを再生中",
 		checkingStream: "配信を確認中",
 		returningToStream: "配信に復帰中",
 		welcomeTitle: "準備完了です",
@@ -762,23 +762,23 @@ const _PAGE_TEXT = {
 	},
 	ko: {
 		unhooked:
-			"이 탭을 새로 고치면 현재 플레이어에서 광고 차단이 시작됩니다. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
+			"이 탭을 새로고침하면 현재 플레이어에서 광고 차단이 시작됩니다. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
 		unhookedAutoRefresh:
-			"TTV AB가 시작될 때 이 방송이 이미 재생 중이었습니다. 광고 차단을 시작하기 위해 {seconds}초 후 이 탭을 새로 고칩니다. 채팅이 다시 연결됩니다.",
+			"TTV AB가 시작될 때 이 방송이 이미 재생 중이었습니다. 광고 차단을 시작하기 위해 {seconds}초 후 이 탭을 새로고침합니다. 채팅이 다시 연결됩니다.",
 		postAd:
-			"광고 후 재생이 복구되지 않았습니다. 이 탭을 새로 고쳐 방송을 다시 시작하세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
+			"광고가 끝난 뒤 재생이 다시 시작되지 않았습니다. 이 탭을 새로고침해 방송을 다시 시작하세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
 		crash:
-			"TTV AB가 Twitch 플레이어 프로세스를 다시 시작하지 못했습니다. 재생이 계속 멈춰 있으면 이 탭을 새로 고치세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
+			"TTV AB가 Twitch 플레이어 프로세스를 다시 시작하지 못했습니다. 재생이 계속 멈춰 있으면 이 탭을 새로고침하세요. 채팅이 다시 연결되고 PIP 모드가 닫힙니다.",
 		crashAutoRefresh:
-			"Twitch 플레이어가 멈췄고 TTV AB가 다시 시작하지 못했습니다. 재생을 복구하기 위해 {seconds}초 후 이 탭을 새로 고칩니다. 채팅이 다시 연결됩니다.",
-		refresh: "탭 새로 고침",
+			"Twitch 플레이어가 멈췄고 TTV AB가 다시 시작하지 못했습니다. 재생을 복구하기 위해 {seconds}초 후 이 탭을 새로고침합니다. 채팅이 다시 연결됩니다.",
+		refresh: "탭 새로고침",
 		dismiss: "닫기",
 		welcomePill: "활성",
 		adBreak: "광고 구간",
 		adTimeLeft: "약 {time} 남음",
-		adNoticeTitle: "지금 모든 방송 소스에 광고가 나오고 있습니다",
+		adNoticeTitle: "지금은 모든 소스에서 광고가 나오고 있습니다",
 		adNoticeBody: "광고가 끝나면 방송으로 돌아갑니다",
-		adReplay: "광고가 끝날 때까지 다시 보기를 재생합니다",
+		adReplay: "광고가 끝날 때까지 이전 장면 재생 중",
 		checkingStream: "방송 확인 중",
 		returningToStream: "방송 복귀 중",
 		welcomeTitle: "준비 완료",
@@ -796,15 +796,15 @@ const _PAGE_TEXT = {
 	},
 	zh_CN: {
 		unhooked:
-			"刷新此标签页即可在当前播放器中开始拦截广告。聊天会重新连接，画中画会关闭。",
+			"刷新此标签页即可在当前播放器中开始拦截广告。聊天室会重新连接，画中画会关闭。",
 		unhookedAutoRefresh:
-			"TTV AB 启动时此直播已在播放。将在 {seconds} 秒后刷新此标签页以开始拦截广告。聊天将重新连接。",
+			"TTV AB 启动时此直播已在播放。将在 {seconds} 秒后刷新此标签页以开始拦截广告。聊天室将重新连接。",
 		postAd:
-			"广告结束后播放未能恢复。请刷新此标签页以重新开始直播。聊天会重新连接，画中画会关闭。",
+			"广告结束后播放未能恢复。请刷新此标签页以重新开始直播。聊天室会重新连接，画中画会关闭。",
 		crash:
-			"TTV AB 无法重启 Twitch 的播放器进程。如果播放仍然卡住，请刷新此标签页。聊天会重新连接，画中画会关闭。",
+			"TTV AB 无法重启 Twitch 的播放器进程。如果播放仍然卡住，请刷新此标签页。聊天室会重新连接，画中画会关闭。",
 		crashAutoRefresh:
-			"Twitch 播放器已停止，TTV AB 无法重新启动它。将在 {seconds} 秒后刷新此标签页以恢复播放。聊天将重新连接。",
+			"Twitch 播放器已停止，TTV AB 无法重新启动它。将在 {seconds} 秒后刷新此标签页以恢复播放。聊天室将重新连接。",
 		refresh: "刷新标签页",
 		dismiss: "关闭",
 		welcomePill: "已启用",
@@ -812,7 +812,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "约剩 {time}",
 		adNoticeTitle: "目前所有直播源都有广告",
 		adNoticeBody: "广告结束后会恢复直播",
-		adReplay: "广告结束前播放回放",
+		adReplay: "正在播放回放，直到广告结束",
 		checkingStream: "正在检查直播",
 		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就绪",
@@ -828,11 +828,11 @@ const _PAGE_TEXT = {
 	},
 	zh_TW: {
 		unhooked:
-			"重新整理此分頁即可在目前的播放器中開始封鎖廣告。聊天室會重新連線，子母畫面會關閉。",
+			"重新整理此分頁即可在目前的播放器中開始攔截廣告。聊天室會重新連線，子母畫面會關閉。",
 		unhookedAutoRefresh:
-			"TTV AB 啟動時此實況已在播放。將在 {seconds} 秒後重新整理此分頁以開始封鎖廣告。聊天室將重新連線。",
+			"TTV AB 啟動時此直播已在播放。將在 {seconds} 秒後重新整理此分頁以開始攔截廣告。聊天室將重新連線。",
 		postAd:
-			"廣告結束後播放未能恢復。請重新整理此分頁以重新開始實況。聊天室會重新連線，子母畫面會關閉。",
+			"廣告結束後播放未能恢復。請重新整理此分頁以重新開始直播。聊天室會重新連線，子母畫面會關閉。",
 		crash:
 			"TTV AB 無法重新啟動 Twitch 的播放器程序。如果播放仍然卡住，請重新整理此分頁。聊天室會重新連線，子母畫面會關閉。",
 		crashAutoRefresh:
@@ -842,13 +842,13 @@ const _PAGE_TEXT = {
 		welcomePill: "已啟用",
 		adBreak: "廣告時段",
 		adTimeLeft: "約剩 {time}",
-		adNoticeTitle: "目前所有實況來源都有廣告",
-		adNoticeBody: "廣告結束後會恢復實況",
-		adReplay: "廣告結束前播放重播",
-		checkingStream: "正在檢查實況",
-		returningToStream: "正在返回實況",
+		adNoticeTitle: "目前所有直播來源都有廣告",
+		adNoticeBody: "廣告結束後會恢復直播",
+		adReplay: "正在重播，直到廣告結束",
+		checkingStream: "正在檢查直播",
+		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就緒",
-		welcomeBody: "Twitch 實況與重播的廣告現在會自動攔截，不需要任何設定。",
+		welcomeBody: "Twitch 直播與重播的廣告現在會自動攔截，不需要任何設定。",
 		pinTitle: "釘選以便快速存取",
 		pinBody: "點擊工具列中的 🧩 選單，找到 TTV AB，然後點擊圖釘。",
 		donationPill: "💜 免費",
@@ -864,9 +864,9 @@ const _PAGE_TEXT = {
 		unhookedAutoRefresh:
 			"Эта трансляция уже шла, когда запустился TTV AB. Вкладка обновится через {seconds} с, чтобы начать блокировку рекламы. Чат переподключится.",
 		postAd:
-			"Воспроизведение не восстановилось после рекламы. Обновите эту вкладку, чтобы перезапустить трансляцию. Чат переподключится, а режим «картинка в картинке» закроется.",
+			"Воспроизведение не возобновилось после рекламы. Обновите эту вкладку, чтобы перезапустить трансляцию. Чат переподключится, а режим «картинка в картинке» закроется.",
 		crash:
-			"TTV AB не удалось перезапустить процесс плеера Twitch. Если воспроизведение всё ещё зависло, обновите эту вкладку. Чат переподключится, а режим «картинка в картинке» закроется.",
+			"TTV AB не удалось перезапустить процесс плеера Twitch. Если воспроизведение так и не возобновится, обновите эту вкладку. Чат переподключится, а режим «картинка в картинке» закроется.",
 		crashAutoRefresh:
 			"Плеер Twitch остановился, и TTV AB не удалось его перезапустить. Вкладка обновится через {seconds} с, чтобы восстановить воспроизведение. Чат переподключится.",
 		refresh: "Обновить вкладку",
@@ -900,7 +900,7 @@ const _PAGE_TEXT = {
 		postAd:
 			"Відтворення не відновилося після реклами. Оновіть цю вкладку, щоб перезапустити трансляцію. Чат перепідключиться, а режим «картинка в картинці» закриється.",
 		crash:
-			"TTV AB не вдалося перезапустити процес програвача Twitch. Якщо відтворення досі зависло, оновіть цю вкладку. Чат перепідключиться, а режим «картинка в картинці» закриється.",
+			"TTV AB не вдалося перезапустити процес програвача Twitch. Якщо відтворення так і не відновиться, оновіть цю вкладку. Чат перепідключиться, а режим «картинка в картинці» закриється.",
 		crashAutoRefresh:
 			"Програвач Twitch зупинився, і TTV AB не вдалося його перезапустити. Вкладка оновиться через {seconds} с, щоб відновити відтворення. Чат перепідключиться.",
 		refresh: "Оновити вкладку",
@@ -922,7 +922,7 @@ const _PAGE_TEXT = {
 		donationPill: "💜 Безкоштовно",
 		donationTitle: "Подобається Twitch без реклами?",
 		donationBody:
-			"З {date} заблоковано рекламних оголошень: {count}. Розширення безкоштовне і створене однією людиною. Якщо воно позбавляє вас реклами, пригостіть розробника чашкою кави.",
+			"З {date} заблоковано рекламних оголошень: {count}. Розширення безкоштовне і створене однією людиною. Якщо воно рятує вас від реклами, пригостіть розробника чашкою кави.",
 		donationButton: "☕ Підтримати розробника",
 		achievementUnlocked: "Досягнення отримано!",
 	},
@@ -1122,10 +1122,10 @@ const _PAGE_ACHIEVEMENT_TEXT = {
 		block_500: { name: "センチネル", desc: "広告を500件ブロックしました！" },
 		block_1000: { name: "レジェンド", desc: "広告を1000件ブロックしました！" },
 		block_5000: { name: "ミシック", desc: "広告を5000件ブロックしました！" },
-		time_1h: { name: "タイムセーバー", desc: "広告時間を1時間節約しました！" },
+		time_1h: { name: "タイムセーバー", desc: "1時間分の広告を回避しました！" },
 		time_10h: {
 			name: "タイムマスター",
-			desc: "広告時間を10時間節約しました！",
+			desc: "10時間分の広告を回避しました！",
 		},
 		channels_5: {
 			name: "エクスプローラー",
@@ -1151,8 +1151,14 @@ const _PAGE_ACHIEVEMENT_TEXT = {
 		block_500: { name: "파수꾼", desc: "광고 500개를 차단했습니다!" },
 		block_1000: { name: "전설", desc: "광고 1000개를 차단했습니다!" },
 		block_5000: { name: "신화", desc: "광고 5000개를 차단했습니다!" },
-		time_1h: { name: "시간 절약가", desc: "광고 시간 1시간을 절약했습니다!" },
-		time_10h: { name: "시간의 달인", desc: "광고 시간 10시간을 절약했습니다!" },
+		time_1h: {
+			name: "시간 절약가",
+			desc: "광고 보는 시간을 1시간 아꼈습니다!",
+		},
+		time_10h: {
+			name: "시간의 달인",
+			desc: "광고 보는 시간을 10시간 아꼈습니다!",
+		},
 		channels_5: { name: "탐험가", desc: "5개 채널에서 광고를 차단했습니다!" },
 		channels_20: { name: "모험가", desc: "20개 채널에서 광고를 차단했습니다!" },
 		block_10000: { name: "다이아몬드", desc: "광고 10,000개를 차단했습니다!" },
@@ -1212,7 +1218,7 @@ const _PAGE_ACHIEVEMENT_TEXT = {
 			desc: "Вы заблокировали рекламу на 5 каналах!",
 		},
 		channels_20: {
-			name: "Авантюрист",
+			name: "Искатель приключений",
 			desc: "Вы заблокировали рекламу на 20 каналах!",
 		},
 		block_10000: {
@@ -1244,7 +1250,7 @@ const _PAGE_ACHIEVEMENT_TEXT = {
 			desc: "Ви заблокували рекламу на 5 каналах!",
 		},
 		channels_20: {
-			name: "Авантюрист",
+			name: "Шукач пригод",
 			desc: "Ви заблокували рекламу на 20 каналах!",
 		},
 		block_10000: { name: "Діамант", desc: "Ви заблокували 10 000 оголошень!" },
