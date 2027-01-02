@@ -99,35 +99,21 @@ _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
 ## 🛠️ Development
 
-Use the `main` branch for Chrome or `firefox` for Firefox. With Node.js 24 and Python 3 installed, `npm ci` installs dependencies and `npm run build` creates `dist/` and the browser packages.
-
-Edit the TypeScript source, never `dist/`:
-
-- `src/modules/`: stream handling, ad blocking, and playback recovery
-- `src/scripts/`: background script and page bridge
-- `src/popup/`: popup, themes, and translations
-- `tests/`: regression tests
-
-Tests read `dist/`, so build before running the checks:
+You need Node.js 24 and Python 3. Use the `main` branch for Chrome or `firefox` for Firefox.
 
 ```sh
-npm run build && npm test && npm run test:shuffle && npm run typecheck
+npm ci
+npm run build      # creates dist/ and the browser packages
+npm test           # tests dist/, so build first
+npm run typecheck
 ```
 
-To try a build, [load `dist/` unpacked](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) in Chrome, or [load `dist/manifest.json` as a temporary add-on](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) in Firefox. After each rebuild, reload the extension and refresh the Twitch tab.
+To try a build, load `dist/` [in Chrome](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) or `dist/manifest.json` [in Firefox](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/). After each rebuild, reload the extension and refresh the Twitch tab.
 
-There is no automatic formatter or linter, so match the style of the code around your change and leave other lines as they are.
-
-Keep pull requests focused, add a regression test for each bug fix, check playback changes on Twitch, and list what you tested and what you could not.
-
-<details>
-<summary>Build and release notes</summary>
-
-- **Firefox popup files:** The `firefox` branch tracks compiled `src/popup/popup.js` and `translations.js`. If the build reports them out of sync, copy both from `dist/src/popup/` and rebuild.
-- **Packages:** The manifest decides which archives the build creates. Packaging errors stop the build.
-- **Releases:** Annotated release tags include `Firefox-Commit: <full SHA>`, and the release workflow builds Firefox from that commit.
-
-</details>
+- Edit `src/`, never `dist/`. Ad blocking and playback are in `src/modules/`.
+- After a popup change on `firefox`, copy `popup.js` and `translations.js` from `dist/src/popup/` to `src/popup/` and build again.
+- Match the existing code style and don't run a formatter.
+- Keep pull requests small, add a test for each bug fix, and say what you tested on Twitch.
 
 ## 💬 Support
 
