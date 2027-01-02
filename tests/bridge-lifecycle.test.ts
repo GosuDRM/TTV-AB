@@ -2699,6 +2699,38 @@ describe("page bridge handshake races", () => {
 		expect(g.pageBridgePort).toBe(retryPort);
 	});
 
+	it("waits for the page's own token, then delivers what was queued first and the settings after it", () => {
+		g.bridgeSessionToken = token;
+		g.bridgeStateReady = true;
+		const port = makePagePort();
+		bindPort(port);
+		(g.sendToPage as (type: string, detail: unknown) => boolean)(
+			"ttvab-achievement-unlocked",
+			{ id: "first_block" },
+		);
+
+		for (const detail of [
+			null,
+			{},
+			{ token: "another-token-of-the-right-size" },
+		]) {
+			port.emitMessage({ type: "ttvab-bridge-ready", detail });
+			expect(g.pageBridgeConnected).toBe(false);
+		}
+		expect(port.messages).toEqual([]);
+
+		port.emitMessage({ type: "ttvab-bridge-ready", detail: { token } });
+		expect(g.pageBridgeConnected).toBe(true);
+		expect(port.messages[0]).toEqual({
+			type: "ttvab-achievement-unlocked",
+			detail: { id: "first_block" },
+		});
+		expect(port.messages.slice(1).map((message) => message.type)).toContain(
+			"ttvab-toggle",
+		);
+		expect(g.pendingPageMessages).toEqual([]);
+	});
+
 	it("bounds superseded ports and closes the oldest", () => {
 		g.bridgeSessionToken = token;
 		const ports = Array.from({ length: 22 }, () => makePagePort());
@@ -2727,6 +2759,21 @@ describe("page bridge handshake races", () => {
 			(g.sendToPage as (type: string) => boolean)("ttvab-init-count"),
 		).toBe(false);
 		expect(pending).toEqual([{ type: "second" }]);
+	});
+
+	it("saves waiting counts when the page is hidden without a beforeunload", () => {
+		handlePageMessage({
+			type: "ttvab-ad-blocked",
+			detail: { delta: 2, channel: "somestreamer" },
+		});
+		expect(runtimeMessages).toEqual([]);
+
+		window.dispatchEvent(new Event("pagehide"));
+		expect(runtimeMessages[0]).toMatchObject({
+			type: "ttvab-persist-counters",
+			detail: { adsDelta: 2, channelDeltas: { somestreamer: 2 } },
+		});
+		expect(g.pendingAdsDelta).toBe(0);
 	});
 
 	it("fails pending log collections on pagehide but not on a cancellable beforeunload", () => {

@@ -417,8 +417,6 @@ describe("_stripAds (empty-playlist recovery)", () => {
 	const getState = () => g.__TTVAB_STATE__ as Record<string, unknown>;
 
 	it("serves an empty hold segment when stripping leaves nothing and no clean backup is cached", () => {
-		const st = getState();
-
 		const adPlaylist = [
 			"#EXTM3U",
 			"#EXT-X-VERSION:3",
@@ -515,6 +513,14 @@ describe("_stripAds (empty-playlist recovery)", () => {
 			{ Urls: { other: { Resolution: "2560x1440", Codecs: "vp09.00.50.08" } } },
 		],
 		[
+			"a rendition with a video size but only an audio codec",
+			{ Urls: { other: { Resolution: "1280x720", Codecs: "mp4a.40.2" } } },
+		],
+		[
+			"a rendition without a size or a known codec",
+			{ Urls: { other: { Resolution: "0x0", Codecs: "opus" } } },
+		],
+		[
 			"no AVC rendition",
 			{
 				Urls: {
@@ -552,6 +558,7 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		["an AVC-only live catalog", {}],
 		["a catalog with an HEVC rendition", { hevc: "hev1.1.6.L153.B0" }],
 		["a catalog with an AV1 rendition", { av1: "av01.0.13M.08" }],
+		["a catalog with an audio rendition", { audio: null }],
 	])("serves fragmented hold media with its own map for %s", (_label, added) => {
 		const create = T<(text: string, info: Record<string, unknown>) => string>(
 			"_createEmptyAdHoldPlaylist",
@@ -559,7 +566,9 @@ describe("_stripAds (empty-playlist recovery)", () => {
 		const info = makeInfo(mappedAvcInfo());
 		for (const [name, codec] of Object.entries(added))
 			Object.assign(info.Urls, {
-				[name]: { Resolution: "2560x1440", Codecs: `${codec},mp4a.40.2` },
+				[name]: codec
+					? { Resolution: "2560x1440", Codecs: `${codec},mp4a.40.2` }
+					: { Resolution: "0x0", Codecs: "mp4a.40.2" },
 			});
 		const input = [
 			"#EXTM3U",

@@ -528,6 +528,10 @@ describe("worker command boundary", () => {
 		{ key: "ClearAdPodProgress", value: {} },
 		{ key: "PrepareFatalMediaRecovery", value: { recoveryId: {} } },
 		{ key: "CodecHandoffReloadFailed", value: { handoffId: null } },
+		{
+			key: "CodecHandoffReloadFailed",
+			value: { handoffId: "handoff-1", cycleStartedAt: "1" },
+		},
 		{ key: "UpdateCodecHandoffContext", value: { handoffId: {} } },
 		{ key: "ResetPlaybackRecoveryState", value: { clearAdContext: "false" } },
 		{ key: "PreparePostAdNativeReload", value: { preserveNativeSession: 1 } },
@@ -547,6 +551,7 @@ describe("worker command boundary", () => {
 		},
 		{ key: "ServePagePlaylist", value: { id: 1, url: "https://a.invalid" } },
 		{ key: "CancelPagePlaylist", value: {} },
+		{ key: "CancelPagePlaylist", value: { id: 1 } },
 		{ key: "FetchResponse", value: { id: "fetch-1", headers: { test: 1 } } },
 		{ key: "FetchResponse", value: { id: "fetch-1", status: "200" } },
 		{ key: "FetchResponse", value: { id: "fetch-1", body: {} } },
@@ -577,6 +582,8 @@ describe("worker command boundary", () => {
 	});
 });
 
+const projectSourceFiles = new Map<string, ts.SourceFile>();
+
 function contractDiagnostics(source: string) {
 	const configPath = resolve(root, "tsconfig.modules.json");
 	const config = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -590,10 +597,15 @@ function contractDiagnostics(source: string) {
 	};
 	const host = ts.createCompilerHost(options);
 	const readSourceFile = host.getSourceFile.bind(host);
-	host.getSourceFile = (name, languageVersion, ...rest) =>
-		name === fileName
-			? ts.createSourceFile(name, source, languageVersion, true)
-			: readSourceFile(name, languageVersion, ...rest);
+	host.getSourceFile = (name, languageVersion, ...rest) => {
+		if (name === fileName)
+			return ts.createSourceFile(name, source, languageVersion, true);
+		const file =
+			projectSourceFiles.get(name) ??
+			readSourceFile(name, languageVersion, ...rest);
+		if (file) projectSourceFiles.set(name, file);
+		return file;
+	};
 	const program = ts.createProgram(
 		[...parsed.fileNames, fileName],
 		options,

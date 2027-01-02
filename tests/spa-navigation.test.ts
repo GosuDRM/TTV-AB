@@ -976,6 +976,32 @@ describe("restored ads count", () => {
 		delete (window as unknown as Record<string, unknown>).ttvabVersion;
 	});
 
+	it("installs each part of the page's protection once", () => {
+		const parts = [
+			"_hookVisibilityState",
+			"_hookRevokeObjectURL",
+			"_hookWorker",
+			"_hookMainFetch",
+			"_initToggleListener",
+			"_hookSpaNavigation",
+			"_hookIndependentVideoAdGuard",
+			"_hookSecondaryPlayerHandoffDetection",
+			"_ensurePlaybackMonitorsRunning",
+		];
+		const before = parts.map((name) => [name, g[name]] as const);
+		for (const name of parts) g[name] = vi.fn();
+		delete (window as unknown as Record<string, unknown>).ttvabVersion;
+		try {
+			T<() => void>("_init")();
+			for (const name of parts) expect(g[name], name).toHaveBeenCalledOnce();
+		} finally {
+			for (const [name, value] of before) {
+				if (value === undefined) delete g[name];
+				else g[name] = value;
+			}
+		}
+	});
+
 	it("logs the first restore and follows later totals quietly", () => {
 		const restore = handlers.get("ttvab-init-count");
 		restore?.({ count: 10 });
@@ -1084,11 +1110,13 @@ describe("_forwardPreviewFailureDiagnostics", () => {
 		"_captureIndependentVideoAdDiagnostics",
 		"_sendBridgeMessage",
 		"_getStructuredMessageData",
+		"_getPlayerAndState",
 		"__TTVAB_STATE__",
 	];
 
 	beforeEach(() => {
 		for (const name of names) saved[name] = g[name];
+		g._getPlayerAndState = () => ({ player: null, state: null });
 		saved.logs = globalThis.__TTVAB_LOGS__;
 	});
 

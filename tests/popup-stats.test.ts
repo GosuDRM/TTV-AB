@@ -9,6 +9,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { element, loadPopupScripts, mountPopup, settle } from "./helpers/popup";
 
 const g = globalThis as Record<string, unknown>;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -29,45 +30,8 @@ function dateKey(timestamp: number) {
 	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function loadScript(path: string, globalName: string | null = null) {
-	let source = readFileSync(resolve(__dirname, path), "utf8").replace(
-		/^"use strict";\s*/m,
-		"",
-	);
-	if (globalName) {
-		source = source.replace(
-			new RegExp(`^const ${globalName}\\s*=`, "m"),
-			`globalThis.${globalName} =`,
-		);
-	}
-	new Function("globalThis", source)(globalThis);
-}
-
-function mountPopup() {
-	const html = readFileSync(
-		resolve(__dirname, "../src/popup/popup.html"),
-		"utf8",
-	);
-	const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/)?.[1] || "";
-	document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/g, "");
-	document.dispatchEvent(new Event("DOMContentLoaded"));
-}
-
-async function settle() {
-	for (let i = 0; i < 3; i++) {
-		await new Promise((resolveTimer) => setTimeout(resolveTimer, 0));
-	}
-}
-
-function element<T extends HTMLElement = HTMLElement>(id: string) {
-	const found = document.getElementById(id);
-	if (!found) throw new Error(`Missing #${id}`);
-	return found as T;
-}
-
 beforeAll(() => {
-	loadScript("../dist/src/popup/translations.js", "TRANSLATIONS");
-	loadScript("../dist/src/popup/popup.js");
+	loadPopupScripts();
 });
 
 beforeEach(() => {
@@ -170,6 +134,51 @@ describe("popup theme", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+});
+
+describe("popup switches", () => {
+	const switches = [
+		["enableToggle", "ttvAdblockEnabled", true],
+		["adSpoofingToggle", "ttvAdSpoofingEnabled", true],
+		["autoplayBackupToggle", "ttvAutoplayBackupEnabled", true],
+		["adTimerToggle", "ttvAdTimerEnabled", false],
+		["turboModeToggle", "ttvTurboMode", false],
+	] as const;
+	const choose = (id: string, checked: boolean) => {
+		const input = element<HTMLInputElement>(id);
+		input.checked = checked;
+		input.dispatchEvent(new Event("change"));
+	};
+
+	it.each(switches)("%s saves each choice as %s", async (id, key, initial) => {
+		mountPopup();
+		await settle();
+		expect(element<HTMLInputElement>(id).checked).toBe(initial);
+		storageData[key] = !initial;
+		for (const listener of storageListeners)
+			listener({ [key]: { newValue: !initial } }, "local");
+		expect(element<HTMLInputElement>(id).checked).toBe(!initial);
+
+		choose(id, true);
+		expect(storageData[key]).toBe(true);
+		choose(id, false);
+		if (id === "autoplayBackupToggle") {
+			expect(element<HTMLInputElement>(id).checked).toBe(true);
+			expect(storageData[key]).toBe(true);
+			element("autoplayBackupModalClose").click();
+		}
+		expect(storageData[key]).toBe(false);
+		expect(element<HTMLInputElement>(id).checked).toBe(false);
+	});
+
+	it("cannot be used before the saved choices are read", async () => {
+		mountPopup();
+		const disabled = () =>
+			switches.map(([id]) => element<HTMLInputElement>(id).disabled);
+		expect(disabled()).toEqual(switches.map(() => true));
+		await settle();
+		expect(disabled()).toEqual(switches.map(() => false));
 	});
 });
 
@@ -601,6 +610,24 @@ describe("popup statistics", () => {
 		element("channelList").querySelector<HTMLElement>(".channel-item")?.click();
 		expect(element("channelModalAds").textContent).toBe("31");
 		expect(element("channelModalBreaks").textContent).toBe("9");
+	});
+
+	it("shows a channel's place among all channels with blocked ads", async () => {
+		storageData = statsWithChannels({
+			onlywatched: { watchSeconds: 900 },
+			thirdplace: { ads: 2 },
+			firstplace: { ads: 9 },
+			secondplace: { ads: 5 },
+		});
+		mountPopup();
+		await settle();
+		const ranks = [];
+		for (const name of ["firstplace", "secondplace", "thirdplace"]) {
+			await openChannel(name);
+			ranks.push(element("channelModalRank").textContent);
+			element("channelModalClose").click();
+		}
+		expect(ranks).toEqual(["#1 of 3", "#2 of 3", "#3 of 3"]);
 	});
 
 	it("formats durations and the channel share in the chosen language", async () => {
@@ -1070,9 +1097,16 @@ describe("popup statistics", () => {
 
 		try {
 			element("statsExportButton").click();
-			expect(element("statsExportButton").textContent).toBe("Export failed");
+			const button = element("statsExportButton");
+			expect(button.textContent).toBe("Export failed");
+			expect(button.title).toBe("Export failed");
+			expect(button.getAttribute("aria-label")).toBe("Export failed");
 			vi.advanceTimersByTime(3000);
-			expect(element("statsExportButton").textContent).toBe("Export");
+			expect(button.textContent).toBe("Export");
+			expect(button.title).toBe("Export statistics as a JSON file");
+			expect(button.getAttribute("aria-label")).toBe(
+				"Export statistics as a JSON file",
+			);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -1680,6 +1714,32 @@ describe("popup statistics", () => {
 		}
 	});
 
+	it("checks only the channel opened last", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			storageData = statsWithChannels({
+				firststreamer: { ads: 6 },
+				secondstreamer: { ads: 4 },
+			});
+			const statusRequests = mockChannelStatus({ stream: null });
+			mountPopup();
+			await settle();
+			await openChannel("firststreamer");
+			await openChannel("secondstreamer");
+			expect(statusRequests.splice(0)).toEqual([
+				"firststreamer",
+				"secondstreamer",
+			]);
+			vi.advanceTimersByTime(60_000);
+			await settle();
+			expect(statusRequests).toEqual(["secondstreamer"]);
+			element("channelModalClose").click();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	async function openChannel(channel: string) {
 		element("channelList")
 			.querySelector<HTMLElement>(`[data-channel="${channel}"]`)
@@ -2055,7 +2115,9 @@ describe("bug report flow", () => {
 		expect(element("logDialogText").textContent).toBe(
 			"Log export failed: boom",
 		);
-		expect(element("logDialogGenerate").textContent).toBe("Try again");
+		const retry = element<HTMLButtonElement>("logDialogGenerate");
+		expect(retry.textContent).toBe("Try again");
+		expect(retry.disabled).toBe(false);
 	});
 });
 
@@ -2106,19 +2168,33 @@ it("ignores stale channel status after switching", async () => {
 	element("channelModalClose").click();
 	expect(live).toBe(false);
 });
-it("runs update check and renders newer release in mounted popup", async () => {
+it("asks the store for a newer release once an hour and remembers the answer", async () => {
+	const requestUpdateCheck = vi.fn(async () => ({
+		status: "update_available",
+		version: "23.1.0",
+	}));
 	Object.assign(chrome.runtime, {
 		getManifest: () => ({
 			version: "23.0.1",
 			update_url: "https://example.invalid/",
 		}),
-		requestUpdateCheck: vi.fn(async () => ({
-			status: "update_available",
-			version: "23.1.0",
-		})),
+		requestUpdateCheck,
 	});
-	mountPopup();
-	await settle();
-	expect(chrome.runtime.requestUpdateCheck).toHaveBeenCalledOnce();
-	expect(element("updateBadge").hidden).toBe(false);
+	const start = Date.now();
+	vi.useFakeTimers({ toFake: ["Date"], now: start });
+	try {
+		const shownAfter = async (minutes: number) => {
+			vi.setSystemTime(start + minutes * 60_000);
+			mountPopup();
+			await settle();
+			return !element("updateBadge").hidden;
+		};
+		expect(await shownAfter(0)).toBe(true);
+		expect(await shownAfter(59)).toBe(true);
+		expect(requestUpdateCheck).toHaveBeenCalledOnce();
+		expect(await shownAfter(61)).toBe(true);
+		expect(requestUpdateCheck).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.useRealTimers();
+	}
 });

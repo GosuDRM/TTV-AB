@@ -122,7 +122,9 @@ function setup() {
 	info.Urls[nativeUrl] = { Resolution: "1920x1080", Codecs: codec };
 	context.state.StreamInfosByUrl[nativeUrl] = info;
 	const fetch = vi.fn(async (_input: string, options?: RequestInit) =>
-		isRecordingLookup(options) ? notRecordingResponse() : undefined,
+		isRecordingLookup(options)
+			? notRecordingResponse()
+			: new Response(null, { status: 503 }),
 	);
 	const serve = async (
 		text: string,
@@ -142,7 +144,9 @@ function setup() {
 			});
 		}
 		context._processM3U8Core = async () => text;
-		return context._processM3U8(nativeUrl, playlist(400), fetch);
+		const served = await context._processM3U8(nativeUrl, playlist(400), fetch);
+		expect(served).not.toMatch(/undefined|null|NaN/);
+		return served;
 	};
 	const hold = () =>
 		serve(context._createEmptyAdHoldPlaylist(playlist(400), info));
@@ -5045,11 +5049,13 @@ describe("empty hold playlist continuity", () => {
 				primary.at(-1).discontinuity,
 			);
 			const refreshed = segments(await serve(dated(10851, 46000, "primary")));
-			for (const segment of refreshed) {
-				const served = primary.find(({ url }) => url === segment.url);
-				if (served) expect(segment).toEqual(served);
-				else expect(segment.sequence).toBeGreaterThan(primary.at(-1).sequence);
-			}
+			expect(refreshed).toEqual([
+				{
+					sequence: primary.at(-1).sequence + 1,
+					discontinuity: primary.at(-1).discontinuity,
+					url: "https://edge.example/primary-10853.ts",
+				},
+			]);
 		},
 	);
 

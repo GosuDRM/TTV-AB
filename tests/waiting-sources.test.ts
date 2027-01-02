@@ -146,7 +146,7 @@ function setup(options: Options = {}) {
 	runInContext(source, context);
 	runInContext(
 		`_log = () => {};
-		_fetchViaWorkerBridge = undefined;
+		_fetchViaWorkerBridge = async () => null;
 		_declareState(globalThis);
 		globalThis.state = __TTVAB_STATE__;
 		state.DisableAutoplayBackup = false;
@@ -409,11 +409,7 @@ describe("sources waiting for their own ads to end during a midroll", () => {
 		const f = setup({ stuck: (_, index) => (index < 40 ? 1 : false) });
 		await f.run(14000);
 		const candidates = () => [...f.info._NoBackupRecoveryCandidates.values()];
-		while (!candidates().some((candidate) => candidate.endingSince)) {
-			await f.poll();
-			await vi.advanceTimersByTimeAsync(500);
-			expect(Date.now() - startedAt).toBeLessThan(40000);
-		}
+		expect(candidates().some((candidate) => candidate.endingSince)).toBe(true);
 		const opened = f.sessions.length;
 		const searchedAt = f.info._LastBackupSearchCompletedAt;
 		const since = Math.max(
@@ -436,7 +432,6 @@ describe("sources waiting for their own ads to end during a midroll", () => {
 	it("keeps the session per source whose ads end first", () => {
 		const { context, info } = setup();
 		info.VisibleAdStartedAt = startedAt;
-		info.AdPodRollType = "midroll";
 		context._getIdentifiedLiveAdRollType = () => "midroll";
 		const candidate = (name: string, adsEndAt: number) => ({
 			playlistUrl: name,

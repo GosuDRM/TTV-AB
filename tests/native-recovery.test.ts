@@ -2462,11 +2462,13 @@ describe("owned native recovery after a codec fallback", () => {
 						cycleStartedAt: 0,
 					}
 				: null;
-		await context
-			._processM3U8(nativeUrl, playlist(501, "native"), fetch, null, request)
-			.catch((error: Error) => {
-				expect(error.name).toBe("AbortError");
-			});
+		await context._processM3U8(
+			nativeUrl,
+			playlist(501, "native"),
+			fetch,
+			null,
+			request,
+		);
 		expect(
 			report.mock.calls.filter(
 				([, message]) => message.key === "PostAdNativeReloadReady",
@@ -3404,10 +3406,7 @@ describe("bounded native session preservation", () => {
 				return;
 			}
 			if (outcome === "renewed ads") {
-				const output = await result.catch((error) => {
-					expect(error.name).toBe("AbortError");
-					return "";
-				});
+				const output = await result;
 				expect(times[0]).toBe(500);
 				expect(output).not.toMatch(/stitched-ad|renewed-ad/);
 				expect(
