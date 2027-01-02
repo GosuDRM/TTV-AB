@@ -818,6 +818,24 @@ function _isPlaylistRequest(url) {
 	);
 }
 
+const _subtitlePlaylistUrls = new Set<string>();
+
+function _rememberSubtitlePlaylists(master: string, baseUrl: string) {
+	for (const [line] of master.matchAll(/^#EXT-X-MEDIA:.*$/gm)) {
+		const attrs = _parseAttrs(line.slice(13));
+		if (attrs.TYPE !== "SUBTITLES" || !attrs.URI) continue;
+		const key = _getMediaPlaylistSessionKey(
+			_absolutizePlaylistUrl(attrs.URI, baseUrl),
+		);
+		if (!_subtitlePlaylistUrls.size)
+			_log("[Trace] Twitch lists subtitles for this stream", "info");
+		_subtitlePlaylistUrls.delete(key);
+		_subtitlePlaylistUrls.add(key);
+		if (_subtitlePlaylistUrls.size > 64)
+			_subtitlePlaylistUrls.delete(_subtitlePlaylistUrls.values().next().value);
+	}
+}
+
 const _NATIVE_PLAYLIST_REPEAT_MS = 60000;
 const _NATIVE_PLAYLIST_ANSWER_WAIT_MS = 2000;
 
@@ -2475,6 +2493,11 @@ function _hookWorkerFetch() {
 			}
 
 			const isPlaylist = _isPlaylistRequest(url);
+			if (
+				isPlaylist &&
+				_subtitlePlaylistUrls.has(_getMediaPlaylistSessionKey(url))
+			)
+				return await realFetch.apply(this, args);
 			const playbackContext = isPlaylist
 				? _getPlaybackContextFromUsherUrl(url)
 				: null;
@@ -2805,6 +2828,7 @@ function _hookWorkerFetch() {
 				}
 				if (playbackContext.MediaType === "live")
 					_noteUnknownPlaylistMarkers(encodings);
+				_rememberSubtitlePlaylists(encodings, response.url || url);
 				const serverTime = _getServerTime(encodings);
 				let info = __TTVAB_STATE__.StreamInfos[playbackContext.MediaKey];
 				const adsAllowed = isAdsAllowedMaster(info, playbackContext);
