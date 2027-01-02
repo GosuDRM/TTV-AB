@@ -34,13 +34,14 @@ const g = globalThis as unknown as {
 	_getPlayerCore: (player: unknown) => { worker?: object } | null;
 	_getContiguousBufferedEnd: (video: HTMLVideoElement, time: number) => number;
 	_noteServedForAdNotice: (
-		serving: { served: string; allSourcesHaveAds?: boolean },
+		serving: { served: string; allSourcesHaveAds?: boolean; replay?: boolean },
 		worker: object,
 		mediaKey: string,
 	) => void;
 	_AdNoticeState: {
 		mediaKey: string | null;
 		allSourcesHaveAds: boolean;
+		isReplay: boolean;
 		expiresAt: number;
 	};
 	_broadcastWorkers: ReturnType<typeof vi.fn>;
@@ -728,9 +729,14 @@ describe("message over the blank screen", () => {
 		served: string,
 		allSourcesHaveAds = false,
 		from: object = worker,
+		replay = false,
 	) =>
 		g._noteServedForAdNotice(
-			{ served, ...(allSourcesHaveAds ? { allSourcesHaveAds } : {}) },
+			{
+				served,
+				...(allSourcesHaveAds ? { allSourcesHaveAds } : {}),
+				...(replay ? { replay } : {}),
+			},
 			from,
 			"live:example",
 		);
@@ -750,6 +756,7 @@ describe("message over the blank screen", () => {
 		Object.assign(g._AdNoticeState, {
 			mediaKey: null,
 			allSourcesHaveAds: false,
+			isReplay: false,
 			expiresAt: 0,
 		});
 		g._setPageLanguagePreference("auto", "");
@@ -773,6 +780,57 @@ describe("message over the blank screen", () => {
 		expect(lines()[1]).toBe("The stream returns when they end · ≈0:23 left");
 		vi.advanceTimersByTime(24000);
 		expect(lines()[1]).toBe("The stream returns when they end");
+	});
+
+	it("labels a replay at the top of the video for as long as it is seen", () => {
+		g.__TTVAB_STATE__.AdPodProgressByMediaKey["live:example"].adTiming = {
+			startsAt: now - 83000,
+			podEndsAt: now + 24000,
+		};
+		bufferedEnd = 43;
+		serve("hold", false, worker, true);
+		expect(notice()).toBeNull();
+		position = 43;
+		vi.advanceTimersByTime(100);
+		expect(lines()).toEqual(["Replay until the ads end", "≈0:24 left"]);
+		expect(notice()?.style.top).toBe("62px");
+		expect(notice()?.style.transform).toBe("translate(-50%,0)");
+		const control = { cycleStartedAt: now - 83000, checkingStream: true };
+		g._pageAdCycleControlByMediaKey.set("live:example", control);
+		g._updateAdTimerOverlay();
+		expect(lines()).toEqual(["Replay until the ads end", "Checking stream"]);
+		g._pageAdCycleControlByMediaKey.delete("live:example");
+		bufferedEnd = 48;
+		serve("backup");
+		position = 47;
+		vi.advanceTimersByTime(100);
+		expect(lines()[0]).toBe("Replay until the ads end");
+		position = 48;
+		vi.advanceTimersByTime(100);
+		expect(notice()).toBeNull();
+	});
+
+	it("changes between the blank screen and the replay when the viewer sees it", () => {
+		serve("hold", true);
+		expect(lines()[0]).toBe("Every source has ads right now");
+		bufferedEnd = 42;
+		serve("hold", true, worker, true);
+		expect(lines()[0]).toBe("Every source has ads right now");
+		position = 42;
+		vi.advanceTimersByTime(100);
+		expect(lines()[0]).toBe("Replay until the ads end");
+		bufferedEnd = 50;
+		serve("hold", true);
+		expect(lines()[0]).toBe("Replay until the ads end");
+		position = 50;
+		vi.advanceTimersByTime(100);
+		expect(lines()[0]).toBe("Every source has ads right now");
+		expect(notice()?.style.transform).toBe("translate(-50%,-50%)");
+		serve("hold", true, worker, true);
+		Object.defineProperty(video, "currentSrc", { value: "blob:new" });
+		position = 1;
+		g._updateAdTimerOverlay();
+		expect(lines()[0]).toBe("Replay until the ads end");
 	});
 
 	it("no longer speaks of ads while Twitch's stream is being checked after them", () => {

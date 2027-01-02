@@ -1587,6 +1587,14 @@ describe("popup log collection lifecycle", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(2_000_000);
 		const chromeState = g.chrome as Record<string, Record<string, unknown>>;
+		const serving = {
+			served: "hold",
+			replay: false,
+			source: "hold",
+			container: "fragmented MP4",
+			catalog: "AVC only: 1080p60, 360p30",
+			since: 1_990_000,
+		};
 		chromeState.tabs.query = vi.fn((_query, callback) =>
 			callback([{ id: 1, url: "https://www.twitch.tv/first" }]),
 		);
@@ -1598,13 +1606,7 @@ describe("popup log collection lifecycle", () => {
 					entries: [{ t: 1_999_000, l: "info", m: "current page entry" }],
 					context: {
 						pageUrl: "https://www.twitch.tv/first",
-						serving: {
-							served: "hold",
-							source: "hold",
-							container: "fragmented MP4",
-							catalog: "AVC only: 1080p60, 360p30",
-							since: 1_990_000,
-						},
+						serving,
 					},
 					truncatedEntries: 0,
 				}),
@@ -1639,6 +1641,12 @@ describe("popup log collection lifecycle", () => {
 			]);
 			expect(output).toContain(
 				"Serving: silent hold (no ad-free stream available) since 1970-01-01T00:33:10.000Z (fragmented MP4)",
+			);
+			serving.replay = true;
+			expect(
+				await T<() => Promise<string>>("_buildLogExport")(),
+			).toContain(
+				"Serving: replay of the stream (no ad-free stream available) since 1970-01-01T00:33:10.000Z (fragmented MP4)",
 			);
 			expect(output).toContain("Stream qualities: AVC only: 1080p60, 360p30");
 			const current = output.indexOf(

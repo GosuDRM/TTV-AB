@@ -270,17 +270,25 @@ function setup(options: Options = {}) {
 		},
 	);
 	const segmentMs = options.segmentMs ?? 2000;
-	const native = () =>
-		adPlaylist(
+	const native = () => {
+		const shift = Math.min(
+			0,
+			Math.floor((Date.now() - startedAt) / segmentMs),
+		);
+		return adPlaylist(
 			"native",
 			startedAt + 500,
 			mainAdMs,
-			startedAt + 500 - (options.opensDuringAds ? 0 : 6 * segmentMs),
+			startedAt +
+				500 -
+				(options.opensDuringAds ? 0 : 6 * segmentMs) +
+				shift * segmentMs,
 			Date.now(),
 			options,
 			false,
-			4000,
+			4000 + shift,
 		);
+	};
 	const poll = async () => {
 		let output: string | null = null;
 		const pending = (
@@ -633,6 +641,359 @@ describe("channel recording while every source has ads", () => {
 		expect(kinds(outputs)).toEqual(
 			lookupMs ? ["stream", "blank", "recording"] : ["stream", "blank"],
 		);
+	});
+});
+
+describe("replay while no source and no recording can play", () => {
+	type Slot = { sequence: number; url: string; seconds: number };
+	const replayedUrl = (f: ReturnType<typeof setup>, url?: string) =>
+		f.context._getReplayedUrl(url) as string | null;
+	const readHold = (output: string) => {
+		const lines = output.split("\n");
+		const slots: Slot[] = [];
+		const breaks = new Set<number>();
+		let sequence = Number(/MEDIA-SEQUENCE:(\d+)/.exec(output)?.[1]);
+		for (const [index, line] of lines.entries()) {
+			if (line === "#EXT-X-DISCONTINUITY") breaks.add(sequence);
+			if (!line.startsWith("#EXTINF:")) continue;
+			slots.push({
+				sequence: sequence++,
+				url: lines[index + 1],
+				seconds: Number.parseFloat(line.slice(8)),
+			});
+		}
+		return { slots, breaks };
+	};
+	const play = async (
+		f: ReturnType<typeof setup>,
+		watchedMs: number,
+		limitMs: number,
+	) => {
+		vi.setSystemTime(startedAt - watchedMs);
+		while (Date.now() < startedAt - 2000) {
+			expect(await f.poll()).toContain("/native/live-");
+			await vi.advanceTimersByTimeAsync(1900);
+		}
+		vi.setSystemTime(startedAt);
+		const listed = new Map<number, { at: number; part: string; seconds: number }>();
+		const breaks = new Set<number>();
+		const serving: (string | undefined)[] = [];
+		let playAt = Number.NaN;
+		while (Date.now() - startedAt < limitMs) {
+			const output = await f.poll();
+			expect(output).not.toMatch(/dcm-|stitched-ad/);
+			const report = f.context._getServedPlaylistReport(f.info);
+			if (report?.served === "hold")
+				serving.push(report.replay ? "replay" : "blank");
+			if (output.includes("__ttvab_empty_hold_segment.")) {
+				const hold = readHold(output);
+				for (const found of hold.breaks) breaks.add(found);
+				for (const { sequence, url, seconds } of hold.slots) {
+					const replayed = replayedUrl(f, url);
+					expect(Boolean(replayed)).toBe(url.includes("&replay="));
+					const part = replayed
+						? (/live-(\d+)/.exec(replayed)?.[1] ?? "")
+						: "blank";
+					if (listed.has(sequence))
+						expect(listed.get(sequence)?.part).toBe(part);
+					else
+						listed.set(sequence, { at: Date.now() - startedAt, part, seconds });
+				}
+			} else if (listed.size && output) {
+				playAt = Date.now() - startedAt;
+				break;
+			}
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+		const slots = [...listed].map(([sequence, slot]) => ({ sequence, ...slot }));
+		return { slots, breaks, serving, playAt };
+	};
+	const lastWatched = (startedAt + 500) / 2000 - 1;
+
+	it("plays what was watched last, in order and without a gap", async () => {
+		const f = setup({ adMs: 30200, mainAdMs: 45200 });
+		const { slots, breaks, serving } = await play(f, 90000, 30000);
+		const replay = slots.filter(({ part }) => part !== "blank");
+		expect(serving.indexOf("replay")).toBeLessThanOrEqual(2);
+		expect(serving.lastIndexOf("blank")).toBeLessThan(
+			serving.indexOf("replay"),
+		);
+		expect(slots.map(({ sequence }) => sequence)).toEqual(
+			slots.map((_, index) => slots[0].sequence + index),
+		);
+		expect(replay.map(({ part }) => Number(part))).toEqual(
+			replay.map((_, index) => Number(replay[0].part) + index),
+		);
+		expect(Number(replay[0].part)).toBeLessThan(lastWatched - 24);
+		expect(Number(replay[0].part)).toBeGreaterThan(lastWatched - 30);
+		expect(breaks).toEqual(
+			new Set([slots[0].sequence, replay[0].sequence]),
+		);
+		let listedUntil = slots[0].at;
+		for (const { at, seconds } of slots) {
+			expect(listedUntil - at).toBeGreaterThanOrEqual(at > slots[0].at ? 500 : 0);
+			expect(listedUntil - at).toBeLessThan(5500);
+			listedUntil += seconds * 1000;
+		}
+	});
+
+	it("gives way to the first ad-free source as soon as the blank screen did", async () => {
+		for (let seed = 1; seed <= 4; seed++) {
+			const blank = setup({ seed });
+			const before = await play(blank, 2000, 60000);
+			expect(before.serving).not.toContain("replay");
+			vi.clearAllTimers();
+			const replaying = setup({ seed });
+			const after = await play(replaying, 60000, 60000);
+			expect(after.serving).toContain("replay");
+			expect(after.playAt).toBeLessThanOrEqual(before.playAt + 1500);
+			vi.clearAllTimers();
+		}
+	});
+
+	it("starts over when the ads last longer than what was watched", async () => {
+		const f = setup({ adMs: 90200, mainAdMs: 90200 });
+		const { slots, breaks } = await play(f, 30000, 70000);
+		const replay = slots.filter(({ part }) => part !== "blank");
+		const first = replay[0].part;
+		const starts = replay.filter(({ part }) => part === first);
+		expect(starts.length).toBeGreaterThanOrEqual(2);
+		for (const { sequence } of starts) expect(breaks).toContain(sequence);
+		expect(slots.at(-1)?.part).not.toBe("blank");
+	});
+
+	it("stops before the files it plays are gone", async () => {
+		const f = setup({ adMs: 300200, mainAdMs: 300200 });
+		const { slots, serving } = await play(f, 100000, 260000);
+		const age = ({ at, part }: { at: number; part: string }) =>
+			at + startedAt - (Number(part) + 1) * 2000;
+		const ages = slots.filter(({ part }) => part !== "blank").map(age);
+		expect(Math.max(...ages)).toBeLessThan(200000);
+		expect(Math.max(...slots.filter(({ part }) => part !== "blank").map(({ at }) => at))).toBeGreaterThan(180000);
+		expect(serving.at(-1)).toBe("blank");
+	});
+
+	it("waits for a recording and does not repeat itself with it afterwards", async () => {
+		vi.setSystemTime(startedAt);
+		const close = setup({ adMs: 60200, mainAdMs: 60200, lookupMs: 500 });
+		const withRecording = await play(close, 60000, 20000);
+		expect(withRecording.serving).not.toContain("replay");
+		vi.clearAllTimers();
+		const behind = setup({
+			adMs: 90200,
+			mainAdMs: 90200,
+			lookupMs: 500,
+			recordingDelayMs: 40000,
+		});
+		const { slots, serving, playAt } = await play(behind, 120000, 89000);
+		expect(serving.indexOf("replay")).toBeGreaterThan(4);
+		expect(serving.indexOf("replay")).toBeLessThan(11);
+		expect(slots.at(-1)?.part).not.toBe("blank");
+		expect(playAt).toBeGreaterThan(50000);
+		expect(behind.info.LastCleanBackupPlayerType).toBe("recording");
+		expect(behind.info._RecordingBackup.repeatsFrom).toBe(0);
+	});
+
+	it.each([
+		["a page opened during the ads", { opensDuringAds: true }, 2000],
+		["a stream opened a few seconds before them", {}, 2000],
+	])("keeps the blank screen on %s", async (_, options, watchedMs) => {
+		const f = setup(options);
+		const { serving } = await play(f, watchedMs, 12000);
+		expect(serving).toContain("blank");
+		expect(serving).not.toContain("replay");
+	});
+
+	const remember = (
+		f: ReturnType<typeof setup>,
+		edit: (text: string) => string = (text) => text,
+		codec = codecs,
+	) => {
+		const list = [
+			"#EXTM3U",
+			"#EXT-X-TARGETDURATION:2",
+			"#EXT-X-MEDIA-SEQUENCE:100",
+			'#EXT-X-MAP:URI="init-1.mp4"',
+			...Array.from({ length: 15 }, (_, index) => [
+				"#EXTINF:2.000,live",
+				`part-${index}.mp4`,
+			]).flat(),
+		].join("\n");
+		f.context._rememberWatchedSegments(f.info, nativeUrl, edit(list), codec);
+		f.context._mayReplayDuringHold = () => true;
+		f.info.VisibleAdStartedAt = Date.now();
+		return f.context._createEmptyAdHoldPlaylist(
+			edit(
+				"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:130\n#EXT-X-MAP:URI=\"init-1.mp4\"",
+			),
+			f.info,
+		) as string;
+	};
+
+	it("keeps the start data of fragmented media", () => {
+		const f = setup();
+		const output = remember(f);
+		const map = /#EXT-X-MAP:URI="([^"]+)"/.exec(output)?.[1];
+		expect(replayedUrl(f, map)).toBe(
+			"https://media.example/native/1080/init-1.mp4",
+		);
+		expect(output.match(/#EXT-X-MAP/g)).toHaveLength(1);
+		expect(readHold(output).slots.every(({ url }) => url.includes(".m4s"))).toBe(
+			true,
+		);
+		vi.setSystemTime(startedAt + 3000);
+		f.info._EmptyAdHoldWindow.replay.ended = true;
+		const blank = f.context._createEmptyAdHoldPlaylist(output, f.info) as string;
+		expect(blank).toMatch(
+			/#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI="[^"]+init\.mp4\?media=[^"&]+"\n/,
+		);
+	});
+
+	it.each([
+		["other titles than the stream's", (text: string) => text.replaceAll(",live", ",Amazon|1")],
+		["encrypted files", (text: string) => text.replace("#EXT-X-MAP", '#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXT-X-MAP')],
+		["parts of files", (text: string) => text.replaceAll("#EXTINF", "#EXT-X-BYTERANGE:10@0\n#EXTINF")],
+		["a list too short to replay", (text: string) => text.split("\n").slice(0, 20).join("\n")],
+	])("never replays %s", (_, edit) => {
+		expect(remember(setup(), edit)).not.toContain("replay=");
+	});
+
+	it("never replays HEVC or transport media in a fragmented list", () => {
+		expect(remember(setup(), undefined, "hev1.1.6.L153.B0")).not.toContain(
+			"replay=",
+		);
+		const f = setup();
+		remember(f, (text) => text.replace(/#EXT-X-MAP.*\n?/, ""));
+		f.info._EmptyAdHoldWindow = null;
+		expect(
+			f.context._createEmptyAdHoldPlaylist(
+				'#EXTM3U\n#EXT-X-MAP:URI="init-1.mp4"',
+				f.info,
+			),
+		).not.toContain("replay=");
+	});
+
+	it("starts after an ad that stands between the files", () => {
+		const f = setup();
+		const output = remember(f, (text) =>
+			text.replace("#EXTINF:2.000,live\npart-3.mp4", "#EXTINF:2.000,Amazon|1\npart-3.mp4"),
+		);
+		expect(replayedUrl(f, readHold(output).slots[0].url)).toBe(
+			"https://media.example/native/1080/part-4.mp4",
+		);
+	});
+
+	it("leaves the player that loads its lists on the page alone", () => {
+		const f = setup();
+		f.context.__TTVAB_STATE__.ServesPagePlayer = true;
+		expect(remember(f)).not.toContain("replay=");
+	});
+
+	describe("when it may start", () => {
+		const mayReplay = (change: Record<string, unknown> = {}) => {
+			const f = setup();
+			const { sources = true, confirming = false, page, ...info } = change;
+			f.context._haveSeveralSourcesAds = () => sources;
+			f.context._isConfirmingHeldSession = () => confirming;
+			if (page) f.context.__TTVAB_STATE__.PageMediaKey = page;
+			Object.assign(
+				f.info,
+				{
+					VisibleAdStartedAt: startedAt,
+					IsShowingAd: true,
+					IsHoldingBackupAfterAd: false,
+					_LastBackupSearchCompletedAt: 0,
+				},
+				info,
+			);
+			return f.context._mayReplayDuringHold(
+				f.info,
+				{ startedAt },
+				startedAt + 9000,
+			);
+		};
+
+		it("does once several sources have ads or a search found nothing", () => {
+			expect(mayReplay()).toBe(true);
+			expect(
+				mayReplay({
+					sources: false,
+					_LastBackupSearchCompletedAt: startedAt + 5000,
+				}),
+			).toBe(true);
+		});
+
+		it.each([
+			["the ads are over", { IsShowingAd: false }],
+			["the return to the stream is being checked", { IsHoldingBackupAfterAd: true }],
+			["a source is being confirmed", { confirming: true }],
+			["another page is open", { page: "live:other" }],
+			["too few sources were checked", { sources: false }],
+			["the last search ended before the ads", { sources: false, _LastBackupSearchCompletedAt: startedAt - 1 }],
+			["a search is still running", { sources: false, _LastBackupSearchCompletedAt: startedAt + 5000, _BackupSearchPromises: new Map([["a", {}]]) }],
+		])("does not when %s", (_, change) => {
+			expect(mayReplay(change)).toBe(false);
+		});
+	});
+
+	describe("a file that does not load", () => {
+		const load = (f: ReturnType<typeof setup>, answer: () => Promise<Response>, signal: AbortSignal | null = null) =>
+			f.context._fetchReplaySegment(
+				"https://edge.example/part-1.mp4",
+				f.info._EmptyAdHoldWindow,
+				answer,
+				signal,
+			) as Promise<Response>;
+		const isReplaying = (f: ReturnType<typeof setup>) => {
+			vi.setSystemTime(Date.now() + 9000);
+			const next = f.context._createEmptyAdHoldPlaylist(
+				'#EXTM3U\n#EXT-X-MAP:URI="init-1.mp4"',
+				f.info,
+			) as string;
+			return readHold(next).slots.at(-1)?.url.includes("replay=");
+		};
+		const gone = async () => new Response(null, { status: 404 });
+		const lost = async () => {
+			throw new TypeError("Failed to fetch");
+		};
+
+		it("lets the player try twice more, then gives it an empty file and goes back to the blank screen", async () => {
+			const f = setup();
+			remember(f);
+			expect((await load(f, gone)).status).toBe(404);
+			await expect(load(f, lost)).rejects.toThrow("Failed to fetch");
+			for (const answer of [gone, lost]) {
+				const response = await load(f, answer);
+				expect(response.status).toBe(200);
+				expect((await response.arrayBuffer()).byteLength).toBe(0);
+			}
+			expect(isReplaying(f)).toBe(false);
+		});
+
+		it("goes on after a short failure", async () => {
+			const f = setup();
+			remember(f);
+			for (let round = 0; round < 3; round++) {
+				await load(f, gone);
+				await load(f, gone);
+				expect(
+					await (await load(f, async () => new Response("file"))).text(),
+				).toBe("file");
+			}
+			expect(isReplaying(f)).toBe(true);
+		});
+
+		it("goes on after the player cancelled its requests", async () => {
+			const f = setup();
+			remember(f);
+			const controller = new AbortController();
+			controller.abort();
+			for (let round = 0; round < 4; round++)
+				await expect(load(f, lost, controller.signal)).rejects.toThrow(
+					"Failed to fetch",
+				);
+			expect(isReplaying(f)).toBe(true);
+		});
 	});
 });
 

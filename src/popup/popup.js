@@ -546,7 +546,7 @@ function _formatLogContextLines(value) {
         typeof serving === "object" &&
         ["native", "backup", "hold"].includes(serving.served)) {
         const servedLabel = serving.served === "hold"
-            ? "silent hold (no ad-free stream available)"
+            ? `${serving.replay === true ? "replay of the stream" : "silent hold"} (no ad-free stream available)`
             : serving.served === "backup"
                 ? `ad-free replacement ${_sanitizeLogExportText(serving.source, 48)}`
                 : "Twitch's own stream";

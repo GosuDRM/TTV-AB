@@ -8245,12 +8245,13 @@ function _clearHoldTail() {
 }
 
 function _noteServedHoldTail(serving, worker, mediaKey) {
-	const { served, blankMs } = serving;
+	const { blankMs } = serving;
+	const isBlank = serving.served === "hold" && !serving.replay;
 	const safeMediaKey = _normalizeMediaKey(mediaKey);
 	if (
 		!safeMediaKey ||
 		safeMediaKey !== _normalizeMediaKey(__TTVAB_STATE__?.PageMediaKey) ||
-		(served === "hold") === (_HoldTailState.mediaKey === safeMediaKey)
+		isBlank === (_HoldTailState.mediaKey === safeMediaKey)
 	)
 		return;
 	const { player } = _getPlayerAndState();
@@ -8262,7 +8263,7 @@ function _noteServedHoldTail(serving, worker, mediaKey) {
 	const currentTime = Number(video.currentTime) || 0;
 	const source = String(video.currentSrc || video.src || "");
 	const bufferedEnd = _getContiguousBufferedEnd(video, currentTime);
-	if (served === "hold") {
+	if (isBlank) {
 		_HoldTailState.mediaKey = safeMediaKey;
 		_HoldTailState.videoRef = new WeakRef(video);
 		_HoldTailState.source = source;

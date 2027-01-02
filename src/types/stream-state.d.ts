@@ -181,6 +181,22 @@ type TTVABAdRollContext = {
 	rollType: "preroll" | "midroll";
 };
 
+type TTVABWatchedSegment = {
+	url: string;
+	sequence: number;
+	durationMs: number;
+	map: string | null;
+	discontinuity: boolean;
+	seenAt: number;
+};
+
+type TTVABHoldSlot = {
+	startMs: number;
+	durationMs: number;
+	replay: TTVABWatchedSegment | null;
+	discontinuity: boolean;
+};
+
 type TTVABEmptyAdHoldWindow = {
 	cycleStartedAt: number;
 	startedAt: number;
@@ -188,6 +204,13 @@ type TTVABEmptyAdHoldWindow = {
 	discontinuity: number;
 	programDateTime: number;
 	loadedSequences: Set<number>;
+	slots: TTVABHoldSlot[];
+	replay: {
+		segments: TTVABWatchedSegment[];
+		next: number;
+		failures: number;
+		ended: boolean;
+	} | null;
 };
 
 type TTVABNativeTimelineAnchor = {

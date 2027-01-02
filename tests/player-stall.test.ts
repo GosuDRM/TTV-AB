@@ -2306,15 +2306,20 @@ describe("blank video left over once real video is ready", () => {
 		from: object = worker,
 		key = mediaKey,
 		blankMs = 0,
+		replay = false,
 	) =>
 		T<
 			(
-				serving: { served: string; blankMs?: number },
+				serving: { served: string; blankMs?: number; replay?: boolean },
 				worker: object,
 				mediaKey: string,
 			) => void
 		>("_noteServedHoldTail")(
-			{ served, ...(blankMs ? { blankMs } : {}) },
+			{
+				served,
+				...(blankMs ? { blankMs } : {}),
+				...(replay ? { replay } : {}),
+			},
 			from,
 			key,
 		);
@@ -2441,6 +2446,23 @@ describe("blank video left over once real video is ready", () => {
 			expect(now).toBeLessThan(blankEnd);
 		},
 	);
+
+	it("never plays a replay faster, only the blank video before it", async () => {
+		await playHold();
+		const blankEnd = end;
+		note("hold", worker, mediaKey, 20480, true);
+		end = blankEnd + 4;
+		await play(100);
+		expect(rates).toEqual([4]);
+		while (rate === 4) await play(10);
+		expect(now).toBeLessThan(blankEnd);
+		now = blankEnd + 12;
+		end = blankEnd + 16;
+		note("backup");
+		end = blankEnd + 30;
+		await play(3000);
+		expect(rates).toEqual([4, 1]);
+	});
 
 	it.each([
 		["at once when the blank video already plays", 13, 4, 12],
