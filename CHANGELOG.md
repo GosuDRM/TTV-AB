@@ -2,6 +2,21 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [61.0.1] - 2027-01-02
+
+Fixed
+
+- **Cut-Off Texts in the Popup** - In several languages, some texts in the popup were too long and lost their end. They fit now.
+
+Added
+
+- **Long Language Names** - If the chosen language doesn't fit into the popup's language menu, its name now slowly scrolls so you can read all of it. It stays still if your system is set to reduce motion.
+- **Emojis in What's New** - Added, Changed and Fixed now each have an emoji, so you can find your way through the list faster.
+
+Changed
+
+- **Better Translations** - All 11 translations were read through again. Many texts sound more natural now, and some features have clearer names.
+
 ## [61.0.0] - 2027-01-02
 
 Added

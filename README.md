@@ -70,6 +70,13 @@ Three options in the popup change how this works:
 
 ## 🔔 What's New
 
+### v61.0.1 - 2027-01-02
+
+- **Cut-Off Texts in the Popup** - In several languages, some texts in the popup were too long and lost their end. They fit now.
+- **Long Language Names** - If the chosen language doesn't fit into the popup's language menu, its name now slowly scrolls so you can read all of it. It stays still if your system is set to reduce motion.
+- **Emojis in What's New** - Added, Changed and Fixed now each have an emoji, so you can find your way through the list faster.
+- **Better Translations** - All 11 translations were read through again. Many texts sound more natural now, and some features have clearer names.
+
 ### v61.0.0 - 2027-01-02
 
 - **Replay Instead of a Black Screen** - When every source of a stream has ads and the channel's recording can't be used, the last part of the stream from before the ads now plays again until the live stream can return. The screen used to stay black, in long breaks for a minute or more. A label on the video says that it is a replay and, when Twitch provides it, how long the ads still take. If you just opened the stream there is little or nothing to replay, and streams in HEVC or AV1 don't have it.
@@ -79,12 +86,6 @@ Three options in the popup change how this works:
 
 - **Video Lost in Ad Breaks** - On streams with HEVC or AV1, for example in 1440p, the video could stop when an ad break began and not come back, sometimes with error #2000. This is fixed.
 - **Full Quality Before Streams** - If you are signed in and ads play before a stream, full quality can now start a little sooner.
-
-### v60.0.0 - 2027-01-02
-
-- **Black Screen at the Start of Breaks** - When every source of a stream has ads, the channel's recording now usually takes over right away, without a black screen first. This only works on channels with a public recording.
-- **Opening a Stream During Ads** - If you open or reload a stream while every source has ads, the video now starts after about three seconds instead of nine. This also needs a public recording.
-- **Full Quality Sooner** - When a break in the middle of a stream starts on the 360p backup, full quality can now return after about 10 seconds instead of 12. If you watch without signing in, this now also works in many breaks that used to stay at 360p for much longer.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
