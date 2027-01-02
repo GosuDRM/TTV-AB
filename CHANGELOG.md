@@ -2,6 +2,16 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [60.0.1] - 2027-01-02
+
+Fixed
+
+- **Video Lost in Ad Breaks** - On streams with HEVC or AV1, for example in 1440p, the video could stop when an ad break began and not come back, sometimes with error #2000. This is fixed.
+
+Changed
+
+- **Full Quality Before Streams** - If you are signed in and ads play before a stream, full quality can now start a little sooner.
+
 ## [60.0.0] - 2027-01-02
 
 Fixed
