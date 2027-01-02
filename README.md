@@ -26,27 +26,20 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 ## ✨ Features
 
-- ✅ Blocks preroll and midroll ads on live streams and Twitch VODs
-- ✅ Keeps a clean backup stream playing during ad breaks to reduce black screens, purple screens, and stalls
-- ✅ Returns to native video quality and audio after recovery, including enhanced HEVC and AV1 qualities when available
-- ✅ Keeps recovery working in background tabs and Picture-in-Picture
-- ✅ Removes stale Twitch ad overlays after playback returns
-- ✅ Stops Twitch ads that shrink the stream into a corner, so the stream stays full size
-- ✅ Hides Twitch's promotion banners along the bottom of the page while ad blocking is on
-- ✅ Channel whitelist (Allowed Channels) that lets Twitch ads play on the channels you choose, to support their streamers
-- ✅ Independent, live-updating controls for Ad Blocking, Ad Spoofing, and Low Quality Fallback
-- ✅ Optional Ad Spoofing to reduce anti-adblock detection
-- ✅ Optional Low Quality Fallback for faster recovery; disabling it prioritizes normal-quality sources, with a temporary clean low-quality bridge available during prerolls and midrolls
-- ✅ Optional Ad Break Timer in the stream's top-right corner, disabled by default
-- ✅ Short message on the blank screen when every source of a stream has ads, with the remaining ad time when Twitch provides it
-- ✅ Optional Turbo Mode that pauses new statistics and achievements while preserving existing history and all ad-blocking controls
-- ✅ Persistent, live-updating Ad Breaks Blocked and Time Saved totals
-- ✅ Statistics dashboard with a 7-day chart, detailed per-channel history, JSON export, reset, and **12 Achievement Badges**
-- ✅ Language selector, with 12 languages supported (EN, ES, FR, DE, PT, IT, JA, KO, ZH-CN, ZH-TW, RU, UK)
-- ✅ Built-in Generate Log tool that creates a local, privacy-filtered diagnostic file for bug reports
-- ✅ Update available notice in the popup when your browser's add-on store has a newer version
-- ✅ Accessible Manifest V3 popup with Retro and Neon themes
-- ✅ Supports Firefox and Chromium-based desktop browsers
+- ✅ Blocks ads before and during live streams and VODs
+- ✅ Blocks pause ads, ads that shrink the stream into a corner, and promotion banners at the bottom of the page
+- ✅ Plays an ad-free backup during ad breaks, for fewer black screens and stalls
+- ✅ Returns to the stream's own quality after the break, including HEVC and AV1 when available
+- ✅ Works in background tabs and Picture-in-Picture
+- ✅ Shows a short message when every source has ads, with the time left when Twitch provides it
+- ✅ Allowed Channels to let ads play on channels you want to support
+- ✅ Low Quality Fallback, Ad Spoofing, and Ad Break Timer, explained in "How It Works"
+- ✅ Statistics with Ad Breaks Blocked, Time Saved, a 7-day chart, channel history, export, and 12 achievement badges
+- ✅ Turbo Mode to pause statistics while ads stay blocked
+- ✅ Generate Log to save a privacy-filtered file for bug reports on your computer
+- ✅ Update notice and a list of what's new in the popup
+- ✅ Original and Retro popup themes
+- ✅ 12 languages supported (EN, ES, FR, DE, PT, IT, JA, KO, ZH-CN, ZH-TW, RU, UK)
 
 ## 🚀 Usage
 

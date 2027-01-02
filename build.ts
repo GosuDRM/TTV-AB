@@ -1446,7 +1446,7 @@ function validateSharedDefinitions() {
 		);
 	}
 	if (
-		!readmeSource.includes(`**${popupAchievements.length} Achievement Badges**`)
+		!readmeSource.includes(`${popupAchievements.length} achievement badges`)
 	) {
 		throw new Error(
 			`README achievement count is out of sync with ${popupAchievements.length} configured achievements`,
