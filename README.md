@@ -55,11 +55,11 @@ Click the extension icon to:
 TTV AB checks every stream playlist before Twitch's player gets it. When it finds ads, it plays an ad-free source of the same stream until they are over. It also blocks video ads on VODs, pause ads, and ads that shrink the stream into a corner.
 
 <p align="center">
-  <img src="assets/pipeline.svg" alt="Animated diagram of an ad break: TTV AB checks every Twitch playlist before the player gets it. When it finds ads, it looks for an ad-free source and plays that, with the channel recording or a blank screen until one is ready. The live stream returns after three clean checks." width="860">
+  <img src="assets/pipeline.svg" alt="Animated diagram of an ad break: TTV AB checks every Twitch playlist before the player gets it. When it finds ads, it looks for an ad-free source and plays that, with the channel recording or a replay until one is ready. The live stream returns after three clean checks." width="860">
 </p>
 
 - **Finding a source:** Twitch's other sources for the stream are checked one at a time, and only one without ads is played.
-- **No source without ads:** The channel's public recording takes over and can repeat up to 30 seconds. If it can't be used, the screen stays blank until a source is free of ads.
+- **No source without ads:** The channel's public recording takes over and can repeat up to 30 seconds. If it can't be used, up to three minutes from before the ads play again, with a label on the video. The screen stays blank only when there is nothing to replay.
 - **Going back:** After three clean checks, Twitch's own stream returns with your quality and sound settings.
 
 Three options in the popup change how this works:
@@ -69,6 +69,11 @@ Three options in the popup change how this works:
 - **Ad Break Timer** (off by default) shows how long the break has lasted and, when Twitch provides timing, about how much ad time is left. **Checking stream** means the backup plays while TTV AB checks whether the ads are over. **Returning to stream** means the player is switching back.
 
 ## 🔔 What's New
+
+### v61.0.0 - 2027-01-02
+
+- **Replay Instead of a Black Screen** - When every source of a stream has ads and the channel's recording can't be used, the last part of the stream from before the ads now plays again until the live stream can return. The screen used to stay black, in long breaks for a minute or more. A label on the video says that it is a replay and, when Twitch provides it, how long the ads still take. If you just opened the stream there is little or nothing to replay, and streams in HEVC or AV1 don't have it.
+- **Ready for Subtitles** - Twitch is preparing subtitles for its player. Live streams that have them keep playing normally before, during and after ad breaks.
 
 ### v60.0.1 - 2027-01-02
 
@@ -80,11 +85,6 @@ Three options in the popup change how this works:
 - **Black Screen at the Start of Breaks** - When every source of a stream has ads, the channel's recording now usually takes over right away, without a black screen first. This only works on channels with a public recording.
 - **Opening a Stream During Ads** - If you open or reload a stream while every source has ads, the video now starts after about three seconds instead of nine. This also needs a public recording.
 - **Full Quality Sooner** - When a break in the middle of a stream starts on the 360p backup, full quality can now return after about 10 seconds instead of 12. If you watch without signing in, this now also works in many breaks that used to stay at 360p for much longer.
-
-### v59.0.1 - 2027-01-01
-
-- **What's New in the Popup** - The button beside "Report a bug." shows the changes of every version without leaving the popup. A click on the version number opens the same list. It is loaded from GitHub when you open it.
-- **Older Changes Easier to Read** - Every entry since the first release now has a title and the same layout.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
