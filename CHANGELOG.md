@@ -2,6 +2,12 @@
 
 All notable changes to TTV AB will be documented in this file.
 
+## [61.0.2] - 2027-01-02
+
+Fixed
+
+- **Full Quality Right After a Break** - When the player had to restart after an ad break, the stream often came back in 360p for a few seconds if your quality is set to Auto. It now starts in the quality you had before. If your connection was too slow during the break, it still starts lower.
+
 ## [61.0.1] - 2027-01-02
 
 Fixed
