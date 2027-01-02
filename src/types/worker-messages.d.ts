@@ -202,6 +202,7 @@ type TTVABWorkerEventPayloads = {
 			holdRechecks?: { cycleStartedAt: number; checks: number; adFree: number };
 			allSourcesHaveAds?: boolean;
 			blankMs?: number;
+			replay?: boolean;
 		} | null;
 	};
 	PlaybackWorkerBootstrapObserved: { adsAllowed?: boolean };

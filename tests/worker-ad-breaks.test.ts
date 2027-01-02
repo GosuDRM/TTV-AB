@@ -6723,6 +6723,109 @@ describe("subtitles beside the stream", () => {
 	});
 });
 
+describe("replay in the injected worker", () => {
+	it("gives the player the files it watched before the break and reports it", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const masterUrl = `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?sig=main&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
+		const mediaUrl = "https://edge.example/main/1080.m3u8";
+		let adsFrom = Number.POSITIVE_INFINITY;
+		const loaded: string[] = [];
+		const media = () => {
+			const sequence = 100 + Math.floor((Date.now() - 200000) / 2000);
+			const lines = [
+				"#EXTM3U",
+				"#EXT-X-TARGETDURATION:2",
+				`#EXT-X-MEDIA-SEQUENCE:${sequence}`,
+			];
+			for (let index = sequence; index < sequence + 15; index++) {
+				const isAd = index >= adsFrom;
+				const at = new Date(index * 2000).toISOString();
+				if (isAd && !lines.some((line) => line.includes("stitched-ad")))
+					lines.push(
+						`#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="${new Date(adsFrom * 2000).toISOString()}",DURATION=90,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",X-TV-TWITCH-AD-POD-LENGTH=1,X-TV-TWITCH-AD-POD-POSITION=0`,
+					);
+				lines.push(
+					`#EXT-X-PROGRAM-DATE-TIME:${at}`,
+					`#EXTINF:2.000,${isAd ? "Amazon" : "live"}`,
+					`https://edge.example/main/${isAd ? "ad" : "live"}-${index}.ts`,
+				);
+			}
+			return lines.join("\n");
+		};
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.startsWith("data:video/mp2t;base64,"))
+				return new Response(Buffer.from(url.split(",")[1], "base64"));
+			if (url === masterUrl)
+				return new Response(
+					`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p",CODECS="avc1.64002a,mp4a.40.2"\n${mediaUrl}`,
+				);
+			if (url === mediaUrl) return new Response(media());
+			if (/main\/live-\d+\.ts$/.test(url)) {
+				loaded.push(url);
+				return new Response(url);
+			}
+			return new Response("{}", { status: 404 });
+		});
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+			runtime.scope.Date = Date;
+			runtime.deliverBootstrap();
+			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+			state.PageMediaKey = "live:testchannel";
+			const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+			const read = async (url: string) => {
+				let text: string | null = null;
+				void workerFetch(url)
+					.then((response) => response.text())
+					.then((value) => {
+						text = value;
+					});
+				while (text === null) await vi.advanceTimersByTimeAsync(50);
+				return String(text);
+			};
+			await read(masterUrl);
+			for (let index = 0; index < 10; index++) {
+				expect(await read(mediaUrl)).toContain("main/live-");
+				await vi.advanceTimersByTimeAsync(2000);
+			}
+			adsFrom = 100 + Math.floor((Date.now() - 200000) / 2000) + 14;
+			const played: string[] = [];
+			const asked = new Set<string>();
+			for (let index = 0; index < 20; index++) {
+				const output = await read(mediaUrl);
+				expect(output).not.toMatch(/main\/ad-|stitched-ad/);
+				for (const url of output.match(/https:\S+segment\.ts\S*replay=\S+/g) ||
+					[]) {
+					if (asked.has(url)) continue;
+					asked.add(url);
+					played.push(
+						await read(asked.size % 2 ? url : decodeURIComponent(url)),
+					);
+				}
+				await vi.advanceTimersByTimeAsync(1000);
+			}
+			expect(played.length).toBeGreaterThan(5);
+			expect(played).toEqual(loaded);
+			expect(played.at(-1)).toMatch(/main\/live-\d+\.ts$/);
+			const serving = (
+				runtime.scope.postMessage as ReturnType<typeof vi.fn>
+			).mock.calls
+				.map(([value]) => value.message)
+				.filter((message) => message?.key === "PlaybackWorkerObserved")
+				.map((message) => message.serving)
+				.filter((report) => report?.served === "hold");
+			expect(serving.at(-1).replay).toBe(true);
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+});
+
 describe("allowed channels in the injected worker", () => {
 	const usher = (channel: string, sig: string) =>
 		`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8?sig=${sig}&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;

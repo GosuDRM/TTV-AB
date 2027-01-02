@@ -2438,12 +2438,20 @@ function _hookWorkerFetch() {
 				) {
 					throw _createCodecHandoffAbortError(playbackRequestOwner.signal);
 				}
+				const holdWindow = emptyHoldInfo?._EmptyAdHoldWindow;
+				const replayUrl = _getReplayedUrl(url);
+				if (replayUrl)
+					return await _fetchReplaySegment(
+						replayUrl,
+						holdWindow,
+						realFetch,
+						playbackRequestOwner.signal,
+					);
 				const emptyHoldResponse = await _getEmptyAdHoldResponse(
 					url,
 					realFetch,
 					playbackRequestOwner.signal,
 				);
-				const holdWindow = emptyHoldInfo?._EmptyAdHoldWindow;
 				const holdSequence = Number(new URL(url).searchParams.get("seq"));
 				if (holdWindow && holdSequence >= holdWindow.firstSequence)
 					holdWindow.loadedSequences.add(holdSequence);

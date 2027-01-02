@@ -601,13 +601,13 @@ describe("channel recording during ad breaks without an ad-free stream", () => {
 		[
 			"no recording",
 			{ archive: null },
-			"[Recovery] The channel is not recording this stream, so ad breaks without an ad-free stream keep the empty hold",
+			"[Recovery] The channel is not recording this stream, so it cannot fill ad breaks without an ad-free stream",
 			"none",
 		],
 		[
 			"a subscriber-only recording",
 			{ masterStatus: 403 },
-			"[Recovery] The channel's recording is for subscribers only, so ad breaks without an ad-free stream keep the empty hold",
+			"[Recovery] The channel's recording is for subscribers only, so it cannot fill ad breaks without an ad-free stream",
 			"subscribers only",
 		],
 	])("keeps the empty hold with %s", async (_label, options, message, status) => {

@@ -693,11 +693,7 @@ function _noteHeldSessionAds(
 	playlist: string,
 ) {
 	if (_getIdentifiedLiveAdRollType(info) !== "midroll") return;
-	const timing = _getLatestAdTiming(
-		[...playlist.matchAll(/^#EXT-X-DATERANGE:(.*)$/gm)]
-			.map(([, attributes]) => _parseAttrs(attributes))
-			.filter(_isStitchedAdDateRange),
-	);
+	const timing = _getListedAdTiming(playlist);
 	candidate.adsEndAt = timing?.podEndsAt || timing?.estimatedPodEndsAt || 0;
 	const refusal: { reason?: string; streamSegments?: number } = {};
 	_releaseFinishedAdBlock(playlist, null, null, refusal);
@@ -6358,9 +6354,11 @@ function _logPlaylistContinuity(
 			_recordAdBreakStep(
 				info,
 				state,
-				hold || !servedResolution
-					? servedSource
-					: `${servedSource} ${servedResolution}`,
+				_isReplayingDuringHold(info)
+					? "replay"
+					: hold || !servedResolution
+						? servedSource
+						: `${servedSource} ${servedResolution}`,
 			);
 		}
 		if (!event && source.suppressed > 0) event = "resumed";
@@ -6543,16 +6541,21 @@ function _logAdBreakSummary(
 		`[Break] ${outcome} ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}${timeline.rollType ? ` (${timeline.rollType})` : ""}: ${path || "no media served"}${timeline.dropped > 0 ? ` (${timeline.dropped} earlier steps omitted)` : ""}${timeline.nativeReturn ? `; native return by ${timeline.nativeReturn}` : ""}; ${measuredSummary}`,
 		"info",
 	);
-	const holds = timeline.steps.flatMap((step, index, steps) =>
-		step.source === "hold" && !(timeline.dropped && index === 0)
-			? [(steps[index + 1]?.at ?? Date.now()) - step.at]
-			: [],
-	);
-	if (holds.length > 0)
-		_log(
-			`[Break] empty hold ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: ${timeline.dropped ? "at least " : ""}${(holds.reduce((sum, hold) => sum + hold, 0) / 1000).toFixed(1)}s in ${holds.length} part${holds.length === 1 ? "" : "s"}; channel recording: ${_describeRecordingUse(info, timeline)}`,
-			"info",
+	for (const [source, name] of [
+		["hold", "empty hold"],
+		["replay", "replay"],
+	]) {
+		const parts = timeline.steps.flatMap((step, index, steps) =>
+			step.source === source && !(timeline.dropped && index === 0)
+				? [(steps[index + 1]?.at ?? Date.now()) - step.at]
+				: [],
 		);
+		if (parts.length > 0)
+			_log(
+				`[Break] ${name} ${_normalizeMediaKey(info.MediaKey)} cycle ${timeline.cycleStartedAt}: ${timeline.dropped ? "at least " : ""}${(parts.reduce((sum, part) => sum + part, 0) / 1000).toFixed(1)}s in ${parts.length} part${parts.length === 1 ? "" : "s"}; channel recording: ${_describeRecordingUse(info, timeline)}`,
+				"info",
+			);
+	}
 	const pictureByPicture = _PictureByPictureEvidence.get(info);
 	if (pictureByPicture?.cycleStartedAt === timeline.cycleStartedAt) {
 		_PictureByPictureEvidence.delete(info);
@@ -7402,6 +7405,13 @@ function _getServedPlaylistReport(info: Partial<TTVABStreamInfo>) {
 	}
 }
 
+function _isReplayingDuringHold(info: Partial<TTVABStreamInfo>) {
+	return (
+		info?._LastServedPlaylistKind === "hold" &&
+		Boolean(info._EmptyAdHoldWindow?.slots.at(-1)?.replay)
+	);
+}
+
 function _recordServedPlaylist(
 	info: Partial<TTVABStreamInfo>,
 	output,
@@ -7424,8 +7434,10 @@ function _recordServedPlaylist(
 			? "fragmented MP4"
 			: "transport stream";
 		const previous = _ServedPlaylistReports.get(info);
+		const replay = _isReplayingDuringHold(info);
 		const unchanged =
 			previous?.served === served &&
+			Boolean(previous.replay) === replay &&
 			previous.source === source &&
 			previous.container === container;
 		const native =
@@ -7438,8 +7450,8 @@ function _recordServedPlaylist(
 		);
 		const blankMs = unchanged
 			? previous.blankMs
-			: previous?.served === "hold"
-				? (info._EmptyAdHoldWindow?.loadedSequences.size || 0) * 1024
+			: previous?.served === "hold" && !previous.replay
+				? (info._EmptyAdHoldWindow?.loadedSequences.size || 0) * _HOLD_SLOT_MS
 				: 0;
 		_ServedPlaylistReports.set(info, {
 			served,
@@ -7449,7 +7461,8 @@ function _recordServedPlaylist(
 				? { resolution }
 				: {}),
 			...(served !== "hold" && codec ? { codec } : {}),
-			...(served !== "hold" && blankMs > 0 ? { blankMs } : {}),
+			...(replay ? { replay } : {}),
+			...((served !== "hold" || replay) && blankMs > 0 ? { blankMs } : {}),
 			since: unchanged ? previous.since : Date.now(),
 		});
 		if (served === "hold") _logSourcesDuringHold(info);
@@ -12497,6 +12510,13 @@ async function _processM3U8Core(
 
 	if (!hasAds && hasMediaSegments && !info.IsShowingAd) {
 		if (!info.IsHoldingBackupAfterAd && hasCompleteMedia) {
+			if (!isBackupUrl && !info.IsUsingBackupStream)
+				_rememberWatchedSegments(
+					info,
+					url,
+					text,
+					directResolution?.Codecs || res?.Codecs || null,
+				);
 			info.LastCleanNativeM3U8 = text;
 			info.LastCleanNativeUrl = url;
 			info.LastCleanNativeCodec =
@@ -14750,6 +14770,7 @@ const _RECORDING_NATIVE_CHECK_LIMIT = 8;
 const _RECORDING_START_RESERVE_MS = 16000;
 const _RECORDING_REPEAT_LIMIT_MS = 30000;
 const _RECORDING_SEARCH_WAIT_MS = 5000;
+const _REPLAY_RECORDING_WAIT_MS = 8000;
 
 function _isServingRecordingBackup(info: Partial<TTVABStreamInfo>) {
 	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
@@ -14812,10 +14833,42 @@ function _getRecordingBackup(info: TTVABStreamInfo) {
 	return info._RecordingBackup;
 }
 
+function _mayReplayDuringHold(
+	info: Partial<TTVABStreamInfo>,
+	holdWindow: TTVABEmptyAdHoldWindow,
+	now: number,
+) {
+	const cycleStartedAt = Number(info?.VisibleAdStartedAt) || 0;
+	const streamInfo = info as TTVABStreamInfo;
+	if (
+		!cycleStartedAt ||
+		!info.IsShowingAd ||
+		info.IsHoldingBackupAfterAd ||
+		!_isPageMediaOwnerCurrent(
+			info.MediaKey,
+			Number(__TTVAB_STATE__.PagePlaybackContextGeneration) || 0,
+		) ||
+		_isConfirmingHeldSession(streamInfo) ||
+		!(
+			_haveSeveralSourcesAds(streamInfo) ||
+			(info._LastBackupSearchCompletedAt >= cycleStartedAt &&
+				!info._BackupSearchPromises?.size)
+		)
+	)
+		return false;
+	const record = info._RecordingBackup;
+	return (
+		now - holdWindow.startedAt >= _REPLAY_RECORDING_WAIT_MS ||
+		(record?.state === "unavailable" && now < record.retryAt) ||
+		record?.failedCycleStartedAt === cycleStartedAt
+	);
+}
+
 function _mayRepeatWithRecording(info: Partial<TTVABStreamInfo>) {
 	const timeline = info._LivePlaylistTimeline;
 	return Boolean(
-		timeline?.lastEndTime > 0 &&
+		!info._EmptyAdHoldWindow?.replay &&
+			timeline?.lastEndTime > 0 &&
 			!timeline.identity.startsWith(`["backup","${_RECORDING_BACKUP_TYPE}"`) &&
 			info.IsShowingAd &&
 			!info.IsHoldingBackupAfterAd,
@@ -15093,7 +15146,7 @@ function _startRecordingBackupLookup(
 			return settle(
 				600000,
 				"none",
-				"The channel is not recording this stream, so ad breaks without an ad-free stream keep the empty hold",
+				"The channel is not recording this stream, so it cannot fill ad breaks without an ad-free stream",
 			);
 		const tokenResponse = await _getToken(
 			{ MediaType: "vod", VodID: videoId, ChannelName: channel },
@@ -15143,7 +15196,7 @@ function _startRecordingBackupLookup(
 				? settle(
 						600000,
 						"subscribers only",
-						"The channel's recording is for subscribers only, so ad breaks without an ad-free stream keep the empty hold",
+						"The channel's recording is for subscribers only, so it cannot fill ad breaks without an ad-free stream",
 					)
 				: settle(
 						60000,

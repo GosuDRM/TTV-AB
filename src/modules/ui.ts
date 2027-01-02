@@ -98,6 +98,8 @@ const _AD_NOTICE_TAIL_MS = 8000;
 const _AdNoticeState = {
 	mediaKey: null as string | null,
 	allSourcesHaveAds: false,
+	isReplay: false,
+	replaySwitchesAt: 0,
 	reportedAt: 0,
 	video: null as WeakRef<HTMLVideoElement> | null,
 	source: "",
@@ -138,6 +140,12 @@ function _noteServedForAdNotice(serving, worker, mediaKey) {
 			notice.startsAt = switchesAt;
 			notice.endsAt = 0;
 			notice.expiresAt = 0;
+			notice.isReplay = false;
+			notice.replaySwitchesAt = 0;
+		}
+		if (notice.isReplay !== (serving.replay === true)) {
+			notice.isReplay = !notice.isReplay;
+			notice.replaySwitchesAt = switchesAt;
 		}
 		notice.allSourcesHaveAds = serving.allSourcesHaveAds === true;
 		notice.reportedAt = now;
@@ -148,23 +156,35 @@ function _noteServedForAdNotice(serving, worker, mediaKey) {
 function _isAdNoticePending(mediaKey, cycleStartedAt, now) {
 	const notice = _AdNoticeState;
 	return (
-		notice.allSourcesHaveAds &&
+		(notice.allSourcesHaveAds || notice.isReplay) &&
 		notice.mediaKey === mediaKey &&
 		notice.reportedAt >= cycleStartedAt &&
 		(!notice.expiresAt || now < notice.expiresAt)
 	);
 }
 
+function _isOnAdNoticeTimeline(video: HTMLVideoElement) {
+	return (
+		_AdNoticeState.video?.deref() === video &&
+		_AdNoticeState.source === String(video.currentSrc || video.src || "")
+	);
+}
+
 function _isAdNoticeDue(video: HTMLVideoElement) {
 	const notice = _AdNoticeState;
-	const isSameTimeline =
-		notice.video?.deref() === video &&
-		notice.source === String(video.currentSrc || video.src || "");
+	const isSameTimeline = _isOnAdNoticeTimeline(video);
 	if (notice.expiresAt)
 		return isSameTimeline && video.currentTime < notice.endsAt - 0.1;
 	if (isSameTimeline && video.currentTime < notice.startsAt - 0.3) return false;
 	notice.startsAt = 0;
 	return true;
+}
+
+function _isReplaySwitchAhead(video: HTMLVideoElement) {
+	return (
+		_isOnAdNoticeTimeline(video) &&
+		video.currentTime < _AdNoticeState.replaySwitchesAt - 0.3
+	);
 }
 
 function _formatAdClock(seconds: number) {
@@ -178,6 +198,7 @@ function _renderAdNotice(
 	visibleBottom: number,
 	reasonText: string,
 	outlookText: string,
+	isReplay: boolean,
 ) {
 	let notice = document.getElementById("ttvab-ad-notice");
 	if (!notice) {
@@ -185,7 +206,7 @@ function _renderAdNotice(
 		notice.id = "ttvab-ad-notice";
 		notice.setAttribute("role", "status");
 		notice.style.cssText =
-			"position:fixed;z-index:2147483645;pointer-events:none;user-select:none;box-sizing:border-box;width:max-content;padding:12px 18px;border-radius:8px;background:rgba(14,14,16,.8);color:#efeff1;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center;transform:translate(-50%,-50%)";
+			"position:fixed;z-index:2147483645;pointer-events:none;user-select:none;box-sizing:border-box;width:max-content;padding:12px 18px;border-radius:8px;background:rgba(14,14,16,.8);color:#efeff1;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center";
 		const reason = document.createElement("div");
 		reason.style.fontWeight = "600";
 		const outlook = document.createElement("div");
@@ -200,7 +221,8 @@ function _renderAdNotice(
 	if (notice.lang !== localeTag) notice.lang = localeTag;
 	notice.style.maxWidth = `${Math.min(380, rect.width - 24)}px`;
 	notice.style.left = `${rect.left + rect.width / 2}px`;
-	notice.style.top = `${(visibleTop + visibleBottom) / 2}px`;
+	notice.style.top = `${isReplay ? visibleTop + 12 : (visibleTop + visibleBottom) / 2}px`;
+	notice.style.transform = `translate(-50%,${isReplay ? "0" : "-50%"})`;
 	if (notice.parentElement !== host) host.appendChild(notice);
 }
 
@@ -338,16 +360,28 @@ function _updateAdTimerOverlay() {
 			const text = `${label} · ${_formatAdClock(Math.floor(elapsedMs / 1000))}${timeLeft ? ` · ${timeLeft}` : ""}`;
 			if (overlay.textContent !== text) overlay.textContent = text;
 		} else document.getElementById("ttvab-ad-timer")?.remove();
-		if (isNoticePending && _isAdNoticeDue(video))
+		const isSwitchAhead = isNoticePending && _isReplaySwitchAhead(video);
+		const isReplay =
+			isNoticePending && _AdNoticeState.isReplay !== isSwitchAhead;
+		const isAdBreak = label === labels.adBreak;
+		const outlook = `${labels.adNoticeBody}${timeLeft ? ` · ${timeLeft}` : ""}`;
+		if (
+			isNoticePending &&
+			(isReplay || _AdNoticeState.allSourcesHaveAds) &&
+			_isAdNoticeDue(video)
+		)
 			_renderAdNotice(
 				host,
 				rect,
 				visibleTop,
 				visibleBottom,
-				label === labels.adBreak ? labels.adNoticeTitle : label,
-				label === labels.adBreak
-					? `${labels.adNoticeBody}${timeLeft ? ` · ${timeLeft}` : ""}`
-					: "",
+				isReplay
+					? labels.adReplay
+					: isAdBreak
+						? labels.adNoticeTitle
+						: label,
+				isReplay ? (isAdBreak ? timeLeft : label) : isAdBreak ? outlook : "",
+				isReplay,
 			);
 		else document.getElementById("ttvab-ad-notice")?.remove();
 		if (_adTimerVideo?.deref() !== video) _adTimerVideo = new WeakRef(video);
@@ -363,7 +397,7 @@ function _updateAdTimerOverlay() {
 					_adTimerTickTimer = null;
 					_updateAdTimerOverlay();
 				},
-				isNoticePending && _AdNoticeState.expiresAt
+				isNoticePending && (_AdNoticeState.expiresAt || isSwitchAhead)
 					? 100
 					: 1000 - (elapsedMs % 1000) + 20,
 			);
@@ -507,6 +541,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "≈{time} left",
 		adNoticeTitle: "Every source has ads right now",
 		adNoticeBody: "The stream returns when they end",
+		adReplay: "Replay until the ads end",
 		checkingStream: "Checking stream",
 		returningToStream: "Returning to stream",
 		welcomeTitle: "You're all set",
@@ -539,6 +574,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "Quedan ≈{time}",
 		adNoticeTitle: "Ahora todas las fuentes tienen anuncios",
 		adNoticeBody: "El directo volverá cuando terminen",
+		adReplay: "Repetición hasta que terminen los anuncios",
 		checkingStream: "Comprobando directo",
 		returningToStream: "Volviendo al directo",
 		welcomeTitle: "Todo listo",
@@ -572,6 +608,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "≈{time} restantes",
 		adNoticeTitle: "Toutes les sources ont des pubs en ce moment",
 		adNoticeBody: "Le direct reprendra dès qu'elles seront finies",
+		adReplay: "Rediffusion jusqu'à la fin des pubs",
 		checkingStream: "Vérification du direct",
 		returningToStream: "Retour au direct",
 		welcomeTitle: "Tout est prêt",
@@ -605,6 +642,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "Noch ≈{time}",
 		adNoticeTitle: "Gerade läuft in jeder Quelle Werbung",
 		adNoticeBody: "Der Stream kommt zurück, sobald sie endet",
+		adReplay: "Wiederholung, bis die Werbung endet",
 		checkingStream: "Stream wird geprüft",
 		returningToStream: "Zurück zum Stream",
 		welcomeTitle: "Alles bereit",
@@ -638,6 +676,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "Faltam ≈{time}",
 		adNoticeTitle: "Todas as fontes têm anúncios agora",
 		adNoticeBody: "A transmissão volta quando eles terminarem",
+		adReplay: "Reprise até os anúncios terminarem",
 		checkingStream: "Verificando transmissão",
 		returningToStream: "Voltando à transmissão",
 		welcomeTitle: "Tudo pronto",
@@ -671,6 +710,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "Restano ≈{time}",
 		adNoticeTitle: "In questo momento tutte le fonti hanno pubblicità",
 		adNoticeBody: "La diretta riprende quando finisce",
+		adReplay: "Replay fino alla fine della pubblicità",
 		checkingStream: "Verifica della diretta",
 		returningToStream: "Ritorno alla diretta",
 		welcomeTitle: "È tutto pronto",
@@ -704,6 +744,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "残り約{time}",
 		adNoticeTitle: "現在、すべての配信元で広告が流れています",
 		adNoticeBody: "広告が終わると配信に戻ります",
+		adReplay: "広告が終わるまでリプレイを再生しています",
 		checkingStream: "配信を確認中",
 		returningToStream: "配信に復帰中",
 		welcomeTitle: "準備完了です",
@@ -737,6 +778,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "약 {time} 남음",
 		adNoticeTitle: "지금 모든 방송 소스에 광고가 나오고 있습니다",
 		adNoticeBody: "광고가 끝나면 방송으로 돌아갑니다",
+		adReplay: "광고가 끝날 때까지 다시 보기를 재생합니다",
 		checkingStream: "방송 확인 중",
 		returningToStream: "방송 복귀 중",
 		welcomeTitle: "준비 완료",
@@ -770,6 +812,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "约剩 {time}",
 		adNoticeTitle: "目前所有直播源都有广告",
 		adNoticeBody: "广告结束后会恢复直播",
+		adReplay: "广告结束前播放回放",
 		checkingStream: "正在检查直播",
 		returningToStream: "正在返回直播",
 		welcomeTitle: "一切就绪",
@@ -801,6 +844,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "約剩 {time}",
 		adNoticeTitle: "目前所有實況來源都有廣告",
 		adNoticeBody: "廣告結束後會恢復實況",
+		adReplay: "廣告結束前播放重播",
 		checkingStream: "正在檢查實況",
 		returningToStream: "正在返回實況",
 		welcomeTitle: "一切就緒",
@@ -832,6 +876,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "Осталось ≈{time}",
 		adNoticeTitle: "Сейчас реклама идёт во всех источниках",
 		adNoticeBody: "Стрим вернётся, когда она закончится",
+		adReplay: "Повтор до конца рекламы",
 		checkingStream: "Проверка стрима",
 		returningToStream: "Возврат к стриму",
 		welcomeTitle: "Всё готово",
@@ -865,6 +910,7 @@ const _PAGE_TEXT = {
 		adTimeLeft: "Залишилося ≈{time}",
 		adNoticeTitle: "Зараз реклама йде в усіх джерелах",
 		adNoticeBody: "Стрім повернеться, коли вона закінчиться",
+		adReplay: "Повтор до кінця реклами",
 		checkingStream: "Перевірка стріму",
 		returningToStream: "Повернення до стріму",
 		welcomeTitle: "Усе готово",

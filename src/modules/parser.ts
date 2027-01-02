@@ -854,6 +854,198 @@ function _canHoldMappedLiveMedia(info: Partial<TTVABStreamInfo>) {
 const _INCOMPATIBLE_MAPPED_HOLD_MESSAGE =
 	"Transport hold cannot replace media with an initialization map";
 
+const _HOLD_SLOT_MS = 1024;
+const _REPLAY_MAX_AGE_MS = 195000;
+const _REPLAY_MIN_MS = 30000;
+const _REPLAY_RETURN_MS = 10000;
+const _REPLAY_SHORTEST_MS = 20000;
+const _REPLAY_FAILURE_LIMIT = 3;
+
+const _WatchedStreams = new WeakMap<
+	object,
+	{ sourceUrl: string; segments: TTVABWatchedSegment[] }
+>();
+
+const _ReplayUrls = new Map<string, string>();
+
+function _getReplayKey(url: string) {
+	const { pathname, searchParams } = new URL(url);
+	return JSON.stringify([
+		pathname,
+		...["media", "seq", "replay"].map((name) => searchParams.get(name)),
+	]);
+}
+
+function _getReplayedUrl(url: string) {
+	return _ReplayUrls.get(_getReplayKey(url)) || null;
+}
+
+function _rememberWatchedSegments(
+	info: Partial<TTVABStreamInfo>,
+	url: string,
+	text: string,
+	codec: string | null,
+) {
+	const sourceUrl = _getMediaPlaylistSessionKey(url);
+	if (
+		info.MediaType !== "live" ||
+		__TTVAB_STATE__.ServesPagePlayer ||
+		!sourceUrl ||
+		_getVideoCodecFamily(codec) !== "avc" ||
+		/#EXT-X-(?:BYTERANGE|KEY|SKIP|GAP)\b/.test(text)
+	) {
+		_WatchedStreams.delete(info);
+		return;
+	}
+	const now = Date.now();
+	let sequence = _parsePlaylistFirstMediaSequence(text) ?? 0;
+	let listed: TTVABWatchedSegment[] = [];
+	let map: string | null = null;
+	let discontinuity = false;
+	let durationMs = 0;
+	let isLive = false;
+	for (const rawLine of text.split("\n")) {
+		const line = rawLine.trim();
+		if (line === "#EXT-X-DISCONTINUITY") discontinuity = true;
+		else if (line.startsWith("#EXT-X-MAP:"))
+			map = _absolutizePlaylistUrl(_parseAttrs(line.slice(11)).URI, url);
+		else if (line.startsWith("#EXTINF:")) {
+			durationMs = Math.round(Number.parseFloat(line.slice(8)) * 1000);
+			isLive = line.endsWith(",live");
+		} else if (line && !line.startsWith("#")) {
+			if (isLive && durationMs > 0)
+				listed.push({
+					url: _absolutizePlaylistUrl(line, url),
+					sequence,
+					durationMs,
+					map,
+					discontinuity,
+					seenAt: now,
+				});
+			else listed = [];
+			sequence++;
+			discontinuity = false;
+			isLive = false;
+		}
+	}
+	for (let index = listed.length - 2; index >= 0; index--)
+		listed[index].seenAt =
+			listed[index + 1].seenAt - listed[index + 1].durationMs;
+	const watched = _WatchedStreams.get(info);
+	const newest = watched?.segments.at(-1);
+	const isContinued =
+		watched?.sourceUrl === sourceUrl &&
+		listed.some(
+			(segment) =>
+				segment.sequence === newest?.sequence && segment.url === newest.url,
+		);
+	_WatchedStreams.set(info, {
+		sourceUrl,
+		segments: [
+			...(isContinued ? watched.segments : []),
+			...listed.filter(
+				(segment) => !isContinued || segment.sequence > newest.sequence,
+			),
+		].filter((segment) => now - segment.seenAt < _REPLAY_MAX_AGE_MS),
+	});
+}
+
+function _selectReplaySegments(
+	info: Partial<TTVABStreamInfo>,
+	text: string,
+	mapped: boolean,
+	now: number,
+) {
+	const timing = _getListedAdTiming(text);
+	const neededMs = Math.max(
+		_REPLAY_MIN_MS,
+		(timing?.podEndsAt || timing?.estimatedPodEndsAt || 0) -
+			now +
+			_REPLAY_RETURN_MS,
+	);
+	const segments = _WatchedStreams.get(info)?.segments || [];
+	let start = segments.length;
+	let totalMs = 0;
+	while (
+		start > 0 &&
+		totalMs < neededMs &&
+		Boolean(segments[start - 1].map) === mapped &&
+		segments[start - 1].map === segments.at(-1).map &&
+		now - segments[start - 1].seenAt < _REPLAY_MAX_AGE_MS
+	) {
+		start--;
+		totalMs += segments[start].durationMs;
+	}
+	return totalMs >= _REPLAY_SHORTEST_MS ? segments.slice(start) : [];
+}
+
+function _takeNextReplaySegment(
+	info: Partial<TTVABStreamInfo>,
+	holdWindow: TTVABEmptyAdHoldWindow,
+	text: string,
+	mapped: boolean,
+	now: number,
+) {
+	const { replay } = holdWindow;
+	const next = replay?.segments[replay.next];
+	if (replay?.ended) return null;
+	if (!next || now - next.seenAt >= _REPLAY_MAX_AGE_MS) {
+		if (
+			!replay &&
+			!(
+				_WatchedStreams.has(info) &&
+				_mayReplayDuringHold(info, holdWindow, now)
+			)
+		)
+			return null;
+		const segments = _selectReplaySegments(info, text, mapped, now);
+		if (!segments.length) {
+			if (replay) replay.ended = true;
+			return null;
+		}
+		if (!replay)
+			_log(
+				`[Recovery] No ad-free source and no usable recording; replaying ${Math.round(segments.reduce((sum, segment) => sum + segment.durationMs, 0) / 1000)}s from before the ads`,
+				"info",
+			);
+		holdWindow.replay = { segments, next: 0, failures: 0, ended: false };
+	}
+	const { segments, next: index } = holdWindow.replay;
+	holdWindow.replay.next++;
+	return {
+		...segments[index],
+		discontinuity: index === 0 || segments[index].discontinuity,
+	};
+}
+
+function _addHoldSlots(
+	info: Partial<TTVABStreamInfo>,
+	holdWindow: TTVABEmptyAdHoldWindow,
+	text: string,
+	mapped: boolean,
+	now: number,
+) {
+	const { slots, startedAt } = holdWindow;
+	for (;;) {
+		const last = slots.at(-1);
+		const startMs = last ? last.startMs + last.durationMs : 0;
+		if (
+			startMs >
+			now - startedAt + _HOLD_SLOT_MS + (last?.durationMs ?? _HOLD_SLOT_MS)
+		)
+			return;
+		const replay = _takeNextReplaySegment(info, holdWindow, text, mapped, now);
+		slots.push({
+			startMs,
+			durationMs: replay?.durationMs ?? _HOLD_SLOT_MS,
+			replay,
+			discontinuity:
+				!last ||
+				(replay ? replay.discontinuity || !last.replay : Boolean(last.replay)),
+		});
+	}
+}
+
 function _createEmptyAdHoldPlaylist(
 	text,
 	info: Partial<TTVABStreamInfo>,
@@ -957,6 +1149,8 @@ function _createEmptyAdHoldPlaylist(
 						)
 					: 0,
 			loadedSequences: new Set(),
+			slots: [],
+			replay: null,
 		};
 		if (info) info._EmptyAdHoldWindow = holdWindow;
 	}
@@ -965,21 +1159,37 @@ function _createEmptyAdHoldPlaylist(
 			.find((line) => line.startsWith("#EXT-X-TARGETDURATION:"))
 			?.slice(22),
 	);
-	const windowSlots = Math.min(
-		32,
-		Math.max(3, Math.ceil((targetDuration * 3000) / 1024) || 0),
+	const { slots } = holdWindow;
+	if (!final || !slots.length)
+		_addHoldSlots(info, holdWindow, text, mappedMedia, now);
+	const lastSlot = slots.at(-1);
+	let firstSlot = slots.length;
+	let listedMs = 0;
+	while (
+		firstSlot > 0 &&
+		slots.length - firstSlot < 32 &&
+		(slots.length - firstSlot < 3 || listedMs < targetDuration * 1000 * 3)
+	)
+		listedMs += slots[--firstSlot].durationMs;
+	const listedSlots = slots.slice(firstSlot);
+	const targetDurationIndex = headerLines.findIndex((line) =>
+		line.startsWith("#EXT-X-TARGETDURATION:"),
 	);
-	const lastSlot = final
-		? Math.max(2, previousHoldSequence - holdWindow.firstSequence)
-		: Math.floor((now - holdWindow.startedAt) / 1024) + 2;
-	const firstSlot = Math.max(0, lastSlot - windowSlots + 1);
+	headerLines[targetDurationIndex] =
+		`#EXT-X-TARGETDURATION:${Math.max(targetDuration, ...listedSlots.filter((slot) => slot.replay).map((slot) => Math.round(slot.durationMs / 1000)))}`;
 	const firstSequence = holdWindow.firstSequence + firstSlot;
-	const nextHoldSequence = holdWindow.firstSequence + lastSlot;
+	const countDiscontinuities = (counted: TTVABHoldSlot[]) =>
+		counted.filter((slot) => slot.discontinuity).length;
 	if (info) {
-		info._EmptyAdHoldMediaSequence = nextHoldSequence;
-		info._EmptyAdHoldDiscontinuitySequence = holdWindow.discontinuity + 1;
+		info._EmptyAdHoldMediaSequence =
+			holdWindow.firstSequence + slots.length - 1;
+		info._EmptyAdHoldDiscontinuitySequence =
+			holdWindow.discontinuity + countDiscontinuities(slots);
 		info._EmptyAdHoldProgramDateTime = holdWindow.programDateTime
-			? holdWindow.programDateTime + lastSlot * 1024
+			? holdWindow.programDateTime +
+				lastSlot.startMs +
+				lastSlot.durationMs -
+				_HOLD_SLOT_MS
 			: 0;
 	}
 	const mediaSequenceLine = `#EXT-X-MEDIA-SEQUENCE:${firstSequence}`;
@@ -990,45 +1200,82 @@ function _createEmptyAdHoldPlaylist(
 	}
 
 	headerLines.push(
-		`#EXT-X-DISCONTINUITY-SEQUENCE:${holdWindow.discontinuity + Number(firstSlot > 0)}`,
+		`#EXT-X-DISCONTINUITY-SEQUENCE:${holdWindow.discontinuity + countDiscontinuities(slots.slice(0, firstSlot))}`,
 	);
 	const mediaKey =
 		typeof info?.MediaKey === "string" && info.MediaKey
 			? info.MediaKey
 			: "unknown";
-	const output = [
-		...headerLines,
-		...(firstSlot === 0 ? ["#EXT-X-DISCONTINUITY"] : []),
-		"#EXT-X-KEY:METHOD=NONE",
-	];
-	if (mappedMedia) {
-		const initUrl = new URL(
-			"/__ttvab_empty_hold_init.mp4",
-			"https://www.twitch.tv",
-		);
-		initUrl.searchParams.set("media", mediaKey);
-		output.push(`#EXT-X-MAP:URI="${initUrl.href}"`);
-	}
-	for (let slot = firstSlot; slot <= lastSlot; slot++) {
-		const emptySegmentUrl = new URL(
-			mappedMedia
-				? "/__ttvab_empty_hold_segment.m4s"
-				: "/__ttvab_empty_hold_segment.ts",
-			"https://www.twitch.tv",
-		);
-		emptySegmentUrl.searchParams.set(
-			"seq",
-			String(holdWindow.firstSequence + slot),
-		);
-		emptySegmentUrl.searchParams.set("media", mediaKey);
+	const createHoldUrl = (name: string, sequence = 0, replayUrl = "") => {
+		const url = new URL(`/__ttvab_empty_hold_${name}`, "https://www.twitch.tv");
+		if (sequence) url.searchParams.set("seq", String(sequence));
+		url.searchParams.set("media", mediaKey);
+		if (!replayUrl) return url.href;
+		url.searchParams.set("replay", String(holdWindow.firstSequence));
+		const key = _getReplayKey(url.href);
+		_ReplayUrls.delete(key);
+		_ReplayUrls.set(key, replayUrl);
+		while (_ReplayUrls.size > 64)
+			_ReplayUrls.delete(_ReplayUrls.keys().next().value);
+		return url.href;
+	};
+	const output = [...headerLines];
+	let map = "";
+	for (const [index, slot] of listedSlots.entries()) {
+		const { replay } = slot;
+		if (slot.discontinuity) output.push("#EXT-X-DISCONTINUITY");
+		if (index === 0) output.push("#EXT-X-KEY:METHOD=NONE");
+		if (mappedMedia) {
+			const slotMap = createHoldUrl("init.mp4", 0, replay?.map);
+			if (slotMap !== map) output.push(`#EXT-X-MAP:URI="${slotMap}"`);
+			map = slotMap;
+		}
 		if (holdWindow.programDateTime > 0)
 			output.push(
-				`#EXT-X-PROGRAM-DATE-TIME:${new Date(holdWindow.programDateTime + slot * 1024).toISOString()}`,
+				`#EXT-X-PROGRAM-DATE-TIME:${new Date(holdWindow.programDateTime + slot.startMs).toISOString()}`,
 			);
-		output.push("#EXTINF:1.024,live", emptySegmentUrl.href);
+		output.push(
+			`#EXTINF:${(slot.durationMs / 1000).toFixed(3)},live`,
+			createHoldUrl(
+				mappedMedia ? "segment.m4s" : "segment.ts",
+				firstSequence + index,
+				replay?.url,
+			),
+		);
 	}
 	if (final) output.push("#EXT-X-ENDLIST");
 	return output.join("\n");
+}
+
+async function _fetchReplaySegment(
+	url: string,
+	holdWindow: TTVABEmptyAdHoldWindow | null | undefined,
+	realFetch,
+	signal: AbortSignal | null,
+) {
+	const replay = holdWindow?.replay;
+	const mustGiveUp = () =>
+		!replay || ++replay.failures >= _REPLAY_FAILURE_LIMIT;
+	let failure = "request failed";
+	try {
+		const response = await realFetch(url, { signal });
+		if (response.ok) {
+			if (replay) replay.failures = 0;
+			return response;
+		}
+		if (!mustGiveUp()) return response;
+		failure = `HTTP ${response.status}`;
+	} catch (error) {
+		if (signal?.aborted || !mustGiveUp()) throw error;
+	}
+	if (replay && !replay.ended) {
+		replay.ended = true;
+		_log(
+			`[Recovery] The replay stops early because a part of it did not load (${failure})`,
+			"warning",
+		);
+	}
+	return new Response(new Uint8Array(0), { status: 200 });
 }
 
 async function _getEmptyAdHoldResponse(url, realFetch, signal = null) {
@@ -1522,6 +1769,14 @@ const _FINISHED_AD_BLOCK_UNSUPPORTED_RE =
 	/^#EXT-X-(?:ENDLIST|PLAYLIST-TYPE|SKIP|PART|PRELOAD-HINT|BYTERANGE|KEY|GAP)\b/m;
 const _FINISHED_AD_BLOCK_SEGMENT_TAG_RE =
 	/^#(?:EXTINF:|EXT-X-PROGRAM-DATE-TIME:|EXT-X-DISCONTINUITY$|EXT-X-MAP:|EXT-X-BITRATE:|EXT-X-TWITCH-LIVE-SEQUENCE:|EXT-X-TWITCH-PREFETCH:)/;
+
+function _getListedAdTiming(text: string) {
+	return _getLatestAdTiming(
+		[...text.matchAll(/^#EXT-X-DATERANGE:(.*)$/gm)]
+			.map(([, attributes]) => _parseAttrs(attributes))
+			.filter(_isStitchedAdDateRange),
+	);
+}
 
 function _isStitchedAdDateRange(attrs) {
 	const id = attrs?.ID;
