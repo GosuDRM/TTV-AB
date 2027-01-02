@@ -79,6 +79,11 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 ## 🔔 What's New
 
+### v60.0.1 - 2027-01-02
+
+- **Video Lost in Ad Breaks** - On streams with HEVC or AV1, for example in 1440p, the video could stop when an ad break began and not come back, sometimes with error #2000. This is fixed.
+- **Full Quality Before Streams** - If you are signed in and ads play before a stream, full quality can now start a little sooner.
+
 ### v60.0.0 - 2027-01-02
 
 - **Black Screen at the Start of Breaks** - When every source of a stream has ads, the channel's recording now usually takes over right away, without a black screen first. This only works on channels with a public recording.
@@ -89,18 +94,6 @@ The optional **Ad Break Timer** is off by default. Turn it on in the popup to se
 
 - **What's New in the Popup** - The button beside "Report a bug." shows the changes of every version without leaving the popup. A click on the version number opens the same list. It is loaded from GitHub when you open it.
 - **Older Changes Easier to Read** - Every entry since the first release now has a title and the same layout.
-
-### v59.0.0 - 2027-01-01
-
-- **Popup Width** - The main popup grew wider when you opened Allowed Channels or Supporters. It now always keeps the same size.
-- **Smoother Side Panels** - Allowed Channels and Supporters now fade in when you open them, as they already faded out. The fade is off if your system is set to reduce motion.
-- **Crown Animation** - The crown in the Supporters panel now drops into place, sways gently and shines every few seconds. It stays still if your system is set to reduce motion.
-- **Animal Avatars** - The Supporters panel now shows animal faces instead of letters, assigned at random each time you open the popup.
-- **Channel Details** - The window has a new look. It shows the channel's image larger, the share of blocked ads as a ring, and on which of the last 7 days the channel streamed.
-- **Channel Images** - Allowed Channels now shows the real images of the channel you are watching and the channels on your list, instead of letters.
-- **Close Buttons** - The channel details, reset statistics and debug log windows now have the same animated close button as the side panels, and the last two fade out too.
-- **Statistics Panel** - Each part now has its own card. The chart shows numbers, weekdays and the average, the top channels get medals and bars that compare them, and a bar shows how close the next achievement is.
-- **New Font** - The TTV AB name in the popup and on the debug log page now uses a hand-drawn marker font.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
