@@ -6677,6 +6677,52 @@ describe("picture-by-picture player's stream while replacements do not answer", 
 	});
 });
 
+describe("subtitles beside the stream", () => {
+	it("leaves their playlist alone, also while its ads are blocked", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(200000);
+		T<(scope: Record<string, unknown>) => void>("_declareState")(g);
+		const harness = installWorkerMessageHarness({ preserveBlobSources: true });
+		const masterUrl = `https://usher.ttvnw.net/api/channel/hls/testchannel.m3u8?sig=main&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
+		const mediaUrl = "https://edge.example/main/1080.m3u8";
+		const list = (sequence: number, extension: string, ad = "") =>
+			`#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${sequence}\n${ad}#EXTINF:2.000,live\nhttps://edge.example/${extension}/${sequence}.${extension}\n#EXTINF:2.000,live\nhttps://edge.example/${extension}/${sequence + 1}.${extension}`;
+		const ad = `#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="1970-01-01T00:03:20.000Z",DURATION=30,X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"\n`;
+		const rawFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === masterUrl)
+				return new Response(
+					`#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="https://edge.example/subs/en.m3u8?token=a"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Broken",URI="https://[broken"\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,VIDEO="1080p",CODECS="avc1.64002a,mp4a.40.2",SUBTITLES="subs"\n${mediaUrl}`,
+				);
+			if (url === mediaUrl) return new Response(list(100, "ts"));
+			if (url.startsWith("https://edge.example/subs/"))
+				return new Response(list(900, "vtt", ad));
+			return new Response("{}", { status: 404 });
+		});
+		try {
+			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
+			runtime.scope.Date = Date;
+			runtime.deliverBootstrap();
+			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
+			state.PageMediaKey = "live:testchannel";
+			const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+			await (await workerFetch(masterUrl)).text();
+			const before = await (await workerFetch(mediaUrl)).text();
+			const subtitles = await (
+				await workerFetch("https://edge.example/subs/en.m3u8?token=a&_HLS_msn=3")
+			).text();
+			expect(subtitles).toBe(list(900, "vtt", ad));
+			expect(state.CurrentAdMediaKey).toBeNull();
+			const after = await (await workerFetch(mediaUrl)).text();
+			expect(after).toBe(before);
+			expect(after).toContain("#EXT-X-MEDIA-SEQUENCE:100");
+		} finally {
+			harness.restore();
+			vi.clearAllTimers();
+		}
+	});
+});
+
 describe("allowed channels in the injected worker", () => {
 	const usher = (channel: string, sig: string) =>
 		`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8?sig=${sig}&token=${encodeURIComponent(JSON.stringify({ player_type: "site" }))}`;
