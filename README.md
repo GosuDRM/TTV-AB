@@ -59,23 +59,21 @@ A lightweight browser extension that blocks Twitch ads on live streams and VODs 
 
 ## ⚙️ How It Works
 
-TTV AB checks Twitch's HLS playlists before playback, blocks recognized client-side ad requests on VODs and pause ads on live streams, and removes the marker that starts Twitch's corner-shrinking ads on live streams.
+TTV AB checks every stream playlist before Twitch's player gets it. When it finds ads, it plays an ad-free source of the same stream until they are over. It also blocks video ads on VODs, pause ads, and ads that shrink the stream into a corner.
 
 <p align="center">
   <img src="assets/pipeline.svg" alt="Animated diagram of an ad break: TTV AB checks every Twitch playlist before the player gets it. When it finds ads, it looks for an ad-free source and plays that, with the channel recording or a blank screen until one is ready. The live stream returns after three clean checks." width="860">
 </p>
 
-- Checks alternative Twitch sources one at a time, using a fresh clean native playlist or a compatible silent hold while searching
-- Plays only verified, playable, ad-free backups, refreshes them during the break, and rotates stalled sources
-- Continues each switch between sources, including the return to native, from the point the live stream reached. Only a channel recording can repeat up to 30 seconds, so the screen doesn't stay blank
-- Returns to native playback after repeated clean checks for the same stream and break, then restores quality and audio settings
-- Keeps recovery tied to the current player across background tabs and Picture-in-Picture, respecting explicit pauses
+- **Finding a source:** Twitch's other sources for the stream are checked one at a time, and only one without ads is played.
+- **No source without ads:** The channel's public recording takes over and can repeat up to 30 seconds. If it can't be used, the screen stays blank until a source is free of ads.
+- **Going back:** After three clean checks, Twitch's own stream returns with your quality and sound settings.
 
-**Low Quality Fallback** is on by default, allowing a clean 360p bridge sooner while higher-quality sources are checked. Turning it off prioritizes normal-quality sources; prerolls and midrolls may still use a temporary clean low-quality bridge if those sources fail. Other sources may still offer lower qualities.
+Three options in the popup change how this works:
 
-**Ad Spoofing** sends Twitch progress and completion signals for blocked ads and, outside midrolls, requests the blocked ad's segments in the background. Turning it off stops both and leaves ad blocking active.
-
-The optional **Ad Break Timer** is off by default. Turn it on in the popup to see how long the break has lasted. When Twitch provides enough timing information, the timer also estimates how much ad time is left. Returning to the live stream can take longer. **Checking stream** means the backup is still playing while the extension checks Twitch's stream. If ads return, the label switches back to **Ad break**. **Returning to stream** means the player is switching back. The timer disappears when playback advances steadily or the stream ends.
+- **Low Quality Fallback** (on by default) tries ad-free 360p first so the video returns sooner, then switches to higher quality when it can. When it's off, 360p is only the last resort.
+- **Ad Spoofing** (on by default) tells Twitch that blocked ads were watched, and downloads some of them in the background without playing them. Ad blocking works without it.
+- **Ad Break Timer** (off by default) shows how long the break has lasted and, when Twitch provides timing, about how much ad time is left. **Checking stream** means the backup plays while TTV AB checks whether the ads are over. **Returning to stream** means the player is switching back.
 
 ## 🔔 What's New
 
