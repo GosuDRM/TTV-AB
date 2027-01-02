@@ -32,6 +32,9 @@ beforeAll(() => {
 	g.__realFindBackupStream = g._findBackupStream;
 	g.__realRefreshActiveBackupMediaPlaylist =
 		g._refreshActiveBackupMediaPlaylist;
+	g._getToken = async () => ({ status: 0 });
+	g._shareToken = () => ({ answer: Promise.resolve({ status: 0 }) });
+	g._getLiveRecordingVideoId = async () => null;
 });
 
 beforeEach(() => {
@@ -5539,11 +5542,12 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 			return new Response("{}", { status: 200 });
 		};
 
+		vi.useFakeTimers();
 		const info = makeHeldAutoplayInfo(Date.now());
 
 		try {
 			const startedAt = Date.now();
-			const result = await findBackupStream()(
+			const pending = findBackupStream()(
 				info,
 				async (url) => {
 					const href = String(url);
@@ -5557,15 +5561,19 @@ describe("_findBackupStream held-autoplay bridging during HQ probe", () => {
 				},
 				currentResolution,
 			);
+			await vi.advanceTimersByTimeAsync(1500);
+			const result = await pending;
 
 			expect(result.type).toBe("autoplay");
 			expect(result.m3u8).toBe(freshAutoplayPlaylist);
 			expect(Date.now() - startedAt).toBeLessThan(1600);
 			expect(info._BackupSearchPromise).not.toBeNull();
+			await vi.advanceTimersByTimeAsync(200);
 			await info._BackupSearchPromise;
 			expect(info._BackupSearchPromise).toBeNull();
 			expect(tokenCalls).toEqual(["embed"]);
 		} finally {
+			vi.useRealTimers();
 			state.BackupPlayerTypes = previousTypes;
 			state.DisableAutoplayBackup = previousDisable;
 			if (previousGetToken === undefined) {

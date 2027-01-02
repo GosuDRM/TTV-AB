@@ -555,6 +555,11 @@ describe("a player that loads its playlists from the page", () => {
 		expect(after.map((list) => list.at(-1))).toEqual(
 			after.map(() => expect.stringContaining("/backup/")),
 		);
+		const masters = page.workers[1].received
+			.filter(({ key }) => key === "ServePagePlaylist")
+			.map(({ value }) => (value as { master?: unknown }).master);
+		expect(masters[0]).toMatchObject({ url: masterUrl });
+		expect(masters.slice(1)).toEqual(after.slice(1).map(() => undefined));
 		expect(
 			page.workerFetch.mock.calls.filter(([url]) => url === masterUrl),
 		).toHaveLength(1);

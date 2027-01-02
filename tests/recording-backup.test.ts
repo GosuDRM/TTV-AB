@@ -1228,6 +1228,9 @@ describe("recording that continues the interrupted stream", () => {
 		f.context.PerformanceObserver = class {
 			static supportedEntryTypes = ["resource"];
 			observe() {}
+			takeRecords() {
+				return [];
+			}
 		};
 		const finish = (request: { startedAt: number }, sequence: number) =>
 			f.context._noteSegmentLoads([

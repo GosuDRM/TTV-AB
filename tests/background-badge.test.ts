@@ -1011,6 +1011,66 @@ describe("channel stats schema and watch-time persistence", () => {
 		expect(entry.watchSeconds).toBe(105);
 	});
 
+	it("counts overlapping watch times from several tabs once", async () => {
+		const end = Date.now() - 60_000;
+		const interval = (fromSeconds: number, toSeconds: number) => [
+			end - fromSeconds * 1000,
+			end - toSeconds * 1000,
+		];
+		await persist()({
+			flushId: "flush:test:watch-0006",
+			adsDelta: 0,
+			watchDeltas: { somestreamer: 400 },
+			watchIntervals: {
+				somestreamer: [
+					interval(40, 10),
+					interval(100, 40),
+					interval(90, 80),
+					interval(70, 30),
+				],
+			},
+		});
+		expect(getStoredStats().channels.somestreamer.watchSeconds).toBe(90);
+	});
+
+	it("drops days that do not exist or lie far ahead and times from a wrong clock", () => {
+		const day = (offsetDays: number) =>
+			(g.getDateKey as (date: Date) => string)(
+				new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000),
+			);
+		const daily = Object.fromEntries(
+			[
+				day(0),
+				"2026-02-28",
+				"2026-02-30",
+				"2026-00-10",
+				"2026-13-01",
+				"2026-04-31",
+				day(30),
+			].map((key) => [key, { ads: 1 }]),
+		);
+		expect(
+			Object.keys(
+				(g.normalizeDailyStatsMap as (value: unknown) => object)(daily),
+			).sort(),
+		).toEqual(["2026-02-28", day(0)].sort());
+
+		const seen = Date.now() - 1000;
+		const entry = (
+			g.normalizeChannelsMap as (
+				value: unknown,
+			) => Record<string, Record<string, number>>
+		)({
+			somestreamer: {
+				ads: 1,
+				firstSeen: seen,
+				lastSeen: seen + 10 * 24 * 60 * 60 * 1000,
+				lastActive: seen + 10 * 24 * 60 * 60 * 1000,
+			},
+		}).somestreamer;
+		expect(entry).toMatchObject({ firstSeen: seen, lastSeen: 0 });
+	});
+
 	it("caps a single watch delta at two hours", async () => {
 		await persist()({
 			flushId: "flush:test:watch-0004",

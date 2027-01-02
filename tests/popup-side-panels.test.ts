@@ -10,6 +10,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { element, loadPopupScripts, mountPopup, settle } from "./helpers/popup";
 import { loadModule } from "./helpers/runtime";
 
 const g = globalThis as Record<string, unknown>;
@@ -27,20 +28,6 @@ let storageListeners: Array<(changes: StorageChanges, area: string) => void> =
 let runtimeMessages: Record<string, unknown>[] = [];
 let activeTab: { id?: number; url?: string } | null = null;
 let reloadTab: ReturnType<typeof vi.fn>;
-
-function loadScript(path: string, globalName: string | null = null) {
-	let source = readFileSync(resolve(__dirname, path), "utf8").replace(
-		/^"use strict";\s*/m,
-		"",
-	);
-	if (globalName) {
-		source = source.replace(
-			new RegExp(`^const ${globalName}\\s*=`, "m"),
-			`globalThis.${globalName} =`,
-		);
-	}
-	new Function("globalThis", source)(globalThis);
-}
 
 function loadAllowedChannelHelpers() {
 	const javascript = transpileModule(
@@ -72,28 +59,6 @@ function loadAllowedChannelHelpers() {
 		_normalizeAllowedChannels: (value: unknown) => string[];
 		_parseAllowedChannelInput: (value: unknown) => ParsedInput;
 	};
-}
-
-function mountPopup() {
-	const html = readFileSync(
-		resolve(__dirname, "../src/popup/popup.html"),
-		"utf8",
-	);
-	const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/)?.[1] || "";
-	document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/g, "");
-	document.dispatchEvent(new Event("DOMContentLoaded"));
-}
-
-async function settle() {
-	for (let i = 0; i < 4; i++) {
-		await new Promise((resolveTimer) => setTimeout(resolveTimer, 0));
-	}
-}
-
-function element<T extends HTMLElement = HTMLElement>(id: string) {
-	const found = document.getElementById(id);
-	if (!found) throw new Error(`Missing #${id}`);
-	return found as T;
 }
 
 function emitStorageChange(changes: StorageChanges) {
@@ -193,8 +158,7 @@ describe("allowed channel input", () => {
 
 describe("popup side panels", () => {
 	beforeAll(() => {
-		loadScript("../dist/src/popup/translations.js", "TRANSLATIONS");
-		loadScript("../dist/src/popup/popup.js");
+		loadPopupScripts();
 	});
 
 	beforeEach(() => {
@@ -981,6 +945,26 @@ describe("popup side panels", () => {
 			element("allowedChannelList").querySelector(".allowed-list-tag")
 				?.textContent,
 		).toBe("watching");
+	});
+
+	it("says when the list is full instead of sending another channel", async () => {
+		storageData.ttvAdsAllowedChannels = Array.from(
+			{ length: 500 },
+			(_, index) => `channel_${index}`,
+		);
+		mountPopup();
+		await settle();
+		const input = element<HTMLInputElement>("allowedAddInput");
+		input.value = "one_more";
+		element("allowedAddForm").dispatchEvent(
+			new Event("submit", { cancelable: true }),
+		);
+		await settle();
+		expect(element("allowedAddError").textContent).toBe(
+			"The list is full (500 channels).",
+		);
+		expect(input.value).toBe("one_more");
+		expect(runtimeMessages).toEqual([]);
 	});
 
 	it("removes a channel with undo and keeps focus in the list", async () => {

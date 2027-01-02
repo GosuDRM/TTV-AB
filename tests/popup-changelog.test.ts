@@ -9,6 +9,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { element, loadPopupScripts, mountPopup, settle } from "./helpers/popup";
 
 const g = globalThis as Record<string, unknown>;
 const CHANGELOG_URL =
@@ -16,43 +17,6 @@ const CHANGELOG_URL =
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let storageData: Record<string, unknown> = {};
-
-function loadScript(path: string, globalName: string | null = null) {
-	let source = readFileSync(resolve(__dirname, path), "utf8").replace(
-		/^"use strict";\s*/m,
-		"",
-	);
-	if (globalName) {
-		source = source.replace(
-			new RegExp(`^const ${globalName}\\s*=`, "m"),
-			`globalThis.${globalName} =`,
-		);
-	}
-	new Function("globalThis", source)(globalThis);
-}
-
-async function settle() {
-	for (let i = 0; i < 4; i++) {
-		await new Promise((resolveTimer) => setTimeout(resolveTimer, 0));
-	}
-}
-
-async function mountPopup() {
-	const html = readFileSync(
-		resolve(__dirname, "../src/popup/popup.html"),
-		"utf8",
-	);
-	const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/)?.[1] || "";
-	document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/g, "");
-	document.dispatchEvent(new Event("DOMContentLoaded"));
-	await settle();
-}
-
-function element<T extends HTMLElement = HTMLElement>(id: string) {
-	const found = document.getElementById(id);
-	if (!found) throw new Error(`Missing #${id}`);
-	return found as T;
-}
 
 function texts(selector: string) {
 	return Array.from(
@@ -78,8 +42,7 @@ async function openWindow(opener = "whatsNewButton") {
 }
 
 beforeAll(() => {
-	loadScript("../dist/src/popup/translations.js", "TRANSLATIONS");
-	loadScript("../dist/src/popup/popup.js");
+	loadPopupScripts();
 });
 
 beforeEach(() => {
@@ -133,7 +96,8 @@ afterEach(() => {
 describe("What's new window", () => {
 	it("asks GitHub for the changelog only when opened, and once", async () => {
 		respond(changelog(3));
-		await mountPopup();
+		mountPopup();
+		await settle();
 		expect(fetchMock).not.toHaveBeenCalled();
 
 		element("whatsNewButton").click();
@@ -161,7 +125,8 @@ describe("What's new window", () => {
 				answer = resolveResponse;
 			}),
 		);
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		element("changelogClose").click();
 		await openWindow();
@@ -193,7 +158,8 @@ Changed
 
 - **Undated** - No date here.
 `);
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		expect(texts(".changelog-section")).toEqual(["Fixed", "Added", "Changed"]);
 		expect(texts("strong")).toEqual([
@@ -214,7 +180,8 @@ Changed
 	it("marks the installed version and follows the chosen language", async () => {
 		storageData.ttvLanguage = "de";
 		respond(changelog(3));
-		await mountPopup();
+		mountPopup();
+		await settle();
 		const german = (g.TRANSLATIONS as Record<string, Record<string, string>>)
 			.de;
 		expect(element("whatsNewButton").textContent?.trim()).toBe(german.whatsNew);
@@ -231,7 +198,8 @@ Changed
 
 	it("adds older releases without another request", async () => {
 		respond(changelog(12));
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		const older = element<HTMLButtonElement>("changelogOlder");
 		expect(texts("h3")).toHaveLength(5);
@@ -258,7 +226,8 @@ Changed
 		],
 	])("offers another try after %s", async (_name, fail) => {
 		fail();
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		expect(element("changelogStatusText").textContent).toBe(
 			"Could not load the changes.",
@@ -283,7 +252,8 @@ Changed
 					signal.addEventListener("abort", () => reject(new Error("aborted")));
 				}),
 		);
-		await mountPopup();
+		mountPopup();
+		await settle();
 		vi.useFakeTimers();
 		element("whatsNewButton").click();
 		await vi.advanceTimersByTimeAsync(14_999);
@@ -301,7 +271,8 @@ Changed
 		["a click beside it", () => element("changelogOverlay").click()],
 	])("returns to what opened it after %s", async (_name, close) => {
 		respond(changelog(1));
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		expect(document.activeElement).toBe(element("changelogClose"));
 		element("changelogList").click();
@@ -320,7 +291,8 @@ Changed
 
 	it("keeps the Tab key inside the window", async () => {
 		respond(changelog(6));
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		const press = (shiftKey: boolean) =>
 			document.activeElement?.dispatchEvent(
@@ -334,7 +306,8 @@ Changed
 
 	it("opens the full list on GitHub", async () => {
 		respond("", 500);
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		element("changelogGithub").click();
 		const { create } = (g.chrome as { tabs: { create: unknown } }).tabs;
@@ -346,7 +319,8 @@ Changed
 	it("opens in Turbo Mode", async () => {
 		storageData.ttvTurboMode = true;
 		respond(changelog(1));
-		await mountPopup();
+		mountPopup();
+		await settle();
 		expect(element("whatsNewButton").closest("[inert]")).toBeNull();
 		await openWindow();
 		expect(texts("h3")).toEqual(["1.0.0"]);
@@ -360,7 +334,8 @@ describe("the extension's own changelog", () => {
 			"utf8",
 		);
 		respond(source);
-		await mountPopup();
+		mountPopup();
+		await settle();
 		await openWindow();
 		while (!element("changelogOlder").hidden) element("changelogOlder").click();
 		const releases = Array.from(

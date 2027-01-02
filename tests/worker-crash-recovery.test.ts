@@ -454,6 +454,20 @@ describe("refresh recovery for a player created before interception", () => {
 		expect(notice()).not.toBeNull();
 	});
 
+	it("waits five seconds before it says anything, and says it once", () => {
+		const showNotice = vi.spyOn(g, "_showWorkerRecoveryNotice");
+		check();
+		vi.advanceTimersByTime(4999);
+		check();
+		expect(notice()).toBeNull();
+		vi.advanceTimersByTime(1);
+		check();
+		expect(notice()).not.toBeNull();
+		vi.advanceTimersByTime(5000);
+		check();
+		expect(showNotice).toHaveBeenCalledOnce();
+	});
+
 	it("requires stable evidence from the actual unhooked player and an explicit refresh click", () => {
 		g._S = { workers: [{ __TTVABGeneration: 9 }] };
 		show();

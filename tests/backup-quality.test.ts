@@ -357,7 +357,7 @@ it.each([
 		expected: 160,
 	},
 ])(
-	"serves a compatible backup at or above 360p when available in $options with fallback disabled=$disabled",
+	"serves a compatible backup at or above 360p when available in $options (failing: $failed) with fallback disabled=$disabled",
 	async ({ disabled, options, expected, failed = [] }) => {
 		const codec = "avc1.640033";
 		const { context, info, state, fetch } = setup(codec);
@@ -678,11 +678,7 @@ function setupEmergencyBridge(roll = "preroll") {
 	const fetch = vi.fn(async (input: string, options?: RequestInit) => {
 		const url = new URL(String(input));
 		if (url.pathname.endsWith(".ts")) return new Response("");
-		if (isRecordingLookup(options)) {
-			if (!(info._LivePlaylistTimeline?.lastEndTime > 0))
-				maxInFlight = Math.max(maxInFlight, inFlight + 1);
-			return notRecordingResponse();
-		}
+		if (isRecordingLookup(options)) return notRecordingResponse();
 		requests.push(String(input));
 		maxInFlight = Math.max(maxInFlight, ++inFlight);
 		const isPlaylist = url.hostname !== "gql.twitch.tv";

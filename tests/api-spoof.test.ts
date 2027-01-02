@@ -120,6 +120,22 @@ describe("_recordAdDurations", () => {
 		);
 	});
 
+	it("names the kind of break and the place of each measured ad", () => {
+		const messages: Array<{ measurements?: unknown }> = [];
+		g._postWorkerBridgeMessage = (_target: unknown, message: object) =>
+			messages.push(message);
+		record()(
+			["#EXTM3U", adRange(0), adRangeNoPodLength(1)].join("\n"),
+			makeInfo(),
+		);
+		expect(messages.map(({ measurements }) => measurements)).toEqual([
+			[
+				expect.objectContaining({ position: "0", roll: "preroll" }),
+				expect.objectContaining({ position: "1", roll: "midroll" }),
+			],
+		]);
+	});
+
 	it("uses the Twitch duration fallback and reports each creative once per cycle", () => {
 		const messages: Array<Record<string, unknown>> = [];
 		g._postWorkerBridgeMessage = (
@@ -729,6 +745,41 @@ describe("_notifyAdComplete", () => {
 			null,
 		]);
 	});
+
+	it.each([
+		["every ad of the pod is listed with its length", {}, true],
+		["an ad has no length", { duration: 0 }, false],
+		["an ad belongs to another kind of break", { roll: "PREROLL" }, false],
+		["an ad counts another number of ads", { length: 4 }, false],
+		["an ad names another total", { filled: 60 }, false],
+	])(
+		"estimates the end of a running pod only from matching ads (%s)",
+		async (_label, change, isEstimated) => {
+			const startsAt = Date.parse("2026-12-18T06:26:34.000Z");
+			const ad = (position: number, overrides = {}) => {
+				const { duration, roll, length, filled } = {
+					duration: 15,
+					roll: "MIDROLL",
+					length: 3,
+					filled: 45,
+					...overrides,
+				};
+				return `#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",ID="ad-${position}",START-DATE="${new Date(startsAt + position * 15000).toISOString()}",DURATION=${duration},X-TV-TWITCH-AD-POD-POSITION="${position}",X-TV-TWITCH-AD-POD-LENGTH="${length}",X-TV-TWITCH-AD-POD-FILLED-DURATION="${filled}",X-TV-TWITCH-AD-ROLL-TYPE="${roll}"`;
+			};
+			const attributes = [ad(0), ad(1, change)].map((line) =>
+				T<(text: string) => Record<string, string>>("_parseAttrs")(
+					line.slice("#EXT-X-DATERANGE:".length),
+				),
+			);
+			expect(
+				T<(ads: unknown[]) => object>("_getLatestAdTiming")(attributes),
+			).toEqual({
+				startsAt: startsAt + 15000,
+				podEndsAt: 0,
+				...(isEstimated ? { estimatedPodEndsAt: startsAt + 45000 } : {}),
+			});
+		},
+	);
 
 	it.each([true, false])(
 		"reports the ad with the viewer's own session, signed in=%s",
@@ -2446,9 +2497,15 @@ describe("_getToken (exhausted-failure sentinel)", () => {
 			throw err;
 		};
 
-		const res = await getToken("somechannel", "site", timeoutFetch);
-		expect(attempts).toBe(3);
-		expect(res.status).toBe(0);
+		vi.useFakeTimers();
+		try {
+			const pending = getToken("somechannel", "site", timeoutFetch);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect((await pending).status).toBe(0);
+			expect(attempts).toBe(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reports the attempts actually made and keeps routine token traffic out of the console", async () => {
@@ -2924,6 +2981,44 @@ describe("ad completion pod accounting", () => {
 		expect(events[0]).toMatchObject({
 			event: "video_ad_impression",
 			position: 0,
+		});
+	});
+
+	it.each([
+		["starts over for new ads after a finished pod", "live:testchannel", true],
+		["ignores a finished pod of another stream", "live:otherchannel", false],
+	])("%s", async (_label, finishedMediaKey, startsOver) => {
+		captureEvents();
+		const ad = (id: string, seconds: number) =>
+			`#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",ID="${id}",START-DATE="${new Date(seconds * 1000).toISOString()}",DURATION=15,X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"`;
+		const occurrence = T<(attr: object) => string>("_adPodOccurrence")(
+			T<(text: string) => object>("_parseAttrs")(
+				ad("old-ad", 100).slice("#EXT-X-DATERANGE:".length),
+			),
+		);
+		Object.assign(g.__TTVAB_STATE__ as object, {
+			PageMediaKey: "live:testchannel",
+			PagePlaybackContextGeneration: 2,
+		});
+		const finished: Record<string, unknown> = {
+			mediaKey: finishedMediaKey,
+			cycleStartedAt: 5000,
+			pageGeneration: 2,
+			occurrences: new Map([["old-ad", occurrence]]),
+			superseded: false,
+		};
+		const info: Record<string, unknown> = makeInfo({
+			_AdReentryStartedAt: 6000,
+			_CompletedAdPod: finished,
+		});
+		const old = ad("old-ad", 100);
+		await notify()(["#EXTM3U", old].join("\n"), info);
+		expect(finished.superseded).toBe(false);
+		await notify()(["#EXTM3U", old, ad("new-ad", 130)].join("\n"), info);
+		expect(finished.superseded).toBe(startsOver);
+		expect(info.CurrentAdPod).toMatchObject({
+			adIds: new Set(["new-ad"]),
+			hasEarlierPod: !startsOver,
 		});
 	});
 

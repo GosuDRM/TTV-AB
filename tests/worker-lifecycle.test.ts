@@ -458,6 +458,7 @@ function startHarnessWorkerRuntime(
 		AbortSignal,
 		DOMException,
 		crypto: globalThis.crypto,
+		navigator: { languages: ["en-US"], language: "en-US" },
 		setTimeout,
 		clearTimeout,
 		setInterval,
@@ -947,7 +948,6 @@ describe("rapid channel revisit ownership", () => {
 		});
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
-			runtime.scope.navigator = { languages: ["en-US"] };
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as {
 				StreamInfos: Record<
@@ -12969,7 +12969,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				Object.assign(runtime.scope.__TTVAB_STATE__ as object, {
 					PageMediaKey: "live:testchannel",
@@ -13110,6 +13109,7 @@ describe("injected worker ad playlist validation", () => {
 				}
 				expect(output).toContain("https://edge.example/live-");
 				expect(reachesPlayer(1, "play")).toBe(true);
+				expect(reachesPlayer(1, "play")).toBe(true);
 				expect(released).toEqual(
 					pagePolls ? [] : [{ id: 1, funcName: "setVisible", args: [true] }],
 				);
@@ -13213,7 +13213,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -13355,7 +13354,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -13525,7 +13523,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -13698,7 +13695,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, raw);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -13825,7 +13821,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, raw);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -13949,7 +13944,6 @@ describe("injected worker ad playlist validation", () => {
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			Object.assign(runtime.scope.__TTVAB_STATE__ as Record<string, unknown>, {
 				PageMediaKey: "live:testchannel",
@@ -14060,7 +14054,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -14189,7 +14182,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -14334,7 +14326,6 @@ describe("injected worker ad playlist validation", () => {
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, fetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			Object.assign(state, {
@@ -14511,7 +14502,6 @@ describe("injected worker ad playlist validation", () => {
 		);
 		const runtime = startHarnessWorkerRuntime(harness.worker, fetch);
 		runtime.scope.Date = Date;
-		runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 		runtime.deliverBootstrap();
 		const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 		Object.assign(state, {
@@ -15525,7 +15515,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -15698,7 +15687,6 @@ describe("injected worker ad playlist validation", () => {
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			Object.assign(state, {
@@ -15823,7 +15811,6 @@ describe("injected worker ad playlist validation", () => {
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			Object.assign(state, {
@@ -16356,7 +16343,6 @@ describe("injected worker ad playlist validation", () => {
 			try {
 				const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 				runtime.scope.Date = Date;
-				runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 				runtime.deliverBootstrap();
 				const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 				Object.assign(state, {
@@ -16548,7 +16534,6 @@ describe("injected worker ad playlist validation", () => {
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			Object.assign(state, {
@@ -16722,7 +16707,6 @@ describe("injected worker ad playlist validation", () => {
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, nativeFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			Object.assign(state, {
@@ -17103,6 +17087,10 @@ describe("clean-playback reduced master recovery", () => {
 
 	it("keeps a picture-by-picture player on its own clean stream without touching the main catalog", async () => {
 		const session = await setup();
+		const playlistRequests = () =>
+			session.rawFetch.mock.calls.filter(
+				([input]) => new URL(String(input)).hostname !== "gql.twitch.tv",
+			).length;
 		try {
 			const postMessage = session.runtime.scope.postMessage as ReturnType<
 				typeof vi.fn
@@ -17117,13 +17105,13 @@ describe("clean-playback reduced master recovery", () => {
 			expect(await (await session.fetch(pictureByPictureUrl)).text()).toBe(
 				session.lowMaster,
 			);
-			expect(session.rawFetch).toHaveBeenCalledTimes(1);
+			expect(playlistRequests()).toBe(1);
 			const clean = playlist(700);
 			session.control.pictureByPictureMedia = clean;
 			expect(await (await session.fetch(pictureByPictureMediaUrl)).text()).toBe(
 				clean,
 			);
-			expect(session.rawFetch).toHaveBeenCalledTimes(2);
+			expect(playlistRequests()).toBe(2);
 			expect({
 				master: session.info.EncodingsM3U8,
 				masterUrl: session.info.UsherBaseUrl,
@@ -19152,10 +19140,10 @@ describe("worker mixed-codec master selection", () => {
 				PageMediaKey: "live:visitedchannel",
 				PagePlaybackContextGeneration: 7,
 				IsAdStrippingEnabled: true,
-				IsAdSpoofingEnabled: false,
+				DisableAdSpoofing: true,
 			});
 			g.fetch = rawFetch;
-			g._findBackupStream = vi.fn(async () => null);
+			g._findBackupStream = vi.fn(async () => ({ type: null, m3u8: null }));
 			g._postWorkerBridgeMessage = vi.fn();
 
 			try {
@@ -22349,59 +22337,122 @@ describe("worker watchdog visibility awareness", () => {
 	});
 });
 
-describe("bridge re-handshake on content-script announce", () => {
-	function announceEvent() {
+describe("bridge handshake", () => {
+	let restoreGlobals: () => void;
+	let listeners: Mock;
+	let requests: string[];
+
+	function emit(
+		type: string,
+		{
+			token = requests[0],
+			source = window as unknown,
+			ports = [] as unknown[],
+		} = {},
+	) {
 		const event = new MessageEvent("message", {
-			data: { type: "ttvab-bridge-announce" },
+			data: { type, detail: { token } },
 		});
-		Object.defineProperty(event, "source", { value: window });
-		return event;
+		Object.defineProperties(event, {
+			source: { value: source },
+			ports: { value: ports },
+		});
+		window.dispatchEvent(event);
 	}
 
-	async function flushAsync(ms = 60) {
-		await new Promise((resolve) => setTimeout(resolve, ms));
-	}
+	beforeEach(() => {
+		vi.useFakeTimers({ now: 1_000_000 });
+		restoreGlobals = snapshotGlobals([
+			"_bridgePort",
+			"_bridgePortAttachedAt",
+			"_bridgePortHandshakeBound",
+			"_bridgeTokenRequestCount",
+			"_bridgeTokenRequestTimer",
+		]);
+		Object.assign(g, {
+			_bridgePort: null,
+			_bridgePortAttachedAt: 0,
+			_bridgePortHandshakeBound: false,
+			_bridgeTokenRequestCount: 0,
+			_bridgeTokenRequestTimer: null,
+		});
+		requests = [];
+		vi.spyOn(window, "postMessage").mockImplementation(((message: {
+			type?: string;
+			detail?: { token?: string };
+		}) => {
+			if (message?.type === "ttvab-bridge-token-request")
+				requests.push(String(message.detail?.token));
+		}) as typeof window.postMessage);
+		listeners = vi.spyOn(window, "addEventListener") as unknown as Mock;
+		T<() => void>("_bindBridgePortHandshake")();
+	});
 
-	it("re-broadcasts the session token for a stale port, but not for a fresh one", async () => {
-		const bindHandshake = T<() => void>("_bindBridgePortHandshake");
-		const attachBridgePort =
-			T<(port: unknown, sessionToken?: string | null) => boolean>(
-				"_attachBridgePort",
-			);
-		const getToken = T<() => string>("_getBridgeSessionToken");
-		const nowSpy = vi.spyOn(Date, "now");
+	afterEach(() => {
+		for (const [type, listener, options] of listeners.mock.calls)
+			window.removeEventListener(type, listener, options);
+		vi.restoreAllMocks();
+		vi.clearAllTimers();
+		vi.useRealTimers();
+		restoreGlobals();
+	});
 
-		nowSpy.mockReturnValue(1000000);
-		bindHandshake();
-		const token = getToken();
-		expect(attachBridgePort(makeBridgePort(), token)).toBe(true);
-		await flushAsync();
+	it("keeps asking with the same token until the bridge answers", () => {
+		expect(requests).toHaveLength(1);
+		vi.advanceTimersByTime(19 * 75);
+		expect(requests).toHaveLength(20);
+		vi.advanceTimersByTime(75);
+		expect(requests).toHaveLength(21);
+		vi.advanceTimersByTime(29_999);
+		expect(requests).toHaveLength(21);
+		vi.advanceTimersByTime(1);
+		expect(requests).toHaveLength(22);
+		expect(new Set(requests).size).toBe(1);
+		const port = makeBridgePort();
+		emit("ttvab-bridge-port-init", { ports: [port] });
+		expect(g._bridgePort).toBe(port);
+		expect(port.started).toBe(true);
+		expect(port.messages).toContainEqual({
+			type: "ttvab-bridge-ready",
+			detail: { token: requests[0] },
+		});
+		vi.advanceTimersByTime(120_000);
+		expect(requests).toHaveLength(22);
+	});
 
-		const requests: Array<{ detail?: { token?: string } }> = [];
-		const recordRequests = (event: MessageEvent) => {
-			const data = event.data as {
-				type?: string;
-				detail?: { token?: string };
-			};
-			if (data?.type === "ttvab-bridge-token-request") {
-				requests.push(data);
-			}
-		};
-		window.addEventListener("message", recordRequests);
+	it.each([
+		["another window", { source: null }],
+		["a wrong token", { token: "0123456789abcdef" }],
+		["a short token", { token: "short" }],
+		["no port", { ports: [] }],
+		["two ports", { ports: [makeBridgePort(), makeBridgePort()] }],
+	])("takes no connection from %s", (_label, change) => {
+		emit("ttvab-bridge-port-init", { ports: [makeBridgePort()], ...change });
+		expect(g._bridgePort).toBeNull();
+		vi.advanceTimersByTime(75);
+		expect(requests).toHaveLength(2);
+	});
 
-		window.dispatchEvent(announceEvent());
-		await flushAsync();
-		expect(requests).toHaveLength(0);
-
-		nowSpy.mockReturnValue(1005000);
-		window.dispatchEvent(announceEvent());
-		await flushAsync();
-		expect(requests.length).toBeGreaterThanOrEqual(1);
-		expect(requests[0]?.detail?.token).toBe(token);
-
-		window.removeEventListener("message", recordRequests);
-		nowSpy.mockRestore();
-		await flushAsync(1100);
+	it("re-broadcasts the session token for a stale port, but not for a fresh one", () => {
+		emit("ttvab-bridge-port-init", { ports: [makeBridgePort()] });
+		const [token] = requests.splice(0);
+		vi.advanceTimersByTime(1_999);
+		emit("ttvab-bridge-announce", { token });
+		vi.advanceTimersByTime(0);
+		expect(requests).toEqual([]);
+		vi.advanceTimersByTime(3_000);
+		requests.length = 0;
+		emit("ttvab-bridge-announce", { token, source: null });
+		vi.advanceTimersByTime(2_000);
+		expect(requests).toEqual([]);
+		emit("ttvab-bridge-announce", { token });
+		vi.advanceTimersByTime(2_000);
+		expect(requests).toEqual([token, token, token]);
+		emit("ttvab-bridge-announce", { token });
+		vi.advanceTimersByTime(0);
+		emit("ttvab-bridge-port-init", { token, ports: [makeBridgePort()] });
+		vi.advanceTimersByTime(2_000);
+		expect(requests).toHaveLength(4);
 	});
 });
 
@@ -22477,6 +22528,41 @@ describe("worker command broadcast", () => {
 		} finally {
 			shared.workers = savedWorkers;
 			shared.workerRefs = savedWorkerRefs;
+		}
+	});
+
+	it("sends a stream's command to its own worker and to one that plays nothing yet", () => {
+		const shared = g._S as {
+			workers: unknown[];
+			workerRefs: WeakRef<object>[];
+		};
+		const saved = { ...shared };
+		const savedState = g.__TTVAB_STATE__;
+		const makeWorker = (channel: string | null) => ({
+			postMessage: vi.fn(),
+			__TTVABPageMediaType: channel && "live",
+			__TTVABPageChannel: channel,
+			__TTVABPageMediaKey: channel && `live:${channel}`,
+		});
+		const workers = ["testchannel", "otherchannel", null].map(makeWorker);
+		g.__TTVAB_STATE__ = {};
+		shared.workers = [...workers];
+		shared.workerRefs = [];
+		const received = (key: string) => {
+			for (const worker of workers) worker.postMessage.mockClear();
+			T<(message: unknown) => void>("_broadcastWorkers")({
+				key,
+				targetMediaKey: "live:testchannel",
+				value: { mediaKey: "live:testchannel" },
+			});
+			return workers.map((worker) => worker.postMessage.mock.calls.length);
+		};
+		try {
+			expect(received("ClearAdPodProgress")).toEqual([1, 0, 1]);
+			expect(received("ReleasePlaybackContext")).toEqual([1, 0, 0]);
+		} finally {
+			Object.assign(shared, saved);
+			g.__TTVAB_STATE__ = savedState;
 		}
 	});
 });
@@ -22591,7 +22677,6 @@ describe("ad break backup joining at the served end in the injected worker", () 
 		);
 		const runtime = startHarnessWorkerRuntime(harness.worker, fetch);
 		runtime.scope.Date = Date;
-		runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 		runtime.deliverBootstrap();
 		const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 		Object.assign(state, {
@@ -23325,11 +23410,6 @@ describe("picture-by-picture player's stream during a main-stream break", () => 
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = {
-				userAgent: "Mozilla/5.0",
-				language: "en-US",
-				languages: ["en-US"],
-			};
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			state.PageMediaKey = "live:testchannel";
@@ -23546,11 +23626,6 @@ describe("picture-by-picture player's stream while replacements do not answer", 
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, rawFetch);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = {
-				userAgent: "Mozilla/5.0",
-				language: "en-US",
-				languages: ["en-US"],
-			};
 			runtime.deliverBootstrap();
 			const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 			state.PageMediaKey = "live:testchannel";
@@ -23996,20 +24071,50 @@ describe("allowed channels in the injected worker", () => {
 				const pending = state.PendingFetchRequests as Map<string, unknown>;
 				expect(pending.has(id)).toBe(true);
 				const other = [...pending.keys()].filter((k) => k !== id);
-				expect(other.length).toBeGreaterThan(0);
+				const tokenRequests = messages()
+					.filter((m) =>
+						String(m?.value?.options?.body).includes("PlaybackAccessToken"),
+					)
+					.map((m) => m.value.id);
+				expect(tokenRequests).toHaveLength(1);
+				expect(other).toEqual(tokenRequests);
 				const command = T<(value: object) => unknown>(
 					"_createWorkerBridgeMessage",
 				);
 				runtime.deliver(
 					command({ key, value: key === "UpdateAdSpoofingState" }),
 				);
-				expect([...pending.keys()]).toEqual(
-					key === "UpdateAdSpoofingState" ? other : [],
-				);
+				expect([...pending.keys()]).toEqual(tokenRequests);
 				expect(messages()).toContainEqual({
 					key: "CancelFetchRequest",
 					value: { id },
 				});
+				rawFetch.mockClear();
+				runtime.deliver(
+					command({
+						key: "FetchResponse",
+						value: {
+							id: tokenRequests[0],
+							status: 200,
+							statusText: "OK",
+							headers: {},
+							body: JSON.stringify({
+								data: {
+									streamPlaybackAccessToken: {
+										signature: "backup",
+										value: JSON.stringify({ player_type: "site" }),
+									},
+								},
+							}),
+						},
+					}),
+				);
+				await vi.advanceTimersByTimeAsync(5);
+				expect(
+					rawFetch.mock.calls.some(([input]) =>
+						String(input).includes("sig=backup"),
+					),
+				).toBe(key === "UpdateAdSpoofingState");
 				await vi.advanceTimersByTimeAsync(8000);
 				await media;
 				expect(
@@ -24154,9 +24259,8 @@ describe("allowed channels in the injected worker", () => {
 	it.each([".M3U8", ".m3u8#live", "/index", ".m3u8"])(
 		"processes registered rendition %s",
 		async (suffix) => {
-			const { harness, state, rawFetch, workerFetch, runtime } =
+			const { harness, state, rawFetch, workerFetch } =
 				startAllowedRuntime([]);
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			try {
 				state.PageMediaKey = "live:testchannel";
 				const variant = `https://edge.example/testchannel/first/1080${suffix}`;
@@ -24231,7 +24335,6 @@ describe("allowed channels in the injected worker", () => {
 			const { harness, runtime, rawFetch, workerFetch, state } =
 				startAllowedRuntime([]);
 			const worker = harness.worker;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			try {
 				vi.spyOn(g, "_installPageSideM3U8Override").mockReturnValue(undefined);
 				const handlers = new Map<string, (value: unknown) => void>();
@@ -24306,7 +24409,6 @@ describe("allowed channels in the injected worker", () => {
 				const requests = pairs.map(async ([, vm], index) => {
 					if (offset && index)
 						await new Promise((resolve) => setTimeout(resolve, offset));
-					vm.scope.navigator = { languages: ["en-US"], language: "en-US" };
 					await (vm.scope.fetch as typeof fetch)(usher("testchannel", "first"));
 					const output = await (vm.scope.fetch as typeof fetch)(
 						"https://edge.example/testchannel/first/1080.m3u8",
@@ -24874,7 +24976,6 @@ describe("1440p ad blocking in the injected worker", () => {
 					try {
 						const vm = startHarnessWorkerRuntime(harness.worker, raw);
 						vm.scope.Date = Date;
-						vm.scope.navigator = { languages: ["en-US"], language: "en-US" };
 						vm.deliverBootstrap();
 						const state = vm.scope.__TTVAB_STATE__ as {
 							StreamInfos: Record<
@@ -25142,6 +25243,14 @@ describe("messages from the worker during a break", () => {
 			ObservedAdPodIds: new Set(["ad-1"]),
 		};
 		state().StreamInfos = { [mediaKey]: info };
+		const attempts = {
+			LastAdRecoveryReloadAt: 199000,
+			LastAdRecoveryResumeAt: 199000,
+			LastPlayerReloadAt: 199000,
+			BackupSearchForceRefreshAt: 199000,
+			_AdRecoveryConsecutiveFailures: 3,
+		};
+		Object.assign(state(), attempts);
 		holds.set("https://edge.example/native.m3u8", {});
 		expect(cycles.size).toBe(1);
 
@@ -25151,6 +25260,9 @@ describe("messages from the worker during a break", () => {
 		expect(cycles.size).toBe(0);
 		expect(holds.size).toBe(0);
 		expect(state().CurrentAdMediaKey).toBeNull();
+		expect(state()).toMatchObject(
+			Object.fromEntries(Object.keys(attempts).map((key) => [key, 0])),
+		);
 	});
 
 	it.each([
@@ -25162,6 +25274,46 @@ describe("messages from the worker during a break", () => {
 		expect(playerTask).not.toHaveBeenCalled();
 		send({ key, ...value });
 		expect(playerTask).toHaveBeenCalledOnce();
+	});
+
+	it("remembers the source being played and tells the worker once per change", () => {
+		const select = (value: string, overrides: Record<string, unknown> = {}) =>
+			send({ key: "BackupPlayerTypeSelected", value, ...overrides });
+		const pinned = () => [
+			state().PinnedBackupPlayerType,
+			state().PinnedBackupPlayerMediaKey,
+		];
+		const told = () =>
+			sentToWorker()
+				.filter(({ key }) => key === "UpdatePinnedBackupPlayerContext")
+				.map(({ value }) => (value as { type: string }).type);
+		select("autoplay");
+		select("autoplay");
+		expect(pinned()).toEqual(["autoplay", mediaKey]);
+		select("site");
+		expect(pinned()).toEqual(["site", mediaKey]);
+		select("embed", { cycleStartedAt: 180000 });
+		select("embed", otherChannel);
+		expect(pinned()).toEqual(["site", mediaKey]);
+		expect(told()).toEqual(["autoplay", "site"]);
+	});
+
+	it("forgets an ended stream only when that stream lists new video", () => {
+		const report = (ended: boolean) => send({ key: "LiveStreamStatus", ended });
+		report(true);
+		expect(state()).toMatchObject({
+			EndedLiveMediaKey: mediaKey,
+			EndedLiveAt: 200000,
+		});
+		report(false);
+		expect(state()).toMatchObject({ EndedLiveMediaKey: null, EndedLiveAt: 0 });
+		const ended = {
+			EndedLiveMediaKey: otherChannel.mediaKey,
+			EndedLiveAt: 199000,
+		};
+		Object.assign(state(), ended);
+		report(false);
+		expect(state()).toMatchObject(ended);
 	});
 
 	it("tells the worker when a decoder switch belongs to an earlier break", () => {
@@ -25182,7 +25334,16 @@ describe("messages from the worker during a break", () => {
 			}),
 		);
 		send(handoff(cycleStartedAt));
-		expect(playerTask).toHaveBeenCalledOnce();
+		expect(playerTask).toHaveBeenCalledExactlyOnceWith(
+			false,
+			true,
+			expect.objectContaining({
+				reason: "codec-handoff",
+				handoffId: handoff(cycleStartedAt).handoffId,
+				cycleStartedAt,
+				mediaKey,
+			}),
+		);
 	});
 
 	it("reports a failed Previews stream list only for an exact Previews player", () => {
@@ -25288,23 +25449,22 @@ describe("worker commands", () => {
 			...pageState,
 		});
 		harness = installWorkerMessageHarness({ preserveBlobSources: true });
-		const runtime = startHarnessWorkerRuntime(
-			harness.worker,
-			vi.fn(
-				async (input: RequestInfo | URL) =>
-					new Response(
-						String(input) === masterUrl
-							? `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="avc1.64002a,mp4a.40.2"\n${mediaUrl}`
-							: "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:400\n#EXTINF:2.000,live\nhttps://edge.example/live-400.ts",
-					),
-			),
+		const respond = vi.fn(
+			async (input: RequestInfo | URL) =>
+				new Response(
+					String(input) === masterUrl
+						? `#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="avc1.64002a,mp4a.40.2"\n${mediaUrl}`
+						: "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:400\n#EXTINF:2.000,live\nhttps://edge.example/live-400.ts",
+				),
 		);
+		const runtime = startHarnessWorkerRuntime(harness.worker, respond);
 		runtime.scope.Date = Date;
 		runtime.deliverBootstrap();
 		await (runtime.scope.fetch as typeof globalThis.fetch)(masterUrl);
 		const state = runtime.scope.__TTVAB_STATE__ as Record<string, unknown>;
 		return {
 			runtime,
+			respond,
 			state,
 			info: (state.StreamInfos as Record<string, Record<string, unknown>>)[
 				mediaKey
@@ -25471,6 +25631,27 @@ describe("worker commands", () => {
 		expect(state.PageMediaKey).toBe(other.mediaKey);
 	});
 
+	it("counts a stream as playing only when its segments really load", async () => {
+		const { runtime, respond } = await startWorker();
+		const workerFetch = runtime.scope.fetch as typeof globalThis.fetch;
+		await workerFetch(mediaUrl);
+		const observations = () =>
+			(runtime.scope.postMessage as Mock).mock.calls.filter(
+				([envelope]) => envelope.message.key === "PlaybackWorkerObserved",
+			).length;
+		const before = observations();
+		for (const [status, expected] of [
+			[404, 0],
+			[503, 0],
+			[200, 1],
+		]) {
+			await vi.advanceTimersByTimeAsync(6000);
+			respond.mockImplementationOnce(async () => new Response("", { status }));
+			await workerFetch("https://edge.example/live-400.ts");
+			expect(observations() - before).toBe(expected);
+		}
+	});
+
 	it("knows the format of a stream whose list only the page has read", async () => {
 		const url = "https://edge.example/earlier.m3u8";
 		(g._pageSideVariantCodecByUrl as Map<string, string>).set(url, "hevc");
@@ -25546,6 +25727,194 @@ describe("worker commands", () => {
 		giveUpOn(190000);
 		expect(info.IsShowingAd).toBe(false);
 		expect(state.CurrentAdMediaKey).toBeNull();
+	});
+
+	const cleared = {
+		reload: {
+			HasTriggeredPlayerReload: false,
+			PendingTriggeredPlayerReloadChannel: null,
+			PendingTriggeredPlayerReloadMediaKey: null,
+			PendingTriggeredPlayerReloadAt: 0,
+			PendingTriggeredPlayerReloadCycleStartedAt: 0,
+		},
+		resume: {
+			ShouldResumeAfterAd: false,
+			ShouldResumeAfterAdChannel: null,
+			ShouldResumeAfterAdMediaKey: null,
+			ShouldResumeAfterAdUntil: 0,
+		},
+		page: {
+			PageMediaType: null,
+			PageChannel: null,
+			PageVodID: null,
+			PageMediaKey: null,
+		},
+		ad: {
+			CurrentAdChannel: null,
+			CurrentAdMediaKey: null,
+			PinnedBackupPlayerType: null,
+			PinnedBackupPlayerChannel: null,
+			PinnedBackupPlayerMediaKey: null,
+			ActiveCodecHandoffId: null,
+			ActiveCodecHandoffChannel: null,
+			ActiveCodecHandoffMediaKey: null,
+			LastAdEndedAt: 0,
+			LastAdEndedChannel: null,
+			LastAdEndedMediaKey: null,
+			LastAdEndedCycleStartedAt: 0,
+		},
+	};
+	const stateOf = (channel: string) => {
+		const key = `live:${channel}`;
+		return {
+			HasTriggeredPlayerReload: true,
+			PendingTriggeredPlayerReloadChannel: channel,
+			PendingTriggeredPlayerReloadMediaKey: key,
+			PendingTriggeredPlayerReloadAt: 199000,
+			PendingTriggeredPlayerReloadCycleStartedAt: 190000,
+			ShouldResumeAfterAd: true,
+			ShouldResumeAfterAdChannel: channel,
+			ShouldResumeAfterAdMediaKey: key,
+			ShouldResumeAfterAdUntil: 210000,
+			PageMediaType: "live",
+			PageChannel: channel,
+			PageVodID: null,
+			PageMediaKey: key,
+			CurrentAdChannel: channel,
+			CurrentAdMediaKey: key,
+			PinnedBackupPlayerType: "site",
+			PinnedBackupPlayerChannel: channel,
+			PinnedBackupPlayerMediaKey: key,
+			ActiveCodecHandoffId: `${key}:190000:199000:1:abc`,
+			ActiveCodecHandoffChannel: channel,
+			ActiveCodecHandoffMediaKey: key,
+			LastAdEndedAt: 180000,
+			LastAdEndedChannel: channel,
+			LastAdEndedMediaKey: key,
+			LastAdEndedCycleStartedAt: 170000,
+		};
+	};
+	async function startWithTwoStreams(owner: string) {
+		const worker = await startWorker();
+		const { state } = worker;
+		const otherKey = "live:otherchannel";
+		const other = { MediaKey: otherKey };
+		Object.assign(state, stateOf(owner), {
+			AdPodProgressByMediaKey: {
+				[mediaKey]: { cycleStartedAt: 190000, adIds: ["ad-1"] },
+				[otherKey]: { cycleStartedAt: 190000, adIds: ["ad-2"] },
+			},
+		});
+		(state.StreamInfos as Record<string, unknown>)[otherKey] = other;
+		(state.StreamInfosByUrl as Record<string, unknown>)[
+			"https://edge.example/other.m3u8"
+		] = other;
+		return {
+			...worker,
+			known: () => ({
+				streams: Object.keys(state.StreamInfos as object),
+				urls: [
+					...new Set(
+						Object.values(
+							state.StreamInfosByUrl as Record<string, { MediaKey: string }>,
+						).map((stream) => stream.MediaKey),
+					),
+				],
+				progress: Object.keys(state.AdPodProgressByMediaKey as object),
+			}),
+			both: {
+				streams: [mediaKey, otherKey],
+				urls: [mediaKey, otherKey],
+				progress: [mediaKey, otherKey],
+			},
+			onlyOther: {
+				streams: [otherKey],
+				urls: [otherKey],
+				progress: [otherKey],
+			},
+		};
+	}
+
+	it.each(["testchannel", "otherchannel"])(
+		"forgets a stream that was left and keeps the other one while %s plays",
+		async (owner) => {
+			const { state, send, known, both, onlyOther } =
+				await startWithTwoStreams(owner);
+			const generation = Number(state.PagePlaybackContextGeneration) || 0;
+			expect(known()).toEqual(both);
+			send("ReleasePlaybackContext", {
+				mediaType: "live",
+				channelName: "testchannel",
+				mediaKey,
+			});
+			expect(known()).toEqual(onlyOther);
+			expect(state.PagePlaybackContextGeneration).toBe(generation + 1);
+			expect(state).toMatchObject(
+				owner === "testchannel"
+					? {
+							...cleared.reload,
+							...cleared.resume,
+							...cleared.page,
+							...cleared.ad,
+						}
+					: stateOf(owner),
+			);
+		},
+	);
+
+	it("starts over after a page change, but not for the stream that plays on", async () => {
+		const { state, send, known, both, onlyOther } =
+			await startWithTwoStreams("testchannel");
+		const before = stateOf("testchannel");
+		const page = {
+			PageMediaType: "live",
+			PageChannel: "testchannel",
+			PageMediaKey: mediaKey,
+		};
+		send("ResetPlaybackRecoveryState", {
+			preservedMediaKey: mediaKey,
+			previousMediaKey: mediaKey,
+			clearAdContext: true,
+		});
+		expect(state).toMatchObject(before);
+		expect(known()).toEqual(both);
+
+		send("ResetPlaybackRecoveryState", {});
+		expect(state).toMatchObject({
+			...before,
+			...cleared.reload,
+			...cleared.resume,
+		});
+		expect(known()).toEqual(both);
+
+		Object.assign(state, before);
+		send("ResetPlaybackRecoveryState", {
+			previousMediaKey: mediaKey,
+			clearAdContext: true,
+		});
+		expect(state).toMatchObject({
+			...cleared.reload,
+			...cleared.resume,
+			...cleared.ad,
+			...page,
+		});
+		expect(known()).toEqual(onlyOther);
+	});
+
+	it.each([
+		["UpdateClientVersion", "ClientVersion"],
+		["UpdateClientSession", "ClientSession"],
+		["UpdateDeviceId", "GQLDeviceID"],
+		["UpdateClientIntegrityHeader", "ClientIntegrityHeader"],
+		["UpdateAuthorizationHeader", "AuthorizationHeader"],
+		["UpdateGQLHash", "PlaybackAccessTokenHash"],
+		["UpdatePreferredQualityGroup", "PreferredQualityGroup"],
+	])("takes the page's newest value from %s", async (key, field) => {
+		const { state, send } = await startWorker();
+		send(key, "first");
+		expect(state[field]).toBe("first");
+		send(key, "second");
+		expect(state[field]).toBe("second");
 	});
 
 	it("starts a new player session only for a reload of the break that just ended", async () => {
@@ -25748,7 +26117,6 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 		try {
 			const runtime = startHarnessWorkerRuntime(harness.worker, upstream);
 			runtime.scope.Date = Date;
-			runtime.scope.navigator = { languages: ["en-US"], language: "en-US" };
 			runtime.deliverBootstrap();
 			Object.assign(runtime.scope.__TTVAB_STATE__ as Record<string, unknown>, {
 				PageMediaKey: "live:testchannel",

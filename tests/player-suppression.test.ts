@@ -1800,6 +1800,32 @@ describe("_suppressCompetingMediaDuringAd (periodic resweep)", () => {
 		expect(suppressionState().suppressedMedia.size).toBe(1);
 	});
 
+	it("keeps the sound a competing element had through many sweeps", () => {
+		const competing = makeMedia(true).el;
+		competing.volume = 0.6;
+		for (let count = 0; count < 3; count++)
+			sweep()("testchannel", "live:testchannel");
+		expect(competing.muted).toBe(true);
+		expect(suppressionState().suppressedMedia.get(competing)).toMatchObject({
+			muted: false,
+			volume: 0.6,
+		});
+	});
+
+	it("leaves the last stream's silenced players silent when another stream has ads", () => {
+		const competing = makeMedia(true);
+		sweep()("testchannel", "live:testchannel");
+		competing.setPlaying(false);
+		Object.assign(g.__TTVAB_STATE__ as object, {
+			PageChannel: "nextchannel",
+			PageMediaKey: "live:nextchannel",
+		});
+		sweep()("nextchannel", "live:nextchannel");
+		expect(competing.el.muted).toBe(true);
+		expect(suppressionState().suppressedMedia.size).toBe(0);
+		expect(suppressionState().activeMediaKey).toBe("live:nextchannel");
+	});
+
 	it("restores a detached suppressed element only after it returns as primary", () => {
 		const competing = makeMedia(true).el;
 		expect(sweep()("testchannel", "live:testchannel")).toBe(1);
@@ -2832,6 +2858,31 @@ describe("automatic resume of media that never played", () => {
 
 		expect(player.play).toHaveBeenCalledOnce();
 		expect(paused).toBe(false);
+	});
+
+	it("starts the video itself only when Twitch's player cannot be found", () => {
+		const resume = () =>
+			T<(channel: string, mediaKey: string) => boolean>(
+				"_resumePrimaryPlaybackIfPaused",
+			)("testchannel", "live:testchannel");
+		const play = vi.spyOn(video, "play").mockResolvedValue();
+		vi.spyOn(g, "_getPrimaryMediaElement").mockReturnValue(video);
+		playedRanges = 1;
+		const content = { type: "live" };
+		const otherPlayer = {
+			...player,
+			getHTMLVideoElement: () => document.createElement("video"),
+		};
+		g._getPlayerAndState = () => ({
+			player: otherPlayer,
+			state: { props: { content } },
+		});
+		expect(resume()).toBe(false);
+		expect(play).not.toHaveBeenCalled();
+		g._getPlayerAndState = () => ({ player: null, state: null });
+		expect(resume()).toBe(true);
+		expect(play).toHaveBeenCalledOnce();
+		expect(player.play).not.toHaveBeenCalled();
 	});
 
 	it("keeps automatic resumes away from a page that has never been shown", () => {

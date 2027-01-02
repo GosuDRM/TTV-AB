@@ -3597,8 +3597,6 @@ describe("_monitorPlayerBuffering clean-live player ownership", () => {
 			PlayerBufferingDelay: 600,
 			PlayerBufferingSameStateCount: 5,
 			PlayerBufferingMinRepeatDelay: 8000,
-			PlayerBufferingPrerollCheckEnabled: false,
-			PlayerBufferingDoPlayerReload: false,
 		};
 		g._getPlayerAndState = () =>
 			currentPlayback || { player: null, state: null };

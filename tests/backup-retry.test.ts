@@ -72,7 +72,7 @@ function setup(
 	runInContext(
 		`
 		_log = () => {};
-		_fetchViaWorkerBridge = undefined;
+		_fetchViaWorkerBridge = async () => null;
 		_declareState(globalThis);
 		globalThis.state = __TTVAB_STATE__;
 		state.DisableAutoplayBackup = true;

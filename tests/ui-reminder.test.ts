@@ -408,6 +408,9 @@ describe("achievement toast order and place", () => {
 	it("shows achievements unlocked together one after another", async () => {
 		for (const id of ["block_10", "channels_5", "channels_5"]) show(id);
 		expect(shownName()).toBe("Blocker");
+		expect(toast()?.querySelector(".ach-icon")?.textContent).toMatch(
+			/\p{Extended_Pictographic}/u,
+		);
 		await vi.advanceTimersByTimeAsync(3500);
 		expect(shownName()).toBe("Explorer");
 		await vi.advanceTimersByTimeAsync(3500);
