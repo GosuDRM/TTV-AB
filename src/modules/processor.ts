@@ -5806,6 +5806,14 @@ function _getBackupQualityCap(info: Partial<TTVABStreamInfo>) {
 		: null;
 }
 
+function _hasSlowBackupDownloads(
+	info: Partial<TTVABStreamInfo>,
+	cycleStartedAt: number,
+) {
+	const pace = _BackupPaceByInfo.get(info);
+	return Boolean(pace?.cap && pace.cycleStartedAt === cycleStartedAt);
+}
+
 function _capBackupResolution(info: Partial<TTVABStreamInfo>, target) {
 	const cap = _getBackupQualityCap(info);
 	return cap && _getVariantHeight(target) > _getVariantHeight(cap)
