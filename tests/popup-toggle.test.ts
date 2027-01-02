@@ -808,16 +808,19 @@ describe("popup info dialogs", () => {
 		const animated = new Set<string>();
 		let depth = 0;
 		let inReduced = false;
+		let inFullMotion = false;
 		for (const match of css.matchAll(/([^{}]*)\{([^{}]*)\}|([^{}]*)\{|\}/g)) {
 			if (match[3] !== undefined) {
 				depth++;
 				if (match[3].includes("prefers-reduced-motion: reduce"))
 					inReduced = true;
+				if (match[3].includes("prefers-reduced-motion: no-preference"))
+					inFullMotion = true;
 				continue;
 			}
 			if (match[0] === "}") {
 				depth--;
-				if (depth === 0) inReduced = false;
+				if (depth === 0) inReduced = inFullMotion = false;
 				continue;
 			}
 			const selectors = match[1].split(",").map(normalize);
@@ -826,7 +829,11 @@ describe("popup info dialogs", () => {
 				continue;
 			if (inReduced && /animation:\s*none/.test(body))
 				for (const selector of selectors) reduced.add(selector);
-			else if (!inReduced && /animation:\s*(?!none)[\w-]/.test(body))
+			else if (
+				!inReduced &&
+				!inFullMotion &&
+				/animation:\s*(?!none)[\w-]/.test(body)
+			)
 				for (const selector of selectors) animated.add(selector);
 		}
 		expect(animated.size).toBeGreaterThan(15);

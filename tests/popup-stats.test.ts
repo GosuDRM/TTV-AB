@@ -334,6 +334,66 @@ describe("popup language", () => {
 		);
 	});
 
+	describe("when the chosen language is wider than the menu", () => {
+		const box = () => element("langBox");
+		let charWidth = 10;
+
+		beforeEach(() => {
+			charWidth = 10;
+			vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
+				function (this: HTMLElement) {
+					return this.id === "langText"
+						? (this.textContent?.length ?? 0) * charWidth
+						: 0;
+				},
+			);
+			vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+				function (this: HTMLElement) {
+					return this.className === "lang-text" ? 120 : 0;
+				},
+			);
+		});
+
+		it("scrolls as far as needed to show the whole name", async () => {
+			storageData = { ttvLanguage: "de" };
+			mountPopup();
+			await settle();
+			const name = selector().selectedOptions[0]?.textContent ?? "";
+			expect(name.length).toBeGreaterThan(0);
+			expect(name.length).toBeLessThanOrEqual(12);
+			expect(box().classList.contains("scrolling")).toBe(false);
+
+			selector().value = "auto";
+			selector().dispatchEvent(new Event("change"));
+			const long = selector().selectedOptions[0]?.textContent ?? "";
+			expect(long.length).toBeGreaterThan(12);
+			expect(element("langText").textContent).toBe(long);
+			expect(box().classList.contains("scrolling")).toBe(true);
+			expect(box().style.getPropertyValue("--lang-shift")).toBe(
+				`${120 - long.length * 10}px`,
+			);
+
+			selector().value = "de";
+			selector().dispatchEvent(new Event("change"));
+			expect(element("langText").textContent).toBe(name);
+			expect(box().classList.contains("scrolling")).toBe(false);
+		});
+
+		it("measures again when the theme changes the font", async () => {
+			charWidth = 1;
+			storageData = { ttvLanguage: "auto" };
+			mountPopup();
+			await settle();
+			expect(box().classList.contains("scrolling")).toBe(false);
+
+			charWidth = 10;
+			element("themeToggle")
+				.querySelector<HTMLElement>(".theme-dot:not(.active)")
+				?.click();
+			expect(box().classList.contains("scrolling")).toBe(true);
+		});
+	});
+
 	describe("when the popup's own copy cannot be saved", () => {
 		beforeEach(() => {
 			vi.spyOn(console, "error").mockImplementation(() => {});

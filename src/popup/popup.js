@@ -1574,6 +1574,11 @@ async function _checkStoreRelease(runtime, fetchImpl = fetch) {
 const _CHANGELOG_URL = "https://raw.githubusercontent.com/GosuDRM/TTV-AB/main/CHANGELOG.md";
 const _CHANGELOG_TIMEOUT_MS = 15000;
 const _CHANGELOG_PAGE_SIZE = 5;
+const _CHANGELOG_EMOJIS = new Map([
+    ["Added", "✨"],
+    ["Changed", "🔄"],
+    ["Fixed", "🛠️"],
+]);
 function _parseChangelog(source) {
     const releases = [];
     const plain = (text = "") => text
@@ -1889,6 +1894,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const nextAchievementBar = document.getElementById("nextAchievementBar");
     const langSelector = document.getElementById("langSelector");
     const langAutoOption = document.getElementById("langAutoOption");
+    const langBox = document.getElementById("langBox");
+    const langText = document.getElementById("langText");
     const descriptionText = document.getElementById("descriptionText");
     const versionText = document.getElementById("versionText");
     const stableBadge = document.getElementById("stableBadge");
@@ -2026,6 +2033,8 @@ document.addEventListener("DOMContentLoaded", () => {
         nextAchievementBar,
         langSelector,
         langAutoOption,
+        langBox,
+        langText,
         descriptionText,
         versionText,
         stableBadge,
@@ -2849,6 +2858,13 @@ document.addEventListener("DOMContentLoaded", () => {
         reportBugLink.title = reportLabel;
         reportBugLink.setAttribute("aria-label", reportLabel);
     }
+    function scrollLongLanguage() {
+        langText.textContent = langSelector.selectedOptions[0]?.textContent ?? "";
+        const hiddenWidth = langText.offsetWidth - (langText.parentElement?.clientWidth ?? 0);
+        langBox.classList.toggle("scrolling", hiddenWidth > 0);
+        langBox.style.setProperty("--lang-shift", `${-hiddenWidth}px`);
+        langBox.style.setProperty("--lang-time", `${2.5 + hiddenWidth / 16}s`);
+    }
     function applyTranslations(lang) {
         const t = TRANSLATIONS[lang] || TRANSLATIONS.en;
         document.documentElement.lang = String((lang || "en").replace("_", "-"));
@@ -2879,6 +2895,7 @@ document.addEventListener("DOMContentLoaded", () => {
         langSelector.setAttribute("aria-describedby", "descriptionText");
         const detectedLanguage = langSelector.querySelector(`option[value="${getAutoLanguageState().language}"]`);
         langAutoOption.textContent = `🌐 ${String(t.autoLanguage ?? "Auto")} (${detectedLanguage?.textContent?.replace(/[\u{1F1E6}-\u{1F1FF}]{2}\s*/gu, "").trim() || "English"})`;
+        scrollLongLanguage();
         const accessibleVersion = String(versionText.textContent || "")
             .replace(/^v/i, "")
             .trim();
@@ -3184,6 +3201,9 @@ document.addEventListener("DOMContentLoaded", () => {
             line.className = isEntry ? "changelog-entry" : "changelog-section";
             if (!isEntry) {
                 line.textContent = title;
+                const emoji = _CHANGELOG_EMOJIS.get(title);
+                if (emoji)
+                    line.dataset.emoji = emoji;
                 return line;
             }
             if (title) {
@@ -4066,6 +4086,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function applyTheme(theme) {
         const safeTheme = VALID_THEMES.includes(theme) ? theme : "retro";
         document.documentElement.setAttribute("data-theme", safeTheme);
+        scrollLongLanguage();
         if (!themeToggle)
             return;
         themeToggle
