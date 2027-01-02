@@ -152,6 +152,9 @@ Fixed
 ### Added
 - An entry without a title
 
+### Removed
+- An old option
+
 ## [2.0.0]
 
 Changed
@@ -161,7 +164,18 @@ Changed
 		mountPopup();
 		await settle();
 		await openWindow();
-		expect(texts(".changelog-section")).toEqual(["Fixed", "Added", "Changed"]);
+		const sections = Array.from(
+			element("changelogList").querySelectorAll<HTMLElement>(
+				".changelog-section",
+			),
+			({ textContent, dataset }) => [textContent, dataset.emoji],
+		);
+		expect(sections).toEqual([
+			["Fixed", "🛠️"],
+			["Added", "✨"],
+			["Removed", undefined],
+			["Changed", "🔄"],
+		]);
 		expect(texts("strong")).toEqual([
 			"First",
 			"<img src=x onerror=alert(1)>",
@@ -171,6 +185,7 @@ Changed
 			"FirstUses code and bold words. (#7)",
 			"<img src=x onerror=alert(1)><b>not bold</b>",
 			"An entry without a title",
+			"An old option",
 			"UndatedNo date here.",
 		]);
 		expect(element("changelogList").querySelector("img, b, a")).toBeNull();

@@ -1479,18 +1479,42 @@
             font-size: 9px;
         }
 
+        .lang-box {
+            position: relative;
+            width: 126px;
+            max-width: 50%;
+            color: #aaa;
+        }
+
+        .lang-box:hover {
+            color: #fff;
+        }
+
+        .lang-box::after {
+            content: "";
+            position: absolute;
+            top: 50%;
+            right: 9px;
+            width: 5px;
+            height: 5px;
+            border: solid currentcolor;
+            border-width: 0 1.5px 1.5px 0;
+            transform: translateY(-70%) rotate(45deg);
+            pointer-events: none;
+        }
+
         .lang-selector {
-            width: 122px;
-            max-width: 48%;
+            width: 100%;
+            appearance: none;
             background: rgba(30, 30, 50, 0.8);
             color: #aaa;
             border: 1px solid rgba(145, 70, 255, 0.3);
             border-radius: 6px;
-            padding: 4px 8px;
+            padding: 4px 18px 4px 8px;
             font-size: 10px;
             cursor: pointer;
             outline: none;
-            transition: all 0.2s ease;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
         }
 
         .lang-selector:hover {
@@ -1506,6 +1530,50 @@
         .lang-selector:focus-visible {
             outline: 2px solid rgba(145, 70, 255, 0.85);
             outline-offset: 2px;
+        }
+
+        .lang-text {
+            position: absolute;
+            inset: 0 18px 0 10px;
+            display: flex;
+            align-items: center;
+            overflow: hidden;
+            font-size: 10px;
+            white-space: nowrap;
+            pointer-events: none;
+            visibility: hidden;
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+            .lang-box.scrolling .lang-selector {
+                -webkit-text-fill-color: transparent;
+            }
+
+            .lang-box.scrolling option {
+                -webkit-text-fill-color: currentcolor;
+            }
+
+            .lang-box.scrolling .lang-text {
+                visibility: visible;
+            }
+
+            .lang-box.scrolling #langText {
+                flex: none;
+                animation: lang-scroll var(--lang-time) ease-in-out infinite alternate;
+            }
+        }
+
+        @keyframes lang-scroll {
+
+            0%,
+            25% {
+                transform: none;
+            }
+
+            75%,
+            100% {
+                transform: translateX(var(--lang-shift));
+            }
         }
 
         .footer-text {
@@ -2454,6 +2522,11 @@
             font-weight: 700;
         }
 
+        .changelog-section[data-emoji]::before {
+            content: attr(data-emoji) / "";
+            margin-right: 5px;
+        }
+
         .changelog-entry {
             margin: 0 0 9px;
             color: var(--changelog-muted);
@@ -2978,6 +3051,19 @@
             font-size: 12px;
         }
 
+        html[data-theme="retro"] .lang-box {
+            color: var(--r-text);
+        }
+
+        html[data-theme="retro"] .lang-box:hover {
+            color: #fff;
+        }
+
+        html[data-theme="retro"] .lang-text {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 12px;
+        }
+
         html[data-theme="retro"] .lang-selector:hover {
             border-color: var(--r-cyan);
             color: #fff;
@@ -3226,6 +3312,8 @@
         }
 
         .allowed-entry-subtitle {
+            margin-bottom: -3px;
+            padding-bottom: 3px;
             font-size: 11px;
             opacity: 0.75;
             overflow: hidden;
@@ -4431,7 +4519,7 @@
                 <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/>
                 <path d="M3 4.5v4h4"/>
             </svg>
-            <span data-i18n="whatsNew">What's new</span>
+            <span data-i18n="whatsNew">What's new?</span>
         </button>
         <a class="report-bug" id="reportBugLink" href="https://github.com/GosuDRM/TTV-AB/issues/new" target="_blank"
             rel="noopener noreferrer" title="Report a bug." aria-label="Report a bug.">
@@ -4528,7 +4616,7 @@
     <div class="log-dialog-overlay changelog-overlay" id="changelogOverlay" hidden>
         <div class="changelog" role="dialog" aria-modal="true" aria-labelledby="changelogTitle">
             <div class="changelog-head">
-                <div class="changelog-title" id="changelogTitle" data-i18n="whatsNew">What's new</div>
+                <div class="changelog-title" id="changelogTitle" data-i18n="whatsNew">What's new?</div>
                 <button type="button" class="side-panel-close" id="changelogClose" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
             </div>
             <div class="changelog-status" id="changelogStatus">
@@ -4581,6 +4669,7 @@
     </div>
 
     <div class="footer">
+        <div class="lang-box" id="langBox">
         <select id="langSelector" class="lang-selector" title="Language" aria-label="Language"
             aria-describedby="descriptionText">
             <option value="auto" id="langAutoOption">🌐 Auto</option>
@@ -4597,6 +4686,8 @@
             <option value="ru" lang="ru">🇷🇺 Русский</option>
             <option value="uk" lang="uk">🇺🇦 Українська</option>
         </select>
+        <span class="lang-text" aria-hidden="true"><span id="langText"></span></span>
+        </div>
         <span><a href="https://github.com/GosuDRM/TTV-AB" target="_blank" rel="noopener noreferrer" id="repoLink"
                 class="author-link footer-text" title="Open TTV AB on GitHub" aria-label="Open TTV AB on GitHub">TTV
                 AB</a><span id="footerText"> — by </span><a href="https://github.com/GosuDRM" target="_blank"
