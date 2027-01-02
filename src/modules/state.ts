@@ -1637,7 +1637,7 @@ function _declareState(scope: { __TTVAB_STATE__?: TTVABRuntimeState }) {
 		PinnedBackupStallDetectionMs: _C.PINNED_BACKUP_STALL_DETECTION_MS ?? 3000,
 		PinnedBackupStallPollMs: _C.PINNED_BACKUP_STALL_POLL_MS ?? 1500,
 		BackupSearchForceRefreshAt: 0,
-		LqHqHoldMinMs: _C.LQ_HQ_HOLD_MIN_MS ?? 8000,
+		LqHqHoldMinMs: _C.LQ_HQ_HOLD_MIN_MS ?? 6000,
 		HasTriggeredPlayerReload: false,
 		PendingTriggeredPlayerReloadChannel: null,
 		PendingTriggeredPlayerReloadMediaKey: null,

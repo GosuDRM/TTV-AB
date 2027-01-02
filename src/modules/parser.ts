@@ -970,7 +970,6 @@ function _selectReplaySegments(
 		start > 0 &&
 		totalMs < neededMs &&
 		Boolean(segments[start - 1].map) === mapped &&
-		segments[start - 1].map === segments.at(-1).map &&
 		now - segments[start - 1].seenAt < _REPLAY_MAX_AGE_MS
 	) {
 		start--;
@@ -994,7 +993,7 @@ function _takeNextReplaySegment(
 			!replay &&
 			!(
 				_WatchedStreams.has(info) &&
-				_mayReplayDuringHold(info, holdWindow, now)
+				_mayReplayDuringHold(info, holdWindow.startedAt, now)
 			)
 		)
 			return null;
@@ -1226,7 +1225,14 @@ function _createEmptyAdHoldPlaylist(
 		if (slot.discontinuity) output.push("#EXT-X-DISCONTINUITY");
 		if (index === 0) output.push("#EXT-X-KEY:METHOD=NONE");
 		if (mappedMedia) {
-			const slotMap = createHoldUrl("init.mp4", 0, replay?.map);
+			const slotMap = createHoldUrl(
+				"init.mp4",
+				replay
+					? holdWindow.firstSequence +
+							slots.findIndex((known) => known.replay?.map === replay.map)
+					: 0,
+				replay?.map,
+			);
 			if (slotMap !== map) output.push(`#EXT-X-MAP:URI="${slotMap}"`);
 			map = slotMap;
 		}

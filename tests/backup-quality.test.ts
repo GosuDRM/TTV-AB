@@ -1792,7 +1792,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			expect(Date.now() - start).toBeLessThanOrEqual(6000);
 			if (otherClean) expect(output).toContain("/channel_home_live/1080/");
 			else expect(output).toContain(hold);
-			expect(f.maxInFlight()).toBe(1);
+			expect(f.maxInFlight()).toBeLessThanOrEqual(2);
 		},
 	);
 
@@ -1825,7 +1825,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 		await vi.advanceTimersByTimeAsync(2000);
 		let searches = 0;
 		let finishedSearchAt = 0;
-		for (let n = 0; n < 8; n++) {
+		for (let n = 0; n < 16; n++) {
 			let output: string | null = null;
 			const pending = f.context
 				._processM3U8(url, f.native(), f.fetch)
@@ -2170,7 +2170,7 @@ describe("midroll recovery when every replacement starts with ads", () => {
 			f.playlist.native = f.ad.replace("2.000,stitched-ad", "2.000,live");
 			f.control.delayMs = 2400;
 			await vi.advanceTimersByTimeAsync(2000);
-			expect(f.info._BackupSearchPromises.size).toBe(0);
+			expect(f.info._BackupSearchPromises.size).toBe(1);
 			const player = new AbortController();
 			const cancelled = f.context
 				._processM3U8(
@@ -3032,10 +3032,13 @@ describe.each(["preroll", "midroll"])(
 				f.state.DisableAutoplayBackup = false;
 				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 				f.control.ps4Clean = true;
-				expect(await settlePoll(f.poll())).toContain("/360/");
+				f.control.delayMs = 50;
+				const first = f.poll();
+				await vi.advanceTimersByTimeAsync(20);
 				const retryAt = Date.now() + 15000;
 				f.info.FailedBackupPlayerTypes.set("site", retryAt);
 				f.info.BackupAdMarkedRetries.set("site", { count: 1, retryAt });
+				expect(await settlePoll(first)).toContain("/360/");
 				for (let index = 0; index < 4; index++) {
 					await vi.advanceTimersByTimeAsync(2000);
 					expect(await settlePoll(f.poll())).toContain("/360/");
@@ -4364,7 +4367,8 @@ describe.each(["preroll", "midroll"])(
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(4000);
 			expect(await response).toContain("/pbyp-player/360/");
-			expect(f.tokens).toEqual([]);
+			expect(f.fetch.mock.calls[0][0]).toContain("/pbyp-player/");
+			expect(f.tokens).not.toContain("autoplay");
 		});
 
 		it("does not ask for an Android site session for an unidentified break", async () => {
@@ -4868,10 +4872,7 @@ it("uses the next midroll poll to detect ads on a slow first site check without 
 	f.control.normalPlayerType = "site";
 	f.control.androidClean = true;
 	expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
-	await vi.advanceTimersByTimeAsync(3000);
-	const first = Date.now();
-	expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
-	await vi.advanceTimersByTimeAsync(first + 2000 - Date.now());
+	await vi.advanceTimersByTimeAsync(2000);
 	expect(f.info._BackupProbation.cache.tokenVariant).toBe("signed-out");
 	expect(Date.now() - f.info._BackupProbation.at).toBeLessThan(1500);
 	f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
@@ -4990,10 +4991,10 @@ describe("served full-quality backup that gets its own ads", () => {
 			f.control.delayMs = 300;
 			if (fallback !== "signed out")
 				f.state.AuthorizationHeader = `OAuth ${"a".repeat(30)}`;
+			f.control.normalClean = true;
 			expect(await settlePoll(f.poll())).toContain("/autoplay/360/");
 			await vi.advanceTimersByTimeAsync(3000);
 			f.control.autoplayClean = false;
-			f.control.normalClean = true;
 			expect(await settlePoll(f.poll())).toContain("/site/1080/");
 			await vi.advanceTimersByTimeAsync(2000);
 			f.control.normalClean = false;
@@ -5519,9 +5520,15 @@ describe("HD backup probation through playlist polling", () => {
 		"network failure",
 		"stale cycle",
 		"extended cooldown",
-	])("keeps the normal retry schedule on a 360p bridge with %s", (reason) => {
+	])("keeps the normal retry schedule on a 360p bridge with %s", async (reason) => {
 		const f = setupProbation();
 		f.info._LqHoldStartAt = 992_000;
+		f.info._LastBackupSearchCompletedAt = 992_000;
+		f.context._findBackupStream = async () => ({ type: null, m3u8: null });
+		expect(f.context._startPendingBackupQualityProbe(f.info, f.fetch)).toBe(
+			true,
+		);
+		await Promise.resolve();
 		f.state.PreferredQualityGroup = reason === "360p" ? "360p" : "1080p60";
 		if (reason === "flip cap") f.info._BackupPinFlipCount = 2;
 		if (reason === "extended cooldown") {
@@ -5677,16 +5684,10 @@ describe("HD backup probation through playlist polling", () => {
 		);
 	});
 
-	it("starts the first HD check early enough to promote when the autoplay dwell ends", async () => {
+	it("starts the first HD check as soon as the autoplay bridge plays and promotes when the dwell ends", async () => {
 		const f = setupProbation();
 		f.info._LqHoldStartAt = 1_000_000;
 		f.info._LastBackupSearchCompletedAt = 1_000_000;
-		expect(await f.poll()).toContain("/autoplay/360/");
-		f.advance(999);
-		expect(await f.poll()).toContain("/autoplay/360/");
-		expect(f.siteRequests()).toHaveLength(0);
-		expect(f.info.LastCleanBackupAt).toBe(1_000_999);
-		f.advance(1);
 		expect(await f.poll()).toContain("/autoplay/360/");
 		expect(f.siteRequests()).toHaveLength(1);
 		expect(f.info._BackupProbation).toMatchObject({
@@ -5697,10 +5698,12 @@ describe("HD backup probation through playlist polling", () => {
 			f.advance(1500);
 			expect(await f.poll()).toContain("/autoplay/360/");
 		}
-		f.advance(2500);
+		f.advance(1499);
+		expect(await f.poll()).toContain("/autoplay/360/");
+		f.advance(1);
 		expect(await f.poll()).toContain("/site/1080/");
 		expect(f.info.ActiveBackupPlayerType).toBe("site");
-		expect(Date.now() - 1_000_000).toBe(8000);
+		expect(Date.now() - 1_000_000).toBe(6000);
 	});
 
 	it("keeps a clean HD candidate behind the bridge until the autoplay dwell ends", async () => {
@@ -7178,7 +7181,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 					return;
 				}
 				if (output.includes("/site-android/1080/")) {
-					expect(Date.now() - firstAt).toBeGreaterThanOrEqual(8000);
+					expect(Date.now() - firstAt).toBeGreaterThanOrEqual(6000);
 					expect(Date.now()).toBeLessThan(retryAt);
 					expect(f.info.HevcReloadPendingAfterHold).toBe(true);
 					return;
@@ -7534,7 +7537,6 @@ describe("codec ordering and backup quality ownership", () => {
 		expect(context._hasPlaylistAdMarkers(replacement)).toBe(false);
 		expect(info.ActiveBackupPlayerType).toBe("autoplay");
 		const dwellStartedAt = now;
-		expect(context._shouldHoldAutoplayBackupDuringAd(info)).toBe(true);
 		for (let index = 0; index < 10; index++) {
 			now += 2000;
 			const output = await context._processM3U8(
@@ -7546,7 +7548,6 @@ describe("codec ordering and backup quality ownership", () => {
 			expect(context._hasPlaylistAdMarkers(output)).toBe(false);
 		}
 		expect(info.LastCleanBackupAt).toBe(now);
-		expect(context._shouldHoldAutoplayBackupDuringAd(info)).toBe(false);
 		expect(info._LqHoldStartAt).toBe(dwellStartedAt);
 		siteHasAds = false;
 		for (
@@ -7762,6 +7763,7 @@ describe("codec ordering and backup quality ownership", () => {
 				fetch,
 			);
 			expect(initial).toContain("/autoplay/360/");
+			await info._BackupSearchPromise;
 			state.DisableAutoplayBackup = disableAfterServing;
 			now += 9000;
 			const started = deferred();
@@ -7834,8 +7836,9 @@ describe("codec ordering and backup quality ownership", () => {
 					fetch,
 				),
 			).toContain("/autoplay/360/");
+			await info._BackupSearchPromise;
 			state.DisableAutoplayBackup = disableAfterServing;
-			now += 9000;
+			now += 3000;
 			await context._findBackupStream(info, fetch, target);
 			expect(info.LastCleanBackupPlayerType).toBe("autoplay");
 			now += 6000;

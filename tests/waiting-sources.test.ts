@@ -31,6 +31,8 @@ type Options = {
 	adsComeAfterMs?: Record<string, number>;
 	opensDuringAds?: boolean;
 	lowLatency?: boolean;
+	unanswered?: string[];
+	failingLooks?: Record<string, number[]>;
 	startsLowForMs?: number;
 };
 
@@ -214,6 +216,7 @@ function setup(options: Options = {}) {
 						},
 					});
 				const type = body.variables.playerType;
+				if (options.unanswered?.includes(type)) await wait(1e6, init.signal);
 				return new Response(
 					JSON.stringify({
 						data: {
@@ -252,6 +255,11 @@ function setup(options: Options = {}) {
 			const index = Number(url.pathname.match(/session-(\d+)/)?.[1]);
 			const session = sessions[index];
 			looks.push({ index, at: Date.now() });
+			const nthLook = looks.filter(
+				(look) => sessions[look.index].type === session.type,
+			).length;
+			if (options.failingLooks?.[session.type]?.includes(nthLook))
+				return new Response("", { status: 500 });
 			const firstAt = options.adsComeAfterMs?.[session.type]
 				? Math.floor(Date.now() / segmentMs - 6) * segmentMs
 				: session.adStartsAt;
@@ -737,6 +745,16 @@ describe("replay while no source and no recording can play", () => {
 		}
 	});
 
+	it("follows the stream without a blank screen once nothing else is left to wait for", async () => {
+		for (let seed = 1; seed <= 6; seed++) {
+			const f = setup({ seed, adMs: 30200, mainAdMs: 45200 });
+			const { slots, serving } = await play(f, 90000, 20000);
+			expect(serving).not.toContain("blank");
+			expect(slots[0].at).toBeLessThan(1500);
+			vi.clearAllTimers();
+		}
+	});
+
 	it("gives way to the first ad-free source as soon as the blank screen did", async () => {
 		for (let seed = 1; seed <= 4; seed++) {
 			const blank = setup({ seed });
@@ -849,6 +867,33 @@ describe("replay while no source and no recording can play", () => {
 		);
 	});
 
+	it("replays across a change of the start data", () => {
+		const f = setup();
+		const output = remember(f, (text) =>
+			text.replace("#EXTINF:2.000,live\npart-10.mp4", '#EXT-X-MAP:URI="init-2.mp4"\n#EXTINF:2.000,live\npart-10.mp4'),
+		);
+		const startData = (list: string) => {
+			let map = "";
+			return list.split("\n").flatMap((line) => {
+				map = /#EXT-X-MAP:URI="([^"]+)"/.exec(line)?.[1] ?? map;
+				if (!line.includes("segment.m4s?")) return [];
+				const part = /part-(\d+)/.exec(replayedUrl(f, line))?.[1];
+				return [[Number(part), map, /init-\d/.exec(replayedUrl(f, map))?.[0]]];
+			});
+		};
+		const first = startData(output);
+		expect(first.length).toBeGreaterThan(0);
+		vi.setSystemTime(startedAt + 22000);
+		const later = startData(
+			f.context._createEmptyAdHoldPlaylist(output, f.info) as string,
+		);
+		const played = [...first, ...later];
+		for (const [part, , file] of played)
+			expect(file).toBe(Number(part) < 10 ? "init-1" : "init-2");
+		expect(new Set(played.map(([, , file]) => file)).size).toBe(2);
+		expect(new Set(played.map(([, map]) => map)).size).toBe(2);
+	});
+
 	it.each([
 		["other titles than the stream's", (text: string) => text.replaceAll(",live", ",Amazon|1")],
 		["encrypted files", (text: string) => text.replace("#EXT-X-MAP", '#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXT-X-MAP')],
@@ -908,7 +953,7 @@ describe("replay while no source and no recording can play", () => {
 			);
 			return f.context._mayReplayDuringHold(
 				f.info,
-				{ startedAt },
+				startedAt,
 				startedAt + 9000,
 			);
 		};
@@ -997,8 +1042,25 @@ describe("replay while no source and no recording can play", () => {
 	});
 });
 
+async function watchLowLatencyMidroll(f: ReturnType<typeof setup>) {
+	await f.poll();
+	vi.setSystemTime(startedAt);
+	const served: { at: number; index: number }[] = [];
+	while (Date.now() - startedAt < 16000) {
+		const requestedAt = Date.now();
+		const output = await f.poll();
+		expect(Date.now() - requestedAt).toBeLessThan(600);
+		const index = Number(/session-(\d+)/.exec(output)?.[1] ?? Number.NaN);
+		if (!Number.isNaN(index)) served.push({ at: Date.now(), index });
+		await vi.advanceTimersByTimeAsync(
+			Math.max(0, requestedAt + 2000 - Date.now()),
+		);
+	}
+	return served;
+}
+
 describe("full quality during a midroll", () => {
-	it("comes back about ten seconds into the break and only after its clean checks", async () => {
+	it("comes back about eight seconds into the break and only after its clean checks", async () => {
 		const clean = 120000;
 		for (let seed = 1; seed <= 6; seed++) {
 			vi.setSystemTime(startedAt - 1500);
@@ -1011,27 +1073,58 @@ describe("full quality during a midroll", () => {
 					site: clean,
 				},
 			});
-			await f.poll();
-			vi.setSystemTime(startedAt);
-			const served: { at: number; index: number }[] = [];
-			while (Date.now() - startedAt < 16000) {
-				const requestedAt = Date.now();
-				const output = await f.poll();
-				const index = Number(/session-(\d+)/.exec(output)?.[1] ?? Number.NaN);
-				if (!Number.isNaN(index)) served.push({ at: Date.now(), index });
-				await vi.advanceTimersByTimeAsync(
-					Math.max(0, requestedAt + 2000 - Date.now()),
-				);
-			}
+			const served = await watchLowLatencyMidroll(f);
 			const first = served[0];
 			expect(f.sessions[first.index].type).toBe("autoplay");
 			const full = served.find(
 				({ index }) => f.sessions[index].type !== "autoplay",
 			);
-			expect(full?.at).toBeLessThan(startedAt + 11000);
-			expect(full?.at).toBeGreaterThanOrEqual(startedAt + 8000);
+			expect(full?.at).toBeLessThan(startedAt + 9500);
+			expect(full?.at).toBeGreaterThanOrEqual(startedAt + 6000);
 			const looked = f.looks.find(({ index }) => index === full?.index)?.at ?? 0;
 			expect((full?.at ?? 0) - looked).toBeGreaterThanOrEqual(6000);
+			vi.clearAllTimers();
+		}
+	});
+
+	it("plays the 360p on time when the first full-quality source never answers", async () => {
+		const clean = 120000;
+		for (let seed = 1; seed <= 6; seed++) {
+			vi.setSystemTime(startedAt - 1500);
+			const f = setup({
+				seed,
+				lowLatency: true,
+				unanswered: ["channel_home_live"],
+				adsComeAfterMs: { autoplay: clean, site: clean },
+			});
+			const served = await watchLowLatencyMidroll(f);
+			expect(f.sessions[served[0].index].type).toBe("autoplay");
+			expect(served[0].at).toBeLessThan(startedAt + 2600);
+			expect(
+				served.some(({ index }) => f.sessions[index].type === "site"),
+			).toBe(true);
+			vi.clearAllTimers();
+		}
+	});
+
+	it("does not wait for the full-quality check when the 360p's first refresh fails", async () => {
+		const clean = 120000;
+		for (let seed = 1; seed <= 6; seed++) {
+			vi.setSystemTime(startedAt - 1500);
+			const f = setup({
+				seed,
+				lowLatency: true,
+				failingLooks: { autoplay: [2] },
+				adsComeAfterMs: { autoplay: clean, channel_home_live: clean },
+			});
+			const served = await watchLowLatencyMidroll(f);
+			expect(f.sessions[served[0].index].type).toBe("autoplay");
+			expect(served[0].at).toBeLessThan(startedAt + 4600);
+			expect(
+				served.some(
+					({ index }) => f.sessions[index].type === "channel_home_live",
+				),
+			).toBe(true);
 			vi.clearAllTimers();
 		}
 	});
