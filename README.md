@@ -70,6 +70,10 @@ Three options in the popup change how this works:
 
 ## 🔔 What's New
 
+### v61.0.2 - 2027-01-02
+
+- **Full Quality Right After a Break** - When the player had to restart after an ad break, the stream often came back in 360p for a few seconds if your quality is set to Auto. It now starts in the quality you had before. If your connection was too slow during the break, it still starts lower.
+
 ### v61.0.1 - 2027-01-02
 
 - **Cut-Off Texts in the Popup** - In several languages, some texts in the popup were too long and lost their end. They fit now.
@@ -81,11 +85,6 @@ Three options in the popup change how this works:
 
 - **Replay Instead of a Black Screen** - When every source of a stream has ads and the channel's recording can't be used, the last part of the stream from before the ads now plays again until the live stream can return. The screen used to stay black, in long breaks for a minute or more. A label on the video says that it is a replay and, when Twitch provides it, how long the ads still take. If you just opened the stream there is little or nothing to replay, and streams in HEVC or AV1 don't have it.
 - **Ready for Subtitles** - Twitch is preparing subtitles for its player. Live streams that have them keep playing normally before, during and after ad breaks.
-
-### v60.0.1 - 2027-01-02
-
-- **Video Lost in Ad Breaks** - On streams with HEVC or AV1, for example in 1440p, the video could stop when an ad break began and not come back, sometimes with error #2000. This is fixed.
-- **Full Quality Before Streams** - If you are signed in and ads play before a stream, full quality can now start a little sooner.
 
 _See [CHANGELOG.md](CHANGELOG.md) for the complete list of changes._
 
