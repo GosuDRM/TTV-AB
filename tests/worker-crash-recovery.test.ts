@@ -2115,7 +2115,7 @@ describe("worker recovery notice", () => {
 	);
 
 	it.each([
-		[["es-MX", "en"], "Actualizar pestaña", "Descartar"],
+		[["es-MX", "en"], "Actualizar pestaña", "Cerrar"],
 		[["zh-HK"], "重新整理分頁", "關閉"],
 		[["zh-Hans-CN"], "刷新标签页", "关闭"],
 		[["nl-NL", "de-DE"], "Tab neu laden", "Schließen"],
