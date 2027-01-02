@@ -13986,7 +13986,7 @@ describe("injected worker ad playlist validation", () => {
 	});
 
 	it.each(["preroll", "midroll"])(
-		"asks signed out first and serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
+		"serves a clean signed-out site session through the injected worker for a signed-in viewer's %s",
 		async (roll) => {
 			vi.useFakeTimers();
 			vi.setSystemTime(1_000_000);
@@ -14083,12 +14083,16 @@ describe("injected worker ad playlist validation", () => {
 				expect(output).toContain("/site-signed-out/segment-");
 				expect(output).not.toContain("stitched-ad");
 				expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
-				expect(tokens).toEqual(["site-signed-out"]);
+				expect(tokens).toEqual(
+					roll === "preroll"
+						? ["site-ps4", "site-signed-out"]
+						: ["site-signed-out"],
+				);
 				expect(playSessions).toEqual([
 					"00000000000000000000000000000000",
-					expect.stringMatching(/^[0-9a-f]{32}$/),
+					...tokens.map(() => expect.stringMatching(/^[0-9a-f]{32}$/)),
 				]);
-				expect(playSessions[1]).not.toBe("00000000000000000000000000000000");
+				expect(new Set(playSessions).size).toBe(playSessions.length);
 				const info = (
 					state.StreamInfos as Record<string, Record<string, unknown>>
 				)["live:testchannel"];
@@ -25597,6 +25601,8 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 		};
 		polls?: Partial<Record<number, Quality>>;
 		freshMasterAt?: number;
+		listsWithoutEnhanced?: RegExp;
+		backupsHaveEnhanced?: boolean;
 	};
 	const avc = "avc1.64002a,mp4a.40.2";
 	const adSegments = 15;
@@ -25693,14 +25699,25 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 					if (token) {
 						await wait(scenario.replyMs ?? 150);
 						return new Response(
-							`#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${avc}"\nhttps://edge.example/${token}/index.m3u8`,
+							[
+								"#EXTM3U",
+								...(scenario.backupsHaveEnhanced
+									? [
+											`#EXT-X-STREAM-INF:RESOLUTION=2560x1440,CODECS="${scenario.enhanced},mp4a.40.2"`,
+											`https://edge.example/${token}/enhanced.m3u8`,
+										]
+									: []),
+								`#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS="${avc}"`,
+								`https://edge.example/${token}/index.m3u8`,
+							].join("\n"),
 						);
 					}
 					if (failing && failure.masters) return fail(failing, init?.signal);
 					return new Response(
 						[
 							"#EXTM3U",
-							...(scenario.enhanced
+							...(scenario.enhanced &&
+							!scenario.listsWithoutEnhanced?.test(url.search)
 								? [
 										`#EXT-X-STREAM-INF:RESOLUTION=2560x1440,CODECS="${scenario.enhanced},mp4a.40.2"`,
 										mediaUrl("enhanced"),
@@ -25720,7 +25737,9 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 				await wait(scenario.replyMs ?? 150);
 				return new Response(
 					media(
-						"backup",
+						url.pathname.endsWith("/enhanced.m3u8")
+							? "backup-enhanced"
+							: "backup",
 						step >= (scenario.backupUntil ?? Number.POSITIVE_INFINITY),
 					),
 				);
@@ -25799,7 +25818,7 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 					: text.includes("__ttvab_empty_hold_segment.m4s")
 						? "hold"
 						: (text.match(
-								/edge\.example\/(backup|native-[\w-]+)\/segment/,
+								/edge\.example\/(backup|backup-enhanced|native-[\w-]+)\/segment/,
 							)?.[1] ?? "nothing");
 			const poll = async (quality: Quality) => {
 				let outcome = "";
@@ -25926,6 +25945,65 @@ describe("breaks on streams with newer codecs and failing playlist servers", () 
 				expect(reloads).toEqual(["codec-handoff", "post-ad"]);
 			},
 		);
+
+		describe.each([
+			["ad segments", false],
+			["ad markers", true],
+		])("when a break starts with %s", (_start, marksFirst) => {
+			it.each<[string, Scenario, string[]]>([
+				["a hold", { backupUntil: noSource }, ["hold"]],
+				[
+					"a hold with fallback",
+					{ backupUntil: noSource, fallback: true },
+					["hold"],
+				],
+				["a replacement", {}, ["backup"]],
+				[
+					"a replacement that is lost",
+					{ backupUntil: 6, fallback: true },
+					["backup", "hold"],
+				],
+				[
+					"a hold after another such list",
+					{ backupUntil: noSource, freshMasterAt: 6 },
+					["hold"],
+				],
+				[
+					"a replacement after another such list",
+					{ freshMasterAt: 6 },
+					["backup"],
+				],
+			])(
+				"keeps playing %s when the reloaded player's list has AVC only",
+				async (_case, scenario, expected) => {
+					const { outcomes, reloads, polls } = await playBreak({
+						...scenario,
+						enhanced,
+						playsEnhanced: true,
+						marksFirst,
+						backupsHaveEnhanced: marksFirst,
+						listsWithoutEnhanced: /reload=1|fresh/,
+					});
+					expect(outcomes.slice(0, expected.length + 1)).toEqual([
+						"replaced",
+						...expected,
+					]);
+					expect(
+						outcomes.filter(
+							(outcome) =>
+								!/^(replaced|backup|hold|native-avc|native-enhanced)$/.test(
+									outcome,
+								),
+						),
+					).toEqual([]);
+					expect(outcomes.at(-1)).toBe("native-enhanced");
+					expect(reloads).toEqual(["codec-handoff", "post-ad"]);
+					expect(
+						Math.max(...polls.slice(1).map(({ tookMs }) => tookMs)),
+					).toBeLessThan(3000);
+				},
+			);
+		});
 
 		it("moves a player that picks the newer quality during the hold back to AVC", async () => {
 			const { outcomes, reloads } = await playBreak({

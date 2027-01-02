@@ -2976,10 +2976,11 @@ describe.each(["preroll", "midroll"])(
 			},
 		);
 
-		const throughAndroidTokens =
+		const throughSignedOutTokens =
 			roll === "preroll"
-				? ["site-signed-out", "site-ps4", "site-android"]
-				: ["site-signed-out", "site-android"];
+				? ["site-ps4", "site-signed-out"]
+				: ["site-signed-out"];
+		const throughAndroidTokens = [...throughSignedOutTokens, "site-android"];
 		const signedInSiteTokens = [
 			...throughAndroidTokens,
 			"site-ios",
@@ -2992,7 +2993,89 @@ describe.each(["preroll", "midroll"])(
 			"mobile_feed-signed-out",
 		];
 
-		it("asks signed out first on every slot for a signed-in viewer and serves a clean signed-out site session", async () => {
+		if (roll === "preroll") {
+			it("starts full quality early in a signed-in viewer's preroll", async () => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.ps4Clean = true;
+				f.control.signedOutClean = true;
+				const response = f.poll();
+				await vi.advanceTimersByTimeAsync(3000);
+				const output = await response;
+				expect(output).toContain("/site-ps4/1080/");
+				expect(output).not.toContain("stitched-ad");
+				expect(f.tokens).toEqual(["site-ps4"]);
+				expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
+					"site/ps4 1920x1080",
+				);
+				expect(f.info.BackupEncodingsM3U8Cache.site.tokenVariant).toBe("ps4");
+				expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
+			});
+
+			it("asks for the ps4 site session once per break when it has ads", async () => {
+				const f = setupEmergencyBridge(roll);
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.autoplayClean = false;
+				for (let index = 0; index < 4; index++) {
+					if (index > 0) {
+						await vi.advanceTimersByTimeAsync(61000);
+						f.state.BackupSearchForceRefreshAt = Date.now();
+					}
+					const next = f.poll();
+					await vi.advanceTimersByTimeAsync(17500);
+					expect(await next).not.toContain("stitched-ad");
+				}
+				const asks = (type: string) =>
+					f.tokens.filter((token) => token === type).length;
+				expect(asks("site-ps4")).toBe(1);
+				expect(asks("site-signed-out")).toBeGreaterThan(1);
+			});
+
+			it("does not ask for the ps4 site session while the site source cools down", async () => {
+				const f = setupEmergencyBridge(roll);
+				f.state.DisableAutoplayBackup = false;
+				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
+				f.control.ps4Clean = true;
+				expect(await settlePoll(f.poll())).toContain("/360/");
+				const retryAt = Date.now() + 15000;
+				f.info.FailedBackupPlayerTypes.set("site", retryAt);
+				f.info.BackupAdMarkedRetries.set("site", { count: 1, retryAt });
+				for (let index = 0; index < 4; index++) {
+					await vi.advanceTimersByTimeAsync(2000);
+					expect(await settlePoll(f.poll())).toContain("/360/");
+				}
+				expect(Date.now()).toBeLessThan(retryAt);
+				expect(f.context._getIdentifiedLiveAdRollType(f.info)).toBe(roll);
+				expect(f.tokens).not.toContain("site-ps4");
+			});
+
+			it("goes on with the other site sessions when a clean ps4 one gets ads during its check", async () => {
+				const f = setupEmergencyBridge(roll);
+				Object.assign(f.state, {
+					DisableAutoplayBackup: false,
+					AuthorizationHeader: "OAuth 0123456789abcdefghijklmnopqrst",
+				});
+				f.control.ps4Clean = true;
+				f.control.androidClean = true;
+				let output = "";
+				for (let index = 0; index < 20; index++) {
+					output = await settlePoll(f.poll());
+					expect(output).not.toContain("stitched-ad");
+					expect(output).not.toContain("/site-ps4/");
+					if (output.includes("/site-android/1080/")) break;
+					await vi.advanceTimersByTimeAsync(1600);
+					if (f.info._BackupProbation?.cache?.tokenVariant === "ps4")
+						f.control.ps4Clean = false;
+				}
+				expect(f.control.ps4Clean).toBe(false);
+				expect(output).toContain("/site-android/1080/");
+				expect(f.tokens.filter((type) => type.startsWith("site"))).toEqual(
+					throughAndroidTokens,
+				);
+			});
+		}
+
+		it("serves a clean signed-out site session to a signed-in viewer", async () => {
 			const f = setupEmergencyBridge(roll);
 			const pageDevice = "0123456789abcdef0123456789abcdef";
 			const pagePlaySession = "00000000000000000000000000000000";
@@ -3010,7 +3093,7 @@ describe.each(["preroll", "midroll"])(
 			expect(output).toContain("/site/1080/");
 			expect(output).not.toContain("stitched-ad");
 			expect(output).not.toContain("__ttvab_empty_hold_segment.ts");
-			expect(f.tokens).toEqual(["site-signed-out"]);
+			expect(f.tokens).toEqual(throughSignedOutTokens);
 			expect(f.context._getServedPlaylistReport(f.info)?.source).toBe(
 				"site/signed-out 1920x1080",
 			);
@@ -3019,16 +3102,18 @@ describe.each(["preroll", "midroll"])(
 				"signed-out",
 			);
 			expect(f.info.FailedBackupPlayerTypes.has("site")).toBe(false);
-			const [headers] = f.fetch.mock.calls
+			const headers = f.fetch.mock.calls
 				.filter(([input]) => String(input).includes("gql.twitch.tv"))
-				.map(([, options]) => options?.headers as Record<string, string>);
+				.map(([, options]) => options?.headers as Record<string, string>)
+				.at(-1);
 			expect(headers).not.toHaveProperty("Authorization");
 			expect(headers).not.toHaveProperty("Client-Integrity");
 			expect(headers).not.toHaveProperty("Client-Session-Id");
 			expect(headers).not.toHaveProperty("X-Device-Id");
-			const [usher] = f.requests
+			const usher = f.requests
 				.filter((url) => url.includes("usher.ttvnw.net"))
-				.map((url) => new URL(url).searchParams);
+				.map((url) => new URL(url).searchParams)
+				.at(-1);
 			expect(usher.get("p")).toBe("7");
 			expect(usher.get("play_session_id")).toMatch(/^[0-9a-f]{32}$/);
 			expect(usher.get("play_session_id")).not.toBe(pagePlaySession);
@@ -3285,7 +3370,7 @@ describe.each(["preroll", "midroll"])(
 			await vi.advanceTimersByTimeAsync(3000);
 			const output = await response;
 			expect(output).toContain("/site/1080/");
-			expect(f.tokens).toEqual(["site-signed-out"]);
+			expect(f.tokens).toEqual(throughSignedOutTokens);
 			expect(f.requests.filter((url) => url.includes("/kept-site/"))).toEqual(
 				[],
 			);
@@ -3295,15 +3380,15 @@ describe.each(["preroll", "midroll"])(
 			const f = setupEmergencyBridge(roll);
 			f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 			f.control.signedOutClean = true;
-			f.control.ps4Clean = true;
-			keepSiteSession(f, "site-ps4", "ps4");
+			f.control.keptClean = true;
+			keepSiteSession(f, "kept-site", "ps4");
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(3000);
 			const output = await response;
 			expect(output).toContain("/site/1080/");
 			expect(output).not.toContain("stitched-ad");
-			expect(f.tokens).toEqual(["site-signed-out"]);
-			expect(f.requests.filter((url) => url.includes("/site-ps4/"))).toEqual(
+			expect(f.tokens).toEqual(throughSignedOutTokens);
+			expect(f.requests.filter((url) => url.includes("/kept-site/"))).toEqual(
 				[],
 			);
 		});
@@ -3317,16 +3402,16 @@ describe.each(["preroll", "midroll"])(
 				const f = setupEmergencyBridge(roll);
 				f.state.AuthorizationHeader = "OAuth 0123456789abcdefghijklmnopqrst";
 				f.control.signedOutClean = true;
-				f.control.ps4Clean = true;
-				keepSiteSession(f, "site-ps4", tokenVariant);
+				f.control.keptClean = true;
+				keepSiteSession(f, "kept-site", tokenVariant);
 				f.info.BackupEncodingsM3U8Cache.site.viewerHeadersOmitted =
 					viewerHeadersOmitted;
 				const response = f.poll();
 				await vi.advanceTimersByTimeAsync(3000);
 				const output = await response;
 				expect(output).toContain("/site/1080/");
-				expect(output).not.toContain("/site-ps4/");
-				expect(f.tokens).toEqual(["site-signed-out"]);
+				expect(output).not.toContain("/kept-site/");
+				expect(f.tokens).toEqual(throughSignedOutTokens);
 			},
 		);
 
@@ -3636,7 +3721,10 @@ describe.each(["preroll", "midroll"])(
 			const response = f.poll();
 			await vi.advanceTimersByTimeAsync(20000);
 			expect(await response).not.toContain("stitched-ad");
-			expect(f.tokens.slice(0, 2)).toEqual(["site-signed-out", "site"]);
+			expect(f.tokens.slice(0, throughSignedOutTokens.length + 1)).toEqual([
+				...throughSignedOutTokens,
+				"site",
+			]);
 			expect(f.tokens).toContain("embed-signed-out");
 			expect(f.tokens).toContain("embed");
 			expect(f.tokens).not.toContain("popout-signed-out");
@@ -7013,7 +7101,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 				delayMs: 2300,
 				autoplayClean: false,
 				pictureByPictureClean: true,
-				ps4Clean: true,
+				androidClean: true,
 			});
 			const original = f.fetch.getMockImplementation();
 			if (!original) throw new Error("Missing network fixture");
@@ -7059,7 +7147,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 			if (condition === "replaced") {
 				expect(f.info._BackupProbation).toBeFalsy();
 				expect(log).toHaveBeenCalledWith(
-					expect.stringContaining("site/ps4 changed during confirmation"),
+					expect.stringContaining("site/android changed during confirmation"),
 					"info",
 				);
 				return;
@@ -7067,7 +7155,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 			expect(f.info._BackupProbation).toMatchObject({
 				type: "site",
 				cleanChecks: 1,
-				cache: { tokenVariant: "ps4" },
+				cache: { tokenVariant: "android" },
 			});
 			const firstAt = Date.now();
 			const retryAt = f.info.FailedBackupPlayerTypes.get("site");
@@ -7075,7 +7163,7 @@ describe("first autoplay refresh during HD confirmation", () => {
 			expect(await settlePoll(f.poll())).toContain("/picture-by-picture/360/");
 			expect(Date.now() - firstAt).toBeLessThanOrEqual(2250);
 			expect(f.info._BackupProbation?.type).toBe("site");
-			f.control.ps4Clean = condition === "clean";
+			f.control.androidClean = condition === "clean";
 			for (let index = 0; index < 5; index++) {
 				await vi.advanceTimersByTimeAsync(1600);
 				const output = await settlePoll(f.poll());
@@ -7088,12 +7176,12 @@ describe("first autoplay refresh during HD confirmation", () => {
 					expect(f.info.FailedBackupPlayerTypes.get("site")).toBe(retryAt);
 					expect(f.info._BackupProbation).toBeNull();
 					expect(log).toHaveBeenCalledWith(
-						"[Trace] Rejected site/ps4 (ad-marked)",
+						"[Trace] Rejected site/android (ad-marked)",
 						"warning",
 					);
 					return;
 				}
-				if (output.includes("/site-ps4/1080/")) {
+				if (output.includes("/site-android/1080/")) {
 					expect(Date.now() - firstAt).toBeGreaterThanOrEqual(8000);
 					expect(Date.now()).toBeLessThan(retryAt);
 					expect(f.info.HevcReloadPendingAfterHold).toBe(true);
