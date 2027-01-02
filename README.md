@@ -126,7 +126,7 @@ To try a build, load `dist/` [in Chrome](https://developer.chrome.com/docs/exten
 
 ## 🔒 Privacy
 
-TTV AB doesn't send your data to the developer or to any analytics service. It connects only to Twitch, and to your browser's add-on store when the popup checks for updates. All counters and settings stay in your browser's local storage. See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
+TTV AB doesn't send your data to the developer or to any analytics service. It connects only to Twitch, to your browser's add-on store when the popup checks for updates, and to GitHub when you open What's new. All counters and settings stay in your browser's local storage. See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 ## 📄 License
 
