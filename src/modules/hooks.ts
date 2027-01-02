@@ -2255,25 +2255,26 @@ function _hookWorkerFetch() {
 			_isEnhancedCodecString(r.Codecs),
 		);
 
-		if (hasEnhanced && avcList.length > 0) {
+		const activeCodecHandoffId =
+			typeof __TTVAB_STATE__.ActiveCodecHandoffId === "string" &&
+			__TTVAB_STATE__.ActiveCodecHandoffId
+				? __TTVAB_STATE__.ActiveCodecHandoffId
+				: null;
+		const activeCodecHandoffCycleStartedAt =
+			_getCodecHandoffCycleStartedAt(activeCodecHandoffId);
+		const activeCodecHandoffMatches = Boolean(
+			activeCodecHandoffId &&
+				_normalizeMediaKey(__TTVAB_STATE__.ActiveCodecHandoffMediaKey) ===
+					_normalizeMediaKey(info.MediaKey) &&
+				_isCodecHandoffCycleCurrent(
+					info.MediaKey,
+					activeCodecHandoffCycleStartedAt,
+					info,
+				),
+		);
+
+		if (avcList.length > 0 && (hasEnhanced || activeCodecHandoffMatches)) {
 			info.ModifiedM3U8 = _dropEnhancedVariantLines(lines).kept.join("\n");
-			const activeCodecHandoffId =
-				typeof __TTVAB_STATE__.ActiveCodecHandoffId === "string" &&
-				__TTVAB_STATE__.ActiveCodecHandoffId
-					? __TTVAB_STATE__.ActiveCodecHandoffId
-					: null;
-			const activeCodecHandoffCycleStartedAt =
-				_getCodecHandoffCycleStartedAt(activeCodecHandoffId);
-			const activeCodecHandoffMatches = Boolean(
-				activeCodecHandoffId &&
-					_normalizeMediaKey(__TTVAB_STATE__.ActiveCodecHandoffMediaKey) ===
-						_normalizeMediaKey(info.MediaKey) &&
-					_isCodecHandoffCycleCurrent(
-						info.MediaKey,
-						activeCodecHandoffCycleStartedAt,
-						info,
-					),
-			);
 			const activeAdMediaMatches = Boolean(
 				_normalizeMediaKey(info.MediaKey) &&
 					_normalizeMediaKey(__TTVAB_STATE__.CurrentAdMediaKey) ===
@@ -2298,7 +2299,9 @@ function _hookWorkerFetch() {
 				(activeCodecHandoffMatches || hasAcknowledgedCodecHandoff) &&
 				__TTVAB_STATE__.IsAdStrippingEnabled === true;
 			_log(
-				"HEVC/AV1 stream detected, prepared quality-preserving AVC fallback master",
+				hasEnhanced
+					? "HEVC/AV1 stream detected, prepared quality-preserving AVC fallback master"
+					: "Twitch's quality list after the change to AVC has no HEVC/AV1; going on with it in AVC",
 				"info",
 			);
 		}

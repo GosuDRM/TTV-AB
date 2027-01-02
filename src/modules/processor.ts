@@ -1086,6 +1086,7 @@ const _MIDROLL_LEAD_TOKEN_VARIANTS: Record<string, string> = {
 	mobile_web: "mobile_feed-signed-in",
 };
 const _PREROLL_LEAD_TOKEN_VARIANTS: Record<string, string> = {
+	site: "ps4",
 	autoplay: "picture-by-picture",
 };
 const _MIDROLL_LEAD_RETRY_MS = 5000;
@@ -1725,7 +1726,9 @@ function _getLeadBackupTokenVariant(
 	if (isPreroll)
 		return retryAt === undefined &&
 			!isServed &&
-			!_getPictureByPicturePlayerMaster(info, cycleStartedAt)
+			!(playerType === "autoplay"
+				? _getPictureByPicturePlayerMaster(info, cycleStartedAt)
+				: _getPreBreakBackupSession(info, cycleStartedAt))
 			? variant
 			: null;
 	const holdsBridge = _shouldBridgeHeldAutoplayDuringSearch(info);
@@ -1757,7 +1760,8 @@ function _canLeadDuringSiteCooldown(
 			_MIDROLL_LEAD_TOKEN_VARIANT,
 			cycleStartedAt,
 		) === undefined &&
-		_getLeadBackupTokenVariant(info, "site", cycleStartedAt) !== null
+		_getLeadBackupTokenVariant(info, "site", cycleStartedAt) ===
+			_MIDROLL_LEAD_TOKEN_VARIANT
 	);
 }
 
@@ -4030,7 +4034,7 @@ const _KNOWN_PLAYLIST_TAG =
 const _KNOWN_MARKER_CLASS =
 	/^(?:timestamp|twitch-(?:session|stream-source|trigger|assignment|stitched-ad|ad-quartile|maf-ad))$/;
 const _KNOWN_STREAM_SOURCE =
-	/^(?:live|amazon|dcm|extremereachadserver|ft|innovidads)$/i;
+	/^(?:live|amazon|dcm|extremereachadserver|fas|ft|innovidads)$/i;
 const _KNOWN_AD_ATTRIBUTE =
 	/^X-(?:TV-TWITCH-AD-(?:QUARTILE|URL|LOUDNESS|CREATIVE-ID|CLICK-TRACKING-URL|CLICK-BEACON-ID|LINE-ITEM-ID|COMMERCIAL-ID|ROLL-TYPE|RADS-TOKEN|AD-SESSION-ID|AD-FORMAT|ADVERIFICATIONS|TRACKING-START|POD-(?:POSITION|LENGTH|FILLED-DURATION)|DSA-(?:VERSION|SS-CONTEXT|SS-LOCATION)|AF-ICR-(?:AD-ID|CREATIVE-ID|MEDIA-DURATION))|TTV-MAF-AD-(?:SDA-SEQUENCE-LENGTH|COMMERCIAL-ID|RADS-TOKEN|DECISION|PRIMARY-POD|FALLBACK-FORMATS|AD-SESSION-ID))$/;
 const _KNOWN_SESSION_DATA =
